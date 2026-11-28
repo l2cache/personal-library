@@ -43,6 +43,21 @@ public class StageMemo {
         return rows.stream().findFirst();
     }
 
+    /** When the stored answer of a purpose was written. */
+    public Optional<java.time.Instant> createdAt(BookId bookId, StageKey stage, String purpose) {
+        return jdbc.query("SELECT created_at FROM stage_model_result WHERE book_id = ? AND stage = ? AND purpose = ?",
+                (rs, n) -> rs.getTimestamp(1).toInstant(), bookId.value(), stage.value(), purpose).stream().findFirst();
+    }
+
+    /** Records that something happened now (a row without an answer, only its time matters). */
+    public void markNow(BookId bookId, StageKey stage, String purpose) {
+        jdbc.update("""
+                INSERT INTO stage_model_result (book_id, stage, purpose, input_hash, result)
+                VALUES (?, ?, ?, 'mark', '{}'::jsonb)
+                ON CONFLICT (book_id, stage, purpose) DO UPDATE SET created_at = now()""",
+                bookId.value(), stage.value(), purpose);
+    }
+
     /** The stored answer whatever input it was made for. */
     public Optional<Stored> latest(BookId bookId, StageKey stage, String purpose) {
         List<Stored> rows = jdbc.query("""
@@ -67,6 +82,20 @@ public class StageMemo {
     /** Removes every stored answer of a stage of the book. */
     public static void clear(JdbcTemplate t, BookId bookId, StageKey stage) {
         t.update("DELETE FROM stage_model_result WHERE book_id = ? AND stage = ?", bookId.value(), stage.value());
+    }
+
+    /** Removes every stored answer of a stage of the book except those of the {@code keep} purposes. */
+    public static void clearExcept(JdbcTemplate t, BookId bookId, StageKey stage, java.util.Collection<String> keep) {
+        if (keep.isEmpty()) {
+            clear(t, bookId, stage);
+            return;
+        }
+        t.update("DELETE FROM stage_model_result WHERE book_id = ? AND stage = ? AND NOT (purpose = ANY (?))",
+                ps -> {
+                    ps.setObject(1, bookId.value());
+                    ps.setString(2, stage.value());
+                    ps.setArray(3, ps.getConnection().createArrayOf("text", keep.toArray()));
+                });
     }
 
     /** Removes the stored answer of one purpose of a stage of the book. */

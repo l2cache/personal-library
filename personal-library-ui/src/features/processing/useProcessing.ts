@@ -26,14 +26,26 @@ export function useProcessing(bookId: string) {
     queryFn: () => api.processing(bookId),
     refetchInterval: (q) => {
       const data = q.state.data
-      const state = data?.indexingStatus
-      // A stage that only enriches the book (tags and categories) goes on after the book is ready for questions.
-      const enrichment = data?.stages.filter((s) => s.enrichment && ACTIVE.includes(s.status)) ?? []
-      if (state && SETTLED.includes(state)) {
+      if (!data) return POLL_MS
+      // Only a stage that can move without the owner keeps the polling going: not one that waits for the owner's
+      // decision on a batch, nor one behind a stage that failed or could not finish its batch.
+      const byStage = new Map(data.stages.map((s) => [s.stage, s.status]))
+      const moving = data.stages.filter(
+        (s) =>
+          ACTIVE.includes(s.status) &&
+          !s.waitingForOwner &&
+          !s.after.some((p) => ['FAILED', 'BATCH_INCOMPLETE'].includes(byStage.get(p) ?? '')),
+      )
+      if (data.stages.length > 0 && moving.length === 0) return false
+      if (data.indexingStatus && SETTLED.includes(data.indexingStatus)) {
+        // A stage that only enriches the book (tags and categories) goes on after the book is ready for questions.
+        const enrichment = moving.filter((s) => s.enrichment)
         if (enrichment.length === 0) return false
         return enrichment.every((s) => s.status === 'AWAITING_BATCH') ? SLOW_POLL_MS : POLL_MS
       }
-      return state === 'AWAITING_BATCH' ? SLOW_POLL_MS : POLL_MS
+      return data.indexingStatus === 'AWAITING_BATCH' || moving.every((s) => s.status === 'AWAITING_BATCH')
+        ? SLOW_POLL_MS
+        : POLL_MS
     },
   })
   const status = query.data?.indexingStatus

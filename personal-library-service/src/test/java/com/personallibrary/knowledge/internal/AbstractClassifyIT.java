@@ -66,8 +66,13 @@ abstract class AbstractClassifyIT extends AbstractIntegrationTest {
                 page = tagService.list(null, null, 500)) {
             page.items().forEach(t -> tagService.delete(t.id()));
         }
+        // orphans of the model are hidden from the list, so the loop above does not see them
+        jdbc.update("DELETE FROM book_tag WHERE rejected_by_user");
+        jdbc.update("DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM book_tag b WHERE b.tag_id = tag.id)");
         categoryService.tree().forEach(c -> categoryService.delete(c.id()));
         jdbc.update("DELETE FROM category_suggestion");
+        jdbc.update("DELETE FROM category_suggestion_ban");
+        jdbc.update("DELETE FROM tag_tombstone");
         controls.reset();
     }
 

@@ -74,4 +74,12 @@ class CategorySuggestionController {
     CategorySuggestionResponse dismiss(@PathVariable UUID id) {
         return CategorySuggestionResponse.of(suggestions.dismiss(id));
     }
+
+    @Operation(summary = "Never suggest this category",
+            description = "Closes the suggestion and remembers its path for the whole library: no book is offered it"
+                    + " again. Creating the category by hand makes the suggestion moot.")
+    @PostMapping(path = "/{id}/never", produces = MediaType.APPLICATION_JSON_VALUE)
+    CategorySuggestionResponse never(@PathVariable UUID id) {
+        return CategorySuggestionResponse.of(suggestions.never(id));
+    }
 }

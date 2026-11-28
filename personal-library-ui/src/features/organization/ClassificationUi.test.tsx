@@ -72,6 +72,23 @@ describe('CategorySuggestions', () => {
     createdAt: '2026-11-29T10:00:00Z',
   }
 
+  it('lets the owner never suggest a category again', async () => {
+    const calls: string[] = []
+    server.use(
+      http.get('/api/category-suggestions', () => HttpResponse.json({ items: [suggestion] })),
+      http.post(`/api/category-suggestions/${suggestion.id}/never`, () => {
+        calls.push(suggestion.id)
+        return HttpResponse.json({ ...suggestion, status: 'DISMISSED' })
+      }),
+    )
+    renderWith(<CategorySuggestions bookId={sampleBook.id} />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Never suggest category Gardening / Herbs' }))
+
+    await waitFor(() => expect(calls).toEqual([suggestion.id]))
+  })
+
   it('shows nothing when the model proposed no shelf', async () => {
     let asked = false
     server.use(
@@ -129,6 +146,8 @@ describe('CategorySuggestions', () => {
 
 describe('ClassificationPanel', () => {
   const report: Classification = {
+    running: false,
+    completedAt: '2026-11-29T10:00:00Z',
     report: {
       proposals: [
         { label: 'Domain modelling', description: 'd', outcome: 'NEW', tag: '' },
@@ -136,7 +155,7 @@ describe('ClassificationPanel', () => {
       ],
       tags: [{ name: 'Domain modelling', probability: 0.9, isNew: true }],
       tagsAsked: 4,
-      category: { state: 'NONE_FITS', category: '', subcategory: '', probability: 0, suggestion: ['Gardening'] },
+      category: { state: 'NONE', category: '', subcategory: '', probability: 0, suggestion: ['Gardening'] },
       calls: { propose: CALL, canonical: CALL, applies: CALL, category: CALL, subcategory: '' },
     },
   }
@@ -165,8 +184,47 @@ describe('ClassificationPanel', () => {
     expect(reruns).toBe(1)
   })
 
+  it('says that asking the model again is paid, sends force, and keeps the last run visible while a new one runs', async () => {
+    const urls: string[] = []
+    server.use(
+      http.get(`/api/books/${sampleBook.id}/classification`, () => HttpResponse.json({ ...report, running: true })),
+      http.post(`/api/books/${sampleBook.id}/classification/rerun`, ({ request }) => {
+        urls.push(request.url)
+        return HttpResponse.json({ queued: true })
+      }),
+    )
+    renderWith(<ClassificationPanel bookId={sampleBook.id} />)
+
+    expect(await screen.findByTestId('reclassify-force-note')).toHaveTextContent('paid calls')
+    expect(await screen.findByTestId('classification-completed')).toHaveTextContent('Last completed run')
+    expect(screen.getByTestId('classification-completed')).toHaveTextContent('a new run is in progress')
+    expect(screen.getAllByTestId('classification-proposal')).toHaveLength(2)
+    // while a run is queued or running neither button asks anything
+    expect(screen.getByTestId('reclassify-force')).toBeDisabled()
+    expect(screen.getByTestId('reclassify')).toBeDisabled()
+    expect(urls).toEqual([])
+  })
+
+  it('sends force=true only from the explicit button', async () => {
+    const urls: string[] = []
+    server.use(
+      http.get(`/api/books/${sampleBook.id}/classification`, () => HttpResponse.json(report)),
+      http.post(`/api/books/${sampleBook.id}/classification/rerun`, ({ request }) => {
+        urls.push(new URL(request.url).search)
+        return HttpResponse.json({ queued: true })
+      }),
+    )
+    renderWith(<ClassificationPanel bookId={sampleBook.id} />)
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByTestId('reclassify'))
+    await waitFor(() => expect(urls).toEqual(['']))
+    await user.click(screen.getByTestId('reclassify-force'))
+    await waitFor(() => expect(urls).toEqual(['', '?force=true']))
+  })
+
   it('offers re-classify before any run has finished', async () => {
-    server.use(http.get(`/api/books/${sampleBook.id}/classification`, () => HttpResponse.json({})))
+    server.use(http.get(`/api/books/${sampleBook.id}/classification`, () => HttpResponse.json({ running: false })))
     renderWith(<ClassificationPanel bookId={sampleBook.id} />)
 
     expect(await screen.findByTestId('reclassify')).toBeInTheDocument()

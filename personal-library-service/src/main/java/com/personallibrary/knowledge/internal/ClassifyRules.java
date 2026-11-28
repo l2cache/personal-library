@@ -19,8 +19,26 @@ final class ClassifyRules {
     static final int MAX_CANDIDATES = 20;
     /** Trigram similarity from which an existing tag is a candidate for a proposal. */
     static final double MIN_SIMILARITY = 0.3;
-    /** Existing tags asked about at most per book (the most used first); the others are not asked. */
-    static final int MAX_VOCABULARY_QUESTIONS = 1500;
+    /**
+     * Existing tags considered for a book at most; the ones asked about are chosen from them by relevance (see
+     * {@code TagRelevance}), not by use.
+     */
+    static final int MAX_VOCABULARY_QUESTIONS = 5000;
+    /** Existing tags asked about besides the book's own proposals, by relevance to the book (configurable). */
+    static final int DEFAULT_RELEVANT_TAGS = 40;
+    /** Tags embedded in one request when their vectors are made. */
+    /**
+     * The least cosine between a tag (name and description) and the mean of the book's chunks for the tag to be
+     * offered to the decision by meaning. Without a floor the nearest N tags are offered whatever they are, and a new
+     * tag nobody cares about could displace one and make the book be asked again.
+     */
+    static final double MIN_TAG_MEANING = 0.3;
+
+    static final int TAG_VECTOR_BATCH = 256;
+    /** The shortest time between two explicit "ask the models again" runs of one book. */
+    static final java.time.Duration FORCE_COOLDOWN = java.time.Duration.ofMinutes(10);
+    /** Model requests of one run besides the proposal, for the notes ("about N small calls"). */
+    static final int DECISIONS_PER_RUN = 4;
 
     /** The estimated tokens of a book profile at most (the decision budget of the model layer). */
     static final int PROFILE_TOKENS = 24_000;
@@ -28,6 +46,9 @@ final class ClassifyRules {
     static final int DESCRIPTION_CHARS = 2_000;
     static final int OUTLINE_CHARS = 8_000;
     static final int OPENING_CHARS = 24_000;
+    /** What a decision request repeats of the book: the summary, a short outline and the beginning of the text. */
+    static final int DECISION_OUTLINE_CHARS = 1_500;
+    static final int DECISION_OPENING_CHARS = 3_000;
 
     private ClassifyRules() {
     }

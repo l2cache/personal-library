@@ -36,6 +36,7 @@ import com.personallibrary.organization.CategoryService.CategoryNode;
 import com.personallibrary.organization.CategoryService.ModelCategory;
 import com.personallibrary.organization.CategorySuggestions;
 import com.personallibrary.organization.Tag;
+import com.personallibrary.organization.TagMatch;
 import com.personallibrary.organization.TagSource;
 import com.personallibrary.organization.TagVocabulary;
 import com.personallibrary.organization.TagVocabulary.VocabularyTag;
@@ -88,6 +89,7 @@ class ClassifyStage implements Stage {
     static final String P_APPLIES = "APPLIES";
     static final String P_CATEGORY = "CATEGORY";
     static final String P_REPORT = "REPORT";
+    static final String P_OWNER_SUB = "OWNER_SUB";
 
     /** The option every decision of this stage offers for "none of the listed". */
     static final String NONE = "NONE_OF_THESE";
@@ -133,6 +135,7 @@ class ClassifyStage implements Stage {
 
     private final BookProfiles profiles;
     private final TagVocabulary vocabulary;
+    private final TagRelevance relevance;
     private final BookTagging tagging;
     private final CategoryService categories;
     private final CategorySuggestions suggestions;
@@ -142,11 +145,12 @@ class ClassifyStage implements Stage {
     private final StageMemo memo;
     private final JsonMapper json;
 
-    ClassifyStage(BookProfiles profiles, TagVocabulary vocabulary, BookTagging tagging, CategoryService categories,
-            CategorySuggestions suggestions, GenerationGateway generation, ClassificationGateway classification,
-            PromptRepository prompts, StageMemo memo, JsonMapper json) {
+    ClassifyStage(BookProfiles profiles, TagVocabulary vocabulary, TagRelevance relevance, BookTagging tagging,
+            CategoryService categories, CategorySuggestions suggestions, GenerationGateway generation,
+            ClassificationGateway classification, PromptRepository prompts, StageMemo memo, JsonMapper json) {
         this.profiles = profiles;
         this.vocabulary = vocabulary;
+        this.relevance = relevance;
         this.tagging = tagging;
         this.categories = categories;
         this.suggestions = suggestions;
@@ -184,6 +188,23 @@ class ClassifyStage implements Stage {
     @Override
     public boolean enrichment() {
         return true;
+    }
+
+    /** The classification needs the text, not the embeddings; an owner decision on a batch does not hold it back. */
+    @Override
+    public boolean proceedsWhileOwnerDecides() {
+        return true;
+    }
+
+    /**
+     * A book that was skipped as "not enough to classify" (no run ever finished) is outdated as soon as something that
+     * says what it is about exists: the owner added a tag or a description, or the text and the sections became
+     * available. A book that was classified is not asked again by itself (the stored answers make a repeat free, and the
+     * owner decides when to pay for a new one).
+     */
+    @Override
+    public boolean outdated(BookId bookId) {
+        return memo.latest(bookId, KEY, P_REPORT).isEmpty() && profiles.build(bookId).hasEvidence();
     }
 
     @Override
@@ -245,20 +266,28 @@ class ClassifyStage implements Stage {
         UUID[] proposeCall = new UUID[1];
         Proposed proposed = proposed(context, profile, run, proposeCall);
 
-        // 2. Map the proposals onto the vocabulary
+        // 2. Map the proposals onto the vocabulary (a label the owner deleted from it is not proposed again)
         Set<UUID> userTags = new LinkedHashSet<>();
         state.tags().stream().filter(t -> t.source() == TagSource.USER).forEach(t -> userTags.add(t.id()));
         Set<UUID> rejected = new LinkedHashSet<>();
         state.rejected().forEach(r -> rejected.add(r.id()));
+        Set<String> deleted = vocabulary.deletedByOwner(proposed.tags().stream().map(Proposal::label).toList());
+        List<Proposal> usable = proposed.tags().stream().filter(p -> !deleted.contains(Tag.normalize(p.label())))
+                .toList();
         UUID[] canonicalCall = new UUID[1];
-        List<Same> same = canonicalise(context, profile, proposed.tags(), run, canonicalCall);
+        List<Same> same = canonicalise(context, profile, usable, run, canonicalCall);
 
         List<ClassificationReport.ProposalOutcome> outcomes = new ArrayList<>();
         Map<String, Candidate> candidates = new LinkedHashMap<>();
         Map<UUID, String> existingNames = new HashMap<>();
         int newLabels = 0;
-        for (int i = 0; i < proposed.tags().size(); i++) {
-            Proposal proposal = proposed.tags().get(i);
+        for (Proposal proposal : proposed.tags()) {
+            if (deleted.contains(Tag.normalize(proposal.label()))) {
+                outcomes.add(outcome(proposal, "DELETED_BY_OWNER", proposal.label()));
+            }
+        }
+        for (int i = 0; i < usable.size(); i++) {
+            Proposal proposal = usable.get(i);
             Same s = same.get(i);
             if (s.tagId() != null) {
                 UUID tagId = UUID.fromString(s.tagId());
@@ -286,20 +315,22 @@ class ClassifyStage implements Stage {
             }
         }
 
-        // 3. Is each candidate, and every tag of the vocabulary, a subject of the book?
-        for (VocabularyTag tag : vocabulary.all(ClassifyRules.MAX_VOCABULARY_QUESTIONS)) {
-            if (!userTags.contains(tag.id()) && !rejected.contains(tag.id())) {
-                candidates.putIfAbsent(Tag.normalize(tag.name()), new Candidate(Tag.normalize(tag.name()), tag.name(),
-                        describe(tag.description()), false));
-            }
+        // 3. Is each candidate a subject of the book? The candidates are the proposals and the few tags of the
+        // vocabulary that are about what the book is about, not the whole vocabulary.
+        Set<UUID> skip = new LinkedHashSet<>(userTags);
+        skip.addAll(rejected);
+        for (VocabularyTag tag : vendor(() -> relevance.select(bookId, profile, skip))) {
+            candidates.putIfAbsent(Tag.normalize(tag.name()), new Candidate(Tag.normalize(tag.name()), tag.name(),
+                    describe(tag.description()), false));
         }
         UUID[] appliesCall = new UUID[1];
         AppliesMemo applies = applies(context, profile, candidates, run, appliesCall);
         int room = Math.min(ClassifyRules.MAX_MODEL_TAGS,
                 Math.max(0, com.personallibrary.organization.BookTagging.TAGS_MAX - userTags.size()));
+        List<String> order = new ArrayList<>(candidates.keySet());
         List<AcceptedTag> chosen = applies.accepted().stream()
                 .filter(a -> candidates.containsKey(a.key()))
-                .sorted(Comparator.comparingDouble(AcceptedTag::p).reversed().thenComparing(AcceptedTag::key))
+                .sorted(tieBreak(candidates, order))
                 .limit(room).toList();
         List<ModelTag> modelTags = new ArrayList<>();
         List<ClassificationReport.TagOutcome> tagOutcomes = new ArrayList<>();
@@ -322,14 +353,28 @@ class ClassifyStage implements Stage {
         String summary = summary(modelTags, category, run, existingNames.size());
         String reportJson = json.writeValueAsString(report);
         return context.complete(t -> {
+            // what the owner did while the models were being asked is read again inside these writes, under the
+            // book's lock: removed tags, owner tags, the owner's categories
             tagging.replaceModelTags(bookId, modelTags);
-            if (!category.ownerCategorised()) {
-                categories.replaceModelCategories(bookId, category.assignments());
-            }
-            suggestions.replaceOpen(bookId, category.suggestions(), aboutCall != null ? aboutCall : categoryCall[0]);
+            boolean applied = categories.replaceModelCategories(bookId, category.ownerCategorised() ? List.of()
+                    : category.assignments());
+            suggestions.replaceOpen(bookId, applied && !category.ownerCategorised() ? category.suggestions()
+                    : category.ownerSuggestions(), aboutCall != null ? aboutCall : categoryCall[0]);
             StageMemo.save(t, bookId, KEY, P_REPORT, StageMemo.hash(reportJson), reportJson, null);
             return StageOutcome.done(summary);
         });
+    }
+
+    /**
+     * Which accepted tags survive the limit when there are more than the book has room for: the most probable first;
+     * on a tie an existing tag before a new one, then the one more relevant to the book (the order the candidates
+     * were chosen in: the model's own proposals, then the vocabulary by relevance), then the name.
+     */
+    static Comparator<AcceptedTag> tieBreak(Map<String, Candidate> candidates, List<String> relevanceOrder) {
+        return Comparator.comparingDouble(AcceptedTag::p).reversed()
+                .thenComparing((AcceptedTag a) -> candidates.get(a.key()).isNew())
+                .thenComparingInt(a -> relevanceOrder.indexOf(a.key()))
+                .thenComparing(AcceptedTag::key);
     }
 
     // ---------------------------------------------------------------------------------------------- proposals
@@ -420,6 +465,13 @@ class ClassifyStage implements Stage {
             List<VocabularyTag> near = vocabulary
                     .nearest(proposal.label(), ClassifyRules.MAX_CANDIDATES, ClassifyRules.MIN_SIMILARITY).stream()
                     .filter(t -> !NONE.equalsIgnoreCase(t.name())).toList();
+            Optional<VocabularyTag> alike = near.stream().filter(t -> TagMatch.same(proposal.label(), t.name()))
+                    .findFirst();
+            if (alike.isPresent()) {
+                // "domain-driven design", "Domain driven design." and "domain driven design (DDD)" are one tag
+                result[i] = new Same(proposal.label(), alike.get().id().toString(), 1.0);
+                continue;
+            }
             if (near.isEmpty()) {
                 result[i] = new Same(proposal.label(), null, null);
             } else {
@@ -434,19 +486,23 @@ class ClassifyStage implements Stage {
                 Proposal proposal = proposals.get(i);
                 List<Map<String, Object>> options = new ArrayList<>();
                 signature.append(i).append(':').append(proposal.label()).append(':').append(proposal.description());
+                Set<String> shownNames = new LinkedHashSet<>();
                 for (VocabularyTag tag : nearest.get(i)) {
+                    if (!shownNames.add(data(tag.name()).toLowerCase(Locale.ROOT))) {
+                        continue; // two names that read the same once cleaned are one option
+                    }
                     Map<String, Object> option = new LinkedHashMap<>();
                     option.put("key", tag.id().toString());
-                    option.put("name", tag.name());
-                    option.put("label", label(tag.name(), tag.description()));
+                    option.put("name", data(tag.name()));
+                    option.put("label", data(label(tag.name(), tag.description())));
                     options.add(option);
                     signature.append(';').append(tag.id()).append('=').append(tag.name()).append('=')
                             .append(tag.description());
                 }
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("key", Integer.toString(i));
-                item.put("label", proposal.label());
-                item.put("description", proposal.description());
+                item.put("label", data(proposal.label()));
+                item.put("description", data(proposal.description()));
                 item.put("candidates", options);
                 items.add(item);
                 signature.append('\n');
@@ -460,7 +516,7 @@ class ClassifyStage implements Stage {
             } else {
                 context.checkActive();
                 Map<String, Object> variables = new LinkedHashMap<>();
-                variables.put("boundary", boundary(profile.summary()));
+                variables.put("boundary", boundary(profile.summary() + signature));
                 variables.put("summary", profile.summary());
                 variables.put("proposals", items);
                 DecisionOutcome outcome = vendor(() -> classification.decide(DecisionCall.of(CANONICAL, variables,
@@ -491,7 +547,7 @@ class ClassifyStage implements Stage {
         DecisionAnswer answer = outcome.answer("same-as", Integer.toString(index));
         if (answer instanceof DecisionAnswer.Choice choice && choice.accepted()) {
             for (VocabularyTag tag : near) {
-                if (tag.name().equals(choice.option())) {
+                if (data(tag.name()).equals(choice.option())) {
                     return new Same(proposal.label(), tag.id().toString(), choice.confidence());
                 }
             }
@@ -514,11 +570,11 @@ class ClassifyStage implements Stage {
             signature.append(c.key()).append('=').append(c.name()).append('=').append(c.description()).append('\n');
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("key", c.key());
-            item.put("name", c.name());
-            item.put("description", c.description());
+            item.put("name", data(c.name()));
+            item.put("description", data(c.description()));
             items.add(item);
         }
-        String hash = StageMemo.hash(prompts.get(BOOK_TAGS).sha256(), profile.text(), signature.toString());
+        String hash = StageMemo.hash(prompts.get(BOOK_TAGS).sha256(), profile.compact(), signature.toString());
         Optional<StageMemo.Stored> stored = memo.find(bookId, KEY, P_APPLIES, hash);
         if (stored.isPresent()) {
             callOut[0] = stored.get().callId();
@@ -526,8 +582,8 @@ class ClassifyStage implements Stage {
         }
         context.checkActive();
         Map<String, Object> variables = new LinkedHashMap<>();
-        variables.put("boundary", boundary(profile.text()));
-        variables.put("profile", profile.text());
+        variables.put("boundary", boundary(profile.compact() + signature));
+        variables.put("profile", profile.compact());
         variables.put("candidates", items);
         DecisionOutcome outcome = vendor(() -> classification.decide(DecisionCall.of(BOOK_TAGS, variables,
                 CallContext.of("CLASSIFY_TAGS").forBook(bookId.value()))));
@@ -553,16 +609,27 @@ class ClassifyStage implements Stage {
 
     /** The categories of the run: what to assign, what to suggest, and how it is reported. */
     record CategoryResult(boolean ownerCategorised, List<ModelCategory> assignments,
-            List<CategorySuggestions.Proposal> suggestions, ClassificationReport.CategoryOutcome report) {
+            List<CategorySuggestions.Proposal> suggestions, List<CategorySuggestions.Proposal> ownerSuggestions,
+            ClassificationReport.CategoryOutcome report) {
+    }
+
+    /** The decision about the subcategory of a top-level category the owner chose; memoised as {@value #P_OWNER_SUB}. */
+    record OwnerSubMemo(String subId, String subName, Double p, UUID call) {
     }
 
     private CategoryResult categorise(StageContext context, BookProfile profile, List<String> path, Run run,
             UUID[] topCall, UUID[] subCall) {
         BookId bookId = context.bookId();
         CategoryService.BookCategoryState current = categories.categoriesOf(bookId);
-        if (current.categories().stream().anyMatch(c -> c.source() == TagSource.USER)) {
-            return new CategoryResult(true, List.of(), List.of(), new ClassificationReport.CategoryOutcome(
-                    "OWNER_CATEGORISED", null, null, null, List.of()));
+        List<CategoryService.AssignedCategory> owned = current.categories().stream()
+                .filter(c -> c.source() == TagSource.USER).toList();
+        if (!owned.isEmpty()) {
+            // The owner's categorisation is authoritative: the model assigns nothing. When the owner chose only a top
+            // level category that has subcategories, the model may suggest one (never assign it).
+            List<CategorySuggestions.Proposal> own = ownerSubSuggestion(context, profile, owned, current, run, subCall);
+            List<String> ownPath = own.isEmpty() ? List.of() : List.of(own.get(0).parentName(), own.get(0).name());
+            return new CategoryResult(true, List.of(), List.of(), own, new ClassificationReport.CategoryOutcome(
+                    "OWNER_CATEGORISED", null, null, null, ownPath));
         }
         Set<UUID> rejected = new LinkedHashSet<>();
         current.rejected().forEach(r -> rejected.add(r.id()));
@@ -580,7 +647,7 @@ class ClassifyStage implements Stage {
                 signature.append('\n');
             }
             String hash = StageMemo.hash(prompts.get(BOOK_CATEGORY).sha256(), prompts.get(BOOK_SUBCATEGORY).sha256(),
-                    profile.text(), signature.toString());
+                    profile.compact(), signature.toString());
             Optional<StageMemo.Stored> stored = memo.find(bookId, KEY, P_CATEGORY, hash);
             if (stored.isPresent()) {
                 decided = json.readValue(stored.get().json(), CategoryMemo.class);
@@ -612,8 +679,83 @@ class ClassifyStage implements Stage {
         String state = tree.isEmpty() ? "NO_TAXONOMY" : assignments.isEmpty() ? "NONE" : "ASSIGNED";
         List<String> suggestionPath = suggested.isEmpty() ? List.of() : suggested.get(0).parentName() == null
                 ? List.of(suggested.get(0).name()) : List.of(suggested.get(0).parentName(), suggested.get(0).name());
-        return new CategoryResult(false, assignments, suggested, new ClassificationReport.CategoryOutcome(state,
-                topName, subName, probability, suggestionPath));
+        return new CategoryResult(false, assignments, suggested, List.of(), new ClassificationReport.CategoryOutcome(
+                state, topName, subName, probability, suggestionPath));
+    }
+
+    /**
+     * The owner put the book into a top-level category that has subcategories and into none of them: the model is asked
+     * which subcategory fits, and the answer is offered as a suggestion (an existing path, accepted with one click),
+     * never assigned. Nothing is asked when the owner chose a subcategory, or a category without any.
+     */
+    private List<CategorySuggestions.Proposal> ownerSubSuggestion(StageContext context, BookProfile profile,
+            List<CategoryService.AssignedCategory> owned, CategoryService.BookCategoryState current, Run run,
+            UUID[] subCall) {
+        Set<UUID> rejected = new LinkedHashSet<>();
+        current.rejected().forEach(r -> rejected.add(r.id()));
+        Set<UUID> ownedIds = new LinkedHashSet<>();
+        owned.forEach(c -> ownedIds.add(c.id()));
+        for (CategoryNode top : categories.tree()) {
+            if (!ownedIds.contains(top.id())) {
+                continue;
+            }
+            List<CategoryNode> subs = top.children().stream().filter(c -> !rejected.contains(c.id())).toList();
+            if (subs.isEmpty() || subs.stream().anyMatch(c -> ownedIds.contains(c.id()))
+                    || top.children().stream().anyMatch(c -> ownedIds.contains(c.id()))) {
+                continue;
+            }
+            StringBuilder signature = new StringBuilder(top.id() + "=" + top.name());
+            for (CategoryNode sub : subs) {
+                signature.append(',').append(sub.id()).append('=').append(sub.name());
+            }
+            String hash = StageMemo.hash(prompts.get(BOOK_SUBCATEGORY).sha256(), profile.compact(),
+                    signature.toString());
+            BookId bookId = context.bookId();
+            OwnerSubMemo decided;
+            Optional<StageMemo.Stored> stored = memo.find(bookId, KEY, P_OWNER_SUB, hash);
+            if (stored.isPresent()) {
+                decided = json.readValue(stored.get().json(), OwnerSubMemo.class);
+            } else {
+                List<Map<String, Object>> options = new ArrayList<>();
+                for (CategoryNode sub : subs) {
+                    Map<String, Object> option = new LinkedHashMap<>();
+                    option.put("key", sub.id().toString());
+                    option.put("name", data(sub.name()));
+                    option.put("label", data(sub.name()));
+                    options.add(option);
+                }
+                context.checkActive();
+                Map<String, Object> variables = new LinkedHashMap<>();
+                variables.put("boundary", boundary(profile.compact() + signature));
+                variables.put("profile", profile.compact());
+                variables.put("category", data(top.name()));
+                variables.put("subcategories", options);
+                DecisionOutcome outcome = vendor(() -> classification.decide(DecisionCall.of(BOOK_SUBCATEGORY,
+                        variables, CallContext.of("CLASSIFY_SUBCATEGORY").forBook(bookId.value()))));
+                run.requests += outcome.callIds().size();
+                decided = new OwnerSubMemo(null, null, null, outcome.callId());
+                if (outcome.answer("subcategory", null) instanceof DecisionAnswer.Choice choice && choice.accepted()) {
+                    CategoryNode found = subs.stream().filter(c -> data(c.name()).equals(choice.option())).findFirst()
+                            .orElse(null);
+                    if (found != null) {
+                        decided = new OwnerSubMemo(found.id().toString(), found.name(), choice.confidence(),
+                                outcome.callId());
+                    }
+                }
+                String memoJson = json.writeValueAsString(decided);
+                UUID callId = outcome.callId();
+                context.fenced(t -> {
+                    StageMemo.save(t, bookId, KEY, P_OWNER_SUB, hash, memoJson, callId);
+                    return null;
+                });
+            }
+            subCall[0] = decided.call();
+            if (decided.subId() != null) {
+                return List.of(new CategorySuggestions.Proposal(top.name(), decided.subName(), true));
+            }
+            return List.of();
+        }
+        return List.of();
     }
 
     private CategoryMemo decideCategory(StageContext context, BookProfile profile, List<CategoryNode> tree,
@@ -623,16 +765,16 @@ class ClassifyStage implements Stage {
         for (CategoryNode top : tree) {
             Map<String, Object> option = new LinkedHashMap<>();
             option.put("key", top.id().toString());
-            option.put("name", top.name());
-            String subs = top.children().stream().filter(c -> !rejected.contains(c.id())).map(CategoryNode::name)
+            option.put("name", data(top.name()));
+            String subs = top.children().stream().filter(c -> !rejected.contains(c.id())).map(c -> data(c.name()))
                     .reduce((a, b) -> a + ", " + b).orElse("");
-            option.put("label", subs.isEmpty() ? top.name() : top.name() + " (" + subs + ")");
+            option.put("label", subs.isEmpty() ? data(top.name()) : data(top.name()) + " (" + subs + ")");
             options.add(option);
         }
         context.checkActive();
         Map<String, Object> variables = new LinkedHashMap<>();
-        variables.put("boundary", boundary(profile.text()));
-        variables.put("profile", profile.text());
+        variables.put("boundary", boundary(profile.compact() + options));
+        variables.put("profile", profile.compact());
         variables.put("categories", options);
         DecisionOutcome top = vendor(() -> classification.decide(DecisionCall.of(BOOK_CATEGORY, variables,
                 CallContext.of("CLASSIFY_CATEGORY").forBook(bookId.value()))));
@@ -642,7 +784,8 @@ class ClassifyStage implements Stage {
         if (!(answer instanceof DecisionAnswer.Choice choice) || !choice.accepted()) {
             return new CategoryMemo(null, null, null, null, null, null, null, tree.size());
         }
-        CategoryNode chosen = tree.stream().filter(c -> c.name().equals(choice.option())).findFirst().orElse(null);
+        CategoryNode chosen = tree.stream().filter(c -> data(c.name()).equals(choice.option())).findFirst()
+                .orElse(null);
         if (chosen == null) {
             return new CategoryMemo(null, null, null, null, null, null, null, tree.size());
         }
@@ -655,22 +798,22 @@ class ClassifyStage implements Stage {
         for (CategoryNode sub : subs) {
             Map<String, Object> option = new LinkedHashMap<>();
             option.put("key", sub.id().toString());
-            option.put("name", sub.name());
-            option.put("label", sub.name());
+            option.put("name", data(sub.name()));
+            option.put("label", data(sub.name()));
             subOptions.add(option);
         }
         context.checkActive();
         Map<String, Object> subVariables = new LinkedHashMap<>();
-        subVariables.put("boundary", boundary(profile.text()));
-        subVariables.put("profile", profile.text());
-        subVariables.put("category", chosen.name());
+        subVariables.put("boundary", boundary(profile.compact() + subOptions));
+        subVariables.put("profile", profile.compact());
+        subVariables.put("category", data(chosen.name()));
         subVariables.put("subcategories", subOptions);
         DecisionOutcome sub = vendor(() -> classification.decide(DecisionCall.of(BOOK_SUBCATEGORY, subVariables,
                 CallContext.of("CLASSIFY_SUBCATEGORY").forBook(bookId.value()))));
         run.requests += sub.callIds().size();
         subCall[0] = sub.callId();
         if (sub.answer("subcategory", null) instanceof DecisionAnswer.Choice subChoice && subChoice.accepted()) {
-            CategoryNode found = subs.stream().filter(c -> c.name().equals(subChoice.option())).findFirst()
+            CategoryNode found = subs.stream().filter(c -> data(c.name()).equals(subChoice.option())).findFirst()
                     .orElse(null);
             if (found != null) {
                 return new CategoryMemo(chosen.id().toString(), chosen.name(), choice.confidence(),
@@ -718,6 +861,20 @@ class ClassifyStage implements Stage {
 
     private static ClassificationReport.ProposalOutcome outcome(Proposal proposal, String outcome, String tag) {
         return new ClassificationReport.ProposalOutcome(proposal.label(), proposal.description(), outcome, tag);
+    }
+
+    /**
+     * Text that comes from a book or from the library (a tag name, a description, a category name) as it is put into a
+     * decision request: control characters and the characters that could close a quotation or a tag are replaced, the
+     * spaces collapsed, the length bounded. The request frames it as data besides.
+     */
+    static String data(String text) {
+        if (text == null) {
+            return "";
+        }
+        String clean = text.replaceAll("[\\p{Cntrl}]+", " ").replace('"', '\'').replace('`', '\'')
+                .replace('<', '(').replace('>', ')').replaceAll("\\s+", " ").strip();
+        return clean.length() > 160 ? clean.substring(0, 160).strip() : clean;
     }
 
     private static String describe(String description) {

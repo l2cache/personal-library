@@ -279,21 +279,35 @@ public class CategoryService {
 
     /**
      * The result of a classification run: the model's categories of this book become exactly these (see
-     * {@link BookCategories#withModelCategoriesReplaced}). Owner assignments and the model assignments the owner
-     * removed are never touched; categories that no longer exist are skipped.
+     * {@link BookCategories#withModelCategoriesReplaced}). The owner's categorisation is authoritative: when the book
+     * has a category of the owner, <em>read under the book's lock now</em> (a model call takes minutes), nothing is
+     * assigned and the model's earlier assignments are removed. Model assignments the owner removed are never touched;
+     * categories that no longer exist are skipped.
      *
+     * @return whether the assignments were applied; false when the owner has categorised the book
      * @throws ApiException {@code BOOK_NOT_FOUND} (404)
      */
     @Transactional
-    public void replaceModelCategories(BookId bookId, List<ModelCategory> assignments) {
+    public boolean replaceModelCategories(BookId bookId, List<ModelCategory> assignments) {
         books.requireExists(bookId);
         CategoryTree tree = snapshot();
         lock.lock(bookId.value());
         BookCategories before = load(bookId.value());
+        if (before.hasOwnerCategory()) {
+            save(bookId.value(), before, before.withModelCategoriesReplaced(List.of()));
+            return false;
+        }
         List<BookCategory> rows = assignments.stream().filter(a -> tree.contains(a.categoryId()))
                 .map(a -> new BookCategory(a.categoryId(), TagSource.MODEL, a.confidence(), false, a.llmCallId()))
                 .toList();
         save(bookId.value(), before, before.withModelCategoriesReplaced(rows));
+        return true;
+    }
+
+    /** Whether the owner put the book into a category (and is therefore the only one who categorises it). */
+    public boolean hasOwnerCategory(BookId bookId) {
+        books.requireExists(bookId);
+        return load(bookId.value()).hasOwnerCategory();
     }
 
     private BookCategories load(UUID bookId) {

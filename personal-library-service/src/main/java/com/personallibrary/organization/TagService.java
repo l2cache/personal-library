@@ -73,7 +73,8 @@ public class TagService {
         Map<String, Object> params = new HashMap<>();
         params.put("limit", limit + 1);
         StringBuilder sql = new StringBuilder("SELECT t.id, t.name, t.normalized_name, t.description, t.origin,"
-                + " (SELECT count(*) FROM book_card c WHERE c.tag_ids @> ARRAY[t.id]) AS books FROM tag t WHERE TRUE");
+                + " (SELECT count(*) FROM book_card c WHERE c.tag_ids @> ARRAY[t.id]) AS books FROM tag t WHERE "
+                + TagVocabulary.VISIBLE);
         if (query != null) {
             sql.append(" AND (position(:q IN t.normalized_name) > 0 OR t.normalized_name % :q)");
             params.put("q", query);
@@ -149,6 +150,7 @@ public class TagService {
         } catch (DuplicateKeyException e) {
             throw exists(tag.name());
         }
+        jdbc.sql("DELETE FROM tag_tombstone WHERE normalized_name = :key").param("key", tag.normalizedName()).update();
         return view(tag);
     }
 
@@ -190,6 +192,8 @@ public class TagService {
         } catch (DuplicateKeyException | OptimisticLockingFailureException e) {
             throw new ApiException(HttpStatus.CONFLICT, "TAG_CONFLICT", "The tag was changed meanwhile; try again");
         }
+        // the owner took an interest in the tag: the model never removes it
+        jdbc.sql("UPDATE tag SET owner_touched = true WHERE id = :id").param("id", survivor.id()).update();
         return view(survivor);
     }
 
@@ -201,6 +205,9 @@ public class TagService {
                 .query(UUID.class).list();
         jdbc.sql("DELETE FROM book_tag WHERE tag_id = :id").param("id", id).update();
         tags.delete(tag);
+        // remembered, so that a later classification run does not create the label again
+        jdbc.sql("INSERT INTO tag_tombstone (normalized_name) VALUES (:key) ON CONFLICT DO NOTHING")
+                .param("key", tag.normalizedName()).update();
         facets.refresh(bookIds);
     }
 

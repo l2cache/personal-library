@@ -48,6 +48,8 @@ class ClassifyStubs {
         /** The category and subcategory names the decisions choose ("NONE_OF_THESE" for none); null: by profile. */
         volatile String category;
         volatile String subcategory;
+        /** Run during the first decision request of a run: what the owner does while the models are being asked. */
+        volatile Runnable duringDecision;
         volatile boolean failPropose;
         volatile boolean failDecisions;
         /** Number of proposal requests and decision requests made, to see that a repeated run asks nothing. */
@@ -61,6 +63,7 @@ class ClassifyStubs {
             applies.clear();
             category = null;
             subcategory = null;
+            duringDecision = null;
             failPropose = false;
             failDecisions = false;
             proposeRequests.set(0);
@@ -125,6 +128,11 @@ class ClassifyStubs {
     }
 
     private static void failIfSwitchedOff(Controls controls) {
+        Runnable owner = controls.duringDecision;
+        if (owner != null) {
+            controls.duringDecision = null;
+            owner.run();
+        }
         controls.decisionRequests.incrementAndGet();
         if (controls.failDecisions) {
             throw ModelException.unavailable("The stub vendor is switched off");
@@ -152,7 +160,7 @@ class ClassifyStubs {
                 failIfSwitchedOff(controls);
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
-                    String label = between(question.text(), "The proposed tag is \"", "\":");
+                    String label = framed(question.text());
                     String wanted = controls.sameAs.get(fold(label));
                     String chosen = ClassifyStage.NONE;
                     for (String option : question.options()) {
@@ -187,7 +195,7 @@ class ClassifyStubs {
                 String state = request.state().toLowerCase(Locale.ROOT);
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
-                    String name = between(question.text(), "the subject \"", "\"?");
+                    String name = framed(question.text());
                     Double forced = controls.applies.get(fold(name));
                     double p;
                     if (forced != null) {
@@ -245,6 +253,13 @@ class ClassifyStubs {
                 return verdicts;
             }
         };
+    }
+
+    /** The first piece of data the question frames between the boundary tags of the request. */
+    private static String framed(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<(data-[0-9a-f]+)>(.*?)</\\1>",
+                java.util.regex.Pattern.DOTALL).matcher(text);
+        return m.find() ? m.group(2) : "";
     }
 
     private static String between(String text, String from, String to) {

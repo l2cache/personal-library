@@ -276,5 +276,7 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 `Stage.enrichment()` marks a stage that adds to a book but is not needed to answer questions about it (CLASSIFY). Such
 stages are left out of the book's `indexing_status` and batch hint and are reported with `enrichment: true` in
 `GET /api/books/{id}/processing`. CLASSIFY runs after `CHUNK` and, softly, after `EMBED` (see
-[classify-stage.md](classify-stage.md)). The memoised model answers of a stage go through `processing/StageMemo`
+[classify-stage.md](classify-stage.md)). `Stage.proceedsWhileOwnerDecides()` (true for CLASSIFY) releases the soft dependency on a predecessor that is
+`BATCH_INCOMPLETE` (waiting for the owner) as well as on a finished one; such a stage must not start a new vendor batch
+while another stage of the book waits for the owner (the engine makes it wait, the view marks it `waitingForOwner`). The memoised model answers of a stage go through `processing/StageMemo`
 (table `stage_model_result`).

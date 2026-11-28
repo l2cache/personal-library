@@ -320,8 +320,12 @@ export const api = {
     sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/dismiss`),
   /** What the model found for the book: the proposals, the tags with their probabilities, the category decision. */
   classification: (bookId: string) => getJson<Classification>(`/api/books/${bookId}/classification`),
-  /** Classifies the book again, asking the models again; the model's tags and categories are replaced. */
-  reclassify: (bookId: string) => sendEmpty<{ queued: boolean }>('POST', `/api/books/${bookId}/classification/rerun`),
+  /** Classifies the book again reusing the stored answers (cheap); with `force` every model is asked again (paid). */
+  reclassify: (bookId: string, force = false) =>
+    sendEmpty<{ queued: boolean }>('POST', `/api/books/${bookId}/classification/rerun${force ? '?force=true' : ''}`),
+  /** Dismisses the suggestion and never suggests that category again for any book. */
+  neverSuggestCategory: (id: string) =>
+    sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/never`),
   /** The vocabulary by name, one page at a time; `text` narrows it to names that contain or resemble it. */
   tags: (text = '', cursor: string | null = null, limit = 50) => {
     const params = new URLSearchParams({ limit: String(limit) })

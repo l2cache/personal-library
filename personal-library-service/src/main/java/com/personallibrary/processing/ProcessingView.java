@@ -12,10 +12,13 @@ public record ProcessingView(IndexingStatus indexingStatus, IndexingMode mode, L
 
     /**
      * One stage job; {@code status} is PENDING, RUNNING, AWAITING_BATCH, DONE, FAILED or SKIPPED. A DONE job with a
-     * {@code degradedReason} ended with a fallback result because a vendor call failed.
+     * {@code degradedReason} ended with a fallback result because a vendor call failed. {@code waitingForOwner}: the
+     * stage is queued but cannot go on until the owner decides about the batch indexing of another stage of the book
+     * (a client need not poll for it).
      */
     public record StageView(StageKey stage, Set<StageKey> after, String status, int attempts, Instant startedAt,
-            Instant finishedAt, String summary, String error, String degradedReason, BatchView batch, boolean enrichment) {
+            Instant finishedAt, String summary, String error, String degradedReason, BatchView batch, boolean enrichment,
+            boolean waitingForOwner) {
     }
 
     /**

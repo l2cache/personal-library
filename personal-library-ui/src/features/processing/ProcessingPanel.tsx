@@ -121,6 +121,16 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
                   </Group>
                 </Table.Td>
                 <Table.Td>
+                  {stage.stage === 'CLASSIFY' && indexingMode === 'BATCH' && (
+                    <Text size="xs" c="dimmed" data-testid="stage-classify-online">
+                      Tag and category decisions run online (about 4 small calls), even for a batch book.
+                    </Text>
+                  )}
+                  {stage.waitingForOwner && (
+                    <Text size="xs" c="orange" data-testid="stage-waiting-owner">
+                      Waiting for your decision on the batch indexing above; nothing is sent to the vendor until then.
+                    </Text>
+                  )}
                   <Text size="sm" data-testid="stage-detail">
                     {stage.error && stage.status !== 'DONE' ? stage.error : (stage.summary ?? '')}
                   </Text>

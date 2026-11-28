@@ -19,8 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Categories the model proposes for a book when no existing category fits. A suggestion never becomes a category by
  * itself: the owner accepts it (the category, and the subcategory under it, are created unless they exist, and the book
- * is assigned as the owner's) or dismisses it. A dismissed or accepted path is remembered per book, so a later
- * classification run does not propose it again.
+ * is assigned as the owner's) or dismisses it. Two ways to say no: <em>Dismiss</em> is about this book (the same path
+ * is not proposed again for it), <em>Never suggest this category</em> is about the library (the path is not proposed
+ * for any book). An accepted path is remembered per book too.
  */
 @Service
 public class CategorySuggestions {
@@ -36,8 +37,16 @@ public class CategorySuggestions {
             UUID categoryId, Instant createdAt, Instant resolvedAt) {
     }
 
-    /** A proposed category path: a top-level category, or a subcategory under a top-level one. */
-    public record Proposal(String parentName, String name) {
+    /**
+     * A proposed category path: a top-level category, or a subcategory under a top-level one. {@code existing} marks a
+     * path that exists as a category already but that the model may not assign on its own (the owner categorised the
+     * book at the top level only): it is a suggestion all the same, accepting it just assigns the book.
+     */
+    public record Proposal(String parentName, String name, boolean existing) {
+
+        public Proposal(String parentName, String name) {
+            this(parentName, name, false);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -72,7 +81,7 @@ public class CategorySuggestions {
         for (Proposal proposal : proposals) {
             String name = checked(proposal.name());
             String parent = proposal.parentName() == null ? null : checked(proposal.parentName());
-            if (exists(tree, parent, name)) {
+            if ((!proposal.existing() && exists(tree, parent, name)) || banned(pathKey(parent, name))) {
                 continue;
             }
             jdbc.sql("""
@@ -142,17 +151,60 @@ public class CategorySuggestions {
         return one(id);
     }
 
+    /**
+     * Closes the suggestion for every book: the same path is never proposed again, whatever the book.
+     *
+     * @throws ApiException {@code CATEGORY_SUGGESTION_NOT_FOUND} (404), {@code CATEGORY_SUGGESTION_RESOLVED} (409)
+     */
+    @Transactional
+    public Suggestion never(UUID id) {
+        Suggestion suggestion = open(id);
+        String path = pathKey(suggestion.parentName(), suggestion.name());
+        jdbc.sql("INSERT INTO category_suggestion_ban (normalized_path) VALUES (:path) ON CONFLICT DO NOTHING")
+                .param("path", path).update();
+        jdbc.sql("""
+                UPDATE category_suggestion SET status = 'DISMISSED', resolved_at = now()
+                WHERE normalized_path = :path AND status = 'OPEN'""").param("path", path).update();
+        return require(id);
+    }
+
+    /** Whether the owner asked never to be shown this path. */
+    boolean banned(String path) {
+        return jdbc.sql("SELECT count(*) FROM category_suggestion_ban WHERE normalized_path = :path")
+                .param("path", path).query(Long.class).single() > 0;
+    }
+
+    /**
+     * The open suggestion, read again under the book's lock: a classification run replaces the open suggestions of a
+     * book, so one that was listed a moment ago may be gone or closed by the time the owner acts on it.
+     */
     private Suggestion open(UUID id) {
+        Suggestion first = find(id);
+        if (first == null) {
+            throw notFound(id);
+        }
+        lock.lock(first.bookId());
         Suggestion suggestion = find(id);
         if (suggestion == null) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_SUGGESTION_NOT_FOUND",
-                    "No category suggestion with id " + id);
+            throw notFound(id);
         }
         if (suggestion.status() != Status.OPEN) {
             throw new ApiException(HttpStatus.CONFLICT, "CATEGORY_SUGGESTION_RESOLVED",
                     "The suggestion was " + suggestion.status().name().toLowerCase(java.util.Locale.ROOT) + " already");
         }
-        lock.lock(suggestion.bookId());
+        return suggestion;
+    }
+
+    private static ApiException notFound(UUID id) {
+        return new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_SUGGESTION_NOT_FOUND",
+                "No category suggestion with id " + id);
+    }
+
+    private Suggestion require(UUID id) {
+        Suggestion suggestion = find(id);
+        if (suggestion == null) {
+            throw notFound(id);
+        }
         return suggestion;
     }
 
@@ -169,7 +221,7 @@ public class CategorySuggestions {
     }
 
     private Suggestion one(UUID id) {
-        return find(id);
+        return require(id);
     }
 
     private static CategoryNode topLevel(List<CategoryNode> tree, String name) {

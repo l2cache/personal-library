@@ -83,18 +83,19 @@ class JobRepository {
      * @param onlyBook     restricts the claim to one book (tests); null: any book
      */
     Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
-            Map<StageKey, Set<StageKey>> softPredecessors, Map<StageKey, Integer> versions, BookId onlyBook) {
+            Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant, Map<StageKey, Integer> versions,
+            BookId onlyBook) {
         // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
         String deps = predecessors.entrySet().stream()
                 .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
                         + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ", "
-                        + versions.getOrDefault(e.getKey(), 1) + ")")
+                        + versions.getOrDefault(e.getKey(), 1) + ", " + tolerant.contains(e.getKey()) + ")")
                 .collect(Collectors.joining(", "));
         if (deps.isEmpty()) {
             return Optional.empty();
         }
         return jdbc.sql("""
-                WITH deps(stage, after, soft, version) AS (VALUES %s)
+                WITH deps(stage, after, soft, version, tolerant) AS (VALUES %s)
                 UPDATE processing_job j
                 SET reclaims = j.reclaims + CASE WHEN j.status = 'RUNNING' THEN 1 ELSE 0 END,
                     status = 'RUNNING', claims = j.claims + 1, lease_owner = :owner,
@@ -110,7 +111,8 @@ class JobRepository {
                                         AND p.status NOT IN ('DONE', 'SKIPPED'))
                       AND NOT EXISTS (SELECT 1 FROM processing_job p
                                       WHERE p.book_id = c.book_id AND p.stage = ANY (d.soft)
-                                        AND p.status NOT IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED'))
+                                        AND p.status NOT IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')
+                                        AND NOT (d.tolerant AND p.status = 'BATCH_INCOMPLETE'))
                     ORDER BY c.created_at, c.id
                     FOR UPDATE OF c SKIP LOCKED
                     LIMIT 1)
@@ -123,6 +125,14 @@ class JobRepository {
                         IndexingMode.valueOf(rs.getString("mode")), rs.getInt("claims"), rs.getInt("attempts"),
                         rs.getObject("trace_id", UUID.class), owner))
                 .optional();
+    }
+
+    /** Whether another stage of the book is waiting for the owner's decision on batch indexing. */
+    boolean waitsForOwner(BookId bookId, StageKey except) {
+        return jdbc.sql("""
+                SELECT count(*) FROM processing_job
+                WHERE book_id = :book AND status = 'BATCH_INCOMPLETE' AND stage <> :stage""")
+                .param("book", bookId.value()).param("stage", except.value()).query(Long.class).single() > 0;
     }
 
     private static String array(Set<StageKey> keys) {

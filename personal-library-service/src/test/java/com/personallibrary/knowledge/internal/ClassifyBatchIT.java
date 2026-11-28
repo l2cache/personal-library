@@ -27,4 +27,24 @@ class ClassifyBatchIT extends AbstractClassifyIT {
         assertThat(tags(id)).containsEntry("DSL", "USER").containsEntry("Kotlin", "MODEL");
         assertThat(indexingStatus(id)).isEqualTo("READY");
     }
+
+    @Test
+    void anIncompleteEmbeddingBatchDoesNotStallTheClassificationAndNoNewVendorBatchStartsBehindTheOwnersBack()
+            throws Exception {
+        stubBatch.expireNextBatches(1000);
+        UUID id = upload("Kotlin Domain Modeling", "BATCH", "DSL");
+
+        for (int i = 0; i < 4; i++) {
+            turn();
+        }
+
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("BATCH_INCOMPLETE");
+        // the classification was released: it ran up to the point where it needs a vendor batch and waits visibly
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE book_id = ? AND purpose = "
+                + "'CLASSIFY_PROPOSE' AND mode = 'BATCH'", Integer.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT coalesce(max(summary), '') FROM processing_job WHERE book_id = ? AND "
+                + "stage = 'CLASSIFY'", String.class, id)).contains("your decision");
+        assertThat(stageStatus(id, "CLASSIFY")).isNotEqualTo("DONE");
+        stubBatch.reset();
+    }
 }

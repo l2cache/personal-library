@@ -58,3 +58,8 @@ The "Processing" panel of the book page and the readiness badge that follows pro
   and does not hold up "Ready for questions"; the panel marks it "does not hold up questions".
 - Polling stops when the status is settled **and** no enrichment stage is `PENDING`, `RUNNING` or `AWAITING_BATCH`
   (30 s while all of them await a batch). Reason: the tags arrive after the book is ready.
+- Polling also stops whenever nothing can move without the owner: every unfinished stage is blocked by a `FAILED` or
+  `BATCH_INCOMPLETE` stage or carries `waitingForOwner` (CLASSIFY queued behind an undecided batch; the panel says
+  "Waiting for your decision on the batch indexing above"). Reason: nothing changes until the owner acts, and their
+  action refetches.
+- In BATCH mode the CLASSIFY row says "Tag and category decisions run online (about 4 small calls)".

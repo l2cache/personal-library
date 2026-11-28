@@ -16,6 +16,7 @@ import com.personallibrary.catalog.IdentificationRules;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -65,9 +66,11 @@ public class BookTagging {
     private final BookService books;
     private final CardFacetProjector facets;
     private final OrganizationLock lock;
+    private final ApplicationEventPublisher events;
 
     BookTagging(JdbcClient jdbc, TagDirectory directory, BookService books, CardFacetProjector facets,
-            OrganizationLock lock) {
+            OrganizationLock lock, ApplicationEventPublisher events) {
+        this.events = events;
         this.jdbc = jdbc;
         this.directory = directory;
         this.books = books;
@@ -93,12 +96,14 @@ public class BookTagging {
         String display = checkedName(name);
         lock.lock(bookId.value());
         UUID tagId = directory.resolve(List.of(display), TagSource.USER).iterator().next();
+        liftTombstones(List.of(display));
         BookTags before = load(bookId.value());
         BookTags after = before.withUserTag(tagId);
         if (after.visibleTagIds().size() > TAGS_MAX) {
             throw invalid("A book has at most " + TAGS_MAX + " tags");
         }
         save(bookId.value(), before, after);
+        events.publishEvent(new OwnerTagAdded(bookId));
         return state(after);
     }
 
@@ -115,6 +120,7 @@ public class BookTagging {
         BookTags before = load(bookId.value());
         BookTags after = before.without(tagId);
         save(bookId.value(), before, after);
+        prune(List.of(tagId));
         return state(after);
     }
 
@@ -160,19 +166,31 @@ public class BookTagging {
 
     /**
      * The result of a classification run: the model's tags of this book become exactly these (see
-     * {@link BookTags#withModelTagsReplaced}). The tags the owner attached, and the model tags the owner removed, are
-     * never touched; unknown names become tags with origin {@code MODEL}. Running it twice with the same proposals
-     * changes nothing.
+     * {@link BookTags#withModelTagsReplaced}). The proposals are in order of preference; what is decided here, under
+     * the book's lock and from the rows as they are now (a model call takes minutes, the owner may have changed the
+     * book meanwhile), is which of them may be assigned: a tag the owner removed from the book is never assigned again,
+     * a tag the owner deleted from the vocabulary is not created again, and no more than the book has room for next to
+     * the owner's tags. The tags the owner attached, and the model tags the owner removed, are never touched; unknown
+     * names become tags with origin {@code MODEL}. A tag of the model that no book carries any more and the owner never
+     * touched is removed from the vocabulary (see {@link #prune}). Running it twice with the same proposals changes
+     * nothing.
      *
      * @throws ApiException {@code BOOK_NOT_FOUND} (404), {@code TAG_INVALID} (400)
      */
     @Transactional
     public void replaceModelTags(BookId bookId, List<ModelTag> proposals) {
         books.requireExists(bookId);
-        Map<String, ModelTag> byName = new HashMap<>();
-        proposals.forEach(p -> byName.putIfAbsent(Tag.normalize(p.name()), p));
-        List<String> names = checked(proposals.stream().map(ModelTag::name).toList());
         lock.lock(bookId.value());
+        BookTags before = load(bookId.value());
+        long owners = before.rows().stream().filter(r -> r.source() == TagSource.USER && !r.rejectedByUser())
+                .map(BookTag::tagId).distinct().count();
+        int room = (int) Math.max(0, TAGS_MAX - owners);
+        Set<String> deleted = deletedKeys(proposals.stream().map(ModelTag::name).toList());
+        List<ModelTag> wanted = proposals.stream().filter(p -> !deleted.contains(Tag.normalize(p.name())))
+                .limit(room).toList();
+        Map<String, ModelTag> byName = new HashMap<>();
+        wanted.forEach(p -> byName.putIfAbsent(Tag.normalize(p.name()), p));
+        List<String> names = checked(wanted.stream().map(ModelTag::name).toList());
         Set<UUID> ids = directory.resolve(names, TagSource.MODEL);
         Map<UUID, Tag> tags = new HashMap<>();
         directory.find(ids).forEach(t -> tags.put(t.id(), t));
@@ -186,8 +204,47 @@ public class BookTagging {
             }
             assignments.add(new BookTags.ModelAssignment(id, proposal.confidence(), proposal.llmCallId()));
         }
-        BookTags before = load(bookId.value());
-        save(bookId.value(), before, before.withModelTagsReplaced(assignments));
+        BookTags after = before.withModelTagsReplaced(assignments);
+        save(bookId.value(), before, after);
+        Set<UUID> dropped = new HashSet<>();
+        before.rows().stream().filter(r -> r.source() == TagSource.MODEL).forEach(r -> dropped.add(r.tagId()));
+        dropped.removeAll(after.rows().stream().map(BookTag::tagId).toList());
+        prune(dropped);
+    }
+
+    /**
+     * Removes the tags of the model that nothing refers to any more: origin {@code MODEL}, no row of any book (not
+     * even a rejection, which the model must remember), never renamed or described by the owner, and not named in the
+     * criteria of a collection. The model alone never makes a smart collection need attention, and a tag the owner
+     * took any interest in stays.
+     */
+    void prune(java.util.Collection<UUID> tagIds) {
+        for (UUID id : tagIds) {
+            jdbc.sql("""
+                    DELETE FROM tag t WHERE t.id = :id AND t.origin = 'MODEL' AND NOT t.owner_touched
+                        AND NOT EXISTS (SELECT 1 FROM book_tag b WHERE b.tag_id = t.id)
+                        AND NOT EXISTS (SELECT 1 FROM collection c WHERE c.criteria IS NOT NULL
+                                        AND c.criteria::text LIKE '%' || t.id::text || '%')""")
+                    .param("id", id).update();
+        }
+    }
+
+    /** The folded names among these that the owner deleted from the vocabulary. */
+    private Set<String> deletedKeys(List<String> names) {
+        if (names.isEmpty()) {
+            return Set.of();
+        }
+        List<String> keys = names.stream().map(Tag::normalize).distinct().toList();
+        return new HashSet<>(jdbc.sql("SELECT normalized_name FROM tag_tombstone WHERE normalized_name = ANY (:keys)")
+                .param("keys", keys.toArray(String[]::new)).query(String.class).list());
+    }
+
+    /** Creating a tag by the owner lifts the mark of an earlier deletion: the model may use the name again. */
+    private void liftTombstones(List<String> names) {
+        for (String name : names) {
+            jdbc.sql("DELETE FROM tag_tombstone WHERE normalized_name = :key").param("key", Tag.normalize(name))
+                    .update();
+        }
     }
 
     /** The owner's tags supplied with an upload, attached in the transaction that stores the book. */
@@ -197,6 +254,7 @@ public class BookTagging {
             return;
         }
         lock.lock(event.bookId().value());
+        liftTombstones(event.userTags());
         BookTags before = load(event.bookId().value());
         BookTags after = before;
         for (UUID id : directory.resolve(checked(event.userTags()), TagSource.USER)) {

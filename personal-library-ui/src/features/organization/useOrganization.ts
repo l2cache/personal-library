@@ -178,6 +178,7 @@ export function useCategorySuggestionActions(bookId: string) {
   return {
     accept: useMutation({ mutationFn: (id: string) => api.acceptCategorySuggestion(id), onSuccess: done }),
     dismiss: useMutation({ mutationFn: (id: string) => api.dismissCategorySuggestion(id), onSuccess: done }),
+    never: useMutation({ mutationFn: (id: string) => api.neverSuggestCategory(id), onSuccess: done }),
   }
 }
 
@@ -186,7 +187,6 @@ export function useClassification(bookId: string) {
   return useQuery({
     queryKey: queryKeys.bookClassification(bookId),
     queryFn: () => api.classification(bookId),
-    select: (d) => d.report ?? null,
   })
 }
 
@@ -194,8 +194,12 @@ export function useClassification(bookId: string) {
 export function useReclassify(bookId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => api.reclassify(bookId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.bookProcessing(bookId) }),
+    mutationFn: (force: boolean) => api.reclassify(bookId, force),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.bookProcessing(bookId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.bookClassification(bookId) }),
+      ]),
   })
 }
 

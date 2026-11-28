@@ -69,6 +69,16 @@ public interface Stage {
         return false;
     }
 
+    /**
+     * Whether the stage goes on while another stage of the book waits for the owner's decision on batch indexing
+     * ({@code BATCH_INCOMPLETE}): a soft predecessor in that state does not hold it back, because it does not need that
+     * stage's result. It still never starts a vendor batch of its own behind the owner's back: when it would, it waits
+     * (visibly) for the owner's choice. Default: false.
+     */
+    default boolean proceedsWhileOwnerDecides() {
+        return false;
+    }
+
     /** Called before {@link #runOnline} and {@link #toBatchRequests}; gathers inputs. Default: nothing. */
     default void prepare(StageContext context) throws Exception {
     }

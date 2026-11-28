@@ -164,13 +164,18 @@ public class JobEngine {
      * is left alone. Returns how many jobs were queued (0 or 1).
      */
     public int rerun(BookId bookId, StageKey stage, boolean forgetAnswers) {
+        return rerun(bookId, stage, forgetAnswers, Set.of());
+    }
+
+    /** As {@link #rerun(BookId, StageKey, boolean)}; the stored answers of the {@code keep} purposes are not forgotten. */
+    public int rerun(BookId bookId, StageKey stage, boolean forgetAnswers, Set<String> keep) {
         if (!registry.contains(stage)) {
             throw new IllegalArgumentException("No stage " + stage);
         }
         int queued = transaction.execute(tx -> {
             int count = jobs.requeue(bookId, Set.of(stage));
             if (count > 0 && forgetAnswers) {
-                StageMemo.clear(template, bookId, stage);
+                StageMemo.clearExcept(template, bookId, stage, keep);
             }
             return count;
         });
@@ -185,7 +190,9 @@ public class JobEngine {
                 .sorted(Comparator.comparingInt(row -> registry.order().indexOf(row.stage())))
                 .map(row -> new StageView(row.stage(), registry.allPredecessors(row.stage()), row.status(), row.attempts(),
                         row.startedAt(), row.finishedAt(), row.summary(), row.error(), row.degradedReason(),
-                        batchView(bookId, row), registry.get(row.stage()).enrichment()))
+                        batchView(bookId, row), registry.get(row.stage()).enrichment(),
+                        "PENDING".equals(row.status()) && registry.get(row.stage()).proceedsWhileOwnerDecides()
+                                && jobs.waitsForOwner(bookId, row.stage())))
                 .toList();
         return new ProcessingView(book.indexingStatus(), book.indexingMode(), stages);
     }
@@ -286,7 +293,8 @@ public class JobEngine {
             refresh(abandoned.bookId());
         }
         wakeIfDue();
-        var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), registry.softPredecessors(), versions(), onlyBook);
+        var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), registry.softPredecessors(),
+                registry.tolerantOfOwnerDecision(), versions(), onlyBook);
         if (claimed.isEmpty()) {
             return false;
         }
@@ -457,6 +465,12 @@ public class JobEngine {
         if (jobs.batchRounds(job) >= properties.batchMaxRounds()) {
             throw incomplete(book, key, "the vendor did not answer every request in " + properties.batchMaxRounds()
                     + " rounds of batches");
+        }
+        if (stage.proceedsWhileOwnerDecides() && jobs.waitsForOwner(job.bookId(), job.stage())) {
+            // another stage of the book stopped for the owner's choice on batch indexing: no new vendor batch is
+            // started behind that choice; the stage says so and looks again later
+            throw new StageWaitingException("waiting for your decision on the batch indexing of this book before"
+                    + " sending anything to the vendor's batch service", null);
         }
         context.checkActive();
         try {

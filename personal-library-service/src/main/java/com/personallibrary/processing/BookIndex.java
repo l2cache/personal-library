@@ -106,6 +106,29 @@ public class BookIndex {
                 .param("id", bookId.value()).param("key", spaceKey).query(Boolean.class).single();
     }
 
+    /**
+     * The mean of the chunk vectors of the book in the space: one vector that says what the book is about, to compare
+     * with the vector of a tag. Empty unless the book is ready for questions in the space (a mean over some of the
+     * chunks would describe part of the book).
+     */
+    public Optional<float[]> meanVector(BookId bookId, EmbeddingSpace space) {
+        if (!readyForQuestions(bookId, space.key())) {
+            return Optional.empty();
+        }
+        String text = jdbc.sql("SELECT avg(embedding::vector(" + space.dimensions() + "))::text FROM chunk_embedding"
+                + " WHERE book_id = :id AND space_id = :space").param("id", bookId.value())
+                .param("space", space.id()).query(String.class).optional().orElse(null);
+        if (text == null) {
+            return Optional.empty();
+        }
+        String[] parts = text.substring(1, text.length() - 1).split(",");
+        float[] vector = new float[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            vector[i] = Float.parseFloat(parts[i]);
+        }
+        return Optional.of(vector);
+    }
+
     /** The books that are ready for questions in the space. */
     public List<UUID> readyBooks(String spaceKey) {
         return jdbc.sql("""

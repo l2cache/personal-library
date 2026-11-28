@@ -10,14 +10,14 @@ function path(suggestion: CategorySuggestion): string {
 /**
  * The shelves the model proposed for a book because none of the owner's categories fits. Nothing is created until the
  * owner accepts: accepting creates the category (and subcategory) and puts the book in it; dismissing is remembered, so
- * the same shelf is not proposed again for this book.
+ * the same shelf is not proposed again for this book; "never suggest" hides the path for every book.
  */
 export function CategorySuggestions({ bookId }: { bookId: string }) {
   const suggestions = useCategorySuggestions(bookId)
   const actions = useCategorySuggestionActions(bookId)
   if (!suggestions.data || suggestions.data.length === 0) return null
-  const busy = actions.accept.isPending || actions.dismiss.isPending
-  const error = actions.accept.error ?? actions.dismiss.error
+  const busy = actions.accept.isPending || actions.dismiss.isPending || actions.never.isPending
+  const error = actions.accept.error ?? actions.dismiss.error ?? actions.never.error
   return (
     <Stack gap="xs" data-testid="category-suggestions">
       <Text fw={600} size="sm">
@@ -46,6 +46,17 @@ export function CategorySuggestions({ bookId }: { bookId: string }) {
             onClick={() => actions.dismiss.mutate(suggestion.id)}
           >
             Dismiss
+          </Button>
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="red"
+            disabled={busy}
+            aria-label={`Never suggest category ${path(suggestion)}`}
+            title="Hide this category for every book, now and later"
+            onClick={() => actions.never.mutate(suggestion.id)}
+          >
+            Never suggest this category
           </Button>
           {suggestion.llmCallId && (
             <Anchor component={Link} to={`/system/llm-calls/${suggestion.llmCallId}`} size="xs">

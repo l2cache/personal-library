@@ -155,7 +155,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
             />
             <NativeSelect
               label="Indexing mode"
-              description="How the rest of the indexing (contents, embeddings) is done. The book is in your catalog and can be read either way; you can change this later on the book page."
+              description="How the rest of the indexing (contents, embeddings) is done. The book is in your catalog and can be read either way; you can change this later on the book page. In batch mode the tag and category decisions still run online (about 4 small calls per book), because a decision needs its answer before the next step."
               value={indexingMode}
               onChange={(e) => setIndexingMode(e.currentTarget.value === 'BATCH' ? 'BATCH' : 'SYNC')}
               data={[

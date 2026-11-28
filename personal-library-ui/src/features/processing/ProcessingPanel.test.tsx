@@ -84,6 +84,7 @@ describe('ProcessingPanel', () => {
             status: 'DONE',
             attempts: 1,
             enrichment: true,
+            waitingForOwner: false,
             startedAt: '2026-11-28T10:01:00Z',
             finishedAt: '2026-11-28T10:01:04Z',
             summary: '3 tags and 1 category assigned',
@@ -106,7 +107,7 @@ describe('ProcessingPanel', () => {
       ...sampleProcessing,
       stages: [
         ...sampleProcessing.stages,
-        { stage: 'CLASSIFY', after: ['CHUNK'], status, attempts: 0, enrichment: true, error: null },
+        { stage: 'CLASSIFY', after: ['CHUNK'], status, attempts: 0, enrichment: true, waitingForOwner: false, error: null },
       ],
     })
     server.use(
@@ -136,6 +137,41 @@ describe('ProcessingPanel', () => {
 
     expect(await screen.findByTestId('processing-progress')).toBeInTheDocument()
     await new Promise((resolve) => setTimeout(resolve, 4500))
+    expect(calls).toBe(1)
+  })
+
+  it('stops polling when nothing can go on without the owner and says what is waited for', async () => {
+    let calls = 0
+    const undecided: ProcessingState = {
+      ...sampleProcessing,
+      indexingStatus: 'BATCH_INCOMPLETE',
+      indexingMode: 'BATCH',
+      stages: [
+        ...sampleProcessing.stages.map((s) => (s.stage === 'EMBED' ? { ...s, status: 'BATCH_INCOMPLETE' } : s)),
+        {
+          stage: 'CLASSIFY',
+          after: ['CHUNK'],
+          status: 'PENDING',
+          attempts: 0,
+          enrichment: true,
+          waitingForOwner: true,
+          summary: 'Waiting: waiting for your decision on the batch indexing of this book',
+          error: null,
+        },
+      ],
+    }
+    server.use(
+      http.get('/api/books/:id/processing', () => {
+        calls += 1
+        return HttpResponse.json(undecided)
+      }),
+    )
+    renderPanel()
+
+    const classify = await screen.findByTestId('stage-CLASSIFY')
+    expect(within(classify).getByTestId('stage-waiting-owner')).toHaveTextContent('Waiting for your decision')
+    expect(within(classify).getByTestId('stage-classify-online')).toHaveTextContent('about 4 small calls')
+    await new Promise((resolve) => setTimeout(resolve, 2600))
     expect(calls).toBe(1)
   })
 

@@ -31,6 +31,12 @@ public class ProcessingService {
      *
      * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
      */
+    /** The status of one stage of the book; empty when the book has no job for it. */
+    public Optional<String> stageStatus(BookId bookId, StageKey stage) {
+        return engine.view(bookId).stages().stream().filter(v -> v.stage().equals(stage)).map(v -> v.status())
+                .findFirst();
+    }
+
     public ProcessingView view(BookId bookId) {
         return engine.view(bookId);
     }
@@ -47,8 +53,16 @@ public class ProcessingService {
      * running or waits is left alone).
      */
     public boolean rerunStage(BookId bookId, StageKey stage, boolean forgetAnswers) {
+        return rerunStage(bookId, stage, forgetAnswers, java.util.Set.of());
+    }
+
+    /**
+     * As {@link #rerunStage(BookId, StageKey, boolean)}; the stored answers of the {@code keep} purposes survive the
+     * forgetting (the record of the last finished run, which the owner keeps seeing until a new one finishes).
+     */
+    public boolean rerunStage(BookId bookId, StageKey stage, boolean forgetAnswers, java.util.Set<String> keep) {
         engine.view(bookId);
-        return engine.rerun(bookId, stage, forgetAnswers) > 0;
+        return engine.rerun(bookId, stage, forgetAnswers, keep) > 0;
     }
 
     /**

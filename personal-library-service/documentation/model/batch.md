@@ -23,7 +23,7 @@ how the batch is followed until the vendor ends it, how results are stored, and 
 |---|---|---|
 | Generation prompts (`GenerationWork`), for example the table-of-contents parse | yes | Anthropic Message Batches; OpenAI Batch API on `/v1/chat/completions` |
 | Embeddings (`EmbeddingWork`) | yes | OpenAI Batch API on `/v1/embeddings`; Voyage batch inference on `/v1/embeddings` |
-| Classification decisions | never | neither TypeSafe (no batch API) nor the OpenAI Decisions API offers one; decisions stay online in both indexing modes |
+| Classification decisions | never | neither TypeSafe (no batch API) nor the OpenAI Decisions API offers one; decisions stay online in both indexing modes, so a BATCH book's CLASSIFY makes about 4 small online calls (the upload dialog and the processing panel say so) |
 | Streaming, tools, requests with attachments | never | a batch request is one request and one answer |
 
 `BatchGateway.supports(work)` says whether a request can go to a vendor batch now: the vendor of the resolved model has a
@@ -113,7 +113,7 @@ kept with its finish reason so the stage can decide, for example split a content
 
 A request that errored, expired or was cancelled has no answer. The stage asks for what is missing again in a new batch, up to
 `personal-library.processing.batch-max-rounds` (3) submits per run of the stage. **A BATCH book never pays online for batchable
-work on its own**: when the rounds are used up, or the vendor refuses the batch, the stage stops in the state
+work on its own** (work that can be batched; the classification decisions cannot, so they are online by design): when the rounds are used up, or the vendor refuses the batch, the stage stops in the state
 `BATCH_INCOMPLETE` and the owner decides (see [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md)). Requests that were answered are never asked again.
 
 ## Giving a batch up

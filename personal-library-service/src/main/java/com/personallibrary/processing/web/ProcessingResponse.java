@@ -13,7 +13,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * The processing state of a book: the aggregated status and the stages in pipeline order. {@code status} of a stage
  * is PENDING, RUNNING, AWAITING_BATCH, DONE, FAILED or SKIPPED; {@code summary} says what a finished stage found and
  * {@code error} why the last attempt failed. A DONE stage with a {@code degradedReason} ended with a fallback result
- * because a vendor call failed; retrying the book runs it again.
+ * because a vendor call failed; retrying the book runs it again. {@code waitingForOwner}: the stage is queued but cannot
+ * go on until the owner decides about the batch indexing of another stage (a client need not poll for it).
  */
 public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode indexingMode,
         List<StageResponse> stages) {
@@ -22,7 +23,7 @@ public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode ind
             @Schema(nullable = true) Instant startedAt, @Schema(nullable = true) Instant finishedAt,
             @Schema(nullable = true) String summary, @Schema(nullable = true) String error,
             @Schema(nullable = true) String degradedReason, @Schema(nullable = true) BatchResponse batch,
-            boolean enrichment) {
+            boolean enrichment, boolean waitingForOwner) {
     }
 
     /**
@@ -41,7 +42,7 @@ public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode ind
                         s.batch() == null ? null : new BatchResponse(s.batch().vendor(), s.batch().submittedAt(),
                                 s.batch().expiresAt(), s.batch().batches(), s.batch().requests(), s.batch().done(),
                                 s.batch().failed(), s.batch().detail()),
-                        s.enrichment()))
+                        s.enrichment(), s.waitingForOwner()))
                 .toList());
     }
 }

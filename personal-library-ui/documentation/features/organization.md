@@ -55,9 +55,14 @@ How the owner organises books. Code in `src/features/organization`; the grid and
 - A model tag shows `keep` (adds the same tag as the owner's: `POST /api/books/{id}/tags`, so a re-run leaves it alone)
   and `why` (link to `/system/llm-calls/{llmCallId}`, the call that decided it). Owner tags show neither.
 - **Suggested category** (`GET /api/category-suggestions?bookId=`): a chip `Parent / Name · model` with Accept (creates
-  the category and assigns the book as the owner's) and Dismiss (not proposed again for the book) and a `why` link.
+  the category and assigns the book as the owner's) and Dismiss (not proposed again for the book), "Never suggest this category" (`POST .../never`: hidden for every book) and
+  a `why` link. When the owner chose only a top-level category the chip is a subcategory of it.
   Nothing is created by the model.
-- **Re-classify** (`POST /api/books/{id}/classification/rerun`) queues the stage again; "How the model decided" lists the
-  proposals (`EXISTING`, `NEW`, `OWNER_HAS_IT`, `REJECTED`, `CAPPED`), the category state and links to the calls.
+- **Re-classify** (`POST /api/books/{id}/classification/rerun`) queues the stage again and reuses the stored answers
+  (no cost). **Ask the model again** (`?force=true`, `reclassify-force`) forgets them and asks every model: the button
+  says these are paid calls; it is disabled while a run is queued or running and during the cooldown (`nextForceAt`),
+  and the server refuses it then too (409 / 429). "How the model decided" lists the proposals (`EXISTING`, `NEW`,
+  `OWNER_HAS_IT`, `REJECTED`, `DELETED_BY_OWNER`, `CAPPED`), the category state and links to the calls; it shows the last
+  completed run with its time and, while a new run is on its way, says so (`classification-completed`).
 - When the CLASSIFY stage finishes (seen in the polled processing state) the hook `useProcessing` reloads the tags,
   categories, suggestions, classification report and vocabulary, so the page fills without a reload.

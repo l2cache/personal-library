@@ -94,6 +94,17 @@ public class StageRegistry {
         return result;
     }
 
+    /** The stages that go on while another stage of the book waits for the owner's decision on batch indexing. */
+    Set<StageKey> tolerantOfOwnerDecision() {
+        Set<StageKey> result = new LinkedHashSet<>();
+        stages.forEach((key, stage) -> {
+            if (stage.proceedsWhileOwnerDecides()) {
+                result.add(key);
+            }
+        });
+        return result;
+    }
+
     /** The stages {@code key} waits for, whether or not their failure blocks it. */
     public Set<StageKey> allPredecessors(StageKey key) {
         Set<StageKey> all = new LinkedHashSet<>(get(key).after());

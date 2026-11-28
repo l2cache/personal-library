@@ -54,8 +54,17 @@ public final class BookCategories {
                 .collect(Collectors.toSet());
     }
 
+    /**
+     * The owner assigns a category. The owner's categorisation of a book is authoritative: every model assignment that
+     * the owner did not reject is dropped with it (a rejection stays, the model must not bring that category back).
+     */
     public BookCategories assigned(UUID categoryId) {
-        return with(BookCategory.byUser(categoryId));
+        return with(BookCategory.byUser(categoryId)).withModelCategoriesReplaced(java.util.List.of());
+    }
+
+    /** Whether the owner put the book into a category. */
+    public boolean hasOwnerCategory() {
+        return rows.values().stream().anyMatch(r -> r.source() == TagSource.USER && !r.rejectedByUser());
     }
 
     public BookCategories unassigned(UUID categoryId) {

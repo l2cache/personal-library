@@ -42,7 +42,7 @@ class TagCanonicalisationTest {
 
     @Test
     void proposalsAreCleanedAndBoundedAndDuplicatesByFoldingAreDropped() throws Exception {
-        ClassifyStage stage = new ClassifyStage(null, null, null, null, null, null, null, null, null,
+        ClassifyStage stage = new ClassifyStage(null, null, null, null, null, null, null, null, null, null,
                 tools.jackson.databind.json.JsonMapper.builder().build());
         StringBuilder labels = new StringBuilder();
         for (int i = 0; i < 12; i++) {

@@ -35,11 +35,22 @@ are in [../architecture/aggregates.md](../architecture/aggregates.md).
   - A tag is *shown* when at least one of its rows is not rejected.
   - Owner add: writes a `USER` row; if the model had assigned the tag, it then shows as `USER` and the model row stays.
   - Owner remove: deletes the `USER` row and sets `rejected_by_user` on a model row. The rejection is remembered, so
-    `assignModelTags` never brings the tag back. Owner restore clears the rejection.
+    `replaceModelTags` never brings the tag back. Owner restore clears the rejection.
   - Merging rows of the same source combines `rejected_by_user` with AND, the greatest confidence and the first
     non-null `llm_call_id`.
-- `BookTagging.assignModelTags(bookId, proposals)` is the entry point for another module to attach model tags: unknown
-  names become tags with origin `MODEL`; rejected ones are skipped.
+- `BookTagging.replaceModelTags(bookId, proposals)` is the entry point for another module to set the model tags: the
+  proposals are in order of preference and the method decides under `OrganizationLock`, from the rows as they are then,
+  which may be assigned (not removed by the owner, not tombstoned, within the room next to the owner's tags). Unknown
+  names become tags with origin `MODEL`; a MODEL tag nothing refers to any more, the owner never touched
+  (`tag.owner_touched`: kept, renamed, described, merged) and no collection uses is deleted (`prune`).
+- `assignModelTags` / `assignModelCategories` only add (they never replace or prune); the CLASSIFY stage uses the
+  `replace*` methods.
+- Deleting a tag writes `tag_tombstone(normalized_name)`: the model does not create it again; creating the tag (by name
+  on a book or in the vocabulary) lifts it. `TagVocabulary` hides MODEL tags that no book carries from lists and facets.
+- `TagMatch` says when two labels are the same tag for matching (hyphen = space, trailing punctuation, parenthesised
+  acronym; `C`, `C++`, `C#` stay distinct). The stored `normalized_name` is still `TextFolding.key` only: keeping the
+  stored key means no re-folding migration, no merged tags and no broken collections; the richer form is computed when
+  comparing and never stored.
 - Upload tags reach the book through the synchronous catalog event `BookStored` (`BookTagging.on(BookStored)`), in the
   transaction that stores the book. The catalog does not know the tag tables.
 - Renaming a tag to a name that exists (after normalisation) merges the two: the existing tag survives and the response
@@ -58,7 +69,9 @@ are in [../architecture/aggregates.md](../architecture/aggregates.md).
   facets of the books below it.
 - `book_category(book_id, category_id, source, confidence, llm_call_id, rejected_by_user)`. The owner assigning a
   category takes it over (source `USER`); unassigning a model category keeps the row with `rejected_by_user`, and
-  `CategoryService.assignModelCategories` skips it. A rejected category is not in the card facets. A book in a
+  `CategoryService.replaceModelCategories` skips it. The owner assigning any category removes the book's MODEL
+  categories in the same command (the owner's categorisation is authoritative); `replaceModelCategories` re-checks under
+  the lock and assigns nothing while the book has a USER category. A rejected category is not in the card facets. A book in a
   subcategory is also found by its category, because the card stores the ancestors.
 - Counts in the tree (`bookCount`) come from `book_card`; a category counts the books of its subcategories.
 
@@ -81,10 +94,13 @@ Errors: `TAG_INVALID`, `TAG_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `BOOK_NOT_FOUND`.
 ## Model classification
 
 The CLASSIFY stage ([../processing/classify-stage.md](../processing/classify-stage.md)) writes model tags and categories
-through `assignModelTags` / `assignModelCategories`; a re-run replaces the MODEL rows only. `TagVocabulary` finds the
-existing tags a proposed label may mean (name similarity). Proposed shelves that do not exist become rows of
-`category_suggestion` (`CategorySuggestions`: `OPEN`, `ACCEPTED`, `DISMISSED`); `GET /api/category-suggestions[?bookId=&status=]`,
-`POST .../{id}/accept` (creates the category and subcategory, assigns the book as `USER`) and `POST .../{id}/dismiss`.
+through `replaceModelTags` / `replaceModelCategories`; a re-run replaces the MODEL rows only. `TagVocabulary.nearest`
+finds the existing tags a proposed label may mean (the trigram `%` operator, which uses the GIN index
+`tag_name_trgm_idx`; the similarity threshold is set per statement; books are counted only for the rows returned).
+Proposed shelves that do not exist become rows of `category_suggestion` (`CategorySuggestions`: `OPEN`, `ACCEPTED`,
+`DISMISSED`); `GET /api/category-suggestions[?bookId=&status=]`, `POST .../{id}/accept` (creates the category and
+subcategory, assigns the book as `USER`), `POST .../{id}/dismiss` (this book) and `POST .../{id}/never` (the path is
+never suggested again for any book, table `category_suggestion_ban`).
 
 ## Concurrency and facets
 
@@ -100,6 +116,6 @@ existing tags a proposed label may mean (name similarity). Proposed shelves that
   Reason: the catalog search reads only `book_card`.
 - Tags MUST be created through `TagDirectory` or `TagService`. Reason: concurrent creation of the same label must not
   race on the unique name.
-- Code outside `organization` MUST attach model tags and categories through `assignModelTags` and
-  `assignModelCategories`, never by writing the tables. Reason: they are the only places that honour a removal.
+- Code outside `organization` MUST attach model tags and categories through `replaceModelTags` and
+  `replaceModelCategories`, never by writing the tables. Reason: they are the only places that honour a removal.
 - Names MUST be normalised with `TextFolding`. Reason: tags and authors must agree on what "the same name" means.

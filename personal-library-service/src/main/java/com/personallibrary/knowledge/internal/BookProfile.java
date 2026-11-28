@@ -5,10 +5,12 @@ import java.util.List;
 /**
  * What the model is shown of a book: its identification, the tags the owner gave, the outline of its contents and its
  * opening text, within a token budget. {@link #text} is the whole profile; {@link #summary} the part that is enough
- * to tell what a proposed tag means (no outline, no opening text).
+ * to tell what a proposed tag means (no outline, no opening text); {@link #compact} is what each decision request
+ * repeats of the book: the summary, the top levels of the outline and the beginning of the text, a few thousand tokens
+ * instead of the whole profile.
  */
 record BookProfile(String title, List<String> authors, String description, List<String> ownerTags, String outline,
-        String opening, String text, String summary) {
+        String opening, String text, String summary, String compact) {
 
     /** One entry of the outline of the contents. */
     record OutlineEntry(String title, int level) {
@@ -66,8 +68,17 @@ record BookProfile(String title, List<String> authors, String description, List<
         if (!opening.isEmpty()) {
             text.append("\n\nOpening of the book:\n").append(opening);
         }
+        StringBuilder compact = new StringBuilder(summary);
+        String shortOutline = outline(in.outline(), ClassifyRules.DECISION_OUTLINE_CHARS);
+        if (!shortOutline.isEmpty()) {
+            compact.append("\n\nContents:\n").append(shortOutline);
+        }
+        String shortOpening = cut(opening, ClassifyRules.DECISION_OPENING_CHARS);
+        if (!shortOpening.isEmpty()) {
+            compact.append("\n\nOpening of the book:\n").append(shortOpening);
+        }
         return new BookProfile(title, List.copyOf(in.authors()), description, List.copyOf(in.ownerTags()), outline,
-                opening, text.toString(), summary.toString());
+                opening, text.toString(), summary.toString(), compact.toString());
     }
 
     /** Whether there is enough to classify: a title and at least one more thing that says what the book is about. */
@@ -78,6 +89,20 @@ record BookProfile(String title, List<String> authors, String description, List<
 
     /** The outline, top levels first, within {@link ClassifyRules#OUTLINE_CHARS}. */
     static String outline(List<OutlineEntry> entries) {
+        return outline(entries, ClassifyRules.OUTLINE_CHARS);
+    }
+
+    /**
+     * The words of the book that say what it is about, as one lower-case text of words separated by single spaces and
+     * padded with spaces: the title, the subtitle, the description, the owner's tags and the outline. Used to find the
+     * tags of the vocabulary that the book names.
+     */
+    String evidenceWords() {
+        String all = title + " " + description + " " + String.join(" ", ownerTags) + " " + outline;
+        return " " + com.personallibrary.shared.TextFolding.key(all).replaceAll("[^\\p{L}\\p{N}+#]+", " ").strip() + " ";
+    }
+
+    static String outline(List<OutlineEntry> entries, int maxChars) {
         if (entries.isEmpty()) {
             return "";
         }
@@ -86,14 +111,14 @@ record BookProfile(String title, List<String> authors, String description, List<
             int max = level;
             List<OutlineEntry> shown = entries.stream().filter(e -> e.level() <= max).toList();
             String rendered = render(shown, entries.size());
-            if (rendered.length() <= ClassifyRules.OUTLINE_CHARS) {
+            if (rendered.length() <= maxChars) {
                 return rendered;
             }
         }
         // even the top level is too long: the first entries of it that fit
         List<OutlineEntry> top = entries.stream().filter(e -> e.level() <= 1).toList();
         int count = top.size();
-        while (count > 1 && render(top.subList(0, count), entries.size()).length() > ClassifyRules.OUTLINE_CHARS) {
+        while (count > 1 && render(top.subList(0, count), entries.size()).length() > maxChars) {
             count = count * 3 / 4;
         }
         return render(top.subList(0, Math.max(1, count)), entries.size());

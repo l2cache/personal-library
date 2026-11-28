@@ -163,6 +163,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/category-suggestions/{id}/never": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Never suggest this category
+         * @description Closes the suggestion and remembers its path for the whole library: no book is offered it again. Creating the category by hand makes the suggestion moot.
+         */
+        post: operations["never"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/category-suggestions/{id}/dismiss": {
         parameters: {
             query?: never;
@@ -364,7 +384,7 @@ export interface paths {
         put?: never;
         /**
          * Classifies the book again
-         * @description Asks the models again (stored answers are not reused). The model tags and categories of the book are replaced by the new result; the owner's tags, categories and removals stay.
+         * @description Reuses every stored model answer whose inputs did not change, so it is cheap (a changed description, a new owner tag, new categories or a new prompt revision are asked again, nothing else). With force=true the stored answers are forgotten and every model is asked again, which is paid: refused (409 CLASSIFICATION_BUSY) while a run is queued or running and (429 CLASSIFICATION_COOLDOWN) for ten minutes after the last forced run. The model tags and categories are replaced by the result; the owner's tags, categories and removals stay.
          */
         post: operations["rerun"];
         delete?: never;
@@ -732,7 +752,7 @@ export interface paths {
         };
         /**
          * What the last classification run found
-         * @description The proposals and what became of each, the tags assigned with their probabilities, the category decision and the calls (in the call log) that decided.
+         * @description The proposals and what became of each, the tags assigned with their probabilities, the category decision and the calls (in the call log) that decided. While a new run is queued or running the last finished run stays (running is true).
          */
         get: operations["report"];
         put?: never;
@@ -1097,6 +1117,7 @@ export interface components {
             degradedReason?: string | null;
             batch?: components["schemas"]["BatchResponse"];
             enrichment: boolean;
+            waitingForOwner: boolean;
         };
         ModeRequest: {
             /** @enum {string} */
@@ -1527,6 +1548,11 @@ export interface components {
         };
         ClassificationResponse: {
             report?: components["schemas"]["ClassificationReport"];
+            /** Format: date-time */
+            completedAt?: string | null;
+            running: boolean;
+            /** Format: date-time */
+            nextForceAt?: string | null;
         };
         ProposalOutcome: {
             label: string;
@@ -1872,6 +1898,28 @@ export interface operations {
             };
         };
     };
+    never: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategorySuggestionResponse"];
+                };
+            };
+        };
+    };
     dismiss: {
         parameters: {
             query?: never;
@@ -2213,7 +2261,9 @@ export interface operations {
     };
     rerun: {
         parameters: {
-            query?: never;
+            query?: {
+                force?: boolean;
+            };
             header?: never;
             path: {
                 bookId: string;
