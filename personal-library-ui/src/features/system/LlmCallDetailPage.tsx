@@ -5,6 +5,7 @@ import type { LlmCallDetail } from '../../api/client'
 import { diffLines } from '../../shared/diff'
 import { formatDuration, formatInstant } from '../../shared/format'
 import { LargeText } from '../../shared/LargeText'
+import { DecisionAnswers } from './DecisionAnswers'
 import { ModelCell, StatusBadge } from './LlmCallList'
 import { useLlmCall, usePromptRevision, usePromptRevisions } from './useLlmCalls'
 
@@ -166,6 +167,7 @@ export function LlmCallDetailPage() {
           )}
         </Table.Tbody>
       </Table>
+      {c.mode === 'DECISION' && <DecisionAnswers call={c} />}
       <Json label="Parameters" value={c.parameters} />
       <Json label="Request" value={c.request} />
       {c.responseText != null && <LargeText title="Answer" text={c.responseText} testId="response-text" />}

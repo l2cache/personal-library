@@ -13,9 +13,9 @@ Which settings the stack passes to the service, where API keys come from and how
 | Variable | Used for |
 |---|---|
 | `PL_ANTHROPIC_API_KEY` | Anthropic generation |
-| `PL_OPENAI_API_KEY` | OpenAI generation and embeddings |
+| `PL_OPENAI_API_KEY` | OpenAI generation, classification decisions (`gpt-6-luna`) and embeddings |
 | `PL_VOYAGE_API_KEY` | Passed through, empty by default |
-| `PL_TYPESAFE_API_KEY` | Passed through, empty by default |
+| `PL_TYPESAFE_API_KEY` | TypeSafe classification decisions (Jev); without it the decisions go to OpenAI (`gpt-6-luna`) |
 
 The owner keeps the keys at Windows user scope. A shell started before they were added does not have them;
 `up.ps1` and `recreate.ps1` copy any missing one from user scope into the process. The names are the same inside the

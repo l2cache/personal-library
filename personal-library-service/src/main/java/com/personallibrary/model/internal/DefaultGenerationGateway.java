@@ -258,7 +258,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         return batchId != null ? "BATCH" : mode;
     }
 
-    private static void checkVariables(PromptDocument doc, Map<String, Object> given) {
+    static void checkVariables(PromptDocument doc, Map<String, Object> given) {
         Set<String> declared = Set.copyOf(doc.variables());
         List<String> problems = new ArrayList<>();
         declared.stream().filter(v -> !given.containsKey(v)).sorted().forEach(v -> problems.add("missing " + v));

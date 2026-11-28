@@ -6,3 +6,5 @@ personal-library:
       api-key: ""
     openai:
       api-key: ""
+    typesafe:
+      api-key: ""

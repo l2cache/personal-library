@@ -40,5 +40,8 @@ public abstract class AbstractIntegrationTest {
     @DynamicPropertySource
     static void cacheDirectory(DynamicPropertyRegistry registry) {
         registry.add("personal-library.cache.directory", CACHE_DIR::toString);
+        // Many differently configured contexts stay cached in one JVM; small pools keep them under max_connections.
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
     }
 }

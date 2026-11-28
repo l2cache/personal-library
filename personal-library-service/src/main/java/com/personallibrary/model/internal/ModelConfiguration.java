@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 import com.personallibrary.model.ModelCatalog;
 import com.personallibrary.model.ModelProperties;
 import com.personallibrary.model.ModelResolver;
+import com.personallibrary.model.StubDecider;
 import com.personallibrary.model.StubResponder;
 import com.personallibrary.model.VendorProperties;
 
@@ -24,6 +25,11 @@ class ModelConfiguration {
     @Bean
     StubVendor stubVendor(List<StubResponder> responders) {
         return new StubVendor(responders);
+    }
+
+    @Bean
+    StubDecisionVendor stubDecisionVendor(List<StubDecider> deciders) {
+        return new StubDecisionVendor(deciders);
     }
 
     @Bean

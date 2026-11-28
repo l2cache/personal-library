@@ -21,6 +21,8 @@ class PromptContractTest extends AbstractIntegrationTest {
     List<StubResponder> responders;
     @Autowired
     GenerationGateway generation;
+    @Autowired
+    ClassificationGateway classification;
 
     @Test
     void everyShippedPromptParsesAndValidates() {
@@ -54,5 +56,66 @@ class PromptContractTest extends AbstractIntegrationTest {
 
             assertThat(result.text()).as(doc.id()).isNotBlank();
         }
+    }
+
+    /** Any key of a sample item answers with a text, so a decision file renders without knowing its item fields. */
+    private static final class SampleItem extends java.util.AbstractMap<String, Object> {
+        private final String key;
+
+        SampleItem(String key) {
+            this.key = key;
+        }
+
+        @Override
+        public boolean containsKey(Object name) {
+            return true;
+        }
+
+        @Override
+        public Object get(Object name) {
+            return "key".equals(name) ? key : "sample " + name;
+        }
+
+        @Override
+        public java.util.Set<Entry<String, Object>> entrySet() {
+            return java.util.Set.of(Map.entry("key", key));
+        }
+    }
+
+    @Test
+    void everyDecisionFileHasAStubDeciderOrRunsOnTheGenericStubWithSampleVariables() {
+        var decisions = prompts.list().stream()
+                .filter(s -> s.active() != null && s.active().role() == ModelRole.CLASSIFICATION)
+                .filter(s -> !s.id().startsWith("test/")).toList();
+
+        assertThat(decisions).as("at least the ping decision ships").isNotEmpty();
+        for (PromptStatus status : decisions) {
+            PromptDocument doc = status.active();
+            Map<String, Object> variables = new HashMap<>();
+            Object questions = doc.frontmatter().get("questions");
+            java.util.Set<String> lists = new java.util.HashSet<>();
+            ((Map<?, ?>) questions).values().forEach(q -> {
+                Object forEach = ((Map<?, ?>) q).get("for-each");
+                if (forEach != null) {
+                    lists.add(String.valueOf(forEach));
+                }
+            });
+            doc.variables().forEach(v -> variables.put(v, lists.contains(v)
+                    ? List.of(new SampleItem("k1"), new SampleItem("k2")) : "sample " + v));
+
+            DecisionOutcome outcome = classification.decide(DecisionCall.of(doc.id(), variables,
+                    CallContext.of("test.contract")));
+
+            assertThat(outcome.answers()).as(doc.id()).isNotEmpty();
+            assertThat(outcome.promptVersion()).isEqualTo(doc.version());
+        }
+    }
+
+    @Test
+    void shippedDecisionFilesRequestAVendorThatServesClassification() {
+        prompts.list().stream().filter(s -> s.active() != null && s.active().role() == ModelRole.CLASSIFICATION)
+                .filter(s -> !s.id().startsWith("test/"))
+                .forEach(s -> assertThat(List.of("typesafe", "openai", "stub")).as(s.id())
+                        .contains(s.active().vendor()));
     }
 }

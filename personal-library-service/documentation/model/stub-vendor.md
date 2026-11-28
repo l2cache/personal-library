@@ -1,11 +1,12 @@
 # Stub vendor
 
-An offline vendor that serves every role. Integration tests, the e2e stack and any run with
+An offline vendor that serves every role (generation, classification, embeddings). Integration tests, the e2e stack and any run with
 `personal-library.model-profile=stub` (`application-stub.yml`) use it.
 
 ## Code locations
 
 - `model/internal/StubVendor`, `StubBatchGateway`, `PingStubResponder`; `model/StubResponder` is the extension point.
+- `model/internal/StubDecisionVendor`, `StubDecisionModel`; `model/StubDecider` is the extension point for decisions.
 
 ## Behavior
 
@@ -17,7 +18,18 @@ An offline vendor that serves every role. Integration tests, the e2e stack and a
 - Embeddings: deterministic hashed bag-of-words vectors, so texts that share words are closer. The size is that of the
   model that was requested (for example 1536 for `text-embedding-3-small`, 3072 for `-large`); 1024 only when the stub
   itself is requested.
+- Decisions: `StubDecisionModel` is a real Spring AI `DecisionModel`, so the gateway's mapping, thresholds, splitting and
+  logging run unchanged. Without a script it answers lexically: the share of an option's (a level's, a criterion's)
+  words that occur in the state, turned into probabilities by a fixed softmax; the answering model is `stub`. A
+  `StubDecider` bean whose `decisionId()` equals the decision id scripts verdicts per question key (`StubDecider.yes`,
+  `choose`, `score`, `refuse`); questions it leaves out stay lexical. Thresholds are those of the vendor that was
+  requested.
 - Batches: items are answered at submit; `personal-library.models.stub.batch-latency` (default `0s`) delays completion.
+
+## How to add a decider
+
+Create a `@Component` implementing `StubDecider` next to the code that owns the decision file; component scanning finds
+it. Keys of the returned map are `name` or, for a `for-each` question, `name#itemKey`.
 
 ## How to add a responder
 

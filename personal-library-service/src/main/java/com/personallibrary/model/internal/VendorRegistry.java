@@ -31,11 +31,14 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
 
     private final Map<String, GenerationVendor> generation = new LinkedHashMap<>();
     private final Map<String, EmbeddingVendor> embeddings = new LinkedHashMap<>();
+    private final Map<String, DecisionVendor> decisions = new LinkedHashMap<>();
     private final Map<String, Boolean> keyPresent = new LinkedHashMap<>();
 
-    VendorRegistry(VendorProperties properties, StubVendor stub) {
+    VendorRegistry(VendorProperties properties, StubVendor stub, StubDecisionVendor stubDecisions) {
         VendorProperties.Vendor anthropic = properties.anthropic();
         VendorProperties.Vendor openai = properties.openai();
+        VendorProperties.Vendor typesafe = properties.typesafe();
+        keyPresent.put(TypeSafeDecisionVendor.KEY, typesafe.hasKey());
         keyPresent.put(AnthropicGenerationVendor.KEY, anthropic.hasKey());
         keyPresent.put(OpenAiGenerationVendor.KEY, openai.hasKey());
         keyPresent.put(StubVendor.KEY, true);
@@ -49,6 +52,15 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
             embeddings.put(OpenAiGenerationVendor.KEY, new OpenAiEmbeddingVendor(openai.apiKey(), openai.baseUrl(),
                     openai.timeout(), openai.maxRetries()));
         }
+        if (openai.hasKey()) {
+            decisions.put(OpenAiDecisionVendor.KEY, new OpenAiDecisionVendor(openai.apiKey(), openai.baseUrl(),
+                    openai.timeout(), openai.maxConcurrency()));
+        }
+        if (typesafe.hasKey()) {
+            decisions.put(TypeSafeDecisionVendor.KEY, new TypeSafeDecisionVendor(typesafe.apiKey(),
+                    typesafe.baseUrl(), typesafe.timeout(), typesafe.maxConcurrency()));
+        }
+        decisions.put(StubVendor.KEY, stubDecisions);
         generation.put(StubVendor.KEY, stub);
         embeddings.put(StubVendor.KEY, stub);
     }
@@ -57,8 +69,10 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
     private static Map<String, Set<ModelRole>> adapters() {
         return Map.of(
                 AnthropicGenerationVendor.KEY, Set.of(ModelRole.GENERATION),
-                OpenAiGenerationVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.EMBEDDINGS),
-                StubVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.EMBEDDINGS));
+                OpenAiGenerationVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION,
+                        ModelRole.EMBEDDINGS),
+                TypeSafeDecisionVendor.KEY, Set.of(ModelRole.CLASSIFICATION),
+                StubVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS));
     }
 
     @Override
@@ -78,7 +92,8 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
 
     List<VendorStatus> status() {
         List<VendorStatus> result = new ArrayList<>();
-        for (String key : List.of(AnthropicGenerationVendor.KEY, OpenAiGenerationVendor.KEY, StubVendor.KEY)) {
+        for (String key : List.of(AnthropicGenerationVendor.KEY, OpenAiGenerationVendor.KEY,
+                TypeSafeDecisionVendor.KEY, StubVendor.KEY)) {
             Map<ModelRole, Boolean> roles = new EnumMap<>(ModelRole.class);
             for (ModelRole role : adapters().get(key)) {
                 roles.put(role, hasCredentials(key));
@@ -94,6 +109,15 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
         if (v == null) {
             throw new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_VENDOR_UNAVAILABLE",
                     "No generation client for vendor " + vendor);
+        }
+        return v;
+    }
+
+    DecisionVendor decisions(String vendor) {
+        DecisionVendor v = decisions.get(vendor);
+        if (v == null) {
+            throw new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_VENDOR_UNAVAILABLE",
+                    "No decision client for vendor " + vendor);
         }
         return v;
     }

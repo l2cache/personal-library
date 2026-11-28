@@ -47,7 +47,9 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 | `personal-library.cache.directory` (`PL_CACHE_DIR`), `.max-bytes` (`PL_CACHE_MAX_BYTES`) | temp dir, 10 GiB | Disposable cache, see [../storage/cache.md](../storage/cache.md) |
 | `spring.servlet.multipart.*` | 256 MB file and request, 64 KB spool threshold | Uploads are spooled to disk |
 | `personal-library.prompts.directory` (`PL_PROMPTS_DIR`) | empty (classpath only) | Directory read before the classpath prompts, see [../model/prompts.md](../model/prompts.md) |
-| `personal-library.vendors.anthropic.api-key`, `.openai.api-key` (`PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`) | empty | Vendor keys; absent means unavailable, never a startup failure |
+| `personal-library.vendors.anthropic.api-key`, `.openai.api-key`, `.typesafe.api-key` (`PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_TYPESAFE_API_KEY`) | empty | Vendor keys; absent means unavailable, never a startup failure |
+| `personal-library.vendors.typesafe.base-url` | `https://api.typesafe.ai` | TypeSafe endpoint; tests point it at a local mock server (`personal-library.vendors.openai.base-url` does the same for OpenAI and must include `/v1`) |
+| `personal-library.vendors.<vendor>.max-concurrency` | `4` | Decision requests of one vendor in flight at the same time |
 | `personal-library.models.*` | see `application.yml` | Catalog, role switches, substitutions, `strict-vendors`, stub batch latency; see [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md) |
 | `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
 
@@ -81,7 +83,7 @@ database user must be allowed to create these extensions (the compose Postgres u
 
 ## Live tests
 
-`liveTest` runs the classes tagged `live` (`GenerationLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
+`liveTest` runs the classes tagged `live` (`GenerationLiveTest`, `TypeSafeDecisionLiveTest`, `OpenAiDecisionLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
 
 ## Large-file tests
 

@@ -6,6 +6,7 @@ spring:
       # Spring AI auto-configuration stays off: VendorRegistry builds the vendor clients, only for vendors with a key.
       chat: none
       embedding: none
+      decision: none
       image: none
       moderation: none
       audio:
@@ -62,12 +63,16 @@ personal-library:
       api-key: ${PL_ANTHROPIC_API_KEY:}
     openai:
       api-key: ${PL_OPENAI_API_KEY:}
+    typesafe:
+      api-key: ${PL_TYPESAFE_API_KEY:}
+      base-url: https://api.typesafe.ai
   models:
     strict-vendors: false
-    # roles:                      # deliberate switch of a whole role, for example generation to OpenAI
-    #   generation: { vendor: openai, model: gpt-5.5 }
+    # roles:                      # deliberate switch of a whole role, for example classification to OpenAI
+    #   classification: { vendor: openai, model: gpt-6-luna }
     substitutions:                # used only while the requested vendor has no API key
       anthropic: { vendor: openai, model: gpt-5.5 }
+      typesafe: { vendor: openai, model: gpt-6-luna }
     embeddings: { vendor: openai, model: text-embedding-3-small }
     stub:
       batch-latency: 0s
@@ -84,8 +89,11 @@ personal-library:
       - { vendor: openai, model: gpt-5.5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh], supports-temperature: false, structured-output: true,
           tools: true }
+      - { vendor: openai, model: gpt-6-luna, roles: [classification] }
+      - { vendor: typesafe, model: jev-1.14.0, roles: [classification] }
+      - { vendor: typesafe, model: jev-latest, roles: [classification] }
       - { vendor: openai, model: text-embedding-3-small, roles: [embeddings], dimensions: 1536 }
       - { vendor: openai, model: text-embedding-3-large, roles: [embeddings], dimensions: 3072 }
-      - { vendor: stub, model: stub, roles: [generation, embeddings], supports-effort: true,
-          effort-levels: [low, medium, high, xhigh, max], supports-temperature: true, structured-output: true,
+      - { vendor: stub, model: stub, roles: [generation, classification, embeddings],
+          supports-effort: true, effort-levels: [low, medium, high, xhigh, max], supports-temperature: true, structured-output: true,
           tools: true, dimensions: 1024 }

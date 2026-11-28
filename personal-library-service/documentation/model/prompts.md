@@ -48,7 +48,8 @@ id (spaces and the like) is listed by `/api/prompts` as invalid with the reason,
 ## Validation
 
 Core keys are checked by the repository; `PromptValidator` beans check the rest per role (`GenerationPromptValidator`
-for `generation`): effort, token limit, output schema file, the section structure, that **both sections compile as
+for `generation`, `DecisionPromptValidator` for `classification`, see [decision-files.md](decision-files.md)). The
+generation validator checks: effort, token limit, output schema file, the section structure, that **both sections compile as
 Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used variables agree.
 
 - An edit that does not validate is reported by `/api/prompts` with its error while the **last valid revision stays in
@@ -65,4 +66,4 @@ Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used v
    answer ([stub-vendor.md](stub-vendor.md)).
 4. Every later edit bumps `version`.
 
-The only shipped prompt is `system/ping`, used by the Settings "Test model" button.
+The shipped prompts are `system/ping` and the decision file `system/ping-decision`, used by the Settings "Test model" and "Test decisions" buttons. Each gateway accepts only its own role (`PROMPT_WRONG_ROLE`).

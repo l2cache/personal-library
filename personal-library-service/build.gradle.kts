@@ -37,6 +37,7 @@ dependencies {
     implementation(libs.springdoc.openapi)
     implementation("org.springframework.ai:spring-ai-anthropic") // model adapters only, never the starters
     implementation("org.springframework.ai:spring-ai-openai")
+    implementation("org.springframework.ai:spring-ai-systemone") // TypeSafe System One decision model
     implementation("com.samskivert:jmustache")
     implementation("org.yaml:snakeyaml")
     implementation(libs.pdfbox)

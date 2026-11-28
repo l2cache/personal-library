@@ -4,21 +4,43 @@ How a model call picks the vendor and model that answer it, and how the three ga
 
 ## Code locations
 
-- `model/` (public API) - `GenerationGateway`, `EmbeddingGateway`, `BatchGateway`, `PromptCall`, `GenerationResult`,
+- `model/` (public API) - `GenerationGateway`, `ClassificationGateway` ([classification.md](classification.md)),
+  `EmbeddingGateway`, `BatchGateway`, `PromptCall`, `GenerationResult`,
   `ModelOverride`, `ResolvedModel`, `ModelResolver`, `ModelCatalog`, `ModelCapabilities`, `ParameterMapper`.
 - `model/internal/` - `DefaultGenerationGateway`, `DefaultEmbeddingGateway`, `StubBatchGateway`, `VendorRegistry`,
   `SpringAiGenerationVendor` with `AnthropicGenerationVendor` / `OpenAiGenerationVendor`, `OpenAiEmbeddingVendor`,
-  `StubVendor`, `VendorErrors`.
+  `DefaultClassificationGateway` with `TypeSafeDecisionVendor` / `OpenAiDecisionVendor` / `StubDecisionVendor`,
+  `StubVendor`, `VendorErrors`, `DecisionErrors`.
 - `model/ModelStatus` (public read port, `ModelsOverview`) - what `system/web/ModelsController` shows at `GET /api/models`; `POST /api/models/test` runs the `system/ping` prompt through `GenerationGateway`.
 - `application.yml` under `personal-library.models` - catalog, substitutions, defaults.
 
 ## Roles and vendors
 
-A role is what a call needs: `generation` or `embeddings`. A vendor serves one or more roles and is available for a
-role when its API key is present. Registered vendors: `anthropic` (generation), `openai` (generation, embeddings) and
-`stub` (everything, offline). Spring AI auto-configuration is switched off (`spring.ai.model.*: none`); the adapters
-build the Spring AI chat and embedding models themselves from `PL_ANTHROPIC_API_KEY` / `PL_OPENAI_API_KEY`, so a
-missing key never fails startup.
+A role is what a call needs: `generation`, `classification` (typed decisions) or `embeddings`. A vendor serves one or
+more roles and is available for a role when its API key is present. Registered vendors: `anthropic` (generation),
+`openai` (generation, classification, embeddings), `typesafe` (classification) and `stub` (everything, offline). Spring
+AI auto-configuration is switched off (`spring.ai.model.*: none`); the adapters build the Spring AI chat, embedding and
+decision models themselves from `PL_ANTHROPIC_API_KEY` / `PL_OPENAI_API_KEY` / `PL_TYPESAFE_API_KEY`, so a missing key
+never fails startup and nothing calls a vendor at startup.
+
+### Classification vendors
+
+Both are peers behind Spring AI 2.1's `DecisionModel`; module code never sees Spring AI types.
+
+- `typesafe` (TypeSafe System One, the model Jev): `SystemOneDecisionModel` over `SystemOneClient`, base URL
+  `personal-library.vendors.typesafe.base-url`, model `jev-1.14.0` pinned in the decision files (`jev-latest` is in the
+  catalog for experiments). Questions map to `noul` (with `criteria.true/false`), `choice` and `score` (levels sent as
+  `{label, description}` objects, which the API accepts). Retry hint on 429: `retry-after-ms` and `Retry-After` are
+  honoured; 529 and 5xx follow the profile's backoff.
+- `openai` (Decisions API): `OpenAiDecisionModel` over `openai-java`, model `gpt-6-luna`, `POST {base-url}/decisions`.
+  Questions map to `predicate` (the yes/no criteria become lines of its instructions), `choice` and `score`. The score
+  value is a level index; levels with probability 0 are omitted from `probabilities` and padded back.
+- `stub`: [stub-vendor.md](stub-vendor.md).
+
+Substitution default: `typesafe` becomes `openai` / `gpt-6-luna`, only while the TypeSafe key is absent. The deliberate
+switch is the role switch `personal-library.models.roles.classification: {vendor: openai, model: gpt-6-luna}`, which
+sends every decision file to OpenAI while the file still records what it requested. Decision thresholds can differ per
+vendor (`accept-at-by-vendor`, [decision-files.md](decision-files.md)).
 
 ## Resolution order
 
@@ -52,6 +74,7 @@ Callers therefore never need to know vendor quirks.
 
 ## Gateways
 
+- `ClassificationGateway.decide` - see [classification.md](classification.md).
 - `GenerationGateway.complete` / `stream` / `withTools` - render a prompt, resolve the model, call, log one row. A
   `withTools` exchange (the model asks for tools, the handler runs, the model continues) is **one** row; the number of
   vendor requests and the tool invocations are in `response.requests` and `response.toolInvocations`, and token usage
@@ -81,6 +104,7 @@ text delivered so far and the sink's exception is rethrown unchanged; if the ven
 
 ## How to add a vendor
 
-1. Implement `GenerationVendor` (and `EmbeddingVendor` if it embeds) and register it in `VendorRegistry`.
+1. Implement `GenerationVendor` (and `EmbeddingVendor` if it embeds, `DecisionVendor` or a `SpringAiDecisionVendor`
+   if it classifies) and register it in `VendorRegistry`, including its roles in `adapters()`.
 2. Add its models to the catalog in `application.yml` and, if needed, a substitution entry.
-3. Add a `live`-tagged test in `GenerationLiveTest` gated by `@EnabledIfEnvironmentVariable`.
+3. Add a `live`-tagged test (`GenerationLiveTest`, or a decision live test) gated by `@EnabledIfEnvironmentVariable`.

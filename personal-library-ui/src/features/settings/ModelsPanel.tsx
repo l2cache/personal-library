@@ -99,17 +99,32 @@ export function ModelsPanel() {
                 </Group>
               </Table.Td>
               <Table.Td>
-                {vendor.roles.some((role) => role.role === 'generation') && (
-                  <Button
-                    size="xs"
-                    variant="light"
-                    loading={test.isPending && test.variables?.vendor === vendor.key}
-                    aria-label={`Test model ${vendor.key}`}
-                    onClick={() => test.mutate({ role: 'generation', vendor: vendor.key })}
-                  >
-                    Test model
-                  </Button>
-                )}
+                <Group gap="xs" wrap="nowrap">
+                  {vendor.roles.some((role) => role.role === 'generation') && (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      loading={test.isPending && test.variables?.vendor === vendor.key && test.variables?.role === 'generation'}
+                      aria-label={`Test model ${vendor.key}`}
+                      onClick={() => test.mutate({ role: 'generation', vendor: vendor.key })}
+                    >
+                      Test model
+                    </Button>
+                  )}
+                  {vendor.roles.some((role) => role.role === 'classification') && (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      loading={
+                        test.isPending && test.variables?.vendor === vendor.key && test.variables?.role === 'classification'
+                      }
+                      aria-label={`Test decisions ${vendor.key}`}
+                      onClick={() => test.mutate({ role: 'classification', vendor: vendor.key })}
+                    >
+                      Test decisions
+                    </Button>
+                  )}
+                </Group>
               </Table.Td>
             </Table.Tr>
           ))}
@@ -117,6 +132,34 @@ export function ModelsPanel() {
       </Table>
       {test.isError && <Alert color="red">The test call could not be made.</Alert>}
       {test.isSuccess && <TestOutcome result={test.data} />}
+
+      <Title order={4}>Classification decisions</Title>
+      {o.classification.problem != null ? (
+        <Alert color="red" data-testid="classification-status">
+          No vendor can answer decisions: {o.classification.problem}
+        </Alert>
+      ) : (
+        <Text size="sm" data-testid="classification-status">
+          Decision files request {o.classification.vendorRequested} / <b>{o.classification.modelRequested}</b> (the
+          model is pinned in each file, so thresholds stay calibrated). Answered by {o.classification.vendor} /{' '}
+          {o.classification.model}
+          {o.classification.substituted && (
+            <>
+              {' '}
+              <Badge color="yellow" variant="light">
+                substituted
+              </Badge>
+            </>
+          )}
+          {o.classification.source === 'role-switch' && (
+            <>
+              {' '}
+              <Badge variant="light">role switch</Badge>
+            </>
+          )}
+          .
+        </Text>
+      )}
 
       <Title order={4}>Substitutions</Title>
       <Text size="sm" c="dimmed">
