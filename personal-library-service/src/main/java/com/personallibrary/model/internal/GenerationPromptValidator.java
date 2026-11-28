@@ -64,7 +64,19 @@ class GenerationPromptValidator implements PromptValidator {
         } catch (IllegalArgumentException e) {
             problems.add(e.getMessage());
         }
+        boolean compiles = true;
         if (sections != null) {
+            for (String part : List.of(sections.system(), sections.user())) {
+                try {
+                    PromptTemplates.compile(part);
+                } catch (RuntimeException e) {
+                    problems.add("the template does not compile: " + e.getMessage());
+                    compiles = false;
+                    break;
+                }
+            }
+        }
+        if (sections != null && compiles) {
             Set<String> used = new LinkedHashSet<>(PromptTemplates.variablesUsed(sections.system()));
             used.addAll(PromptTemplates.variablesUsed(sections.user()));
             Set<String> declared = new LinkedHashSet<>(draft.variables());

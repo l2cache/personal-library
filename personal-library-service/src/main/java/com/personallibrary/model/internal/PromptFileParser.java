@@ -30,15 +30,27 @@ final class PromptFileParser {
         if (!text.startsWith("---\n")) {
             throw new FormatException("The file must start with a '---' frontmatter block");
         }
-        int end = text.indexOf("\n---", 3);
-        if (end < 0) {
-            throw new FormatException("The frontmatter block is not closed by '---'");
+        // The block is closed by the first line that is exactly "---".
+        int lineStart = 4;
+        int closing = -1;
+        int bodyStart = text.length();
+        while (lineStart <= text.length()) {
+            int newline = text.indexOf('\n', lineStart);
+            String line = newline < 0 ? text.substring(lineStart) : text.substring(lineStart, newline);
+            if (line.equals("---")) {
+                closing = lineStart;
+                bodyStart = newline < 0 ? text.length() : newline + 1;
+                break;
+            }
+            if (newline < 0) {
+                break;
+            }
+            lineStart = newline + 1;
         }
-        String yamlText = text.substring(4, end + 1);
-        int bodyStart = end + 4;
-        if (bodyStart < text.length() && text.charAt(bodyStart) == '\n') {
-            bodyStart++;
+        if (closing < 0) {
+            throw new FormatException("The frontmatter block is not closed by a line that is exactly '---'");
         }
+        String yamlText = text.substring(4, closing);
         Object loaded;
         try {
             loaded = new Yaml(new SafeConstructor(new LoaderOptions())).load(yamlText);

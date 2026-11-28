@@ -101,6 +101,42 @@ class ToolRoundsTest {
     }
 
     @Test
+    void aToolThatThrowsIsReportedToTheModelAndTheLoopContinuesWithTokensKept() {
+        ScriptedVendor vendor = new ScriptedVendor();
+        GenerationTool tool = new GenerationTool("search", "search", "{\"type\":\"object\"}", args -> {
+            throw new IllegalStateException("index offline");
+        });
+
+        GenerationVendor.Response response = vendor.call(new GenerationVendor.Request("p", Map.of(), "m", "", "go",
+                100, null, null, null, List.of(tool), 1));
+
+        assertThat(response.text()).isEqualTo("final answer");
+        assertThat(response.usage()).isEqualTo(TokenUsage.of(30, 6));
+        String invocations = response.raw().get("toolInvocations").toString();
+        assertThat(invocations).contains("index offline").contains("The tool failed");
+        // the model was shown the failure as the tool result
+        assertThat(vendor.model.prompts.get(1).getInstructions().toString()).contains("The tool failed");
+    }
+
+    @Test
+    void theResponseKeepsEveryVendorResponseWithItsContentBlocksAndUsage() {
+        ScriptedVendor vendor = new ScriptedVendor();
+        GenerationTool tool = new GenerationTool("search", "search", "{\"type\":\"object\"}", args -> "ok");
+
+        GenerationVendor.Response response = vendor.call(new GenerationVendor.Request("p", Map.of(), "m", "", "go",
+                100, null, null, null, List.of(tool), 1));
+
+        List<?> responses = (List<?>) response.raw().get("responses");
+        assertThat(responses).hasSize(3);
+        Map<?, ?> first = (Map<?, ?>) responses.get(0);
+        assertThat(first.get("model")).isEqualTo("scripted");
+        assertThat(first.get("usage").toString()).contains("promptTokens=10");
+        assertThat(first.get("generations").toString()).contains("toolCalls").contains("name=search")
+                .contains("arguments={\"q\":\"1\"}");
+        assertThat(((Map<?, ?>) responses.get(2)).get("generations").toString()).contains("final answer");
+    }
+
+    @Test
     void usageSumsComponentsAndKeepsAbsentOnes() {
         TokenUsage sum = new TokenUsage(5, null, null, 2, null).plus(new TokenUsage(7, 3, null, null, null));
 

@@ -35,6 +35,32 @@ function Assert-RealStackAllowed {
             "Use .\scripts\e2e.ps1 -Instance <name> -KeepRunning for a dev stack, or pass -AllowNonMaster " +
             "together with a non-real PL_DATA_DIR."
     }
+    if ($branch -ne 'master') {
+        # -AllowNonMaster is for a stack on a different data directory, never for the owner's database.
+        $configured = if ($env:PL_DATA_DIR) { $env:PL_DATA_DIR } else { Join-Path $Directory '..\..\personal-library-data' }
+        $resolved = [IO.Path]::GetFullPath($configured, $Directory).TrimEnd('\', '/')
+        $real = [IO.Path]::GetFullPath((Get-DataRoot $Directory)).TrimEnd('\', '/')
+        if ($resolved -ieq $real) {
+            throw "Refusing to use the real data directory '$real' from branch '$branch', even with -AllowNonMaster: " +
+                "set PL_DATA_DIR to another directory first."
+        }
+    }
+}
+
+function Assert-PortFree {
+    # Fails with a clear message when something already listens on the local TCP port.
+    param([string]$Port, [string]$What)
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse('127.0.0.1'), [int]$Port)
+    try {
+        $listener.Start()
+    }
+    catch {
+        throw "Port $Port ($What) is already in use. Another e2e instance may map to the same port slot " +
+            "(different names can share one): pass -HttpPort and -PostgresPort, or stop whatever holds the port."
+    }
+    finally {
+        $listener.Stop()
+    }
 }
 
 function Get-DataRoot {

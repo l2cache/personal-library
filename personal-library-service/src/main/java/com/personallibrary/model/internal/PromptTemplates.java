@@ -98,6 +98,11 @@ final class PromptTemplates {
         return names;
     }
 
+    /** @throws RuntimeException when the template is not valid Mustache (for example an unclosed section) */
+    static void compile(String template) {
+        COMPILER.compile(template);
+    }
+
     /** Renders with exactly the given variables; a variable the template reads but the map lacks fails. */
     static String render(String template, Map<String, Object> variables) {
         return COMPILER.compile(template).execute(variables);

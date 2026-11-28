@@ -11,8 +11,8 @@ module.
 - `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
 - `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `internal/BookRepository`, `web/BookController`.
-- `model/` - public gateways, resolver, prompt repository and call types in the root package; `internal/` holds the vendors, gateways, `LlmCallLog` and prompt loading; `web/` holds `ModelsController`, `PromptsController` and `LlmCallsController` (see the model topics).
-- `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`).
+- `model/` - public gateways, resolver, prompt repository, call types and the read ports `LlmCallQueries` and `ModelStatus` in the root package; `internal/` (all package-private) holds the vendors, gateways, `LlmCallLog`, `VendorRegistry` and prompt loading (see the model topics).
+- `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`), plus the controllers that show the model layer: `ModelsController`, `PromptsController`, `LlmCallsController`. They use only the public ports of `model`.
 
 ## Modules and allowed dependencies
 
@@ -31,7 +31,7 @@ module.
 | `system` | application information, settings | shared, model |
 
 Modules without classes beyond `package-info.java` are declared so that the dependency rules apply from the first
-class written. `shared`, `storage`, `catalog`, `model` and `system` have code; `catalog` calls only the root package of `storage`. `model` depends only on `shared`. Types in `model.internal` that `model.web` needs are public; other modules MUST NOT use them. The model controllers live in `model.web`, not in `system`.
+class written. `shared`, `storage`, `catalog`, `model` and `system` have code; `catalog` calls only the root package of `storage`. `model` depends only on `shared` and exposes read ports (query interfaces with record results) for the pages that browse its data, so nothing in `model.internal` has to be public.
 
 ## Rules
 

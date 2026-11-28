@@ -20,13 +20,13 @@ import com.personallibrary.model.VendorProperties;
  * configured; building a client never contacts the vendor, so a missing or wrong key cannot break startup.
  */
 @Component
-public class VendorRegistry implements ModelResolver.VendorAvailability {
+class VendorRegistry implements ModelResolver.VendorAvailability {
 
     /** @param implemented the vendor has an adapter for the role; @param available it can be called right now */
-    public record RoleStatus(ModelRole role, boolean available) {
+    record RoleStatus(ModelRole role, boolean available) {
     }
 
-    public record VendorStatus(String key, boolean credentialsPresent, List<RoleStatus> roles) {
+    record VendorStatus(String key, boolean credentialsPresent, List<RoleStatus> roles) {
     }
 
     private final Map<String, GenerationVendor> generation = new LinkedHashMap<>();
@@ -76,7 +76,7 @@ public class VendorRegistry implements ModelResolver.VendorAvailability {
         return keyPresent.getOrDefault(vendor, false);
     }
 
-    public List<VendorStatus> status() {
+    List<VendorStatus> status() {
         List<VendorStatus> result = new ArrayList<>();
         for (String key : List.of(AnthropicGenerationVendor.KEY, OpenAiGenerationVendor.KEY, StubVendor.KEY)) {
             Map<ModelRole, Boolean> roles = new EnumMap<>(ModelRole.class);

@@ -40,6 +40,7 @@ dependencies {
     implementation("com.samskivert:jmustache")
     implementation("org.yaml:snakeyaml")
     implementation(libs.pdfbox)
+    implementation(libs.json.schema.validator)
     implementation("org.postgresql:postgresql") // large-object API in storage
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

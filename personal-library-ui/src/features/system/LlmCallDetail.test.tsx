@@ -57,6 +57,8 @@ describe('LlmCallDetail', () => {
           frontmatter: {},
           body: 'Reply with the single word "{{word}}"',
           firstSeenAt: '2026-11-28T09:00:00Z',
+          lastActivatedAt: '2026-11-28T09:00:00Z',
+          active: true,
         }),
       ),
     )
@@ -65,6 +67,79 @@ describe('LlmCallDetail', () => {
     await userEvent.setup().click(await screen.findByText('Show the prompt revision that was used'))
 
     expect(await screen.findByTestId('prompt-revision-body')).toHaveTextContent('Reply with the single word')
+  })
+
+  it('compares the revision the call used with the prompt file in use now', async () => {
+    const revision = (id: string, body: string, active: boolean) => ({
+      id,
+      promptId: 'system/ping',
+      version: active ? 2 : 1,
+      sha256: id.repeat(64).slice(0, 64),
+      frontmatter: {},
+      body,
+      firstSeenAt: '2026-11-28T09:00:00Z',
+      lastActivatedAt: '2026-11-28T09:30:00Z',
+      active,
+    })
+    const used = revision(sampleDetail.promptRevisionId!, 'line one\nold line\nline three', false)
+    const current = revision('0196a000-0000-7000-8000-0000000000e2', 'line one\nnew line\nline three', true)
+    server.use(
+      llmCallHandler(),
+      http.get('/api/prompt-revisions/:id', () => HttpResponse.json(used)),
+      http.get('/api/prompts/revisions', () => HttpResponse.json([current, used])),
+    )
+    renderDetail()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByText('Show the prompt revision that was used'))
+    await user.click(await screen.findByText('Compare with the current prompt file'))
+
+    const diff = await screen.findByTestId('revision-diff')
+    expect(diff).toHaveTextContent('- old line')
+    expect(diff).toHaveTextContent('+ new line')
+    expect(diff).toHaveTextContent('line one')
+  })
+
+  it('says so when the revision of the call is the one in use', async () => {
+    const same = {
+      id: sampleDetail.promptRevisionId,
+      promptId: 'system/ping',
+      version: 1,
+      sha256: 'c'.repeat(64),
+      frontmatter: {},
+      body: 'text',
+      firstSeenAt: '2026-11-28T09:00:00Z',
+      lastActivatedAt: '2026-11-28T09:00:00Z',
+      active: true,
+    }
+    server.use(
+      llmCallHandler(),
+      http.get('/api/prompt-revisions/:id', () => HttpResponse.json(same)),
+      http.get('/api/prompts/revisions', () => HttpResponse.json([same])),
+    )
+    renderDetail()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByText('Show the prompt revision that was used'))
+    await user.click(await screen.findByText('Compare with the current prompt file'))
+
+    expect(await screen.findByTestId('revision-diff')).toHaveTextContent('revision in use now')
+  })
+
+  it('keeps a very large payload collapsed until it is opened and then renders only a window of it', async () => {
+    const big = Array.from({ length: 5000 }, (_, i) => `line ${i} of a huge response`).join('\n')
+    server.use(llmCallHandler({ ...sampleDetail, responseText: big }))
+    renderDetail()
+    const user = userEvent.setup()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.queryByTestId('response-text')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Expand'))
+
+    const viewer = await screen.findByTestId('response-text')
+    expect(viewer.textContent).toContain('line 0 of a huge response')
+    expect(viewer.textContent).not.toContain('line 4999 of a huge response')
+    expect(viewer.textContent!.length).toBeLessThan(5000)
   })
 
   it('shows the error of a failed call', async () => {

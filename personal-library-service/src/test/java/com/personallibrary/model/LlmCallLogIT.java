@@ -29,6 +29,12 @@ class LlmCallLogIT extends AbstractIntegrationTest {
                 "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"]}");
         PROMPTS.write("test/badjson.md", "---\nversion: 1\nrole: generation\nvendor: anthropic\n"
                 + "model: claude-opus-5-5\noutput-schema: schemas/answer.json\nvariables: []\n---\nanything\n");
+        PROMPTS.write("test/wrongshape.md", "---\nversion: 1\nrole: generation\nvendor: anthropic\n"
+                + "model: claude-opus-5-5\noutput-schema: schemas/answer.json\nvariables: []\n---\nanything\n");
+        PROMPTS.write("test/embeddings.md", "---\nversion: 1\nrole: embeddings\nvendor: openai\n"
+                + "model: text-embedding-3-small\nvariables: []\n---\nnot a generation prompt\n");
+        PROMPTS.write("test/render.md", PromptDirectory.prompt(1, "[word]", "## User\n{{word.inner}}\n"));
+        PROMPTS.write("test/broken.md", "---\nversion: 1\nrole: generation\n---\nno vendor, never valid\n");
         PROMPTS.write("test/orphan.md", PromptDirectory.prompt(1, "[]", "no responder exists for this"));
         PROMPTS.write("test/tools.md", PromptDirectory.prompt(1, "[]", "use the tool"));
     }
@@ -123,6 +129,75 @@ class LlmCallLogIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void stubEmbeddingsHaveTheSizeOfTheRequestedModel() {
+        EmbeddingGateway.Result large = embeddings.embed(new EmbeddingGateway.Call("openai", "text-embedding-3-large",
+                List.of("x"), EmbeddingGateway.Purpose.QUERY, CallContext.of("test.dims")));
+
+        assertThat(large.dimensions()).isEqualTo(3072);
+        assertThat(large.vectors().get(0)).hasSize(3072);
+    }
+
+    @Test
+    void answerThatViolatesTheSchemaIsRejectedButItsResponseIsKept() {
+        assertThatThrownBy(() -> generation.complete(PromptCall.of("test/wrongshape", Map.of(),
+                CallContext.of("test.wrongshape")))).isInstanceOf(ModelException.class).extracting("code")
+                .isEqualTo("MODEL_OUTPUT_INVALID");
+
+        Map<String, Object> row = jdbc.sql("SELECT * FROM llm_call WHERE purpose = 'test.wrongshape'").query()
+                .singleRow();
+        assertThat(row).containsEntry("status", "ERROR").containsEntry("response_text", "{\"answer\":5}");
+        assertThat((String) row.get("error")).startsWith("MODEL_OUTPUT_INVALID");
+    }
+
+    private Map<String, Object> failureRow(String purpose) {
+        return jdbc.sql("SELECT * FROM llm_call WHERE purpose = :p").param("p", purpose).query().singleRow();
+    }
+
+    @Test
+    void everyFailureBeforeTheVendorStillLeavesAnErrorRow() {
+        record Case(String purpose, PromptCall call, String code) {
+        }
+        List<Case> cases = List.of(
+                new Case("fail.notfound", PromptCall.of("test/nonexistent", Map.of(), CallContext.of("fail.notfound")),
+                        "PROMPT_NOT_FOUND"),
+                new Case("fail.invalid", PromptCall.of("test/broken", Map.of(), CallContext.of("fail.invalid")),
+                        "PROMPT_INVALID"),
+                new Case("fail.role", PromptCall.of("test/embeddings", Map.of(), CallContext.of("fail.role")),
+                        "PROMPT_WRONG_ROLE"),
+                new Case("fail.vars", PromptCall.of("test/echo", Map.of("other", "x"), CallContext.of("fail.vars")),
+                        "PROMPT_VARIABLES_MISMATCH"),
+                new Case("fail.render", PromptCall.of("test/render", Map.of("word", "x"), CallContext.of("fail.render")),
+                        "PROMPT_RENDER_FAILED"),
+                new Case("fail.vendor", PromptCall.of("test/echo", Map.of("text", "x"), CallContext.of("fail.vendor"))
+                        .withOverrides(ModelOverride.model("nonesuch", "m")), "MODEL_VENDOR_UNKNOWN"));
+
+        for (Case c : cases) {
+            assertThatThrownBy(() -> generation.complete(c.call())).as(c.purpose()).isInstanceOf(ModelException.class)
+                    .extracting("code").isEqualTo(c.code());
+            Map<String, Object> row = failureRow(c.purpose());
+            assertThat(row).as(c.purpose()).containsEntry("status", "ERROR").containsEntry("role", "generation");
+            assertThat((String) row.get("error")).as(c.purpose()).startsWith(c.code());
+            assertThat(row.get("request").toString()).as(c.purpose()).contains(c.call().promptId());
+        }
+        // the row of a prompt that was found names the prompt and its revision
+        Map<String, Object> vars = failureRow("fail.vars");
+        assertThat(vars).containsEntry("prompt_id", "test/echo");
+        assertThat(vars.get("prompt_revision_id")).isNotNull();
+    }
+
+    @Test
+    void embeddingFailuresBeforeTheVendorLeaveAnErrorRowToo() {
+        assertThatThrownBy(() -> embeddings.embed(new EmbeddingGateway.Call("nonesuch", "m", List.of("a", "b"),
+                EmbeddingGateway.Purpose.DOCUMENT, CallContext.of("fail.embed")))).isInstanceOf(ModelException.class)
+                .extracting("code").isEqualTo("MODEL_VENDOR_UNKNOWN");
+
+        Map<String, Object> row = failureRow("fail.embed");
+        assertThat(row).containsEntry("status", "ERROR").containsEntry("role", "embeddings")
+                .containsEntry("mode", "EMBEDDING");
+        assertThat(row.get("request").toString()).contains("\"a\"").contains("\"b\"");
+    }
+
+    @Test
     void variablesMustMatchTheDeclaration() {
         assertThatThrownBy(() -> generation.complete(PromptCall.of("test/echo", Map.of("other", "x"),
                 CallContext.of("test.vars")))).isInstanceOf(ModelException.class).extracting("code")
@@ -149,12 +224,13 @@ class LlmCallLogIT extends AbstractIntegrationTest {
                 CallContext.of("test.embed"))));
 
         assertThat(result.vectors()).hasSize(2);
-        assertThat(result.dimensions()).isEqualTo(1024);
+        assertThat(result.dimensions()).isEqualTo(1536); // the stub follows the size of the requested model
         Map<String, Object> row = row(result.callId());
         assertThat(row).containsEntry("mode", "EMBEDDING").containsEntry("role", "embeddings")
                 .containsEntry("trace_id", trace).containsEntry("vendor", "stub");
         assertThat((Integer) row.get("input_tokens")).isPositive();
-        assertThat(row.get("request").toString()).contains("\"inputCount\": 2").doesNotContain("0.0");
+        assertThat(row.get("request").toString()).contains("\"inputCount\": 2").contains("bounded context")
+                .doesNotContain("0.0");
         assertThat(row.get("response_text")).isNull();
     }
 

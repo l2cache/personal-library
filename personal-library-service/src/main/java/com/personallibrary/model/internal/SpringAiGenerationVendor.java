@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -54,6 +55,9 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
      */
     private final ToolCallingManager toolManager = ToolCallingManager.builder().build();
 
+    private static final tools.jackson.databind.json.JsonMapper PLAIN = tools.jackson.databind.json.JsonMapper
+            .builder().build();
+
     protected abstract ChatModel chatModel();
 
     /** Chat options of this vendor for the request; {@code tools} are the callbacks to offer, possibly empty. */
@@ -72,6 +76,8 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
         ChatResponse chat = chatModel().call(prompt);
         TokenUsage total = usageOf(chat.getMetadata().getUsage());
         int requests = 1;
+        List<Object> responses = new ArrayList<>();
+        responses.add(chatData(chat));
         while (chat.hasToolCalls()) {
             rounds.rounds++;
             if (rounds.rounds > rounds.max + 2) {
@@ -83,9 +89,12 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
             chat = chatModel().call(prompt);
             total = total.plus(usageOf(chat.getMetadata().getUsage()));
             requests++;
+            responses.add(chatData(chat));
         }
         Response response = map(chat, rounds);
         response.raw().put("requests", requests);
+        // Every vendor response as returned, in order: content blocks (text, thinking, tool use), ids, usage.
+        response.raw().put("responses", responses);
         return new Response(response.text(), total, response.answeringModel(), response.finishReason(),
                 response.raw());
     }
@@ -97,13 +106,18 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
         AtomicReference<ChatResponse> last = new AtomicReference<>();
         AtomicReference<Usage> usage = new AtomicReference<>();
         String[] finish = new String[1];
-        chatModel().stream(prompt).doOnNext(chunk -> {
+        List<Object> blocks = new ArrayList<>();
+        try {
+            chatModel().stream(prompt).doOnNext(chunk -> {
             String delta = text(chunk);
             if (!delta.isEmpty()) {
                 text.append(delta);
                 sink.accept(delta);
             }
             last.set(chunk);
+            if (delta.isEmpty() || chunk.hasToolCalls()) {
+                blocks.add(chatData(chunk));
+            }
             Usage u = chunk.getMetadata() == null ? null : chunk.getMetadata().getUsage();
             if (u != null && u.getTotalTokens() != null && u.getTotalTokens() > 0) {
                 usage.set(u);
@@ -112,11 +126,78 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
                     && chunk.getResult().getMetadata().getFinishReason() != null) {
                 finish[0] = chunk.getResult().getMetadata().getFinishReason();
             }
-        }).blockLast();
+            }).blockLast();
+        } catch (RuntimeException e) {
+            ChatResponse seen = last.get();
+            String seenModel = seen == null || seen.getMetadata() == null ? null : seen.getMetadata().getModel();
+            Response partial = response(text.toString(), usage.get(), seenModel, finish[0],
+                    seen == null || seen.getMetadata() == null ? null : seen.getMetadata().getId(), List.of());
+            partial.raw().put("interrupted", e.toString());
+            partial.raw().put("blocks", blocks);
+            throw new StreamInterruptedException(e, partial.usage(), seenModel, partial.raw());
+        }
         ChatResponse tail = last.get();
         String model = tail == null || tail.getMetadata() == null ? null : tail.getMetadata().getModel();
-        return response(text.toString(), usage.get(), model, finish[0], tail == null ? null
+        Response done = response(text.toString(), usage.get(), model, finish[0], tail == null ? null
                 : tail.getMetadata().getId(), List.of());
+        if (!blocks.isEmpty()) {
+            done.raw().put("blocks", blocks);
+        }
+        return done;
+    }
+
+    /** One vendor response as plain data: id, model, usage and every generation with its text and tool calls. */
+    private Map<String, Object> chatData(ChatResponse chat) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (chat.getMetadata() != null) {
+            data.put("id", chat.getMetadata().getId());
+            data.put("model", chat.getMetadata().getModel());
+            Usage u = chat.getMetadata().getUsage();
+            if (u != null) {
+                Map<String, Object> usageData = new LinkedHashMap<>();
+                usageData.put("promptTokens", u.getPromptTokens());
+                usageData.put("completionTokens", u.getCompletionTokens());
+                usageData.put("cacheReadInputTokens", u.getCacheReadInputTokens());
+                usageData.put("cacheWriteInputTokens", u.getCacheWriteInputTokens());
+                usageData.put("native", nativeUsageAsData(u.getNativeUsage()));
+                data.put("usage", usageData);
+            }
+        }
+        List<Object> generations = new ArrayList<>();
+        for (Generation g : chat.getResults()) {
+            Map<String, Object> block = new LinkedHashMap<>();
+            AssistantMessage out = g.getOutput();
+            if (out != null) {
+                block.put("text", out.getText());
+                if (out.hasToolCalls()) {
+                    block.put("toolCalls", out.getToolCalls().stream().map(t -> {
+                        Map<String, Object> call = new LinkedHashMap<>();
+                        call.put("id", t.id());
+                        call.put("type", t.type());
+                        call.put("name", t.name());
+                        call.put("arguments", t.arguments());
+                        return call;
+                    }).toList());
+                }
+                if (out.getMetadata() != null && !out.getMetadata().isEmpty()) {
+                    block.put("properties", plain(out.getMetadata()));
+                }
+            }
+            if (g.getMetadata() != null && g.getMetadata().getFinishReason() != null) {
+                block.put("finishReason", g.getMetadata().getFinishReason());
+            }
+            generations.add(block);
+        }
+        data.put("generations", generations);
+        return data;
+    }
+
+    private static Object plain(Object value) {
+        try {
+            return PLAIN.convertValue(value, Object.class);
+        } catch (RuntimeException e) {
+            return String.valueOf(value);
+        }
     }
 
     private Response map(ChatResponse chat, ToolRounds rounds) {
@@ -204,8 +285,15 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
                         result = "Tool budget exhausted. Answer with what you already know.";
                         entry.put("refused", true);
                     } else {
-                        result = tool.handler().apply(toolInput);
+                        try {
+                            result = tool.handler().apply(toolInput);
+                        } catch (RuntimeException e) {
+                            // The model is told, and decides what to do; the round budget still bounds the loop.
+                            result = "The tool failed: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+                            entry.put("error", e.toString());
+                        }
                     }
+                    entry.put("result", result);
                     rounds.invocations.add(entry);
                     return result;
                 }
