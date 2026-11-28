@@ -107,7 +107,8 @@ public class JobEngine {
     private void requeueOutdated(BookId bookId) {
         Set<StageKey> outdated = new LinkedHashSet<>();
         for (var finished : jobs.finished(bookId)) {
-            if (registry.contains(finished.stage()) && finished.stageVersion() < registry.version(finished.stage())) {
+            if (registry.contains(finished.stage()) && (finished.stageVersion() < registry.version(finished.stage())
+                    || isOutdated(finished, bookId))) {
                 outdated.add(finished.stage());
                 outdated.addAll(registry.dependents(finished.stage()));
             }
@@ -115,6 +116,20 @@ public class JobEngine {
         if (!outdated.isEmpty()) {
             int queued = jobs.requeue(bookId, outdated);
             log.info("Stage(s) {} of book {} changed since they ran; {} job(s) queued again", outdated, bookId, queued);
+        }
+    }
+
+    /** A finished (not failed) job whose stage says that its output no longer fits the book. */
+    private boolean isOutdated(JobRepository.Finished finished, BookId bookId) {
+        if (!"DONE".equals(finished.status()) && !"SKIPPED".equals(finished.status())) {
+            return false;
+        }
+        try {
+            return registry.get(finished.stage()).outdated(bookId);
+        } catch (RuntimeException e) {
+            log.warn("Could not tell whether stage {} of book {} is outdated: {}", finished.stage(), bookId,
+                    e.toString());
+            return false;
         }
     }
 
@@ -289,6 +304,7 @@ public class JobEngine {
                 : Instant.now().plus(properties.retryBackoff().multipliedBy(1L << (job.attempt() - 1)));
         log.warn("Stage {} of book {} failed (attempt {} of {}){}: {}", job.stage(), job.bookId(), job.attempt(),
                 properties.maxAttempts(), last ? "" : ", retrying", cause.toString());
+        log.debug("Stack of the failure of stage {}", job.stage(), cause);
         if (jobs.fail(job, describe(cause), retryAt) && last) {
             int blocked = jobs.block(job.bookId(), registry.dependents(job.stage()));
             log.warn("Stage {} of book {} is FAILED; {} stage(s) behind it are blocked", job.stage(), job.bookId(),

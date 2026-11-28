@@ -41,6 +41,17 @@ public interface Stage {
     }
 
     /**
+     * Whether the output of a finished job is no longer what the book needs although the code did not change (for
+     * example the embeddings are missing in a space that became active since). The next time the book's jobs are
+     * queued (startup, upload) such a stage runs again with the stages behind it. Only {@code DONE} and
+     * {@code SKIPPED} jobs are asked: a failed one waits for the retry. Must be cheap and must not write. Default:
+     * false.
+     */
+    default boolean outdated(com.personallibrary.shared.BookId bookId) {
+        return false;
+    }
+
+    /**
      * Whether the stage reads the extracted text. For a book whose PDF has no usable text layer the engine marks such
      * a stage {@code SKIPPED} (with the reason) instead of running it; stages that do not read the text (cover, PDF
      * page labels, contents from the outline or the owner) keep running. Default: false.

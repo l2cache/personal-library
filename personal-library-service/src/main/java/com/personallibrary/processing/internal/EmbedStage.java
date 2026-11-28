@@ -1,0 +1,209 @@
+package com.personallibrary.processing.internal;
+
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import com.personallibrary.model.EmbeddingGateway;
+import com.personallibrary.processing.EmbeddingSpace;
+import com.personallibrary.processing.EmbeddingSpaces;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.shared.BookId;
+
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * {@code EMBED}: embeds the chunks of a book that have no vector in the active embedding space, in three separate
+ * steps so that the vectors can come from another route (a vendor batch) without touching the others:
+ * <ol>
+ *   <li><b>plan</b> - which chunks lack a vector and how they are grouped into requests ({@link EmbeddingPlanner});</li>
+ *   <li><b>obtain</b> - the vectors of one request ({@link VectorProvider}; here {@link SyncVectorProvider});</li>
+ *   <li><b>store</b> - the vectors of one request in one short transaction ({@link #store}); the progress counters of
+ *       the book follow in the same transaction.</li>
+ * </ol>
+ * A chunk that already has a vector in the space is never sent again, so running the stage on a book whose text did not
+ * change costs no request. The book is ready for questions in the space when the last vector is stored (the stage's
+ * final transaction states it); a stage that ends with a chunk still lacking its vector fails instead of finishing.
+ *
+ * <p>The stage is also {@linkplain #outdated outdated} when the active space changed to one the book has no vectors in:
+ * that is the "additional indexing" of a book for a second embedding vendor.
+ */
+@Component
+class EmbedStage implements Stage {
+
+    private final EmbeddingSpaces spaces;
+    private final EmbeddingGateway gateway;
+    private final VectorProvider provider;
+    private final EmbeddingStates states;
+    private final IndexingProperties properties;
+    private final JdbcTemplate jdbc;
+
+    EmbedStage(EmbeddingSpaces spaces, EmbeddingGateway gateway, VectorProvider provider, EmbeddingStates states,
+            IndexingProperties properties, JdbcTemplate jdbc) {
+        this.spaces = spaces;
+        this.gateway = gateway;
+        this.provider = provider;
+        this.states = states;
+        this.properties = properties;
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public StageKey key() {
+        return StageKey.EMBED;
+    }
+
+    @Override
+    public Set<StageKey> after() {
+        return Set.of(StageKey.CHUNK);
+    }
+
+    /** Also run again when the chunks are rebuilt; what is already embedded costs nothing. */
+    @Override
+    public Set<StageKey> softAfter() {
+        return Set.of(StageKey.CHUNK);
+    }
+
+    @Override
+    public boolean requiresTextLayer() {
+        return true;
+    }
+
+    @Override
+    public boolean outdated(BookId bookId) {
+        EmbeddingSpace space = spaces.active();
+        return missing(jdbc, bookId, space) > 0;
+    }
+
+    @Override
+    public StageOutcome runOnline(StageContext context) {
+        BookId bookId = context.bookId();
+        EmbeddingSpace space = spaces.active();
+        EmbeddingGateway.Limits limits = gateway.limits(space.vendor(), space.model());
+        List<EmbeddingPlanner.ChunkRef> missing = jdbc.query("""
+                SELECT c.id, c.token_count FROM chunk c
+                WHERE c.book_id = ? AND NOT EXISTS (SELECT 1 FROM chunk_embedding e
+                                                    WHERE e.chunk_id = c.id AND e.space_id = ?)
+                ORDER BY c.ordinal""", (rs, n) -> new EmbeddingPlanner.ChunkRef(rs.getObject(1, UUID.class), rs.getInt(2)),
+                bookId.value(), space.id());
+        List<List<EmbeddingPlanner.ChunkRef>> batches = EmbeddingPlanner.plan(missing, limits, properties);
+
+        int requests = 0;
+        long tokens = 0;
+        int embedded = 0;
+        for (List<EmbeddingPlanner.ChunkRef> batch : batches) {
+            context.checkActive();
+            List<VectorProvider.Item> items = load(batch);
+            VectorProvider.Vectors vectors = provider.obtain(context, space, items);
+            context.checkActive();
+            int stored = context.fenced(t -> store(t, bookId, space, items, vectors.vectors()));
+            requests++;
+            tokens += vectors.tokens();
+            embedded += stored;
+        }
+        int total = jdbc.queryForObject("SELECT count(*)::int FROM chunk WHERE book_id = ?", Integer.class,
+                bookId.value());
+        int finalRequests = requests;
+        long finalTokens = tokens;
+        int finalEmbedded = embedded;
+        return context.complete(t -> {
+            states.refresh(t, bookId, space);
+            long lacking = missing(t, bookId, space);
+            if (lacking > 0) {
+                throw new IllegalStateException(lacking + " of " + total + " chunks still have no vector in "
+                        + space.key());
+            }
+            String where = space.key() + " (" + space.dimensions() + " dimensions)";
+            if (total == 0) {
+                return StageOutcome.done("No chunks to embed");
+            }
+            if (finalRequests == 0) {
+                return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks are already embedded in %s; "
+                        + "no embedding request", total, where));
+            }
+            return StageOutcome.done(String.format(Locale.ROOT, "%,d of %,d chunks embedded in %s: %d request%s, "
+                    + "%,d tokens", finalEmbedded, total, where, finalRequests, finalRequests == 1 ? "" : "s",
+                    finalTokens));
+        });
+    }
+
+    private static long missing(JdbcTemplate t, BookId bookId, EmbeddingSpace space) {
+        return t.queryForObject("""
+                SELECT count(*) FROM chunk c WHERE c.book_id = ? AND NOT EXISTS (
+                    SELECT 1 FROM chunk_embedding e WHERE e.chunk_id = c.id AND e.space_id = ?)""", Long.class,
+                bookId.value(), space.id());
+    }
+
+    private List<VectorProvider.Item> load(List<EmbeddingPlanner.ChunkRef> batch) {
+        UUID[] ids = batch.stream().map(EmbeddingPlanner.ChunkRef::id).toArray(UUID[]::new);
+        Map<UUID, String> texts = jdbc.query("SELECT id, text FROM chunk WHERE id = ANY (?)",
+                ps -> ps.setArray(1, ps.getConnection().createArrayOf("uuid", ids)),
+                rs -> {
+                    Map<UUID, String> found = new java.util.HashMap<>();
+                    while (rs.next()) {
+                        found.put(rs.getObject(1, UUID.class), rs.getString(2));
+                    }
+                    return found;
+                });
+        List<VectorProvider.Item> items = new ArrayList<>();
+        for (UUID id : ids) {
+            String text = texts.get(id);
+            if (text != null) { // a chunk that was replaced meanwhile is simply not embedded
+                items.add(new VectorProvider.Item(id, text));
+            }
+        }
+        return items;
+    }
+
+    /**
+     * Stores one request's vectors (a chunk that no longer exists or already has its vector is skipped) and updates
+     * the book's counters in the same transaction. Returns how many were stored.
+     */
+    private int store(JdbcTemplate t, BookId bookId, EmbeddingSpace space, List<VectorProvider.Item> items,
+            List<float[]> vectors) {
+        int[] counts = t.batchUpdate("""
+                INSERT INTO chunk_embedding (chunk_id, space_id, book_id, embedding)
+                SELECT c.id, ?, c.book_id, CAST(? AS vector) FROM chunk c WHERE c.id = ?
+                ON CONFLICT (chunk_id, space_id) DO NOTHING""", new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                ps.setInt(1, space.id());
+                ps.setString(2, literal(vectors.get(i)));
+                ps.setObject(3, items.get(i).chunkId());
+            }
+
+            @Override
+            public int getBatchSize() {
+                return items.size();
+            }
+        });
+        states.refresh(t, bookId, space);
+        int stored = 0;
+        for (int c : counts) {
+            stored += Math.max(c, 0) > 0 || c == java.sql.Statement.SUCCESS_NO_INFO ? 1 : 0;
+        }
+        return stored;
+    }
+
+    /** The text form pgvector reads: {@code [0.1,0.2,...]}. */
+    static String literal(float[] vector) {
+        StringBuilder text = new StringBuilder(vector.length * 10 + 2).append('[');
+        for (int i = 0; i < vector.length; i++) {
+            if (i > 0) {
+                text.append(',');
+            }
+            text.append(vector[i]);
+        }
+        return text.append(']').toString();
+    }
+}

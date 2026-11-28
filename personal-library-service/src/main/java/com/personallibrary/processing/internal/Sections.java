@@ -54,6 +54,12 @@ public class Sections {
                 (Long) head.get(0)[1], (String) head.get(0)[2], rows));
     }
 
+    /** When the tree of the book was built; it changes with every rebuild, so it identifies the tree generation. */
+    public Optional<java.time.Instant> builtAt(BookId bookId) {
+        return jdbc.query("SELECT built_at FROM section_tree WHERE book_id = ?",
+                (rs, n) -> rs.getTimestamp(1).toInstant(), bookId.value()).stream().findFirst();
+    }
+
     /** The deepest section whose range holds the character; empty when the tree is not current or has none. */
     public Optional<Section> sectionAt(BookId bookId, long charOffset) {
         List<Section> found = jdbc.query(SELECT + " " + """

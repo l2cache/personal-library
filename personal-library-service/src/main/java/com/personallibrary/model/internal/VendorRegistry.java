@@ -42,6 +42,8 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
         VendorProperties.Vendor anthropic = properties.anthropic();
         VendorProperties.Vendor openai = properties.openai();
         VendorProperties.Vendor typesafe = properties.typesafe();
+        VendorProperties.Vendor voyage = properties.voyage();
+        keyPresent.put(VoyageEmbeddingVendor.KEY, voyage.hasKey());
         keyPresent.put(TypeSafeDecisionVendor.KEY, typesafe.hasKey());
         keyPresent.put(AnthropicGenerationVendor.KEY, anthropic.hasKey());
         keyPresent.put(OpenAiGenerationVendor.KEY, openai.hasKey());
@@ -64,6 +66,10 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
             decisions.put(TypeSafeDecisionVendor.KEY, new TypeSafeDecisionVendor(typesafe.apiKey(),
                     typesafe.baseUrl(), typesafe.maxConcurrency(), decision));
         }
+        if (voyage.hasKey()) {
+            embeddings.put(VoyageEmbeddingVendor.KEY, new VoyageEmbeddingVendor(voyage.apiKey(), voyage.baseUrl(),
+                    voyage.timeout(), voyage.maxRetries(), java.time.Duration.ofSeconds(2)));
+        }
         decisions.put(StubVendor.KEY, stubDecisions);
         generation.put(StubVendor.KEY, stub);
         embeddings.put(StubVendor.KEY, stub);
@@ -76,6 +82,7 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
                 OpenAiGenerationVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION,
                         ModelRole.EMBEDDINGS),
                 TypeSafeDecisionVendor.KEY, Set.of(ModelRole.CLASSIFICATION),
+                VoyageEmbeddingVendor.KEY, Set.of(ModelRole.EMBEDDINGS),
                 StubVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS));
     }
 
@@ -97,7 +104,7 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
     List<VendorStatus> status() {
         List<VendorStatus> result = new ArrayList<>();
         for (String key : List.of(AnthropicGenerationVendor.KEY, OpenAiGenerationVendor.KEY,
-                TypeSafeDecisionVendor.KEY, StubVendor.KEY)) {
+                TypeSafeDecisionVendor.KEY, VoyageEmbeddingVendor.KEY, StubVendor.KEY)) {
             Map<ModelRole, Boolean> roles = new EnumMap<>(ModelRole.class);
             for (ModelRole role : adapters().get(key)) {
                 roles.put(role, hasCredentials(key));

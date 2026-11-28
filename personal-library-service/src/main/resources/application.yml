@@ -73,6 +73,17 @@ personal-library:
     typesafe:
       api-key: ${PL_TYPESAFE_API_KEY:}
       base-url: https://api.typesafe.ai
+    voyage:
+      api-key: ${PL_VOYAGE_API_KEY:}
+      base-url: https://api.voyageai.com
+      max-retries: 6                # a 429 or 5xx is repeated with backoff up to this many times
+  indexing:                       # chunks and embedding requests, see documentation/processing/chunking.md
+    chunk-target-tokens: 700      # a chunk is closed at a paragraph or sentence end once it reaches this size
+    chunk-max-tokens: 900         # no chunk is longer
+    chunk-min-tokens: 80          # a shorter last chunk of a section text is joined to the one before it
+    overlap-fraction: 0.15        # the share of the target that a chunk repeats from the previous one
+    embed-batch-texts: 64         # most texts in one embedding request
+    embed-batch-tokens: 40000     # most estimated tokens in one embedding request
   decision:                       # classification decisions, see documentation/model/classification.md
     interactive-slots: 2          # requests per vendor that interactive calls may have in flight at once
     background:
@@ -102,7 +113,8 @@ personal-library:
     substitutions:                # used only while the requested vendor has no API key
       anthropic: { vendor: openai, model: gpt-5.5 }
       typesafe: { vendor: openai, model: gpt-6-luna }
-    embeddings: { vendor: openai, model: text-embedding-3-small }
+      voyage: { vendor: openai, model: text-embedding-3-small }
+    embeddings: { vendor: voyage, model: voyage-4 }
     stub:
       batch-latency: 0s
     catalog:
@@ -121,6 +133,7 @@ personal-library:
       - { vendor: openai, model: gpt-6-luna, roles: [classification] }
       - { vendor: typesafe, model: jev-1.14.0, roles: [classification] }
       - { vendor: typesafe, model: jev-latest, roles: [classification] }
+      - { vendor: voyage, model: voyage-4, roles: [embeddings], dimensions: 1024 }
       - { vendor: openai, model: text-embedding-3-small, roles: [embeddings], dimensions: 1536 }
       - { vendor: openai, model: text-embedding-3-large, roles: [embeddings], dimensions: 3072 }
       - { vendor: stub, model: stub, roles: [generation, classification, embeddings],

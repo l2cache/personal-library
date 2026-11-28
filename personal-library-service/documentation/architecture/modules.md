@@ -27,7 +27,7 @@ module.
 | `organization` | tags, categories, reading state, collections | shared, catalog |
 | `processing` | stage pipeline, text, sections, chunks, embeddings | shared, storage, model, catalog |
 | `knowledge` | classification, summaries, concept graph, overlap | shared, processing, model, organization |
-| `retrieval` | scope resolution, hybrid search | shared, processing, organization |
+| `retrieval` | scope resolution, hybrid search | shared, processing, organization, model |
 | `conversation` | conversations, answers, citations | shared, retrieval, model, knowledge |
 | `discovery` | discovery queries, related books | shared, knowledge, retrieval, model |
 | `system` | application information, settings | shared, model |

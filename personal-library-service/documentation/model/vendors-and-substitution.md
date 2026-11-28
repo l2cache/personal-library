@@ -14,13 +14,25 @@ How a model call picks the vendor and model that answer it, and how the three ga
 - `model/ModelStatus` (public read port, `ModelsOverview`) - what `system/web/ModelsController` shows at `GET /api/models`; `POST /api/models/test` runs the `system/ping` prompt through `GenerationGateway`.
 - `application.yml` under `personal-library.models` - catalog, substitutions, defaults.
 
+## Voyage embeddings
+
+`VoyageEmbeddingVendor` (key `voyage`, model `voyage-4`, 1024 dimensions by default, 32K token context; 1,000 texts and
+320K tokens per request) calls **only** `POST https://api.voyageai.com/v1/embeddings` with `Authorization: Bearer <key>`
+(`personal-library.vendors.voyage.base-url` exists for tests; production uses the official host). The body is `input`,
+`model`, `input_type` (`document` for chunks, `query` for questions), `truncation: false` (a text over the context is
+an error, never silently cut) and `output_dimension` when the catalog names one; the answer is ordered by `index`, tokens
+come from `usage.total_tokens`. Retries: a 429 or 5xx or an I/O error is repeated up to `max-retries` (6) times with exponential
+backoff from 2 s plus jitter, at least the `Retry-After` the vendor sent, at most 60 s; 401/403 is `VENDOR_AUTH_FAILED` at once; another 4xx
+is a final `MODEL_CALL_FAILED`; an exhausted 429 is `VENDOR_RATE_LIMITED`. Every attempt is recorded in the call log
+(`RawExchange`), the vectors are not. Tests: `VoyageEmbeddingVendorTest` (local HTTP server), live `EmbeddingLiveTest`.
+
 ## Roles and vendors
 
 A role is what a call needs: `generation`, `classification` (typed decisions) or `embeddings`. A vendor serves one or
 more roles and is available for a role when its API key is present. Registered vendors: `anthropic` (generation),
-`openai` (generation, classification, embeddings), `typesafe` (classification) and `stub` (everything, offline). Spring
+`openai` (generation, classification, embeddings), `voyage` (embeddings), `typesafe` (classification) and `stub` (everything, offline). Spring
 AI auto-configuration is switched off (`spring.ai.model.*: none`); the adapters build the Spring AI chat, embedding and
-decision models themselves from `PL_ANTHROPIC_API_KEY` / `PL_OPENAI_API_KEY` / `PL_TYPESAFE_API_KEY`, so a missing key
+decision models themselves from `PL_ANTHROPIC_API_KEY` / `PL_OPENAI_API_KEY` / `PL_VOYAGE_API_KEY` / `PL_TYPESAFE_API_KEY`, so a missing key
 never fails startup and nothing calls a vendor at startup.
 
 ### Classification vendors
@@ -83,8 +95,10 @@ Callers therefore never need to know vendor quirks.
   is summed. A tool handler that throws does not abort the call: the model receives the failure as the tool result,
   the loop stays bounded by `maxRounds`, and the tokens of earlier rounds are kept. After `maxRounds` the tool result tells the model the budget is exhausted; a model that keeps asking
   fails with `MODEL_TOOL_LOOP`.
-- `EmbeddingGateway` - embeds texts with the configured embedding vendor (default `openai` / `text-embedding-3-small`,
-  1536 dimensions). The stub vendor produces deterministic hashed vectors of the size of the model that was
+- `EmbeddingGateway` - embeds texts with the configured embedding vendor (default `voyage` / `voyage-4`, 1024
+  dimensions; without `PL_VOYAGE_API_KEY` it is substituted by `openai` / `text-embedding-3-small`, 1536 dimensions).
+  `defaultModel()` returns the model after substitution (vendor, model, dimensions: the embedding space) and `limits(vendor, model)`
+  what one request may hold. `Call.purpose` is `DOCUMENT` (chunks) or `QUERY` (questions). The stub vendor produces deterministic hashed vectors of the size of the model that was
   **requested** (the catalog `dimensions`), so a test can vary the embedding space by naming another model.
 - `BatchGateway` - submits items and polls. Only the stub implementation exists: items are answered at submit and
   completion is delayed by `personal-library.models.stub.batch-latency`. The batch id is a plain UUID.

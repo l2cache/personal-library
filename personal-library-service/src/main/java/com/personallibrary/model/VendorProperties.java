@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  */
 @ConfigurationProperties("personal-library.vendors")
 public record VendorProperties(@DefaultValue Vendor anthropic, @DefaultValue Vendor openai,
-        @DefaultValue Vendor typesafe) {
+        @DefaultValue Vendor typesafe, @DefaultValue Vendor voyage) {
 
     /**
      * @param baseUrl        overrides the vendor's default endpoint (used by tests against a local server)

@@ -14,6 +14,7 @@ import com.personallibrary.catalog.IdentField;
 import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.catalog.IndexingStatus;
 import com.personallibrary.catalog.PageRange;
+import com.personallibrary.catalog.QuestionReadiness;
 import com.personallibrary.storage.BlobInfo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -36,7 +37,7 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
         @Schema(nullable = true) String description, Map<String, FieldSource> sources,
         IndexingMode indexingMode, List<PageRange> tocPages, boolean hasCover, long version,
         IdentificationState identificationState, @Schema(nullable = true) String identificationFailure,
-        @Schema(nullable = true) UUID identificationCallId) {
+        @Schema(nullable = true) UUID identificationCallId, @Schema(nullable = true) QuestionReadiness questions) {
 
     public record AuthorRef(UUID id, String name) {
     }
@@ -61,7 +62,7 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
                 book.indexingMode(),
                 PageRange.parse(book.tocPages()), view.hasCover(), book.version(),
                 book.identificationStatus().state(), book.identificationStatus().failure(),
-                book.identificationStatus().callId());
+                book.identificationStatus().callId(), view.questions());
     }
 
     private static String key(IdentField field) {

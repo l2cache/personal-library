@@ -13,6 +13,8 @@ public record StageKey(String value) {
     public static final StageKey TOC_LOCATE = new StageKey("TOC_LOCATE");
     public static final StageKey TOC_PARSE = new StageKey("TOC_PARSE");
     public static final StageKey SECTION_MAP = new StageKey("SECTION_MAP");
+    public static final StageKey CHUNK = new StageKey("CHUNK");
+    public static final StageKey EMBED = new StageKey("EMBED");
 
     public StageKey {
         if (!FORMAT.matcher(value).matches()) {

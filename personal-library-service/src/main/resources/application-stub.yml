@@ -8,3 +8,5 @@ personal-library:
       api-key: ""
     typesafe:
       api-key: ""
+    voyage:
+      api-key: ""

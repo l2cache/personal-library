@@ -42,6 +42,43 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
     }
 
     @Override
+    public ModelInfo defaultModel() {
+        if (defaultModel == null || defaultModel.vendor() == null || defaultModel.model() == null) {
+            throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_NOT_IN_CATALOG",
+                    "No embedding model is configured");
+        }
+        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, defaultModel.vendor(), defaultModel.model(),
+                ModelOverride.NONE);
+        Integer dimensions = dimensions(resolved);
+        if (dimensions == null) {
+            throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_NOT_IN_CATALOG",
+                    "The catalog names no vector size for " + resolved.vendor() + "/" + resolved.model());
+        }
+        return new ModelInfo(resolved.vendor(), resolved.model(), dimensions, resolved.vendorRequested(),
+                resolved.modelRequested());
+    }
+
+    @Override
+    public Limits limits(String vendor, String model) {
+        return switch (vendor) {
+            case "voyage" -> new Limits(1000, 320_000, 32_000);
+            case "openai" -> new Limits(2048, 300_000, 8_000);
+            default -> new Limits(1000, 1_000_000, 8_000);
+        };
+    }
+
+    /** The vector size of the resolved model; the stub stands in for the requested model, so it has that size. */
+    private Integer dimensions(ResolvedModel resolved) {
+        Integer dimensions = catalog.capabilities(resolved.vendor(), resolved.model()).dimensions();
+        if ("stub".equals(resolved.vendor()) && !"stub".equals(resolved.vendorRequested())) {
+            Integer requested = catalog.capabilities(resolved.vendorRequested(), resolved.modelRequested())
+                    .dimensions();
+            dimensions = requested != null ? requested : dimensions;
+        }
+        return dimensions;
+    }
+
+    @Override
     public Result embed(Call call) {
         Instant started = Instant.now();
         String vendor = call.vendor() != null ? call.vendor() : defaultModel.vendor();
@@ -79,15 +116,9 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
         }
         ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, vendor, model, ModelOverride.NONE);
         entry.model = resolved;
-        ModelCapabilities caps = catalog.capabilities(resolved.vendor(), resolved.model());
         entry.parameter("source", resolved.source());
         // The stub vendor stands in for the requested model, so it produces vectors of that model's size.
-        Integer dimensions = caps.dimensions();
-        if ("stub".equals(resolved.vendor()) && !"stub".equals(resolved.vendorRequested())) {
-            Integer requested = catalog.capabilities(resolved.vendorRequested(), resolved.modelRequested())
-                    .dimensions();
-            dimensions = requested != null ? requested : dimensions;
-        }
+        Integer dimensions = dimensions(resolved);
         if (dimensions != null) {
             entry.parameter("dimensions", dimensions);
         }

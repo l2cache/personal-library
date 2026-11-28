@@ -50,6 +50,33 @@ public interface EmbeddingGateway {
             long latencyMs) {
     }
 
+    /**
+     * The embedding model a call without vendor and model uses, after substitution (a vendor without a key is
+     * replaced by the configured alternative; the stub profile answers with the stub): the vendor and model that will
+     * produce the vectors and their size. Together they identify an embedding space.
+     *
+     * @param requestedVendor the vendor the configuration names; differs from {@code vendor} when substituted
+     */
+    record ModelInfo(String vendor, String model, int dimensions, String requestedVendor, String requestedModel) {
+
+        public boolean substituted() {
+            return !vendor.equals(requestedVendor) || !model.equals(requestedModel);
+        }
+    }
+
+    /** What one request to an embedding model may hold: the texts, the tokens in all of them and in one text. */
+    record Limits(int maxTexts, int maxRequestTokens, int maxTextTokens) {
+    }
+
+    /**
+     * @throws ModelException {@code MODEL_NOT_IN_CATALOG} when no embedding model is configured, or the vendor
+     *                        errors of the resolver when neither the model nor its substitute can be called
+     */
+    ModelInfo defaultModel();
+
+    /** The request limits of the vendor's embedding model. */
+    Limits limits(String vendor, String model);
+
     /** Embeds all texts in one vendor request and logs it; the vectors are not stored in the call log. */
     Result embed(Call call);
 }

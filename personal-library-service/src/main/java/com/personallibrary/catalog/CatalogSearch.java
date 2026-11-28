@@ -45,7 +45,7 @@ public class CatalogSearch {
     /** A line of the catalog grid (the {@code book_card} read model). */
     public record BookCard(UUID id, String title, List<String> authors, String originalFilename, int pageCount,
             IndexingStatus indexingStatus, IdentificationState identificationState, Instant catalogReadyAt,
-            boolean hasCover, boolean favorite, ReadingStatus readingStatus) {
+            boolean hasCover, boolean favorite, ReadingStatus readingStatus, QuestionReadiness questions) {
     }
 
     /** One page of the catalog grid; {@code nextCursor} is null on the last page. */
@@ -76,7 +76,7 @@ public class CatalogSearch {
 
     private static final String COLUMNS = "c.book_id, c.title, c.authors, c.original_filename, c.page_count, c.status,"
             + " c.identification_state, c.catalog_ready_at, c.has_cover, c.favorite, c.reading_status, c.created_at,"
-            + " c.title_search";
+            + " c.title_search, c.questions_ready_at, c.questions_space";
 
     private final JdbcClient jdbc;
     private final CriteriaReferences references;
@@ -281,7 +281,9 @@ public class CatalogSearch {
                 rs.getInt("page_count"), IndexingStatus.valueOf(rs.getString("status")),
                 IdentificationState.valueOf(rs.getString("identification_state")),
                 rs.getObject("catalog_ready_at", OffsetDateTime.class).toInstant(), rs.getBoolean("has_cover"),
-                rs.getBoolean("favorite"), ReadingStatus.valueOf(rs.getString("reading_status")));
+                rs.getBoolean("favorite"), ReadingStatus.valueOf(rs.getString("reading_status")),
+                QuestionReadiness.of(rs.getString("questions_space"),
+                        rs.getObject("questions_ready_at", OffsetDateTime.class)));
     }
 
     /** A decoded cursor: the sort key (text form) and the book id. It carries the sort and the criteria digest. */

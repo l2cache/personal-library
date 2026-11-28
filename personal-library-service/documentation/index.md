@@ -23,6 +23,9 @@ repository `CLAUDE.md`.
 | [processing/printed-pages.md](processing/printed-pages.md) | Changing how printed page labels are decided or inferred from headers and footers; `GET /api/books/{id}/pages` sources |
 | [processing/toc-location.md](processing/toc-location.md) | Changing how the table-of-contents pages are located (user pages, outline, scoring) |
 | [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, the degraded-stage outcome, or reading the sections of a book (`SectionService`); `GET /api/books/{id}/sections` |
+| [processing/chunking.md](processing/chunking.md) | Changing how the text is cut into chunks (sizes, kinds, overlap), the `chunk` tables, or how chunks are replaced when the text or the tree changes |
+| [processing/embedding-spaces.md](processing/embedding-spaces.md) | Changing embeddings, the embedding space (vendor + model + dimensions), its HNSW index, the readiness of a book for questions, or the plan/obtain/store structure of `EMBED` |
+| [retrieval/passage-search.md](retrieval/passage-search.md) | Searching passages: vector, full-text and hybrid search, scopes (books, collection predicate, section range), the result shape |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

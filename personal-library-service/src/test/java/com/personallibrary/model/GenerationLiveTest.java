@@ -178,8 +178,9 @@ class GenerationLiveTest extends AbstractIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "PL_OPENAI_API_KEY", matches = ".+")
     void openAiEmbeddings() {
-        EmbeddingGateway.Result r = embeddings.embed(EmbeddingGateway.Call.of(List.of("ping"),
-                EmbeddingGateway.Purpose.QUERY, CallContext.of("live.embed")));
+        EmbeddingGateway.Result r = embeddings.embed(new EmbeddingGateway.Call("openai",
+                "text-embedding-3-small", List.of("ping"), EmbeddingGateway.Purpose.QUERY,
+                CallContext.of("live.embed")));
 
         assertThat(r.model().vendor()).isEqualTo("openai");
         assertThat(r.vectors()).hasSize(1);

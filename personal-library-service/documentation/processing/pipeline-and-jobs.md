@@ -4,7 +4,8 @@ The durable, per-book stage pipeline that runs after a book is catalogued: the j
 lease fence, the stage contract, status aggregation, restart behaviour and how to add a stage. Module `processing`. The
 local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md](printed-pages.md) and
 [toc-location.md](toc-location.md); the model stages `TOC_PARSE` and `SECTION_MAP` are in
-[toc-and-sections.md](toc-and-sections.md).
+[toc-and-sections.md](toc-and-sections.md); `CHUNK` and `EMBED` are in [chunking.md](chunking.md) and
+[embedding-spaces.md](embedding-spaces.md).
 
 ## Code locations
 
@@ -92,7 +93,7 @@ shows its reason.
 `READY`, `FAILED` and `NO_TEXT_LAYER`. `READY` means "every registered stage finished", which today is "text, printed
 page labels, contents location and the section tree are stored". It does not mean that the book can be used in chat or
 discovery: no stage sets
-such a readiness, and the UI shows `READY` as "text extracted". The stage list in the processing resource says what
+such a readiness, and the UI shows `READY` as "Ready for questions" when the book is also embedded, see [embedding-spaces.md](embedding-spaces.md). The stage list in the processing resource says what
 each stage did. When a stage is added to the application, the existing books get its job at the next start and their
 status returns to `RUNNING` until it finishes; the stage list shows why.
 
@@ -136,6 +137,15 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
   (`JobEngine.settle`): the fallback they made without it is rebuilt, once. A soft dependent that is running when the
   stage completes has its own completion turned into a new run: `JobRepository.finish` puts the job back to `PENDING`
   (attempts reset) when a soft predecessor finished after the execution started.
+- `Stage.outdated(bookId)` (default false) lets a stage say that the output of its finished job no longer fits the
+  book although neither code nor text changed: `CHUNK` when the chunking settings changed, `EMBED` when the book lacks
+  vectors in the active embedding space. `JobEngine.enqueue` asks it for `DONE`/`SKIPPED` jobs only (a failed job waits for
+  the retry endpoint) and queues the stage with everything behind it, exactly as for a version change. It must be cheap
+  and must not write.
+- **Recipe: soft + hard rerun.** `CHUNK` depends hard on `SECTION_MAP` and softly on it as well (`after` and `softAfter`):
+  the hard edge makes it wait for the section map, the soft edge makes it run again whenever the section map finishes
+  again (a rerun after `TOC_PARSE` finished late, a version bump, a new text generation). `EMBED` does the same for `CHUNK`.
+  A stage that must follow a predecessor's *every* result, not only its first, declares both.
 - `Stage.version()` is the version of a stage's output; `processing_job.stage_version` records the version a job last
   ran with: it is set when the job is created and when it is claimed. `JobEngine.enqueue` (every upload, and every
   startup for every catalog-ready book) queues again the finished jobs whose stage has a higher version, with every
@@ -180,8 +190,9 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 2. Do the work with `checkActive()` at every unit; write intermediate output with `context.fenced`; finish with
    `return context.complete(jdbc -> { ...final writes...; return StageOutcome.done(summary); })`. A stage without
    output of its own (it calls another service) may just return the outcome.
-3. Add the display name to the UI's `features/processing/stages.ts`.
-4. Existing books get the new job at the next start.
+3. When its output can become stale without a code or text change, implement `outdated`.
+4. Add the display name to the UI's `features/processing/stages.ts`.
+5. Existing books get the new job at the next start.
 
 ## Settings
 

@@ -28,7 +28,8 @@ public class BookService {
     }
 
     /** Everything about one book: the aggregate, its file, authors resolved, cover presence. */
-    public record BookView(Book book, BlobInfo file, List<Author> authors, boolean hasCover) {
+    public record BookView(Book book, BlobInfo file, List<Author> authors, boolean hasCover,
+            QuestionReadiness questions) {
     }
 
     /** An encoded cover image; {@code id} identifies its immutable bytes and serves as the ETag. */
@@ -165,7 +166,11 @@ public class BookService {
         List<Author> bookAuthors = authors.find(book.authors().stream().map(BookAuthor::authorId).toList());
         boolean hasCover = jdbc.sql("SELECT EXISTS (SELECT 1 FROM book_image WHERE book_id = :id AND kind = 'COVER')")
                 .param("id", book.id()).query(Boolean.class).single();
-        return new BookView(book, entry.file(), bookAuthors, hasCover);
+        QuestionReadiness questions = jdbc.sql("SELECT space_key, ready_at FROM book_question_readiness WHERE book_id = :id")
+                .param("id", book.id()).query((rs, n) -> QuestionReadiness.of(rs.getString("space_key"),
+                        rs.getObject("ready_at", java.time.OffsetDateTime.class)))
+                .optional().orElse(null);
+        return new BookView(book, entry.file(), bookAuthors, hasCover, questions);
     }
 
     private static void change(Map<IdentField, Sourced> fields, IdentField field, String value, boolean clearable) {

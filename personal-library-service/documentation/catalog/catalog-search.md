@@ -78,6 +78,11 @@ One row per catalog-ready book, written in the transaction that changes the book
   year, status, cover flag, and the search columns `title_search` and `authors_search` (lower case, unaccented),
   `search_tsv` (`simple` configuration, title weight A, authors B, subtitle C; no stemming, so every language works and
   prefixes are searched).
+- Readiness columns `questions_ready_at` and `questions_space`: the book can be used for questions in that embedding
+  space. Written by `IndexingProgress.setQuestionReadiness` (called by `processing` in the transaction that stores the last
+  vector; null clears it) together with `book_question_readiness`, and copied by the projector from that table when the
+  card is written; the card, `GET /api/books` and `GET /api/books/{id}` show it as `questions {space, readyAt}`. See
+  [../processing/embedding-spaces.md](../processing/embedding-spaces.md).
 - Facet columns (`BookCardFacets.write`, called by `organization`): `favorite`, `reading_status`, `tag_ids`,
   `category_ids`. The projector's upsert never writes them. It publishes `BookCardRefreshed` only when the card is
   created (`RETURNING xmax = 0`), and `organization` fills the facets in the same transaction, so a card is never

@@ -224,7 +224,7 @@ class LlmCallLogIT extends AbstractIntegrationTest {
                 CallContext.of("test.embed"))));
 
         assertThat(result.vectors()).hasSize(2);
-        assertThat(result.dimensions()).isEqualTo(1536); // the stub follows the size of the requested model
+        assertThat(result.dimensions()).isEqualTo(1024); // the stub follows the size of the requested model
         Map<String, Object> row = row(result.callId());
         assertThat(row).containsEntry("mode", "EMBEDDING").containsEntry("role", "embeddings")
                 .containsEntry("trace_id", trace).containsEntry("vendor", "stub");
