@@ -1,3 +1,8 @@
-# Offline profile: deterministic stub model vendor, no API keys needed.
+# Offline profile: deterministic stub model vendor, no API keys needed. Keys in the environment are ignored.
 personal-library:
   model-profile: stub
+  vendors:
+    anthropic:
+      api-key: ""
+    openai:
+      api-key: ""

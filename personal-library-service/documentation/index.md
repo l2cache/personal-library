@@ -11,3 +11,7 @@ repository `CLAUDE.md`.
 | [storage/pdf-large-objects.md](storage/pdf-large-objects.md) | Storing, reading or range-reading PDFs; changing `pdf_blob`; anything that touches PostgreSQL large objects |
 | [storage/cache.md](storage/cache.md) | Needing a local file of a PDF (PDFBox); the cache directory, its budget and eviction; the rule that the cache is disposable |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
+| [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
+| [model/prompts.md](model/prompts.md) | Writing or editing a prompt file; hot reload, revisions, validation; adding a prompt validator |
+| [model/llm-call-log.md](model/llm-call-log.md) | Reading or changing the `llm_call` table, the call-log endpoints or what a call row records |
+| [model/stub-vendor.md](model/stub-vendor.md) | Writing offline tests or e2e flows that need model answers; adding a `StubResponder` |

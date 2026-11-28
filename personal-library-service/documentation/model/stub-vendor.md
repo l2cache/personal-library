@@ -1,0 +1,24 @@
+# Stub vendor
+
+An offline vendor that serves every role. Integration tests, the e2e stack and any run with
+`personal-library.model-profile=stub` (`application-stub.yml`) use it.
+
+## Code locations
+
+- `model/internal/StubVendor`, `StubBatchGateway`, `PingStubResponder`; `model/StubResponder` is the extension point.
+
+## Behavior
+
+- Under the `stub` profile the resolver sends every call to `stub` and ignores API keys. The call row still records the
+  vendor and model that were requested, so e2e runs exercise the real resolution logic.
+- Generation: the `StubResponder` bean whose `promptId()` equals the prompt id builds the text from the rendered
+  request. A prompt without a responder fails the call, which keeps tests honest about what they rely on.
+  `system/ping` answers with the word it was asked to repeat.
+- Embeddings: deterministic hashed bag-of-words vectors of the configured dimension (1024 for `stub`), so texts that
+  share words are closer.
+- Batches: items are answered at submit; `personal-library.models.stub.batch-latency` (default `0s`) delays completion.
+
+## How to add a responder
+
+Create a `@Component` implementing `StubResponder` in the module that owns the prompt; component scanning finds it,
+there is no registry. Tests can add responders as beans in a `@TestConfiguration`.

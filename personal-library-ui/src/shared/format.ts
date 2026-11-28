@@ -10,3 +10,14 @@ export function formatBytes(bytes: number): string {
   }
   return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${UNITS[unit]}`
 }
+
+
+/** Milliseconds as "640 ms" or "1.5 s". */
+export function formatDuration(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
+}
+
+/** An ISO instant in the reader's locale and time zone. */
+export function formatInstant(iso: string): string {
+  return new Date(iso).toLocaleString()
+}

@@ -2,7 +2,7 @@
 
 # Names of the variables that may live at Windows user scope (a shell started before they were added lacks them).
 $script:UserScopeVariables = @(
-    'PL_ANTHROPIC_API_KEY', 'PL_OPENAI_API_KEY', 'PL_VOYAGE_API_KEY', 'PL_JEV_BASE_URL', 'PL_JEV_API_KEY'
+    'PL_ANTHROPIC_API_KEY', 'PL_OPENAI_API_KEY', 'PL_VOYAGE_API_KEY', 'PL_TYPESAFE_API_KEY'
 )
 
 function Import-UserScopeVariables {
@@ -15,4 +15,50 @@ function Import-UserScopeVariables {
             }
         }
     }
+}
+
+function Get-GitBranch {
+    # The current branch name ("HEAD" when detached, empty outside a git checkout).
+    param([string]$Directory)
+    $branch = git -C $Directory rev-parse --abbrev-ref HEAD 2>$null
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$branch".Trim()
+}
+
+function Assert-RealStackAllowed {
+    # The real stack (project "personal-library", the owner's data directory) belongs to master: a worktree would
+    # replace the owner's containers and could migrate the real database with unmerged migrations.
+    param([string]$Directory, [switch]$AllowNonMaster)
+    $branch = Get-GitBranch $Directory
+    if ($branch -ne 'master' -and -not $AllowNonMaster) {
+        throw "Refusing to touch the real stack from branch '$branch': only 'master' may. " +
+            "Use .\scripts\e2e.ps1 -Instance <name> -KeepRunning for a dev stack, or pass -AllowNonMaster " +
+            "together with a non-real PL_DATA_DIR."
+    }
+}
+
+function Get-DataRoot {
+    # The personal-library-data directory next to the MAIN checkout, the same for every worktree.
+    param([string]$Directory)
+    $common = git -C $Directory rev-parse --path-format=absolute --git-common-dir 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($common)) {
+        # Not a git checkout: fall back to the layout of the repository (data directory next to the checkout).
+        return [IO.Path]::GetFullPath((Join-Path $Directory '..\..\personal-library-data'))
+    }
+    $mainCheckout = Split-Path -Parent ([IO.Path]::GetFullPath("$common".Trim()))
+    return Join-Path (Split-Path -Parent $mainCheckout) 'personal-library-data'
+}
+
+function Get-InstancePorts {
+    # Ports of an e2e instance. "step-NN" and "step-NNb" use 18100 + code / 55500 + code with code = NN * 10 (+ 5 for
+    # a "b" step), so parallel steps never collide. Any other name gets a stable slot in 18400.. / 55800.. derived
+    # from the name; two names that hash to the same slot must pass explicit ports.
+    param([string]$Instance)
+    if ($Instance -match '^step-(\d+)(b?)$') {
+        $code = [int]$Matches[1] * 10 + $(if ($Matches[2]) { 5 } else { 0 })
+        return @{ Http = 18100 + $code; Postgres = 55500 + $code }
+    }
+    $hash = 0
+    foreach ($c in $Instance.ToCharArray()) { $hash = ($hash * 31 + [int]$c) % 100 }
+    return @{ Http = 18400 + $hash; Postgres = 55800 + $hash }
 }

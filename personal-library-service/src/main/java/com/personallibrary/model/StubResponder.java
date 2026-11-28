@@ -1,0 +1,27 @@
+package com.personallibrary.model;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Produces the answer of the offline stub vendor for one prompt id. Implement it as a bean next to the code that owns
+ * the prompt; beans are discovered by component scan, there is no registry to edit.
+ */
+public interface StubResponder {
+
+    /** Id of the generation prompt this responder answers. */
+    String promptId();
+
+    /** @return the answer text; JSON when the prompt declares an output schema */
+    String respond(Request request);
+
+    /**
+     * @param variables the variables the prompt was rendered with
+     * @param system    the rendered system section, may be empty
+     * @param user      the rendered user section
+     * @param tools     tools offered to the model; a responder may invoke their handlers itself
+     */
+    record Request(String promptId, Map<String, Object> variables, String system, String user,
+            String outputSchemaJson, List<GenerationTool> tools) {
+    }
+}
