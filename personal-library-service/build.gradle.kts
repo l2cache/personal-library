@@ -39,7 +39,7 @@ dependencies {
     implementation("org.springframework.ai:spring-ai-openai")
     implementation("org.springframework.ai:spring-ai-systemone") // TypeSafe System One decision model
     implementation("com.samskivert:jmustache")
-    implementation("org.yaml:snakeyaml")
+    implementation("org.snakeyaml:snakeyaml-engine:3.0.1")
     implementation(libs.pdfbox)
     implementation(libs.json.schema.validator)
     implementation("org.postgresql:postgresql") // large-object API in storage

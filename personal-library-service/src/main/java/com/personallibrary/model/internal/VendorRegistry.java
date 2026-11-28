@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import com.personallibrary.model.ModelException;
 import com.personallibrary.model.ModelResolver;
+import com.personallibrary.model.DecisionProperties;
 import com.personallibrary.model.ModelRole;
 import com.personallibrary.model.VendorProperties;
 
@@ -34,7 +35,8 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
     private final Map<String, DecisionVendor> decisions = new LinkedHashMap<>();
     private final Map<String, Boolean> keyPresent = new LinkedHashMap<>();
 
-    VendorRegistry(VendorProperties properties, StubVendor stub, StubDecisionVendor stubDecisions) {
+    VendorRegistry(VendorProperties properties, DecisionProperties decision, StubVendor stub,
+            StubDecisionVendor stubDecisions) {
         VendorProperties.Vendor anthropic = properties.anthropic();
         VendorProperties.Vendor openai = properties.openai();
         VendorProperties.Vendor typesafe = properties.typesafe();
@@ -54,11 +56,11 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
         }
         if (openai.hasKey()) {
             decisions.put(OpenAiDecisionVendor.KEY, new OpenAiDecisionVendor(openai.apiKey(), openai.baseUrl(),
-                    openai.timeout(), openai.maxConcurrency()));
+                    openai.maxConcurrency(), decision));
         }
         if (typesafe.hasKey()) {
             decisions.put(TypeSafeDecisionVendor.KEY, new TypeSafeDecisionVendor(typesafe.apiKey(),
-                    typesafe.baseUrl(), typesafe.timeout(), typesafe.maxConcurrency()));
+                    typesafe.baseUrl(), typesafe.maxConcurrency(), decision));
         }
         decisions.put(StubVendor.KEY, stubDecisions);
         generation.put(StubVendor.KEY, stub);

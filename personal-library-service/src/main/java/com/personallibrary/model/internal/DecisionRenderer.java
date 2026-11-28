@@ -29,6 +29,14 @@ final class DecisionRenderer {
             return itemKey == null ? name : name + "#" + itemKey;
         }
 
+        /**
+         * A choice with fewer than two options cannot be put to a vendor (every vendor needs at least two); the
+         * gateway answers it itself, see {@link DecisionAcceptance#local}.
+         */
+        boolean decidedLocally() {
+            return type == DecisionSpec.Type.CHOICE && options.size() < DecisionSpecParser.MIN_CHOICES;
+        }
+
         List<String> optionNames() {
             return type == DecisionSpec.Type.CHOICE ? List.copyOf(options.keySet())
                     : type == DecisionSpec.Type.SCORE ? levels.stream().map(DecisionSpec.Level::label).toList()
@@ -99,8 +107,9 @@ final class DecisionRenderer {
                         optionContext.put("value", entry);
                     }
                     optionContext.put("index", index++);
-                    String name = q.optionName() != null ? PromptTemplates.render(q.optionName(), optionContext)
-                            : String.valueOf(optionContext.get("key"));
+                    String name = normalise(q.optionName() != null
+                            ? PromptTemplates.render(q.optionName(), optionContext)
+                            : String.valueOf(optionContext.get("key")), q);
                     String description = q.optionDescription() == null ? ""
                             : PromptTemplates.render(q.optionDescription(), optionContext);
                     if (options.put(name, description) != null) {
@@ -109,7 +118,7 @@ final class DecisionRenderer {
                 }
             }
             for (Map.Entry<String, String> e : q.options().entrySet()) {
-                if (options.put(e.getKey(), PromptTemplates.render(e.getValue(), context)) != null) {
+                if (options.put(normalise(e.getKey(), q), PromptTemplates.render(e.getValue(), context)) != null) {
                     throw invalid("Question " + q.name() + " has two options named " + e.getKey());
                 }
             }
@@ -117,10 +126,6 @@ final class DecisionRenderer {
                 throw new ModelException(HttpStatus.BAD_REQUEST, "DECISION_TOO_MANY_OPTIONS",
                         "Question " + q.name() + " has " + options.size() + " options, the limit is "
                                 + DecisionSpecParser.MAX_CHOICES + "; shortlist them first");
-            }
-            if (options.size() < DecisionSpecParser.MIN_CHOICES) {
-                throw invalid("Question " + q.name() + " has " + options.size() + " options, at least "
-                        + DecisionSpecParser.MIN_CHOICES + " are needed");
             }
         }
         List<DecisionSpec.Level> levels = new ArrayList<>();
@@ -130,6 +135,19 @@ final class DecisionRenderer {
         }
         return new RenderedQuestion(q.name(), itemKey, vendorName, q.type(), instructions, yes, no,
                 java.util.Collections.unmodifiableMap(options), List.copyOf(levels), q);
+    }
+
+    /**
+     * An option name as the vendor will see it: Unicode NFC and no surrounding whitespace, so two names that a
+     * vendor would treat as one are caught here instead of producing an ambiguous answer.
+     */
+    private static String normalise(String name, DecisionSpec.Question q) {
+        String normalised = java.text.Normalizer.normalize(name == null ? "" : name, java.text.Normalizer.Form.NFC)
+                .strip();
+        if (normalised.isEmpty()) {
+            throw invalid("Question " + q.name() + " has an option with an empty name");
+        }
+        return normalised;
     }
 
     /** The key of a list item: its {@code key} entry when it is a map, otherwise the item itself or its position. */

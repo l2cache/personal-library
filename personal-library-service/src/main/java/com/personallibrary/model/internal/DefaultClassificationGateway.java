@@ -45,6 +45,8 @@ class DefaultClassificationGateway implements ClassificationGateway {
     private final LlmCallLog callLog;
     /** Parsed structure by stored revision: a revision never changes, so parsing happens once. */
     private final Map<UUID, DecisionSpec> specs = new ConcurrentHashMap<>();
+    /** The revision whose spec is cached, by decision id, so a superseded revision's spec is evicted. */
+    private final Map<String, UUID> specOwner = new ConcurrentHashMap<>();
 
     DefaultClassificationGateway(PromptRepository prompts, ModelResolver resolver, VendorRegistry vendors,
             LlmCallLog callLog) {
@@ -93,8 +95,8 @@ class DefaultClassificationGateway implements ClassificationGateway {
             throw new ModelException(HttpStatus.BAD_REQUEST, "PROMPT_WRONG_ROLE",
                     "Prompt " + doc.id() + " has role " + doc.role().key() + ", not classification");
         }
-        DefaultGenerationGateway.checkVariables(doc, call.variables());
-        DecisionSpec spec = specs.computeIfAbsent(doc.revisionId(), id -> parse(doc));
+        PromptVariables.check(doc, call.variables());
+        DecisionSpec spec = spec(doc);
         DecisionRenderer.Rendered rendered;
         try {
             rendered = DecisionRenderer.render(spec, call.variables());
@@ -117,20 +119,37 @@ class DefaultClassificationGateway implements ClassificationGateway {
             base.parameter("substitution", resolved.substitutionReason());
         }
 
-        List<List<DecisionRenderer.RenderedQuestion>> batches = DecisionSplitter.split(rendered.state(),
-                rendered.questions(), vendor.limits());
+        // Questions that cannot be put to a vendor (fewer than two options) are answered here, see DecisionAcceptance.
+        Map<String, DecisionAnswer> answers = new LinkedHashMap<>();
+        List<DecisionRenderer.RenderedQuestion> local = new ArrayList<>();
+        List<DecisionRenderer.RenderedQuestion> remote = new ArrayList<>();
+        for (DecisionRenderer.RenderedQuestion q : rendered.questions()) {
+            if (q.decidedLocally()) {
+                local.add(q);
+                answers.put(q.key(), DecisionAcceptance.local(q));
+            } else {
+                remote.add(q);
+            }
+        }
+        Map<String, Object> localResult = new LinkedHashMap<>();
+        local.forEach(q -> localResult.put(q.key(), resultOf(q, answers.get(q.key()))));
+        List<List<DecisionRenderer.RenderedQuestion>> batches = DecisionSplitter.split(rendered.state(), remote,
+                vendor.limits());
         if (batches.isEmpty()) {
             base.request.put("questions", List.of());
+            if (!local.isEmpty()) {
+                base.request.put("decidedLocally", local.stream().map(DefaultClassificationGateway::describe).toList());
+            }
             base.parameter("split", "0/0");
-            base.timing(started, Instant.now()).succeeded(Map.of(), Map.of("answers", Map.of()), null,
+            base.parameter("thresholds", thresholds(local, calibration));
+            base.timing(started, Instant.now()).succeeded(Map.of(), Map.of("answers", localResult), null,
                     TokenUsage.NONE, null);
             UUID id = record(base, progress);
             return new DecisionOutcome(id, progress.rows, resolved, resolved.model(), doc.version(),
-                    doc.revisionId(), TokenUsage.NONE, 0, Map.of(), rendered.itemKeys());
+                    doc.revisionId(), TokenUsage.NONE, 0, orderedAnswers(rendered, answers), rendered.itemKeys());
         }
 
         Deque<List<DecisionRenderer.RenderedQuestion>> pending = new ArrayDeque<>(batches);
-        Map<String, DecisionAnswer> answers = new LinkedHashMap<>();
         TokenUsage usage = TokenUsage.NONE;
         String answeringModel = null;
         int total = batches.size();
@@ -149,6 +168,12 @@ class DefaultClassificationGateway implements ClassificationGateway {
             entry.request.put("variables", base.request.get("variables"));
             entry.request.put("state", rendered.state());
             entry.request.put("questions", batch.stream().map(DefaultClassificationGateway::describe).toList());
+            if (sent == 1 && !local.isEmpty()) {
+                entry.request.put("decidedLocally", local.stream().map(DefaultClassificationGateway::describe)
+                        .toList());
+                entry.parameters.put("thresholds", thresholds(java.util.stream.Stream.concat(batch.stream(),
+                        local.stream()).toList(), calibration));
+            }
             Instant requestStarted = Instant.now();
             entry.startedAt = requestStarted;
 
@@ -158,6 +183,9 @@ class DefaultClassificationGateway implements ClassificationGateway {
                         batch, call.priority()));
             } catch (RuntimeException e) {
                 ModelException failure = DecisionErrors.translate(e);
+                if (e instanceof DecisionVendorFailure f && !f.raw().isEmpty()) {
+                    entry.response = f.raw();
+                }
                 entry.timing(requestStarted, Instant.now()).failed(LlmCallEntry.describe(failure));
                 record(entry, progress);
                 log.warn("Decision request {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
@@ -173,19 +201,14 @@ class DefaultClassificationGateway implements ClassificationGateway {
 
             Map<String, Object> result = new LinkedHashMap<>();
             Map<String, DecisionAnswer> requestAnswers = new LinkedHashMap<>();
-            try {
-                for (DecisionRenderer.RenderedQuestion q : batch) {
-                    DecisionAnswer answer = DecisionAcceptance.apply(q, response.answers().get(q.vendorName()),
-                            calibration);
-                    requestAnswers.put(q.key(), answer);
-                    result.put(q.key(), resultOf(q, answer));
-                }
-            } catch (ModelException e) {
-                entry.timing(requestStarted, Instant.now()).succeeded(response.raw(), Map.of("answers", result), null,
-                        response.usage(), response.answeringModel());
-                entry.failed(LlmCallEntry.describe(e));
-                record(entry, progress);
-                throw e;
+            for (DecisionRenderer.RenderedQuestion q : batch) {
+                DecisionAnswer answer = DecisionAcceptance.apply(q, response.answers().get(q.vendorName()),
+                        calibration);
+                requestAnswers.put(q.key(), answer);
+                result.put(q.key(), resultOf(q, answer));
+            }
+            if (sent == 1) {
+                result.putAll(localResult);
             }
             entry.timing(requestStarted, Instant.now()).succeeded(response.raw(), Map.of("answers", result), null,
                     response.usage(), response.answeringModel());
@@ -197,14 +220,34 @@ class DefaultClassificationGateway implements ClassificationGateway {
             }
         }
 
+        long latency = Instant.now().toEpochMilli() - started.toEpochMilli();
+        return new DecisionOutcome(progress.rows.get(0), progress.rows, resolved,
+                answeringModel != null ? answeringModel : resolved.model(), doc.version(), doc.revisionId(), usage,
+                latency, orderedAnswers(rendered, answers), rendered.itemKeys());
+    }
+
+    /** The answers in the order of the file's questions. */
+    private static Map<String, DecisionAnswer> orderedAnswers(DecisionRenderer.Rendered rendered,
+            Map<String, DecisionAnswer> answers) {
         Map<String, DecisionAnswer> ordered = new LinkedHashMap<>();
         for (DecisionRenderer.RenderedQuestion q : rendered.questions()) {
             ordered.put(q.key(), answers.get(q.key()));
         }
-        long latency = Instant.now().toEpochMilli() - started.toEpochMilli();
-        return new DecisionOutcome(progress.rows.get(0), progress.rows, resolved,
-                answeringModel != null ? answeringModel : resolved.model(), doc.version(), doc.revisionId(), usage,
-                latency, ordered, rendered.itemKeys());
+        return ordered;
+    }
+
+    /** The parsed spec of the revision; revisions of the same decision that were superseded are dropped. */
+    private DecisionSpec spec(PromptDocument doc) {
+        DecisionSpec spec = specs.get(doc.revisionId());
+        if (spec == null) {
+            spec = parse(doc);
+            specs.put(doc.revisionId(), spec);
+            UUID previous = specOwner.put(doc.id(), doc.revisionId());
+            if (previous != null && !previous.equals(doc.revisionId())) {
+                specs.remove(previous);
+            }
+        }
+        return spec;
     }
 
     private static DecisionSpec parse(PromptDocument doc) {
@@ -221,6 +264,9 @@ class DefaultClassificationGateway implements ClassificationGateway {
         for (DecisionRenderer.RenderedQuestion q : batch) {
             Map<String, Object> t = new LinkedHashMap<>();
             t.put("acceptAt", q.spec().acceptAtFor(vendor));
+            if (q.type() == DecisionSpec.Type.YES_NO) {
+                t.put("rejectAt", q.spec().rejectAtFor(vendor));
+            }
             if (q.spec().minLevel() != null) {
                 t.put("minLevel", q.spec().minLevel());
             }
@@ -266,12 +312,18 @@ class DefaultClassificationGateway implements ClassificationGateway {
             m.put("itemKey", q.itemKey());
         }
         switch (answer) {
-            case DecisionAnswer.YesNo y -> m.put("probability", y.probability());
+            case DecisionAnswer.YesNo y -> {
+                m.put("probability", y.probability());
+                m.put("confidentNo", y.confidentNo());
+            }
             case DecisionAnswer.Choice c -> {
                 m.put("option", c.option());
                 m.put("confidence", c.confidence());
                 m.put("probabilities", c.probabilities());
                 m.put("abstained", c.abstained());
+                if (c.local()) {
+                    m.put("local", true);
+                }
             }
             case DecisionAnswer.Score s -> {
                 m.put("value", s.value());
@@ -283,6 +335,11 @@ class DefaultClassificationGateway implements ClassificationGateway {
             case DecisionAnswer.Refused r -> {
                 m.put("refused", true);
                 m.put("reason", r.reason());
+            }
+            case DecisionAnswer.Failed f -> {
+                m.put("failed", true);
+                m.put("code", f.code());
+                m.put("reason", f.reason());
             }
         }
         m.put("accepted", answer.accepted());

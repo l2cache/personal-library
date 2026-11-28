@@ -80,18 +80,44 @@ public final class DecisionOutcome {
         return typed(question, itemKey, DecisionAnswer.ScoreAnswer.class);
     }
 
-    /** True when the question exists and its answer is accepted; false when refused, below threshold or unknown. */
+    /**
+     * True when the answer to the question is accepted; false when it is refused, failed or below its threshold.
+     *
+     * @throws ModelException {@code DECISION_QUESTION_UNKNOWN} when the decision has no such question or item key, so
+     *                        a typo never reads as "nothing accepted"
+     */
     public boolean accepted(String question, String itemKey) {
+        return answer(question, itemKey).accepted();
+    }
+
+    /** The answer to a question as {@link DecisionAnswer}, for any type. */
+    public DecisionAnswer answer(String question, String itemKey) {
         DecisionAnswer answer = answers.get(key(question, itemKey));
-        return answer != null && answer.accepted();
+        if (answer == null) {
+            throw unknown(question, itemKey);
+        }
+        return answer;
     }
 
-    /** The item keys of a {@code for-each} question in the order of the list, empty for any other question. */
+    /** The question's answer is usable (not refused and not failed). */
+    public boolean usable(String question, String itemKey) {
+        return answer(question, itemKey).isUsable();
+    }
+
+    /**
+     * The item keys of a {@code for-each} question in the order of the list; empty when the list was empty.
+     *
+     * @throws ModelException {@code DECISION_QUESTION_UNKNOWN} when the decision has no such {@code for-each} question
+     */
     public List<String> itemKeys(String question) {
-        return itemKeys.getOrDefault(question, List.of());
+        List<String> keys = itemKeys.get(question);
+        if (keys == null) {
+            throw unknown(question, null);
+        }
+        return keys;
     }
 
-    /** Item keys whose answer to {@code question} is accepted, in list order. */
+    /** Item keys whose answer to {@code question} is accepted, in list order; unknown questions throw. */
     public List<String> acceptedItems(String question) {
         List<String> accepted = new ArrayList<>();
         for (String itemKey : itemKeys(question)) {
@@ -102,6 +128,33 @@ public final class DecisionOutcome {
         return accepted;
     }
 
+    /** Item keys of {@code question} whose answer is a confident no (yes-no with {@code reject-at}), in list order. */
+    public List<String> confidentNoItems(String question) {
+        List<String> no = new ArrayList<>();
+        for (String itemKey : itemKeys(question)) {
+            if (answer(question, itemKey) instanceof DecisionAnswer.YesNo y && y.confidentNo()) {
+                no.add(itemKey);
+            }
+        }
+        return no;
+    }
+
+    /** Answers by key that carry no usable result: refused or failed. Empty when every question was answered. */
+    public Map<String, DecisionAnswer> unusableAnswers() {
+        Map<String, DecisionAnswer> unusable = new LinkedHashMap<>();
+        answers.forEach((k, v) -> {
+            if (!v.isUsable()) {
+                unusable.put(k, v);
+            }
+        });
+        return unusable;
+    }
+
+    /** Every question has a usable answer. */
+    public boolean complete() {
+        return unusableAnswers().isEmpty();
+    }
+
     /** All answers by key ({@code name} or {@code name#itemKey}), in file order. */
     public Map<String, DecisionAnswer> answers() {
         return answers;
@@ -110,14 +163,18 @@ public final class DecisionOutcome {
     private <T extends DecisionAnswer> T typed(String question, String itemKey, Class<T> type) {
         DecisionAnswer answer = answers.get(key(question, itemKey));
         if (answer == null) {
-            throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "DECISION_QUESTION_UNKNOWN",
-                    "The decision has no question " + key(question, itemKey));
+            throw unknown(question, itemKey);
         }
         if (!type.isInstance(answer)) {
             throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "DECISION_QUESTION_TYPE",
                     "Question " + key(question, itemKey) + " is not of the requested type");
         }
         return type.cast(answer);
+    }
+
+    private static ModelException unknown(String question, String itemKey) {
+        return new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "DECISION_QUESTION_UNKNOWN",
+                "The decision has no question " + key(question, itemKey));
     }
 
     public UUID callId() {

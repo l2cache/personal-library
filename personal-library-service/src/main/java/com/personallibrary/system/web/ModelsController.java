@@ -105,19 +105,22 @@ class ModelsController {
         }
     }
 
+    /** One part per question; a refused or failed question says so instead of disappearing from the summary. */
     private static String summary(DecisionOutcome outcome) {
-        StringBuilder text = new StringBuilder();
-        if (outcome.yesNo("billing") instanceof DecisionAnswer.YesNo y) {
-            text.append("billing: ").append(y.accepted() ? "yes" : "no").append(" (").append(round(y.probability()))
-                    .append(")");
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        for (String question : java.util.List.of("billing", "tone", "urgency")) {
+            DecisionAnswer answer = outcome.answer(question, null);
+            String text = switch (answer) {
+                case DecisionAnswer.YesNo y -> (y.accepted() ? "yes" : y.confidentNo() ? "no" : "unsure") + " ("
+                        + round(y.probability()) + ")";
+                case DecisionAnswer.Choice c -> c.option() + " (" + round(c.confidence()) + ")";
+                case DecisionAnswer.Score s -> s.levelLabel() + " (" + round(s.value()) + ")";
+                case DecisionAnswer.Refused r -> "refused" + (r.reason() == null ? "" : ": " + r.reason());
+                case DecisionAnswer.Failed f -> "failed, " + f.code() + ": " + f.reason();
+            };
+            parts.add(question + ": " + text);
         }
-        if (outcome.choice("tone") instanceof DecisionAnswer.Choice c) {
-            text.append("; tone: ").append(c.option()).append(" (").append(round(c.confidence())).append(")");
-        }
-        if (outcome.score("urgency") instanceof DecisionAnswer.Score s) {
-            text.append("; urgency: ").append(s.levelLabel()).append(" (").append(round(s.value())).append(")");
-        }
-        return text.toString();
+        return String.join("; ", parts);
     }
 
     private static String round(double value) {

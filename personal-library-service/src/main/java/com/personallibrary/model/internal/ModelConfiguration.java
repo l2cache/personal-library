@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.personallibrary.model.DecisionProperties;
 import com.personallibrary.model.ModelCatalog;
 import com.personallibrary.model.ModelProperties;
 import com.personallibrary.model.ModelResolver;
@@ -19,7 +20,7 @@ import com.personallibrary.model.VendorProperties;
  * clients are created by {@link VendorRegistry} only for vendors with a key.
  */
 @Configuration
-@EnableConfigurationProperties({ ModelProperties.class, VendorProperties.class })
+@EnableConfigurationProperties({ ModelProperties.class, VendorProperties.class, DecisionProperties.class })
 class ModelConfiguration {
 
     @Bean
@@ -28,8 +29,8 @@ class ModelConfiguration {
     }
 
     @Bean
-    StubDecisionVendor stubDecisionVendor(List<StubDecider> deciders) {
-        return new StubDecisionVendor(deciders);
+    StubDecisionVendor stubDecisionVendor(List<StubDecider> deciders, DecisionProperties properties) {
+        return new StubDecisionVendor(deciders, properties);
     }
 
     @Bean

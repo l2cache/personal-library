@@ -258,16 +258,8 @@ class DefaultGenerationGateway implements GenerationGateway {
         return batchId != null ? "BATCH" : mode;
     }
 
-    static void checkVariables(PromptDocument doc, Map<String, Object> given) {
-        Set<String> declared = Set.copyOf(doc.variables());
-        List<String> problems = new ArrayList<>();
-        declared.stream().filter(v -> !given.containsKey(v)).sorted().forEach(v -> problems.add("missing " + v));
-        given.keySet().stream().filter(v -> !declared.contains(v)).sorted()
-                .forEach(v -> problems.add("undeclared " + v));
-        if (!problems.isEmpty()) {
-            throw new ModelException(HttpStatus.BAD_REQUEST, "PROMPT_VARIABLES_MISMATCH",
-                    "Variables of " + doc.id() + " do not match its declaration: " + String.join(", ", problems));
-        }
+    private static void checkVariables(PromptDocument doc, Map<String, Object> given) {
+        PromptVariables.check(doc, given);
     }
 
     /** Hands the row to the call log once; a failure to store it is logged there and never thrown. */

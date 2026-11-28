@@ -47,12 +47,25 @@ record DecisionSpec(String state, Map<String, Question> questions) {
      * @param abstain            choice only: the option that means "none of these"
      * @param acceptAt           threshold for acceptance, 0..1
      * @param acceptAtByVendor   threshold per answering vendor, overrides {@code acceptAt}
+     * @param rejectAt           yes-no only: probability at or below which "no" is confident; null means half of
+     *                           {@code acceptAt}
+     * @param rejectAtByVendor   yes-no only: {@code rejectAt} per answering vendor
      * @param minLevel           score only: lowest {@code nearestLevel} that can be accepted, counted from 0
      */
     record Question(String name, Type type, String instructions, String forEach, String criteriaYes,
             String criteriaNo, Map<String, String> options, String optionsFrom, String optionName,
             String optionDescription, List<Level> levels, String abstain, double acceptAt,
-            Map<String, Double> acceptAtByVendor, Integer minLevel) {
+            Map<String, Double> acceptAtByVendor, Integer minLevel, Double rejectAt,
+            Map<String, Double> rejectAtByVendor) {
+
+        /** The default band: probabilities up to half the acceptance threshold are a confident no. */
+        double rejectAtFor(String vendor) {
+            Double override = vendor == null ? null : rejectAtByVendor.get(vendor);
+            if (override != null) {
+                return override;
+            }
+            return rejectAt != null ? rejectAt : acceptAtFor(vendor) / 2;
+        }
 
         double acceptAtFor(String vendor) {
             Double override = vendor == null ? null : acceptAtByVendor.get(vendor);

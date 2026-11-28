@@ -23,6 +23,9 @@ final class DecisionErrors {
     }
 
     static ModelException translate(RuntimeException e) {
+        if (e instanceof DecisionVendorFailure f) {
+            return translate(f.original());
+        }
         if (e instanceof ModelException me) {
             return me;
         }

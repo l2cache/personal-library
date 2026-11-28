@@ -42,6 +42,10 @@ interface DecisionVendor {
     record RawRefusal(String reason) implements Raw {
     }
 
+    /** The vendor's answer to this question is missing or of the wrong type; the other answers are unaffected. */
+    record RawInvalid(String reason) implements Raw {
+    }
+
     /**
      * @param answers        by the question's {@code vendorName}
      * @param answeringModel the versioned model id the vendor reports

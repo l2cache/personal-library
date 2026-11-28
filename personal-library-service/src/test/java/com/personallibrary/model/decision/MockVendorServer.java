@@ -28,7 +28,12 @@ public final class MockVendorServer implements AutoCloseable {
     }
 
     /** What the mock answers. */
-    public record Reply(int status, String body, Map<String, String> headers) {
+    public record Reply(int status, String body, Map<String, String> headers, long delayMillis) {
+
+        public Reply(int status, String body, Map<String, String> headers) {
+            this(status, body, headers, 0);
+        }
+
         public static Reply json(String body) {
             return new Reply(200, body, Map.of());
         }
@@ -39,6 +44,11 @@ public final class MockVendorServer implements AutoCloseable {
 
         public static Reply status(int status, String body, Map<String, String> headers) {
             return new Reply(status, body, headers);
+        }
+
+        /** The same reply, sent after {@code millis} milliseconds. */
+        public Reply after(long millis) {
+            return new Reply(status, body, headers, millis);
         }
     }
 
@@ -53,6 +63,8 @@ public final class MockVendorServer implements AutoCloseable {
             throw new UncheckedIOException(e);
         }
         server.createContext("/", this::handle);
+        // Concurrent handlers: a slow reply must not hold up the other requests of a test.
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
         server.start();
     }
 
@@ -84,14 +96,26 @@ public final class MockVendorServer implements AutoCloseable {
                 Map.copyOf(exchange.getRequestHeaders()), new String(body, StandardCharsets.UTF_8));
         requests.add(recorded);
         Reply reply = handler.apply(recorded);
+        if (reply.delayMillis() > 0) {
+            try {
+                Thread.sleep(reply.delayMillis());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         byte[] out = reply.body().getBytes(StandardCharsets.UTF_8);
         reply.headers().forEach((k, v) -> exchange.getResponseHeaders().add(k, v));
         exchange.getResponseHeaders().add("Content-Type", "application/json");
-        exchange.sendResponseHeaders(reply.status(), out.length == 0 ? -1 : out.length);
-        if (out.length > 0) {
-            exchange.getResponseBody().write(out);
+        try {
+            exchange.sendResponseHeaders(reply.status(), out.length == 0 ? -1 : out.length);
+            if (out.length > 0) {
+                exchange.getResponseBody().write(out);
+            }
+        } catch (IOException e) {
+            // the client gave up (a timeout test): nothing to answer
+        } finally {
+            exchange.close();
         }
-        exchange.close();
     }
 
     @Override

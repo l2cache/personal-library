@@ -16,14 +16,51 @@ final class DecisionAcceptance {
     private DecisionAcceptance() {
     }
 
-    /** @param vendor the vendor whose calibration the answer comes from, selects {@code accept-at-by-vendor} */
+    /**
+     * The answer of a question the gateway decides itself: a choice left with fewer than two options. One option is
+     * the answer with confidence 1, marked local and never accepted (the model did not say it); none is
+     * {@code DECISION_NO_OPTIONS}.
+     */
+    static DecisionAnswer local(DecisionRenderer.RenderedQuestion q) {
+        if (q.options().isEmpty()) {
+            return new DecisionAnswer.Failed("DECISION_NO_OPTIONS",
+                    "Question " + q.key() + " has no options, so there is nothing to choose from");
+        }
+        String only = q.options().keySet().iterator().next();
+        return new DecisionAnswer.Choice(only, 1.0, new LinkedHashMap<>(Map.of(only, 1.0)), false,
+                only.equals(q.spec().abstain()), true);
+    }
+
+    /**
+     * Applies the thresholds to a vendor answer. An answer that cannot be used (wrong type, an option or level the
+     * file does not have) becomes {@link DecisionAnswer.Failed} for this question only; the other answers of the same
+     * request are still good.
+     *
+     * @param vendor the vendor whose calibration the answer comes from, selects {@code accept-at-by-vendor}
+     */
     static DecisionAnswer apply(DecisionRenderer.RenderedQuestion q, DecisionVendor.Raw raw, String vendor) {
+        try {
+            return applyChecked(q, raw, vendor);
+        } catch (ModelException e) {
+            return new DecisionAnswer.Failed(e.code(), e.getMessage());
+        }
+    }
+
+    private static DecisionAnswer applyChecked(DecisionRenderer.RenderedQuestion q, DecisionVendor.Raw raw,
+            String vendor) {
         double threshold = q.spec().acceptAtFor(vendor);
         return switch (raw) {
             case DecisionVendor.RawRefusal r -> new DecisionAnswer.Refused(r.reason());
+            case DecisionVendor.RawInvalid i -> throw new ModelException(HttpStatus.BAD_GATEWAY,
+                    "MODEL_OUTPUT_INVALID", i.reason());
             case DecisionVendor.RawYesNo y -> {
                 require(q, DecisionSpec.Type.YES_NO);
-                yield new DecisionAnswer.YesNo(y.probability(), y.probability() >= threshold);
+                double p = y.probability();
+                if (Double.isNaN(p) || p < 0 || p > 1) {
+                    throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
+                            "Question " + q.key() + " was answered with the probability " + p);
+                }
+                yield new DecisionAnswer.YesNo(p, p >= threshold, p <= q.spec().rejectAtFor(vendor));
             }
             case DecisionVendor.RawChoice c -> {
                 require(q, DecisionSpec.Type.CHOICE);

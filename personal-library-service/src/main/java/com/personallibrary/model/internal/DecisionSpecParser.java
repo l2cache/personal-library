@@ -124,12 +124,11 @@ final class DecisionSpecParser {
             if (type != DecisionSpec.Type.YES_NO) {
                 problems.add(where + "criteria belongs to yes-no questions only");
             } else if (criteria instanceof Map<?, ?> c) {
-                // YAML 1.1 reads the bare keys yes and no as booleans, so true and false mean the same here.
                 for (Map.Entry<?, ?> entry : c.entrySet()) {
                     String key = String.valueOf(entry.getKey());
-                    if (key.equals("yes") || key.equals("true")) {
+                    if (key.equals("yes")) {
                         yes = text(entry.getValue());
-                    } else if (key.equals("no") || key.equals("false")) {
+                    } else if (key.equals("no")) {
                         no = text(entry.getValue());
                     } else {
                         problems.add(where + "criteria knows only yes and no");
@@ -146,7 +145,13 @@ final class DecisionSpecParser {
             if (type != DecisionSpec.Type.CHOICE) {
                 problems.add(where + "options belongs to choice questions only");
             } else if (rawOptions instanceof Map<?, ?> o) {
-                o.forEach((k, v) -> options.put(String.valueOf(k), v == null ? "" : String.valueOf(v)));
+                o.forEach((k, v) -> {
+                    if (!(k instanceof String key) || key.isBlank()) {
+                        problems.add(where + "option names must be non-empty text, got " + k);
+                    } else {
+                        options.put(key, v == null ? "" : String.valueOf(v));
+                    }
+                });
             } else {
                 problems.add(where + "options must be a mapping of option name to description");
             }
@@ -180,7 +185,9 @@ final class DecisionSpecParser {
         } else if (type == DecisionSpec.Type.SCORE) {
             if (rawLevels instanceof List<?> list) {
                 for (Object l : list) {
-                    if (l instanceof Map<?, ?> lm && text(lm.get("label")) != null) {
+                    if (l instanceof Map<?, ?> lm && lm.get("label") != null && !(lm.get("label") instanceof String)) {
+                        problems.add(where + "a level label must be text, got " + lm.get("label"));
+                    } else if (l instanceof Map<?, ?> lm && text(lm.get("label")) != null) {
                         String d = text(lm.get("description"));
                         levels.add(new DecisionSpec.Level(text(lm.get("label")), d == null ? "" : d));
                     } else if (l instanceof String s && !s.isBlank()) {
@@ -200,7 +207,9 @@ final class DecisionSpecParser {
 
         String abstain = text(q.get("abstain"));
         if (q.get("abstain") != null) {
-            if (type != DecisionSpec.Type.CHOICE) {
+            if (!(q.get("abstain") instanceof String)) {
+                problems.add(where + "abstain must be the text of a static option, got " + q.get("abstain"));
+            } else if (type != DecisionSpec.Type.CHOICE) {
                 problems.add(where + "abstain belongs to choice questions only");
             } else if (abstain == null || !options.containsKey(abstain)) {
                 problems.add(where + "abstain must name one of the static options");
@@ -218,6 +227,24 @@ final class DecisionSpecParser {
                 problems.add(where + "accept-at-by-vendor must be a mapping of vendor to threshold");
             }
         }
+        Double rejectAt = null;
+        Map<String, Double> rejectByVendor = new LinkedHashMap<>();
+        if (q.get("reject-at") != null || q.get("reject-at-by-vendor") != null) {
+            if (type != DecisionSpec.Type.YES_NO) {
+                problems.add(where + "reject-at belongs to yes-no questions only");
+            } else {
+                if (q.get("reject-at") != null) {
+                    double r = threshold(q.get("reject-at"), Double.NaN, where + "reject-at", problems);
+                    rejectAt = Double.isNaN(r) ? null : r;
+                }
+                if (q.get("reject-at-by-vendor") instanceof Map<?, ?> m) {
+                    m.forEach((k, v) -> rejectByVendor.put(String.valueOf(k),
+                            threshold(v, Double.NaN, where + "reject-at-by-vendor." + k, problems)));
+                } else if (q.get("reject-at-by-vendor") != null) {
+                    problems.add(where + "reject-at-by-vendor must be a mapping of vendor to threshold");
+                }
+            }
+        }
         Integer minLevel = null;
         if (q.get("min-level") != null) {
             if (type != DecisionSpec.Type.SCORE) {
@@ -230,9 +257,16 @@ final class DecisionSpecParser {
         }
         for (Object key : q.keySet()) {
             if (!java.util.Set.of("type", "for-each", "criteria", "options", "options-from", "option-name",
-                    "option-description", "levels", "abstain", "accept-at", "accept-at-by-vendor", "min-level")
+                    "option-description", "levels", "abstain", "accept-at", "accept-at-by-vendor", "min-level", "reject-at",
+                    "reject-at-by-vendor")
                     .contains(String.valueOf(key))) {
                 problems.add(where + "unknown key '" + key + "'");
+            }
+        }
+        if (type == DecisionSpec.Type.YES_NO && problems.size() == before) {
+            for (Map.Entry<String, Double> e : bandCheck(acceptAt, rejectAt, byVendor, rejectByVendor).entrySet()) {
+                problems.add(where + "reject-at (" + e.getValue() + ") must be below accept-at for "
+                        + (e.getKey().isEmpty() ? "the default" : "vendor " + e.getKey()));
             }
         }
         if (problems.size() > before) {
@@ -240,7 +274,27 @@ final class DecisionSpecParser {
         }
         return new DecisionSpec.Question(name, type, instructions, forEach, yes, no,
                 java.util.Collections.unmodifiableMap(options), optionsFrom, optionName, optionDescription,
-                List.copyOf(levels), abstain, acceptAt, Map.copyOf(byVendor), minLevel);
+                List.copyOf(levels), abstain, acceptAt, Map.copyOf(byVendor), minLevel, rejectAt,
+                Map.copyOf(rejectByVendor));
+    }
+
+    /** Vendors (and "" for the default) whose confident-no threshold is not below their acceptance threshold. */
+    private static Map<String, Double> bandCheck(double acceptAt, Double rejectAt, Map<String, Double> acceptBy,
+            Map<String, Double> rejectBy) {
+        Map<String, Double> bad = new LinkedHashMap<>();
+        if (rejectAt != null && rejectAt >= acceptAt) {
+            bad.put("", rejectAt);
+        }
+        java.util.Set<String> vendors = new java.util.LinkedHashSet<>(acceptBy.keySet());
+        vendors.addAll(rejectBy.keySet());
+        for (String v : vendors) {
+            double accept = acceptBy.getOrDefault(v, acceptAt);
+            Double reject = rejectBy.get(v) != null ? rejectBy.get(v) : rejectAt;
+            if (reject != null && reject >= accept) {
+                bad.put(v, reject);
+            }
+        }
+        return bad;
     }
 
     private static double threshold(Object value, double fallback, String what, List<String> problems) {

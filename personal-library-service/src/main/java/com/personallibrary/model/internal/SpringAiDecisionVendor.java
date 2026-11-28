@@ -4,7 +4,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.decision.DecisionOptions;
@@ -21,6 +27,7 @@ import org.springframework.ai.decision.question.YesNoQuestion;
 import org.springframework.http.HttpStatus;
 
 import com.personallibrary.model.DecisionPriority;
+import com.personallibrary.model.DecisionProperties;
 import com.personallibrary.model.ModelException;
 import com.personallibrary.model.TokenUsage;
 
@@ -31,10 +38,20 @@ import com.personallibrary.model.TokenUsage;
  */
 abstract class SpringAiDecisionVendor implements DecisionVendor {
 
-    private final Semaphore limiter;
+    private final Semaphore background;
+    private final Semaphore interactive;
+    private final DecisionProperties properties;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    SpringAiDecisionVendor(int maxConcurrency) {
-        this.limiter = new Semaphore(Math.max(1, maxConcurrency), true);
+    SpringAiDecisionVendor(int maxConcurrency, DecisionProperties properties) {
+        this.background = new Semaphore(Math.max(1, maxConcurrency), true);
+        this.interactive = new Semaphore(properties.interactiveSlots(), true);
+        this.properties = properties;
+    }
+
+    /** The retry profile of {@code priority}. */
+    protected final DecisionProperties.Profile profile(DecisionPriority priority) {
+        return priority == DecisionPriority.INTERACTIVE ? properties.interactive() : properties.background();
     }
 
     /** The model with the retry profile of {@code priority}. */
@@ -48,6 +65,11 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
     /** Per-request options naming the model to ask. */
     protected abstract DecisionOptions options(Request request);
 
+    /**
+     * Sends one request. The total deadline of the profile covers waiting for a slot, every attempt and every
+     * backoff: the call runs on its own thread and is cancelled (interrupted) when the deadline passes. Interactive
+     * calls use their own slots, so they never queue behind background retries.
+     */
     @Override
     public Response call(Request request) {
         Map<String, DecisionQuestion> questions = new LinkedHashMap<>();
@@ -56,39 +78,77 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
         }
         DecisionPrompt prompt = DecisionPrompt.builder().text(request.state()).questions(questions)
                 .options(options(request)).build();
+        DecisionProperties.Profile profile = profile(request.priority());
+        long deadline = System.nanoTime() + profile.totalDeadline().toNanos();
+        Semaphore slots = request.priority() == DecisionPriority.INTERACTIVE ? interactive : background;
+        acquire(slots, deadline, request.priority());
+        RawExchange exchange = new RawExchange();
         DecisionResponse response;
         try {
-            limiter.acquire();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_CALL_FAILED",
-                    "Interrupted while waiting for a free " + key() + " request slot");
-        }
-        try {
-            response = invoke(request, prompt);
+            Future<DecisionResponse> future = executor.submit(
+                    () -> ScopedValue.where(RawExchange.CURRENT, exchange).call(() -> invoke(request, prompt)));
+            try {
+                response = future.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException e) {
+                future.cancel(true);
+                throw new DecisionVendorFailure(new ModelException(HttpStatus.GATEWAY_TIMEOUT, "MODEL_CALL_TIMEOUT",
+                        "The " + key() + " request did not finish within " + profile.totalDeadline().toSeconds()
+                                + " s (" + request.priority().name().toLowerCase() + " profile)"),
+                        exchange.asResponse());
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                throw new DecisionVendorFailure(cause instanceof RuntimeException r ? r
+                        : new IllegalStateException(cause), exchange.asResponse());
+            } catch (InterruptedException e) {
+                future.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "MODEL_CALL_FAILED", "Interrupted while waiting for the " + key() + " answer"),
+                        exchange.asResponse());
+            }
         } finally {
-            limiter.release();
+            slots.release();
         }
         Map<String, Raw> answers = new LinkedHashMap<>();
         Map<String, Object> raw = new LinkedHashMap<>();
         for (DecisionRenderer.RenderedQuestion q : request.questions()) {
             DecisionAnswer answer = response.getAnswers().get(q.vendorName());
-            if (answer == null) {
-                throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
-                        "The vendor returned no answer to question " + q.key());
-            }
-            Raw mapped = map(q, answer);
+            Raw mapped = answer == null
+                    ? new RawInvalid("The vendor returned no answer to question " + q.key())
+                    : map(q, answer);
             answers.put(q.vendorName(), mapped);
             raw.put(q.vendorName(), mapped);
         }
         var metadata = response.getMetadata();
         Usage usage = metadata.getUsage();
-        Map<String, Object> responseBody = new LinkedHashMap<>();
-        responseBody.put("model", metadata.getModel());
-        responseBody.put("id", metadata.getId());
-        responseBody.put("usage", usageData(usage));
-        responseBody.put("answers", raw);
+        Map<String, Object> responseBody;
+        if (exchange.isEmpty()) {
+            // No HTTP exchange was observed (the stub): what the adapter mapped is all there is.
+            responseBody = new LinkedHashMap<>();
+            responseBody.put("model", metadata.getModel());
+            responseBody.put("id", metadata.getId());
+            responseBody.put("usage", usageData(usage));
+            responseBody.put("answers", raw);
+        } else {
+            responseBody = exchange.asResponse();
+        }
         return new Response(answers, metadata.getModel(), tokens(usage), responseBody);
+    }
+
+    private void acquire(Semaphore slots, long deadline, DecisionPriority priority) {
+        try {
+            if (!slots.tryAcquire(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+                throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
+                        "VENDOR_RATE_LIMITED", "No free " + key() + " request slot within "
+                                + profile(priority).totalDeadline().toSeconds() + " s ("
+                                + priority.name().toLowerCase() + " profile)"),
+                        Map.of());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_CALL_FAILED",
+                    "Interrupted while waiting for a free " + key() + " request slot"), Map.of());
+        }
     }
 
     private static DecisionQuestion map(DecisionRenderer.RenderedQuestion q) {
@@ -113,19 +173,19 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
         return switch (q.type()) {
             case YES_NO -> {
                 if (!(answer instanceof org.springframework.ai.decision.answer.YesNoAnswer y)) {
-                    throw wrongType(q);
+                    yield wrongType(q);
                 }
                 yield new RawYesNo(y.getProbability());
             }
             case CHOICE -> {
                 if (!(answer instanceof org.springframework.ai.decision.answer.ChoiceAnswer c)) {
-                    throw wrongType(q);
+                    yield wrongType(q);
                 }
                 yield new RawChoice(c.getValue(), c.getConfidence(), new LinkedHashMap<>(c.getProbabilities()));
             }
             case SCORE -> {
                 if (!(answer instanceof org.springframework.ai.decision.answer.ScoreAnswer s)) {
-                    throw wrongType(q);
+                    yield wrongType(q);
                 }
                 yield new RawScore(s.getValue(), s.getNearestLevel(), s.getConfidence(),
                         new ArrayList<>(s.getProbabilities()));
@@ -133,9 +193,8 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
         };
     }
 
-    private static ModelException wrongType(DecisionRenderer.RenderedQuestion q) {
-        return new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
-                "The vendor answered question " + q.key() + " with the wrong type");
+    private static Raw wrongType(DecisionRenderer.RenderedQuestion q) {
+        return new RawInvalid("The vendor answered question " + q.key() + " with the wrong type");
     }
 
     private static TokenUsage tokens(Usage usage) {

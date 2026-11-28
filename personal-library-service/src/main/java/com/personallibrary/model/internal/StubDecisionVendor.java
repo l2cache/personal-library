@@ -10,6 +10,7 @@ import org.springframework.ai.decision.DecisionPrompt;
 import org.springframework.ai.decision.DecisionResponse;
 
 import com.personallibrary.model.DecisionPriority;
+import com.personallibrary.model.DecisionProperties;
 import com.personallibrary.model.StubDecider;
 
 /** The offline decision vendor: {@link StubDecisionModel} plus the scripted {@link StubDecider} beans. */
@@ -23,8 +24,8 @@ final class StubDecisionVendor extends SpringAiDecisionVendor {
     private final StubDecisionModel model = new StubDecisionModel();
     private final Map<String, StubDecider> deciders = new HashMap<>();
 
-    StubDecisionVendor(List<StubDecider> beans) {
-        super(4);
+    StubDecisionVendor(List<StubDecider> beans, DecisionProperties properties) {
+        super(4, properties);
         for (StubDecider decider : beans) {
             if (deciders.put(decider.decisionId(), decider) != null) {
                 throw new IllegalStateException("Two stub deciders for decision " + decider.decisionId());

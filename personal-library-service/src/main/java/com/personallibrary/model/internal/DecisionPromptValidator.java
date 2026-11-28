@@ -57,15 +57,19 @@ class DecisionPromptValidator implements PromptValidator {
             compiles &= compile(where, q.instructions(), used, problems);
             compiles &= compile(where + " criteria", q.criteriaYes(), used, problems);
             compiles &= compile(where + " criteria", q.criteriaNo(), used, problems);
-            q.options().values().forEach(d -> compile(where + " option", d, used, problems));
+            for (String d : q.options().values()) {
+                compiles &= compile(where + " option", d, used, problems);
+            }
             for (DecisionSpec.Level l : q.levels()) {
                 compiles &= compile(where + " level", l.label(), used, problems);
                 compiles &= compile(where + " level", l.description(), used, problems);
             }
-            // option-name and option-description see the fields of each option, not only the variables.
-            compiles &= compile(where + " option-name", q.optionName(), new LinkedHashSet<>(), problems);
-            compiles &= compile(where + " option-description", q.optionDescription(), new LinkedHashSet<>(),
-                    problems);
+            // option-name and option-description see the fields of each option (key, name, ...) as well as the
+            // variables: a name that is declared counts as used, any other is a field of the option.
+            Set<String> inOptions = new LinkedHashSet<>();
+            compiles &= compile(where + " option-name", q.optionName(), inOptions, problems);
+            compiles &= compile(where + " option-description", q.optionDescription(), inOptions, problems);
+            inOptions.stream().filter(n -> declared.contains(n) || IMPLICIT.contains(n)).forEach(used::add);
             if (q.forEach() != null) {
                 used.add(root(q.forEach()));
             }

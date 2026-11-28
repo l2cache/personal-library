@@ -130,15 +130,102 @@ class DecisionAcceptanceTest {
     }
 
     @Test
-    void anOptionOutsideTheFileIsAnInvalidAnswer() {
-        assertThatThrownBy(() -> DecisionAcceptance.apply(question("kind"),
-                new DecisionVendor.RawChoice("INVENTED", 0.9, probabilities("INVENTED", 0.9)), "typesafe"))
-                .isInstanceOf(ModelException.class).extracting("code").isEqualTo("MODEL_OUTPUT_INVALID");
+    void anOptionOutsideTheFileIsAFailedAnswerNotAnException() {
+        var answer = DecisionAcceptance.apply(question("kind"),
+                new DecisionVendor.RawChoice("INVENTED", 0.9, probabilities("INVENTED", 0.9)), "typesafe");
+
+        assertThat(answer).isInstanceOf(DecisionAnswer.Failed.class);
+        assertThat(((DecisionAnswer.Failed) answer).code()).isEqualTo("MODEL_OUTPUT_INVALID");
+        assertThat(answer.accepted()).isFalse();
+        assertThat(answer.isUsable()).isFalse();
+        assertThat(answer.problem()).contains("INVENTED");
     }
 
     @Test
-    void aWrongAnswerTypeIsAnInvalidAnswer() {
-        assertThatThrownBy(() -> DecisionAcceptance.apply(question("kind"), new DecisionVendor.RawYesNo(0.9),
-                "typesafe")).isInstanceOf(ModelException.class).extracting("code").isEqualTo("MODEL_OUTPUT_INVALID");
+    void aWrongAnswerTypeIsAFailedAnswer() {
+        var answer = DecisionAcceptance.apply(question("kind"), new DecisionVendor.RawYesNo(0.9), "typesafe");
+
+        assertThat(answer).isInstanceOf(DecisionAnswer.Failed.class);
+    }
+
+    @Test
+    void anInvalidProbabilityIsAFailedAnswer() {
+        assertThat(DecisionAcceptance.apply(question("applies"), new DecisionVendor.RawYesNo(1.4), "typesafe"))
+                .isInstanceOf(DecisionAnswer.Failed.class);
+    }
+
+    @Test
+    void aMissingOrMistypedVendorAnswerIsFailedForThatQuestionOnly() {
+        var answer = DecisionAcceptance.apply(question("applies"), new DecisionVendor.RawInvalid("no answer"),
+                "typesafe");
+
+        assertThat(answer).isEqualTo(new DecisionAnswer.Failed("MODEL_OUTPUT_INVALID", "no answer"));
+    }
+
+    @Test
+    void yesNoHasAConfidentNoBandBelowRejectAt() {
+        var q = question("applies"); // accept-at 0.70 (openai 0.75), no reject-at: half of accept-at
+
+        var confidentNo = (DecisionAnswer.YesNo) DecisionAcceptance.apply(q, new DecisionVendor.RawYesNo(0.30),
+                "typesafe");
+        var unsure = (DecisionAnswer.YesNo) DecisionAcceptance.apply(q, new DecisionVendor.RawYesNo(0.50),
+                "typesafe");
+        var yes = (DecisionAnswer.YesNo) DecisionAcceptance.apply(q, new DecisionVendor.RawYesNo(0.90), "typesafe");
+
+        assertThat(confidentNo.isConfidentNo()).isTrue();
+        assertThat(confidentNo.accepted()).isFalse();
+        assertThat(unsure.isConfidentNo()).isFalse();
+        assertThat(unsure.isUnsure()).isTrue();
+        assertThat(yes.accepted()).isTrue();
+        assertThat(yes.isConfidentNo()).isFalse();
+    }
+
+    @Test
+    void rejectAtAndItsVendorOverrideAreRead() {
+        String file = DecisionFiles.file("""
+                questions:
+                  q: { type: yes-no, accept-at: 0.8, reject-at: 0.3, reject-at-by-vendor: { openai: 0.1 } }
+                """, "## State\nx\n\n## Question q\nq?\n");
+        var spec = DecisionFiles.spec(file).questions().get("q");
+
+        assertThat(spec.rejectAtFor("typesafe")).isEqualTo(0.3);
+        assertThat(spec.rejectAtFor("openai")).isEqualTo(0.1);
+        assertThat(DecisionFiles.spec(DecisionFiles.file("questions:\n  q: { type: yes-no, accept-at: 0.8 }\n",
+                "## State\nx\n\n## Question q\nq?\n")).questions().get("q").rejectAtFor("openai")).isEqualTo(0.4);
+    }
+
+    @Test
+    void rejectAtMustBeBelowAcceptAtAndBelongsToYesNo() {
+        String above = DecisionFiles.file("questions:\n  q: { type: yes-no, accept-at: 0.5, reject-at: 0.6 }\n",
+                "## State\nx\n\n## Question q\nq?\n");
+        String vendor = DecisionFiles.file("""
+                questions:
+                  q: { type: yes-no, accept-at: 0.5, accept-at-by-vendor: { openai: 0.2 }, reject-at: 0.3 }
+                """, "## State\nx\n\n## Question q\nq?\n");
+        String choice = DecisionFiles.file("""
+                questions:
+                  q: { type: choice, options: { A: a, B: b }, reject-at: 0.1 }
+                """, "## State\nx\n\n## Question q\nq?\n");
+
+        assertThat(DecisionFiles.problems(above)).anyMatch(p -> p.contains("reject-at"));
+        assertThat(DecisionFiles.problems(vendor)).anyMatch(p -> p.contains("vendor openai"));
+        assertThat(DecisionFiles.problems(choice)).anyMatch(p -> p.contains("yes-no questions only"));
+    }
+
+    @Test
+    void aChoiceWithOneOptionIsDecidedLocallyAndNeverAccepted() {
+        var one = DecisionRenderer.render(DecisionFiles.spec(DecisionFiles.file("""
+                questions:
+                  q: { type: choice, options-from: tags, option-name: "{{key}}", options: { NEW: none }, abstain: NEW }
+                """, "## State\nx\n\n## Question q\nq?\n")), Map.of("tags", List.of()));
+        var q = one.questions().get(0);
+
+        assertThat(q.decidedLocally()).isTrue();
+        var answer = (DecisionAnswer.Choice) DecisionAcceptance.local(q);
+        assertThat(answer.option()).isEqualTo("NEW");
+        assertThat(answer.local()).isTrue();
+        assertThat(answer.abstained()).isTrue();
+        assertThat(answer.accepted()).isFalse();
+        assertThat(answer.isLocal()).isTrue();
     }
 }

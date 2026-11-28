@@ -66,6 +66,28 @@ personal-library:
     typesafe:
       api-key: ${PL_TYPESAFE_API_KEY:}
       base-url: https://api.typesafe.ai
+  decision:                       # classification decisions, see documentation/model/classification.md
+    interactive-slots: 2          # requests per vendor that interactive calls may have in flight at once
+    background:
+      max-retries: 6
+      attempt-timeout: 60s
+      total-deadline: 5m          # slot wait + attempts + backoff, a hard limit per vendor request
+      initial-backoff: 1s
+      max-backoff: 60s
+    interactive:
+      max-retries: 2
+      attempt-timeout: 5s
+      total-deadline: 10s
+      initial-backoff: 500ms
+      max-backoff: 2s
+    typesafe:                     # our request budgets, chosen inside what the vendor documents
+      max-request-tokens: 64000
+      max-question-tokens: 32000
+      max-questions: 1000
+    openai:
+      max-request-tokens: 200000
+      max-question-tokens: 100000
+      max-questions: 400
   models:
     strict-vendors: false
     # roles:                      # deliberate switch of a whole role, for example classification to OpenAI
