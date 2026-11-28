@@ -11,10 +11,12 @@ export interface TestPdfOptions {
   romanPages: number
   /** Bytes of an unreferenced stream placed after the pages, to make the file large without making it heavy to read. */
   paddingBytes?: number
+  /** 1-based pages that carry /Rotate 90. */
+  rotatedPages?: number[]
 }
 
-/** Builds a PDF whose page N shows the text "Page N". The random title makes every file (and its hash) unique. */
-function layout({ pages, romanPages, paddingBytes = 0 }: TestPdfOptions) {
+/** Builds a PDF of 300 x 450 pt pages whose page N shows the text "Page N" (standard Helvetica, not embedded). The random title makes every file (and its hash) unique. */
+function layout({ pages, romanPages, paddingBytes = 0, rotatedPages = [] }: TestPdfOptions) {
   const padded = paddingBytes > 0
   const objectCount = 3 + 2 * pages + 1 + (padded ? 1 : 0) // catalog, pages node, font, page + content per page, info, padding
   const font = 3
@@ -37,7 +39,7 @@ function layout({ pages, romanPages, paddingBytes = 0 }: TestPdfOptions) {
     const page = firstPage + 2 * i
     add(
       page,
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${page + 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 450]${rotatedPages.includes(i + 1) ? ' /Rotate 90' : ''} /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${page + 1} 0 R >>`,
     )
     const content = `BT /F1 24 Tf 40 150 Td (Page ${i + 1}) Tj ET`
     add(page + 1, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`)

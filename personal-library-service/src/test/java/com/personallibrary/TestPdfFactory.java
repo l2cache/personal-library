@@ -8,6 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDPageLabelRange;
@@ -59,24 +62,78 @@ public final class TestPdfFactory {
         }
     }
 
+    /** One range of a /PageLabels tree: from page index {@code startIndex} on, in {@code style} (null: prefix only). */
+    public record LabelRange(int startIndex, String style, String prefix, int start) {
+        public static final String DECIMAL = PDPageLabelRange.STYLE_DECIMAL;
+        public static final String ROMAN_LOWER = PDPageLabelRange.STYLE_ROMAN_LOWER;
+        public static final String ROMAN_UPPER = PDPageLabelRange.STYLE_ROMAN_UPPER;
+        public static final String LETTERS_LOWER = PDPageLabelRange.STYLE_LETTERS_LOWER;
+        public static final String LETTERS_UPPER = PDPageLabelRange.STYLE_LETTERS_UPPER;
+
+        public static LabelRange of(int startIndex, String style) {
+            return new LabelRange(startIndex, style, null, 1);
+        }
+    }
+
+    /** A PDF with {@code pages} pages and a /PageLabels tree made of the given ranges. */
+    public static byte[] withPageLabels(int pages, String marker, LabelRange... ranges) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            for (int i = 0; i < pages; i++) {
+                document.addPage(new PDPage());
+            }
+            document.getDocumentInformation().setTitle(marker);
+            PDPageLabels labels = new PDPageLabels(document);
+            for (LabelRange range : ranges) {
+                PDPageLabelRange item = new PDPageLabelRange();
+                item.setStyle(range.style());
+                if (range.prefix() != null) {
+                    item.setPrefix(range.prefix());
+                }
+                item.setStart(range.start());
+                labels.setLabelItem(range.startIndex(), item);
+            }
+            document.getDocumentCatalog().setPageLabels(labels);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * A PDF with {@code romanPages} front pages labelled i, ii, iii, ... followed by {@code arabicPages} pages
      * labelled 1, 2, 3, ... (the /PageLabels tree has two ranges).
      */
     public static byte[] withRomanThenArabicLabels(int romanPages, int arabicPages, String marker) {
+        return withPageLabels(romanPages + arabicPages, marker, LabelRange.of(0, LabelRange.ROMAN_LOWER),
+                LabelRange.of(romanPages, LabelRange.DECIMAL));
+    }
+
+    /** A PDF whose /PageLabels tree is a node that lists itself as its own kid. */
+    public static byte[] withCyclicPageLabels(String marker) {
+        COSDictionary node = new COSDictionary();
+        COSArray kids = new COSArray();
+        kids.add(node);
+        node.setItem(COSName.KIDS, kids);
+        return withRawPageLabels(marker, node);
+    }
+
+    /** A PDF whose /PageLabels number tree holds entries of the wrong types. */
+    public static byte[] withGarbagePageLabels(String marker) {
+        COSDictionary node = new COSDictionary();
+        COSArray nums = new COSArray();
+        nums.add(COSName.getPDFName("NotANumber"));
+        nums.add(COSName.getPDFName("NotADictionary"));
+        node.setItem(COSName.NUMS, nums);
+        return withRawPageLabels(marker, node);
+    }
+
+    private static byte[] withRawPageLabels(String marker, COSDictionary labels) {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            for (int i = 0; i < romanPages + arabicPages; i++) {
-                document.addPage(new PDPage());
-            }
+            document.addPage(new PDPage());
+            document.addPage(new PDPage());
             document.getDocumentInformation().setTitle(marker);
-            PDPageLabels labels = new PDPageLabels(document);
-            PDPageLabelRange roman = new PDPageLabelRange();
-            roman.setStyle(PDPageLabelRange.STYLE_ROMAN_LOWER);
-            labels.setLabelItem(0, roman);
-            PDPageLabelRange arabic = new PDPageLabelRange();
-            arabic.setStyle(PDPageLabelRange.STYLE_DECIMAL);
-            labels.setLabelItem(romanPages, arabic);
-            document.getDocumentCatalog().setPageLabels(labels);
+            document.getDocumentCatalog().getCOSObject().setItem(COSName.getPDFName("PageLabels"), labels);
             document.save(out);
             return out.toByteArray();
         } catch (IOException e) {

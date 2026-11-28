@@ -1,8 +1,52 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative, resolve, sep } from 'node:path'
 import react from '@vitejs/plugin-react'
+import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
+/**
+ * Publishes the pdf.js support files under `/pdfjs/` (see `PDFJS_ASSETS` in `usePdf.ts`): CMaps, the standard fonts,
+ * the wasm decoders and the ICC profiles. They are emitted into the build output and served by the dev server.
+ */
+function pdfjsAssets(): Plugin {
+  const root = resolve(import.meta.dirname, 'node_modules/pdfjs-dist')
+  const folders = ['cmaps', 'standard_fonts', 'wasm', 'iccs']
+
+  function* filesIn(directory: string): Generator<string> {
+    for (const name of readdirSync(directory)) {
+      const path = join(directory, name)
+      if (statSync(path).isDirectory()) yield* filesIn(path)
+      else yield path
+    }
+  }
+
+  return {
+    name: 'pdfjs-assets',
+    configureServer(server) {
+      server.middlewares.use('/pdfjs', (request, response, next) => {
+        const path = resolve(root, decodeURIComponent((request.url ?? '').split('?')[0] ?? '').replace(/^\//, ''))
+        const inside = folders.some((folder) => path.startsWith(join(root, folder) + sep))
+        if (!inside || !statSync(path, { throwIfNoEntry: false })?.isFile()) return next()
+        if (path.endsWith('.wasm')) response.setHeader('Content-Type', 'application/wasm')
+        response.end(readFileSync(path))
+      })
+    },
+    generateBundle() {
+      for (const folder of folders) {
+        for (const file of filesIn(join(root, folder))) {
+          this.emitFile({
+            type: 'asset',
+            fileName: `pdfjs/${relative(root, file).split(sep).join('/')}`,
+            source: readFileSync(file),
+          })
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfjsAssets()],
   server: {
     port: 5173,
     proxy: {

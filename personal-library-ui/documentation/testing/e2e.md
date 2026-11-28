@@ -1,0 +1,32 @@
+# End-to-end specs
+
+Playwright specs in `e2e/`, run against the isolated stub stack with `personal-library-application/scripts/e2e.ps1`
+(command in the repository `CLAUDE.md`). The script wipes the e2e database before every run.
+
+## Code locations
+
+- `playwright.config.ts` - projects, base URL (`PL_BASE_URL`), one worker.
+- `e2e/fresh-database/` - specs that need an empty library.
+- `e2e/*.spec.ts` - all other specs; `e2e/testPdf.ts` - generated PDFs (pages with text, `/PageLabels`, `/Rotate`, large
+  padded files written without holding them in memory).
+
+## Convention
+
+- The specs share one stack and one library and run one after another, so a spec MUST NOT depend on the order of file
+  names or on what other specs left behind. Reason: any new spec would otherwise break an unrelated one.
+- Every spec creates its own uniquely named data (a book with a name containing a timestamp and random suffix) and
+  asserts only on its own rows (find the row or book by that name); it MUST NOT assert on counts or on emptiness of
+  shared lists.
+- A check that needs an empty library goes into `e2e/fresh-database/`. That folder is the Playwright project
+  `fresh-database`, and the `specs` project (everything else) declares it in `dependencies`, so it runs first, before
+  any other spec uploads a book, and the other specs are skipped when it fails. Reason: emptiness is guaranteed by the
+  freshly wiped database plus this ordering, not by file names.
+- Running `npx playwright test` against a stack that already holds books (for example after `e2e.ps1 -KeepRunning`)
+  fails the `fresh-database` project; use `--project=specs --no-deps` for such manual runs.
+- Specs MUST NOT need a live API key (the stack uses the `stub` model profile).
+
+## Measuring rather than assuming
+
+Specs that prove a property of the browser, not just the presence of an element, measure it: the text layer geometry
+is compared with the glyphs read from the canvas, and the large-book streaming spec sums the bytes that really arrive
+(Chrome DevTools protocol `Network.dataReceived`). See [../features/reader.md](../features/reader.md).

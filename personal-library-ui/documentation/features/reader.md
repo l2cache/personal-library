@@ -4,52 +4,95 @@ The integrated PDF reader. Code in `src/features/reader`.
 
 ## Code locations
 
-- `ReaderPage.tsx` - the route `/books/:bookId/read?page=N`: toolbar, outline sidebar, page view.
-- `usePdf.ts` - opens the PDF with pdf.js; `pdfjs.ts` - the only module importing `pdfjs-dist` (worker setup, CSS);
-  `pdfTypes.ts` - type re-exports and `NormalizedRect`.
-- `PdfPageView.tsx` - one page: canvas, text layer, highlight overlay.
+- `ReaderPage.tsx` - the route `/books/:bookId/read?page=N`: toolbar, keyboard, outline sidebar, page view.
+- `usePdf.ts` - opens the PDF with pdf.js (`PDFJS_ASSETS`: where the support files are); `pdfjs.ts` - the only module
+  importing `pdfjs-dist` (worker setup, CSS); `pdfTypes.ts` - type re-exports and `NormalizedRect`.
+- `PdfPageView.tsx` - one page: canvas, text layer, highlight overlay, render error.
+- `zoom.ts` - zoom steps and the zoom to viewport scale rule.
 - `ReaderPageIndicator.tsx`, `pageLabel.ts` - the "p. xii · PDF 14" indicator and `?page=` parsing.
 - `OutlineSidebar.tsx` - PDF outline tree and destination resolution.
 - `HighlightOverlay.tsx` - highlight rectangles and `rectToPixels`.
-- `useBookData.ts` - queries for the book and its page labels (`GET /api/books/{id}`, `GET /api/books/{id}/pages`).
-- Tests: `ReaderPageIndicator.test.tsx`, `HighlightOverlay.test.tsx`, `ReaderPage.test.tsx` (deep link, outline, with
-  `./pdfjs` mocked), Playwright `e2e/reader.spec.ts` (generated PDFs from `e2e/testPdf.ts`).
+- `useBookData.ts` - queries for the book and its page labels (`GET /api/books/{id}`, `GET /api/books/{id}/pages`;
+  labels use `staleTime: Infinity` because they never change for a stored PDF and the service has to open the PDF to
+  read them).
+- `vite.config.ts` (`pdfjsAssets` plugin) - publishes the pdf.js support files under `/pdfjs/`.
+- Tests: `ReaderPageIndicator.test.tsx`, `HighlightOverlay.test.tsx`, `ReaderPage.test.tsx` (deep link, history,
+  keyboard, page box, outline, zoom; `./pdfjs` mocked), `usePdf.test.tsx`, Playwright `e2e/reader.spec.ts` (generated
+  PDFs from `e2e/testPdf.ts`).
 
 ## Behaviour
 
-- The library table has a "Read" link per book (`/books/{id}/read`). The reader shows one page at a time; the page
-  number lives in the URL (`?page=N`, replaced on every move), so every page is a deep link. A missing, non-numeric or
-  out-of-range `page` opens page 1.
-- The toolbar has Previous/Next, a "Go to PDF page" input, the indicator, zoom (50 % to 300 %, steps in
-  `ZOOM_STEPS`), an Outline toggle and a Download link (`/api/books/{id}/file?download=true`).
-- Indicator: `p. <label> · PDF <n>` when the page has a printed label (`GET /api/books/{id}/pages`), `PDF <n>`
-  otherwise, also while labels are loading or unavailable.
+- The library table has a "Read" link per book (`/books/{id}/read`). The reader shows one page at a time.
+- The page number lives in the URL (`?page=N`). Moving to another page (Previous/Next, page box, keys, outline entry)
+  adds a history entry, so browser Back and Forward step through the visited pages. A missing, non-numeric or
+  out-of-range `page` is replaced (no history entry) by the page that is shown: page 1. Zoom is not in the URL.
+- Toolbar: Previous/Next; a "Go to PDF page" box that moves on Enter or when it loses focus (not on every key, it can
+  be cleared while typing, Escape or an invalid entry restores the current page); the indicator; zoom; an Outline
+  toggle; a Download link (`/api/books/{id}/file?download=true`).
+- Keyboard: ArrowLeft/PageUp and ArrowRight/PageDown change the page unless focus is in a text field or a modifier
+  key is held.
+- A new page starts at the top of the scroll area (`data-testid="reader-scroll"`).
+- Zoom: 50 % to 300 % (`ZOOM_STEPS`). 100 % is actual size: 1 PDF point is 96/72 CSS pixels, so a page shows at its
+  physical size on a 96 dpi screen (300 x 450 pt is 400 x 600 px). `viewportScale` converts a zoom to the pdf.js
+  viewport scale; there is no other factor.
+- Indicator: `p. <label> · PDF <n>` when the page has a printed label, `PDF <n>` otherwise, also while labels are
+  loading or unavailable.
 - `PdfPageView` exposes `data-testid="pdf-page"` with `data-page-number` and `data-rendered="true"` once canvas and
-  text layer are done; the text layer is `data-testid="text-layer"`.
-- Outline: items whose destination resolves to a page navigate to it; a PDF without outline shows "This PDF has no
-  outline."
+  text layer are done; the text layer is `data-testid="text-layer"`. A render error other than a cancellation
+  (`RenderingCancelledException`) shows `data-testid="render-error"`. When a page is replaced its pdf.js resources
+  are released (`PDFPageProxy.cleanup`). The canvas backing store is capped at 16 Mpx; a larger page is rendered at a
+  lower resolution.
+- Outline: an entry that resolves to a page navigates to it; one that does not (no destination, or a page reference
+  pdf.js cannot resolve) shows a message in the sidebar. A PDF without outline shows "This PDF has no outline."
 
-## Streaming
+## Text layer
+
+pdf.js's stylesheet defines `--user-unit`, `--total-scale-factor`, `--scale-round-x` and `--scale-round-y` only under
+`.pdfViewer .page`, and the text layer sizes itself and every span from them. The reader does not use that class
+structure, so `PdfPageView` sets `--scale-factor` and these variables on the page wrapper. `reader.spec.ts` measures
+the layer against the page and the span against the glyphs drawn on the canvas (non-default zoom, `/Rotate 90`).
+
+## Streaming and support files
 
 `usePdf` passes `url`, `disableAutoFetch: true` and `disableStream: true` to pdf.js. pdf.js then uses ranged XHR
-requests (first 64 KiB, then the end of the file for the cross-reference table, then page chunks) and never
-downloads the rest of the book. `disableStream` is required: with fetch streaming pdf.js starts an unranged request
-and keeps receiving the whole file. `reader.spec.ts` proves it with a 150 MiB generated PDF by summing the bytes that
-arrive for `/file` (Chrome DevTools protocol) and requiring a `206`. Server side:
+requests (first 64 KiB, then the end of the file for the cross-reference table, then page chunks) and never downloads
+the rest of the book. `disableStream` is required: with fetch streaming pdf.js starts an unranged request and keeps
+receiving the whole file. `reader.spec.ts` proves it with a 150 MiB generated PDF by summing the bytes that arrive for
+`/file` (Chrome DevTools protocol) and requiring a `206`. Server side:
 [service file-streaming](../../../personal-library-service/documentation/catalog/file-streaming.md).
+
+The CMaps (CJK text), standard fonts (PDFs that do not embed them), wasm decoders (JPEG2000, JBIG2) and ICC profiles
+of `pdfjs-dist` are copied into the build under `/pdfjs/` by the `pdfjsAssets` plugin and passed to pdf.js through
+`PDFJS_ASSETS`; the dev server serves them too. nginx serves `.wasm` as `application/wasm` (its default
+`mime.types`); `reader.spec.ts` checks it.
 
 ## Highlight overlay
 
-`HighlightOverlay` takes rectangles normalised to the upright page (`x`, `y`, `width`, `height` as fractions 0..1,
-origin top-left) plus the displayed size and the clockwise rotation. `rectToPixels` maps them to pixels for rotation 0,
-90, 180 and 270; zoom needs no special handling because the display size already includes it. `PdfPageView` renders
-the overlay when it is given `highlights`; `ReaderPage` passes none yet, only tests exercise it.
+`HighlightOverlay` takes rectangles normalised to the page crop box as it is displayed:
+
+- basis: the page crop box, as a fraction of its width (`x`, `width`) and height (`y`, `height`), values 0..1;
+- orientation: the displayed orientation, that is with the page's own `/Rotate` already applied (the orientation
+  pdf.js renders, so the viewport width and height it reports are the displayed width and height);
+- origin: the top-left corner of the displayed page;
+- axes: x grows to the right, y grows downwards.
+
+`rectToPixels` only scales by the displayed size, which already includes zoom; it never rotates. Worked example: a
+300 x 450 pt page with `/Rotate 90` is displayed 450 x 300 pt. The rectangle `{x: 0.1, y: 0.2, width: 0.3, height:
+0.05}` is 45 pt from the left, 60 pt from the top, 135 pt wide and 15 pt high in that displayed page; at 100 % zoom
+(600 x 400 px) it is `left 60, top 80, width 180, height 20` px.
+
+`PdfPageView` renders the overlay when it is given `highlights`; `ReaderPage` passes none, only tests exercise it.
 
 ## Rules
 
-- Code outside `pdfjs.ts` and `usePdf.ts`/`PdfPageView.tsx` MUST NOT import `pdfjs-dist` at run time (type imports are
-  fine), and those two reach it by dynamic `import('./pdfjs')`. Reason: the library screens stay light and jsdom
-  tests (which cannot load pdf.js) mock `./pdfjs` with `vi.mock`.
-- The nginx image MUST serve `.mjs` as JavaScript (`location ~ \.mjs$` in `nginx.conf`). Reason: the pdf.js worker is
-  a module script and browsers reject `application/octet-stream`.
+- Code outside `pdfjs.ts` MUST NOT import `pdfjs-dist` at run time (type imports are fine); `usePdf.ts` and
+  `PdfPageView.tsx` reach it by dynamic `import('./pdfjs')`. Reason: the library screens stay light and jsdom tests
+  (which cannot load pdf.js) mock `./pdfjs` with `vi.mock`.
+- `usePdf` MUST create the loading task only while its effect is current and destroy it on cleanup. Reason: StrictMode
+  and quick navigation unmount before the dynamic import resolves, which would leave a worker behind.
+- The nginx image MUST serve `.mjs` build assets as JavaScript (`location ~ ^/assets/.+\.mjs$` in `nginx.conf`,
+  scoped so it cannot touch `/api/` or `/v3/`). Reason: the pdf.js worker is a module script and browsers reject
+  `application/octet-stream`.
 - Keep `disableStream: true` (see Streaming).
+- Highlight rectangles MUST be in the displayed orientation described above. Reason: one convention for every
+  producer and consumer of rectangles.

@@ -1,5 +1,5 @@
-import { ActionIcon, Alert, Anchor, Button, Center, Group, Loader, NumberInput, Stack, Text, Title } from '@mantine/core'
-import { useCallback, useState } from 'react'
+import { ActionIcon, Alert, Anchor, Button, Center, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { bookFileUrl } from '../../api/client'
 import { OutlineSidebar } from './OutlineSidebar'
@@ -8,29 +8,83 @@ import { ReaderPageIndicator } from './ReaderPageIndicator'
 import { parsePageParam } from './pageLabel'
 import { useBook, usePageLabels } from './useBookData'
 import { usePdf } from './usePdf'
+import { DEFAULT_ZOOM_INDEX, ZOOM_STEPS, viewportScale } from './zoom'
 
-const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
+/** True when a key press belongs to a form control and must not be taken as page navigation. */
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  )
+}
 
-/** `/books/:bookId/read?page=N`: the integrated reader. The page lives in the URL so every page is a deep link. */
+/**
+ * `/books/:bookId/read?page=N`: the integrated reader. The page lives in the URL so every page is a deep link; moving
+ * to another page adds a history entry (Back returns to the previous page), while correcting an invalid `page` value
+ * replaces the current entry.
+ */
 export function ReaderPage() {
   const { bookId = '' } = useParams()
   const book = useBook(bookId)
   const labels = usePageLabels(bookId)
   const pdf = usePdf(bookFileUrl(bookId))
   const [params, setParams] = useSearchParams()
-  const [zoomIndex, setZoomIndex] = useState(2)
+  const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX)
   const [outlineOpen, setOutlineOpen] = useState(true)
+  const [draft, setDraft] = useState<string | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
-  const pageCount = pdf.status === 'ready' ? pdf.pdf.numPages : (book.data?.pageCount ?? 0)
-  const page = parsePageParam(params.get('page'), pageCount)
+  const ready = pdf.status === 'ready'
+  const pageCount = ready ? pdf.pdf.numPages : (book.data?.pageCount ?? 0)
+  const rawPage = params.get('page')
+  const page = parsePageParam(rawPage, pageCount)
+
   const goTo = useCallback(
     (target: number) => {
       const next = new URLSearchParams(params)
       next.set('page', String(Math.min(Math.max(1, target), Math.max(pageCount, 1))))
-      setParams(next, { replace: true })
+      setParams(next)
     },
     [params, setParams, pageCount],
   )
+
+  // Show the page that is actually displayed in the URL (missing, non-numeric or out-of-range values become valid).
+  useEffect(() => {
+    if (ready && rawPage !== String(page)) {
+      const next = new URLSearchParams(params)
+      next.set('page', String(page))
+      setParams(next, { replace: true })
+    }
+  }, [ready, rawPage, page, params, setParams])
+
+  // A new page starts at its top.
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [page])
+
+  useEffect(() => {
+    if (!ready) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target)) return
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault()
+        if (page > 1) goTo(page - 1)
+      } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+        event.preventDefault()
+        if (page < pageCount) goTo(page + 1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [ready, page, pageCount, goTo])
+
+  function commitDraft() {
+    if (draft !== null && /^\d+$/.test(draft.trim())) {
+      const target = Number(draft.trim())
+      if (target >= 1 && target <= pageCount) goTo(target)
+    }
+    setDraft(null)
+  }
 
   if (book.isError || pdf.status === 'error') {
     return (
@@ -53,7 +107,7 @@ export function ReaderPage() {
   }
 
   const label = labels.data?.labels[page - 1] ?? null
-  const scale = (ZOOM_STEPS[zoomIndex] ?? 1) * 1.5
+  const zoom = ZOOM_STEPS[zoomIndex] ?? 1
 
   return (
     <Stack gap="sm">
@@ -78,15 +132,19 @@ export function ReaderPage() {
         <Button variant="default" size="xs" disabled={page <= 1} onClick={() => goTo(page - 1)}>
           Previous
         </Button>
-        <NumberInput
+        <TextInput
           aria-label="Go to PDF page"
           size="xs"
           w={80}
-          min={1}
-          max={pageCount}
-          hideControls
-          value={page}
-          onChange={(value) => typeof value === 'number' && goTo(value)}
+          inputMode="numeric"
+          value={draft ?? String(page)}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onBlur={commitDraft}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commitDraft()
+            if (event.key === 'Escape') setDraft(null)
+          }}
         />
         <Text size="sm" c="dimmed">
           / {pageCount}
@@ -104,8 +162,8 @@ export function ReaderPage() {
           >
             −
           </ActionIcon>
-          <Text size="sm" w={48} ta="center" data-testid="zoom-level">
-            {Math.round((ZOOM_STEPS[zoomIndex] ?? 1) * 100)}%
+          <Text size="sm" w={48} ta="center" data-testid="zoom-level" title="100% is actual size (96 dpi)">
+            {Math.round(zoom * 100)}%
           </Text>
           <ActionIcon
             variant="default"
@@ -124,8 +182,12 @@ export function ReaderPage() {
             <OutlineSidebar pdf={pdf.pdf} onNavigate={goTo} />
           </div>
         )}
-        <div style={{ flex: 1, overflow: 'auto', maxHeight: '75vh', minWidth: 0 }}>
-          <PdfPageView pdf={pdf.pdf} pageNumber={page} scale={scale} />
+        <div
+          ref={scrollRef}
+          data-testid="reader-scroll"
+          style={{ flex: 1, overflow: 'auto', maxHeight: '75vh', minWidth: 0 }}
+        >
+          <PdfPageView pdf={pdf.pdf} pageNumber={page} scale={viewportScale(zoom)} />
         </div>
       </Group>
     </Stack>

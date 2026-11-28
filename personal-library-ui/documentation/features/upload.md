@@ -14,7 +14,8 @@ Adding PDFs and the plain list of uploaded books. Code in `src/features/upload` 
 ## Behaviour
 
 - `LibraryPage` opens the dialog from "Add book". It shows "No books yet" for an empty library, otherwise a table
-  (`data-testid="book-list"`) with file name, pages, size and a Read link (opens the reader, see [reader.md](reader.md)) and a Download link
+  (`data-testid="book-list"`) with file name, pages, size and a Read link (opens the reader, see
+  [reader.md](reader.md)) and a Download link
   (`/api/books/{id}/file?download=true`, the browser saves the original PDF).
 - `UploadDialog` enables Upload once a file is chosen. The upload is `multipart/form-data` with the single part
   `file`, sent with `XMLHttpRequest` (not `fetch`) because only XHR reports upload progress. On success the `books`
@@ -25,7 +26,8 @@ Adding PDFs and the plain list of uploaded books. Code in `src/features/upload` 
   service then loses the connection, rolls its upload transaction back and keeps no large object.
 - Rejections arrive as `application/problem+json`; `api/client.ts` turns them into `ApiProblem` (status, `code`,
   detail, all properties). `uploadErrorMessage` maps the codes `UPLOAD_NOT_PDF`, `UPLOAD_TOO_LARGE`,
-  `UPLOAD_TOO_MANY_PAGES`, `UPLOAD_ENCRYPTED`, `UPLOAD_DUPLICATE`, `UPLOAD_MISSING_FILE` and `NETWORK_ERROR` to text and falls back to the
+  `UPLOAD_TOO_MANY_PAGES`, `UPLOAD_ENCRYPTED`, `UPLOAD_DUPLICATE`, `UPLOAD_MISSING_FILE` and `NETWORK_ERROR` to text
+  and falls back to the
   service detail for any other code.
 
 ## Rules

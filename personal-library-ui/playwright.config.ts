@@ -10,4 +10,10 @@ export default defineConfig({
     baseURL: process.env.PL_BASE_URL ?? 'http://localhost:8080',
     trace: 'retain-on-failure',
   },
+  projects: [
+    // Specs that need the freshly wiped e2e database ("No books yet"). They run first, before any other spec uploads a
+    // book, and every other spec depends on this project; see documentation/testing/e2e.md.
+    { name: 'fresh-database', testMatch: /fresh-database\/.*\.spec\.ts/ },
+    { name: 'specs', testIgnore: /fresh-database\//, dependencies: ['fresh-database'] },
+  ],
 })
