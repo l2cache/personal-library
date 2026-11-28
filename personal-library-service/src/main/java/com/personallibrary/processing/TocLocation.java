@@ -1,6 +1,7 @@
 package com.personallibrary.processing;
 
 import java.util.List;
+import java.util.UUID;
 
 import com.personallibrary.catalog.PageRange;
 
@@ -12,8 +13,11 @@ import com.personallibrary.catalog.PageRange;
  * @param ranges     the contents pages; empty for {@code OUTLINE} and {@code NONE}
  * @param ambiguous  the scorer was not decisive (only for {@code SCORED})
  * @param candidates the ranked candidate runs of the scorer, preferred first (empty when the scorer did not run)
+ * @param decisionCallId the {@code llm_call} row of the contents-page decision that chose {@code ranges} among
+ *                       ambiguous candidates; null when no decision was needed or it accepted no page
  */
-public record TocLocation(Source source, List<PageRange> ranges, boolean ambiguous, List<Candidate> candidates) {
+public record TocLocation(Source source, List<PageRange> ranges, boolean ambiguous, List<Candidate> candidates,
+        UUID decisionCallId) {
 
     public enum Source { USER, OUTLINE, SCORED, NONE }
 

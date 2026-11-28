@@ -1,0 +1,70 @@
+package com.personallibrary.processing.internal;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+import com.personallibrary.processing.SectionTree.Kind;
+
+/**
+ * The rule that decides a section's kind when the classification decision gives no accepted answer: keywords in the
+ * title, then the level. Never fails; the level decides when no keyword does (top level: chapter, deeper: section).
+ * The stub decider uses the same rule.
+ */
+final class SectionKindHeuristic {
+
+    private static final Pattern PART = Pattern.compile(
+            "(?i)^(part|book|teil|partie|parte)\\s+([ivxlcdm]+|\\d+|one|two|three|four|five|six|seven|eight|nine|ten)\\b.*");
+    private static final Pattern CHAPTER = Pattern.compile(
+            "(?i)^(chapter|kapitel|chapitre|cap[ií]tulo|capitolo|rozdzia[lł])\\s+.*|^\\d+[.:]?\\s+\\S.*");
+    private static final Pattern APPENDIX = Pattern.compile(
+            "(?i)^(appendix|appendices|annex|anhang|annexe|ap[eé]ndice|appendice)\\b.*");
+    private static final Pattern NUMBER_PREFIX = Pattern.compile("^[\\divxlc]+[.:)]?\\s+");
+    private static final List<String> FRONT = List.of("preface", "foreword", "prologue", "acknowledgements",
+            "acknowledgments", "dedication", "contents", "table of contents", "introduction", "about this book",
+            "how to use this book", "list of figures", "list of tables", "list of illustrations", "abbreviations",
+            "vorwort", "einleitung", "inhalt", "avant-propos", "préface", "prefacio", "prefazione", "wstęp",
+            "title page", "copyright", "half title", "note to the reader");
+    private static final List<String> BACK = List.of("index", "bibliography", "references", "glossary", "notes",
+            "endnotes", "about the author", "about the authors", "further reading", "afterword", "epilogue",
+            "colophon", "credits", "literatur", "literaturverzeichnis", "register", "bibliographie",
+            "bibliografía", "bibliografia", "works cited", "suggested reading", "postscript",
+            "selected bibliography");
+
+    private SectionKindHeuristic() {
+    }
+
+    static Kind kind(String title, int level) {
+        String t = title == null ? "" : title.strip().toLowerCase(Locale.ROOT);
+        String plain = NUMBER_PREFIX.matcher(t).replaceFirst("").replaceAll("[.:]+$", "").strip();
+        if (APPENDIX.matcher(t).matches()) {
+            return Kind.APPENDIX;
+        }
+        if (PART.matcher(t).matches() && level <= 2) {
+            return Kind.PART;
+        }
+        if (level == 1 && matches(plain, BACK)) {
+            return Kind.BACK_MATTER;
+        }
+        if (level == 1 && matches(plain, FRONT)) {
+            return Kind.FRONT_MATTER;
+        }
+        return level <= 1 ? Kind.CHAPTER : Kind.SECTION;
+    }
+
+    private static boolean matches(String plain, List<String> words) {
+        for (String word : words) {
+            if (plain.equals(word) || plain.startsWith(word + " ") && plain.length() < word.length() + 20) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the title itself says what it is (a keyword or a form), as opposed to the level fallback. */
+    static boolean recognised(String title, int level) {
+        Kind kind = kind(title, level);
+        return kind != Kind.CHAPTER && kind != Kind.SECTION
+                || CHAPTER.matcher(title == null ? "" : title.strip()).matches();
+    }
+}

@@ -29,7 +29,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
 
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE");
+        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
         // a crashed worker is not a failure of the stage: no attempt is consumed, the takeover is counted apart
         assertThat(jdbc.queryForMap("SELECT attempts, claims, reclaims FROM processing_job WHERE book_id = ? "
                 + "AND stage = 'EXTRACT_TEXT'", id)).containsEntry("attempts", 0).containsEntry("claims", 2)
@@ -70,7 +70,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
                 .andExpect(jsonPath("$.stages[?(@.stage=='EXTRACT_TEXT')].status").value("PENDING"));
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE");
+        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
         assertThat(indexingStatus(id)).isEqualTo("READY");
     }
 
@@ -107,7 +107,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
         starter.enqueueAll();
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE");
+        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
         assertThat(indexingStatus(id)).isEqualTo("READY");
         assertThat(IndexingMode.valueOf(jdbc.queryForObject("SELECT mode FROM processing_job WHERE book_id = ? "
                 + "LIMIT 1", String.class, id))).isEqualTo(IndexingMode.SYNC);

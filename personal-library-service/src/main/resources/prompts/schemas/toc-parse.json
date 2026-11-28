@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entries"],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "level", "page"],
+        "properties": {
+          "title": { "type": "string" },
+          "level": { "type": "integer" },
+          "page": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

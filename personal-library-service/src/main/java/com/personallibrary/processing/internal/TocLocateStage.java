@@ -34,7 +34,9 @@ import org.springframework.stereotype.Component;
  * Locates the table of contents, in this order: the pages the owner gave at upload; the PDF outline when it has at
  * least {@value #MIN_OUTLINE_ENTRIES} top-level entries (the outline then is the contents, no pages); otherwise the
  * pages of the first and last {@value TocPageScorer#WINDOW} that {@link TocPageScorer} ranks best. The ranked
- * candidates and the {@code ambiguous} flag are stored with the result, and the best run is the answer.
+ * candidates and the {@code ambiguous} flag are stored with the result. The best run is the answer, unless the scorer
+ * was not decisive: then {@link TocPageDecision} asks which of the candidate pages are contents pages, and its
+ * accepted run is the answer.
  */
 @Component
 class TocLocateStage implements Stage {
@@ -46,11 +48,13 @@ class TocLocateStage implements Stage {
     private final BookService books;
     private final CacheDirectory cache;
     private final JdbcTemplate jdbc;
+    private final TocPageDecision decision;
 
-    TocLocateStage(BookService books, CacheDirectory cache, JdbcTemplate jdbc) {
+    TocLocateStage(BookService books, CacheDirectory cache, JdbcTemplate jdbc, TocPageDecision decision) {
         this.books = books;
         this.cache = cache;
         this.jdbc = jdbc;
+        this.decision = decision;
     }
 
     @Override
@@ -69,31 +73,37 @@ class TocLocateStage implements Stage {
         List<PageRange> user = PageRange.parse(book.tocPages());
         if (!user.isEmpty()) {
             return context.complete(jdbc -> {
-                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.USER, user, false, List.of());
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.USER, user, false, List.of(), null);
                 return StageOutcome.done("Contents on the pages you gave: " + book.tocPages());
             });
         }
         int outline = outlineEntries(book);
         if (outline >= MIN_OUTLINE_ENTRIES) {
             return context.complete(jdbc -> {
-                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.OUTLINE, List.of(), false, List.of());
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.OUTLINE, List.of(), false, List.of(), null);
                 return StageOutcome.done(outline + " entries in the PDF outline");
             });
         }
         var result = TocPageScorer.score(pagesToScan(book, context));
         if (result.ranked().isEmpty()) {
             return context.complete(jdbc -> {
-                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.NONE, List.of(), false, List.of());
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.NONE, List.of(), false, List.of(), null);
                 return StageOutcome.done("No contents pages found");
             });
         }
         Candidate best = result.best();
+        // Only an ambiguous result is put to the decision; the scorer's best run stays when it accepts no page.
+        var chosen = result.ambiguous() ? decision.choose(context, book.bookId(), result.ranked())
+                : java.util.Optional.<TocPageDecision.Chosen>empty();
+        PageRange range = chosen.map(TocPageDecision.Chosen::range).orElse(new PageRange(best.fromPage(), best.toPage()));
+        java.util.UUID decisionCall = chosen.map(TocPageDecision.Chosen::callId).orElse(null);
         return context.complete(jdbc -> {
-            TocLocations.save(jdbc, book.bookId(), TocLocation.Source.SCORED,
-                    List.of(new PageRange(best.fromPage(), best.toPage())), result.ambiguous(), result.ranked());
+            TocLocations.save(jdbc, book.bookId(), TocLocation.Source.SCORED, List.of(range), result.ambiguous(),
+                    result.ranked(), decisionCall);
             return StageOutcome.done(String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)",
-                    best.fromPage() == best.toPage() ? best.fromPage() : best.fromPage() + "-" + best.toPage(),
-                    best.score(), result.ambiguous() ? ", not decisive" : ""));
+                    range.from() == range.to() ? range.from() : range.from() + "-" + range.to(), best.score(),
+                    chosen.isPresent() ? ", chosen by a decision among candidates"
+                            : result.ambiguous() ? ", not decisive" : ""));
         });
     }
 

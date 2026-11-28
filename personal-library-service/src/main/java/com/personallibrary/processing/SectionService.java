@@ -1,0 +1,32 @@
+package com.personallibrary.processing;
+
+import java.util.Optional;
+
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.processing.internal.Sections;
+import com.personallibrary.shared.BookId;
+
+import org.springframework.stereotype.Service;
+
+/** Read access to the section tree built by {@code SECTION_MAP}; the port of chunking and of the reader. */
+@Service
+public class SectionService {
+
+    private final BookService books;
+    private final Sections sections;
+
+    SectionService(BookService books, Sections sections) {
+        this.books = books;
+        this.sections = sections;
+    }
+
+    /**
+     * The section tree of a book, empty until {@code SECTION_MAP} finished.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    public Optional<SectionTree> tree(BookId bookId) {
+        books.get(bookId);
+        return sections.find(bookId);
+    }
+}

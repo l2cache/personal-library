@@ -373,7 +373,7 @@ class StageFencingIT extends AbstractPipelineIT {
     @Test
     void aScanIsNotSettledWhileItsLaterStagesArePending() throws Exception {
         UUID id = upload(TestPdfFactory.scanned("scan-pending-" + System.nanoTime(), "A Scan", "Some Author"));
-        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id = ? AND stage IN ('FENCE_TEST', "
+        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id = ? AND stage IN ('FENCE_TEST', 'SECTION_MAP', "
                 + "'TEXT_USER_TEST')", id);
         jdbc.update("UPDATE processing_job SET status = 'DONE' WHERE book_id = ? AND stage IN ('COVER', "
                 + "'EXTRACT_TEXT')", id);

@@ -11,6 +11,8 @@ public record StageKey(String value) {
     public static final StageKey EXTRACT_TEXT = new StageKey("EXTRACT_TEXT");
     public static final StageKey PAGE_LABELS = new StageKey("PAGE_LABELS");
     public static final StageKey TOC_LOCATE = new StageKey("TOC_LOCATE");
+    public static final StageKey TOC_PARSE = new StageKey("TOC_PARSE");
+    public static final StageKey SECTION_MAP = new StageKey("SECTION_MAP");
 
     public StageKey {
         if (!FORMAT.matcher(value).matches()) {

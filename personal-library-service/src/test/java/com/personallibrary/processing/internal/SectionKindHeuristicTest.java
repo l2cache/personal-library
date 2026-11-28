@@ -1,0 +1,28 @@
+package com.personallibrary.processing.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+import com.personallibrary.processing.SectionTree.Kind;
+
+import org.junit.jupiter.api.Test;
+
+class SectionKindHeuristicTest {
+
+    @Test
+    void keywordsAndLevelsDecideWhenTheDecisionDoesNot() {
+        assertThat(SectionKindHeuristic.kind("Index", 1)).isEqualTo(Kind.BACK_MATTER);
+        assertThat(SectionKindHeuristic.kind("Bibliography", 1)).isEqualTo(Kind.BACK_MATTER);
+        assertThat(SectionKindHeuristic.kind("Notes", 1)).isEqualTo(Kind.BACK_MATTER);
+        assertThat(SectionKindHeuristic.kind("Preface", 1)).isEqualTo(Kind.FRONT_MATTER);
+        assertThat(SectionKindHeuristic.kind("Acknowledgements", 1)).isEqualTo(Kind.FRONT_MATTER);
+        assertThat(SectionKindHeuristic.kind("Appendix B: Tables", 1)).isEqualTo(Kind.APPENDIX);
+        assertThat(SectionKindHeuristic.kind("Part II Language", 1)).isEqualTo(Kind.PART);
+        assertThat(SectionKindHeuristic.kind("Chapter 3 Memory", 1)).isEqualTo(Kind.CHAPTER);
+        assertThat(SectionKindHeuristic.kind("Memory and attention", 1)).isEqualTo(Kind.CHAPTER);
+        assertThat(SectionKindHeuristic.kind("3.1 Short term memory", 2)).isEqualTo(Kind.SECTION);
+        // a keyword only counts at the top level: a section called "Notes" in a chapter is a section
+        assertThat(SectionKindHeuristic.kind("Notes", 2)).isEqualTo(Kind.SECTION);
+        assertThat(SectionKindHeuristic.kind("Introduction", 2)).isEqualTo(Kind.SECTION);
+    }
+}
