@@ -37,18 +37,28 @@ Playwright specs live in `personal-library-ui/e2e/` and run against `compose.e2e
 
 ---
 
-## Parallel execution
+## Delivery process
 
-Steps may be developed concurrently by separate developers where the dependency graph and the code coupling allow it.
-The numbering stays the merge order.
+Steps are delivered strictly one at a time, in numeric order, directly on `master`: one developer implements the step
+and commits on `master`, then one reviewer checks it. There are no worktrees and no step branches. Nobody else works in
+the repository while a developer or reviewer does.
+
+- **Real stack.** The owner's stack (`up.ps1`, `recreate.ps1`, `docker compose` on the default project, the real
+  database) belongs to the lead, who restarts it after each reviewed step. Developers and reviewers only read it over
+  HTTP GET and run their end-to-end checks in an isolated instance: `e2e.ps1 -Instance <name>` (own compose project
+  `pl-e2e-<name>`, ports and data directory); they tear down only what they started.
+- **Flyway numbering.** Files are `V<code>_<seq>__<description>.sql` (version `<code>.<seq>`). Rule: next code =
+  highest applied code + 1 (master's highest is 111.1, so the next step uses `V112_<seq>__...`); keep your own
+  sequence numbers. Out-of-order stays disabled. A migration applied to the owner's database is permanent: never
+  rename, edit or remove one that is already on `master`.
+- **`schema.ts` is generated**: `.\gradlew.bat test --tests "*OpenApiSpecExportTest"`, then `npm run api:generate`;
+  `npm run api:check` fails when the committed file is stale.
 
 ### Hard dependencies
 
-Only real prerequisites (code or data the step cannot work without). "Merge after" marks steps that are logically
-independent but edit the same core classes so heavily that running them concurrently would cost more in conflicts
-than it saves.
+Real prerequisites (code or data a step cannot work without), kept as a reading aid for the order.
 
-| Step | Hard dependencies | Merge after (coupling only) |
+| Step | Hard dependencies | Coupling note |
 |---|---|---|
 | 01, 02 | done | |
 | 03 Model layer I | 01 | |
@@ -73,87 +83,6 @@ than it saves.
 | 20 Discovery II | 10, 17, 19 | |
 | 21 Embedding-space + vendor switching | 03b, 09, 18 | |
 | 22 Requirements e2e | all | |
-
-Compared with the former chain: 10 no longer waits for 05–09 (organisation and search are model-free; the model part
-moved to 10b), 18 no longer waits for 16 (knowledge extraction needs chunks and the batch path, not summaries), and
-21 no longer waits for 20.
-
-### Waves
-
-A wave starts when the hard dependencies of its steps are merged. Steps in one wave run in separate worktrees.
-
-| Wave | Steps | Shared touch-points and how to keep them conflict-free |
-|---|---|---|
-| W1 | 03 | Alone — everything later builds on it. It also lands the parallel-execution tooling below. |
-| W2 | 03b ‖ 04 | Different modules (`model` vs `catalog`). Prompt files are distinct files. `application.yml`: each step adds only its own prefix block. UI: 03b edits the Settings "Models" panel and the call-log detail, 04 the library and book page. `schema.ts`: regenerate (below). |
-| W3 | 05 ‖ 06 ‖ 10 | **Book page** (05 "Read" action, 06 processing panel, 10 tags/categories/reading state): the book page renders an ordered list of section components contributed by features (`features/<f>/bookPageSection.tsx`, registered in one array) — each step adds one line. **Routes/nav**: each feature exports its routes and nav items from `features/<f>/routes.tsx`, aggregated in `app/routes.tsx` with one line per feature. **`/api/books/{id}/pages`**: 05 creates it behind a `PageLabelSource` interface with the PDF-label implementation; 06 merges after 05 and only adds the inferred-label implementation. 10 extends `book_card` (owned by 04, untouched by 05/06). |
-| W4 | 07 ‖ 11 | `processing` vs `organization`; UI reader sidebar vs collections sidebar section (nav registry line). Low risk. |
-| W5 | 08 | Alone (critical path). |
-| W6 | 09 ‖ 12 | 09: `model` batch vendors + stage SPI batch mode in `processing`; 12: `retrieval` + reader highlight. Disjoint. |
-| W7 | 10b ‖ 13 ‖ 18 | **Stages**: 10b (`CLASSIFY`) and 18 (`EXTRACT_KNOWLEDGE`, `LINK_KNOWLEDGE`, `OVERLAP`) are self-registering stage beans that declare their predecessors (architecture §5.2) — no shared stage list. **`knowledge` module**: 10b works in `knowledge.classify`, 18 in `knowledge.graph`/`knowledge.overlap`. **Readiness**: only 18 touches `discoveryReadyAt`. 13 is the new `conversation` module + UI, disjoint. **Decision files**: each step adds its own files; the stub `StubDecider` beans are discovered by component scan (no shared registry). |
-| W8 | 14 ‖ 15 ‖ 19 (‖ 21) | 14: reader + citation panel; 15: conversation view, composer, history in `AnswerService`; 19: new `discovery` module and UI, plus one "What should I read next?" action in the conversation view — added as a message-action registry entry, not by editing the view's layout. 21 (Settings "Embedding spaces", vendor switching) is disjoint and floats between W8 and W9 to keep at most three developers busy. |
-| W9 | 16 | Alone (besides a floating 21): rewrites `AnswerService` intent handling and the composer, which 15 just changed and 17 will change. |
-| W10 | 17 | Alone (same reason). |
-| W11 | 20 | Alone (depends on 17 and 19). |
-| W12 | 22 | Alone. |
-
-Honest assessment: the critical path 03 → 04 → 06 → 07 → 08 → 12 → 13 → 15 → 16 → 17 → 20 → 22 is inherently
-sequential (text → sections → chunks → retrieval → answers → intents → comparison). Parallelism roughly halves the
-number of sequential slots (24 steps in 12 waves) with at most three concurrent developers; the real saving is smaller
-because waves are as slow as their largest step and merges/rebases cost time. W9–W12 gain nothing from more people.
-Further splitting (e.g. service/UI halves of 13 against an agreed SSE contract) is not recommended: the contract is
-the hard part of those steps, and a split would move the risk into the merge. One optional split is worth knowing:
-09's vendor half (Anthropic/OpenAI batch mappers, `model_batch`, poller — `model` module only) depends only on 03 and
-could run in W2–W4; since 09 is off the critical path now, it is not planned.
-
-### Mechanics
-
-- **Worktrees and branches.** Each parallel developer works in its own worktree on a branch from the current default branch `master`:
-  `git worktree add D:\projects\PERSONAL-LIBRARY\worktrees\step-07 -b step-07 master`. Before hand-off the developer
-  rebases onto the latest `master` and passes the full DoD in the worktree. The lead merges branches in ascending step
-  order (`03b` before `04`, `10b` after `10`), runs the DoD on `master` after each merge, then removes the worktree. Other
-  open branches of the wave rebase onto the new `master`.
-- **Flyway numbering — reserved range per step.** Migration files are named `V<code>_<seq>__<description>.sql` with
-  `code` = step number × 10, + 5 for a "b" step (Step 03 → `V030_1__…`, 03b → `V035_1__…`, 04 → `V040_1__…`,
-  10b → `V105_1__…`, 22 → `V220_1__…`). Flyway reads this as version `30.1`, `35.1`, … — numeric, so versions sort in
-  step order and two branches can never pick the same number. Steps 01–02 used `V1`–`V4`; any further migration from
-  a Step 01/02 fix stays below 30. **Out-of-order stays disabled** (`spring.flyway.out-of-order=false`, the default),
-  everywhere. Consequence: `master` must only ever receive migrations in ascending order, which merging in step order
-  guarantees. If the lead needs to merge a higher step first (e.g. 10 is ready long before 05), the lower-numbered
-  branch, when it is merged later, first renames its unmerged migrations into a free code above `master`'s highest
-  version — allowed only because unmerged migrations have never run against a persistent database. The owner's
-  **real database is migrated only from `master`**: a migration applied there is permanent; one that later disappears,
-  moves or changes checksum makes Flyway validation fail and the service refuse to start until the history is repaired
-  by hand. Hence the script guard below. Testcontainers and e2e databases are throwaway, so branches never harm them.
-- **Flyway numbering after an out-of-step-order merge (in force).** Step 10 was merged before Steps 07–09, so
-  `master`'s highest applied version is above their reserved ranges. Rule from now on, for every branch: at hand-off,
-  after merging `master`, compare your unmerged migration versions with the highest version on `master`
-  (`ls src/main/resources/db/migration` plus Java migrations under `db/migration`). If any of yours is lower, rename
-  yours to `V<code>_<seq>__…` with `code` = the highest code on `master` + 1 (keeping your own sequence numbers), and
-  re-run the full verification. Never rename a migration that is already on `master`.
-- **`schema.ts` is generated, never hand-merged.** On a conflict take `master`'s version, then run
-  `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` and `npm run api:generate` and commit the result. After every
-  merge the lead's DoD run includes `npm run api:check`, which fails if the committed file is stale.
-- **Append-only shared files** (`documentation/index.md` lists, repo `CLAUDE.md` command table,
-  `gradle/libs.versions.toml`, `.env.example`): add lines, never reorder existing ones; conflicts are resolved by
-  keeping both sides.
-- **Test infrastructure on one machine.**
-  - Testcontainers runs are already isolated (random ports, per-JVM containers); each worktree has its own Gradle
-    `build/` directory. Limit concurrent `gradlew check` runs to about three (CPU/RAM, `largeFileTest`).
-  - **e2e instances.** `e2e.ps1 -Instance <name>` (added in Step 03) runs compose project `pl-e2e-<name>` with HTTP port
-    `18100 + code` and Postgres port `55500 + code` (Step 07 → 18170 / 55570) and data directory
-    `<data root>\e2e-instances\<name>\e2e`, where `<data root>` is the `personal-library-data` directory next to the
-    **main** checkout, resolved via `git rev-parse --path-format=absolute --git-common-dir` (so it is the same for every
-    worktree). On a branch named `step-*` the instance defaults to the branch name, so a worktree cannot accidentally
-    use the shared `pl-e2e` stack. Without an instance (on `master`) everything stays as today (`pl-e2e`, 18080, 55433,
-    `personal-library-data\e2e`). The leaf-must-be-`e2e` wipe guard is kept.
-  - **Merge gate.** The authoritative e2e run is the lead's serialised run on `master` after each merge (default
-    instance). Worktree runs are the developer's own check.
-  - **No real-stack use from worktrees.** `up.ps1` and `recreate.ps1` refuse to run when the current branch is not
-    `master` (override `-AllowNonMaster` for deliberate use with a non-real `PL_DATA_DIR`), because `compose.yaml` has a
-    fixed project name `personal-library` and the real data directory — a worktree would replace the owner's
-    containers and could migrate the real database with unmerged migrations. For a dev loop in a worktree, start an
-    instance with `e2e.ps1 -Instance <name> -KeepRunning` and point `bootRun` at its Postgres port.
 
 ---
 

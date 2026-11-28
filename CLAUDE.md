@@ -57,10 +57,11 @@ variables and keep the same name inside the containers. A shell started before t
 `up.ps1` and `recreate.ps1` load missing ones with `[Environment]::GetEnvironmentVariable('PL_ANTHROPIC_API_KEY','User')`.
 Never print or commit key values.
 
-**Worktrees.** The real stack (`up.ps1`, `recreate.ps1`, the owner's database) belongs to `master`; both scripts
-refuse on other branches unless `-AllowNonMaster`. A worktree runs `e2e.ps1 -Instance <name>` (defaults to a `step-*`
-branch name), which has its own ports and data directory, so parallel runs do not collide. Never tear down a compose
-project you did not start. Flyway files are named `V<step>0_<n>__name.sql` (for example `V030_1__...`).
+**Delivery process.** Steps are delivered one at a time directly on `master` (no worktrees, no step branches): one
+developer, then one reviewer. The real stack (`up.ps1`, `recreate.ps1`, the owner's database) belongs to the lead, who
+restarts it after each reviewed step. Developers and reviewers never touch it; they run `e2e.ps1 -Instance <name>`
+(own ports and data directory) and tear down only what they started. Flyway files are `V<code>_<seq>__name.sql`; a
+step's code is the highest applied code + 1 (111.1 is followed by `V112_1__...`).
 
 Details: `personal-library-service/documentation/index.md`, `personal-library-ui/documentation/index.md`,
 `personal-library-application/documentation/index.md`.

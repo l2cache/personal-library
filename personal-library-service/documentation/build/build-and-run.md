@@ -7,7 +7,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 - `build.gradle.kts`, `gradle/libs.versions.toml` - build definition; versions of Spring Boot, Spring AI, Spring
   Modulith, springdoc and Testcontainers live only in the catalog.
 - `src/main/resources/application*.yml` - configuration and profiles.
-- `src/main/resources/db/migration/` - Flyway SQL migrations (`V<n>__<name>.sql`; from the model layer on the version is `V<step>0_<n>`, for example `V030_1__model_layer.sql`, so parallel branches never pick the same number).
+- `src/main/resources/db/migration/` - Flyway SQL migrations (`V<n>__<name>.sql`; from the model layer on the version is `V<code>_<seq>`, where the code is the highest applied code + 1, for example `V111_1__sections.sql`).
 - `Dockerfile` - image of the service.
 - `src/test/java/com/personallibrary/AbstractIntegrationTest.java` - base class of integration tests.
 
