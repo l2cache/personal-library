@@ -73,7 +73,7 @@ class BatchLifecycleIT extends AbstractBatchIT {
                 SELECT count(*) FROM model_batch_item i JOIN model_batch b ON b.id = i.batch_id
                 WHERE b.book_id = ? AND b.stage = 'EMBED'""", Integer.class, id);
         assertThat(requests).as("the test book needs several requests").isGreaterThan(1);
-        List<Integer> sizes = jdbc.queryForList("SELECT request_count FROM model_batch WHERE book_id = ?",
+        List<Integer> sizes = jdbc.queryForList("SELECT request_count FROM model_batch WHERE book_id = ? AND stage = 'EMBED'",
                 Integer.class, id);
         assertThat(sizes).hasSizeGreaterThan(1).allMatch(n -> n <= 1);
         assertThat(sizes.stream().mapToInt(Integer::intValue).sum()).isEqualTo(requests);

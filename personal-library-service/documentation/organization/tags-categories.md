@@ -78,6 +78,14 @@ are in [../architecture/aggregates.md](../architecture/aggregates.md).
 There is no call that replaces a whole list: a screen with an out-of-date list cannot undo what changed meanwhile.
 Errors: `TAG_INVALID`, `TAG_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `BOOK_NOT_FOUND`.
 
+## Model classification
+
+The CLASSIFY stage ([../processing/classify-stage.md](../processing/classify-stage.md)) writes model tags and categories
+through `assignModelTags` / `assignModelCategories`; a re-run replaces the MODEL rows only. `TagVocabulary` finds the
+existing tags a proposed label may mean (name similarity). Proposed shelves that do not exist become rows of
+`category_suggestion` (`CategorySuggestions`: `OPEN`, `ACCEPTED`, `DISMISSED`); `GET /api/category-suggestions[?bookId=&status=]`,
+`POST .../{id}/accept` (creates the category and subcategory, assigns the book as `USER`) and `POST .../{id}/dismiss`.
+
 ## Concurrency and facets
 
 - Every write for a book takes `OrganizationLock` (`pg_advisory_xact_lock` on the book, taken in id order for bulk

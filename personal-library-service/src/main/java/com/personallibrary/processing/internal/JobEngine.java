@@ -28,6 +28,7 @@ import com.personallibrary.processing.StageFatalException;
 import com.personallibrary.processing.StageWaitingException;
 import com.personallibrary.processing.StageContext;
 import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageMemo;
 import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.processing.internal.JobRepository.ClaimedJob;
 import com.personallibrary.shared.BookId;
@@ -157,6 +158,26 @@ public class JobEngine {
         return count;
     }
 
+    /**
+     * Queues a finished stage again on the owner's request ({@code forgetAnswers}: also drops the model answers the
+     * stage stored, so that it asks the models again instead of reusing them). A stage that is running or waiting
+     * is left alone. Returns how many jobs were queued (0 or 1).
+     */
+    public int rerun(BookId bookId, StageKey stage, boolean forgetAnswers) {
+        if (!registry.contains(stage)) {
+            throw new IllegalArgumentException("No stage " + stage);
+        }
+        int queued = transaction.execute(tx -> {
+            int count = jobs.requeue(bookId, Set.of(stage));
+            if (count > 0 && forgetAnswers) {
+                StageMemo.clear(template, bookId, stage);
+            }
+            return count;
+        });
+        refresh(bookId);
+        return queued;
+    }
+
     public ProcessingView view(BookId bookId) {
         var book = books.get(bookId).book();
         List<StageView> stages = jobs.rows(bookId).stream()
@@ -164,7 +185,7 @@ public class JobEngine {
                 .sorted(Comparator.comparingInt(row -> registry.order().indexOf(row.stage())))
                 .map(row -> new StageView(row.stage(), registry.allPredecessors(row.stage()), row.status(), row.attempts(),
                         row.startedAt(), row.finishedAt(), row.summary(), row.error(), row.degradedReason(),
-                        batchView(bookId, row)))
+                        batchView(bookId, row), registry.get(row.stage()).enrichment()))
                 .toList();
         return new ProcessingView(book.indexingStatus(), book.indexingMode(), stages);
     }
@@ -692,7 +713,8 @@ public class JobEngine {
         transaction.executeWithoutResult(tx -> {
             jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))").param("id", bookId.value().toString())
                     .query().singleRow();
-            List<String> statuses = jobs.rows(bookId).stream().filter(row -> registry.contains(row.stage()))
+            List<String> statuses = jobs.rows(bookId).stream()
+                    .filter(row -> registry.contains(row.stage()) && !registry.get(row.stage()).enrichment())
                     .map(JobRepository.JobRow::status).toList();
             boolean noTextLayer = jdbc.sql(
                     "SELECT EXISTS (SELECT 1 FROM book_text WHERE book_id = :id AND NOT has_text_layer)")
@@ -709,7 +731,8 @@ public class JobEngine {
         Integer requests = null;
         boolean unconfirmed = false;
         for (var row : jobs.rows(bookId)) {
-            if (!"AWAITING_BATCH".equals(row.status()) || !registry.contains(row.stage())) {
+            if (!"AWAITING_BATCH".equals(row.status()) || !registry.contains(row.stage())
+                    || registry.get(row.stage()).enrichment()) {
                 continue;
             }
             var p = batches.progress(bookId.value(), row.stage().value());

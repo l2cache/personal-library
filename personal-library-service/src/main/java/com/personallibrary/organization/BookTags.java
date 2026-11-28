@@ -80,6 +80,29 @@ public final class BookTags {
         return new BookTags(next);
     }
 
+    /** One model assignment of {@link #withModelTagsReplaced}. */
+    public record ModelAssignment(UUID tagId, Double confidence, UUID llmCallId) {
+    }
+
+    /**
+     * A new classification run replaces what the previous one assigned: every model row the owner did not reject is
+     * dropped and the given tags are assigned (a tag the owner removed stays removed). Owner rows and rejections are
+     * never touched, so the result of a run is the same however often it is repeated.
+     */
+    public BookTags withModelTagsReplaced(java.util.List<ModelAssignment> assignments) {
+        Set<BookTag> kept = new HashSet<>();
+        for (BookTag row : rows) {
+            if (row.source() != TagSource.MODEL || row.rejectedByUser()) {
+                kept.add(row);
+            }
+        }
+        BookTags result = new BookTags(kept);
+        for (ModelAssignment a : assignments) {
+            result = result.withModelTag(a.tagId(), a.confidence(), a.llmCallId());
+        }
+        return result;
+    }
+
     /** The model assigns a tag; a tag the owner removed before is not assigned again. */
     public BookTags withModelTag(UUID tagId, Double confidence, UUID llmCallId) {
         boolean rejected = rows.stream()

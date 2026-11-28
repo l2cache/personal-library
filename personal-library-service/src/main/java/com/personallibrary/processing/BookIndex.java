@@ -54,6 +54,36 @@ public class BookIndex {
                         spaces(bookId)));
     }
 
+    /** A passage of the opening of a book, with the section it belongs to. */
+    public record OpeningPassage(String sectionTitle, String sectionKind, int pageStart, String text) {
+    }
+
+    /**
+     * The first passages of the book's own text (front matter, parts, chapters, sections, appendices; never the contents,
+     * index, bibliography, glossary or back matter), in reading order, cut to about {@code maxChars} characters in
+     * total. Empty while the book has no chunks. The evidence of tagging and categorisation: what the book is about.
+     */
+    public List<OpeningPassage> openingPassages(BookId bookId, int maxChars) {
+        List<OpeningPassage> all = jdbc.sql("""
+                SELECT section_title, section_kind, page_start, text FROM chunk
+                WHERE book_id = :id AND section_kind IN ('FRONT_MATTER', 'PART', 'CHAPTER', 'SECTION', 'APPENDIX')
+                ORDER BY ordinal LIMIT 60""").param("id", bookId.value())
+                .query((rs, n) -> new OpeningPassage(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4)))
+                .list();
+        List<OpeningPassage> taken = new java.util.ArrayList<>();
+        int used = 0;
+        for (OpeningPassage passage : all) {
+            if (used >= maxChars) {
+                break;
+            }
+            String text = passage.text().length() > maxChars - used ? passage.text().substring(0, maxChars - used)
+                    : passage.text();
+            taken.add(new OpeningPassage(passage.sectionTitle(), passage.sectionKind(), passage.pageStart(), text));
+            used += text.length();
+        }
+        return taken;
+    }
+
     private List<SpaceState> spaces(BookId bookId) {
         return jdbc.sql("""
                 SELECT s.id, s.key, s.vendor, s.model, s.dimensions, s.status, coalesce(b.embedded_chunks, 0),

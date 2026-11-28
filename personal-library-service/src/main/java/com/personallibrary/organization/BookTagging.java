@@ -41,7 +41,7 @@ public class BookTagging {
      * A tag as the book shows it. {@code source} is {@code USER} when the owner attached the tag (even if the model
      * assigned it too), otherwise {@code MODEL}; {@code confidence} is the model's, null for owner tags.
      */
-    public record AssignedTag(UUID id, String name, TagSource source, Double confidence) {
+    public record AssignedTag(UUID id, String name, TagSource source, Double confidence, UUID llmCallId) {
     }
 
     /** A model tag the owner removed; it can be restored. */
@@ -53,7 +53,11 @@ public class BookTagging {
     }
 
     /** A tag the model proposes for a book. */
-    public record ModelTag(String name, double confidence, UUID llmCallId) {
+    public record ModelTag(String name, double confidence, UUID llmCallId, String description) {
+
+        public ModelTag(String name, double confidence, UUID llmCallId) {
+            this(name, confidence, llmCallId, null);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -154,6 +158,38 @@ public class BookTagging {
         save(bookId.value(), before, after);
     }
 
+    /**
+     * The result of a classification run: the model's tags of this book become exactly these (see
+     * {@link BookTags#withModelTagsReplaced}). The tags the owner attached, and the model tags the owner removed, are
+     * never touched; unknown names become tags with origin {@code MODEL}. Running it twice with the same proposals
+     * changes nothing.
+     *
+     * @throws ApiException {@code BOOK_NOT_FOUND} (404), {@code TAG_INVALID} (400)
+     */
+    @Transactional
+    public void replaceModelTags(BookId bookId, List<ModelTag> proposals) {
+        books.requireExists(bookId);
+        Map<String, ModelTag> byName = new HashMap<>();
+        proposals.forEach(p -> byName.putIfAbsent(Tag.normalize(p.name()), p));
+        List<String> names = checked(proposals.stream().map(ModelTag::name).toList());
+        lock.lock(bookId.value());
+        Set<UUID> ids = directory.resolve(names, TagSource.MODEL);
+        Map<UUID, Tag> tags = new HashMap<>();
+        directory.find(ids).forEach(t -> tags.put(t.id(), t));
+        List<BookTags.ModelAssignment> assignments = new ArrayList<>();
+        for (UUID id : ids) {
+            ModelTag proposal = byName.get(tags.get(id).normalizedName());
+            if (proposal.description() != null && !proposal.description().isBlank()) {
+                // a label the model introduced keeps the meaning it was proposed with; a label that has one is left
+                jdbc.sql("UPDATE tag SET description = :d WHERE id = :id AND description IS NULL AND origin = 'MODEL'")
+                        .param("d", shortDescription(proposal.description())).param("id", id).update();
+            }
+            assignments.add(new BookTags.ModelAssignment(id, proposal.confidence(), proposal.llmCallId()));
+        }
+        BookTags before = load(bookId.value());
+        save(bookId.value(), before, before.withModelTagsReplaced(assignments));
+    }
+
     /** The owner's tags supplied with an upload, attached in the transaction that stores the book. */
     @EventListener
     void on(BookStored event) {
@@ -217,7 +253,7 @@ public class BookTagging {
                 continue;
             }
             AssignedTag candidate = new AssignedTag(row.tagId(), byId.get(row.tagId()).name(), row.source(),
-                    row.confidence());
+                    row.confidence(), row.llmCallId());
             shown.merge(row.tagId(), candidate, (a, b) -> a.source() == TagSource.USER ? a : b);
         }
         List<RejectedTag> rejected = new ArrayList<>();
@@ -229,6 +265,11 @@ public class BookTagging {
                         .toList(),
                 rejected.stream().sorted(Comparator.comparing(RejectedTag::name, String.CASE_INSENSITIVE_ORDER))
                         .toList());
+    }
+
+    private static String shortDescription(String text) {
+        String d = Tag.displayName(text);
+        return d.length() > 300 ? d.substring(0, 300) : d;
     }
 
     /** The display name of one tag, within the limit. */

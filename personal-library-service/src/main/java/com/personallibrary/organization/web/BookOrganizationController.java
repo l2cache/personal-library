@@ -50,9 +50,11 @@ class BookOrganizationController {
     }
 
     /** {@code source} is USER when the owner attached the tag, MODEL when only the model did. */
-    public record BookTagResponse(UUID id, String name, TagSource source, @Schema(nullable = true) Double confidence) {
+    public record BookTagResponse(UUID id, String name, TagSource source, @Schema(nullable = true) Double confidence,
+            @Schema(nullable = true, description = "The model call (in the call log) that decided this tag; null for"
+                    + " owner tags") UUID llmCallId) {
         static BookTagResponse of(AssignedTag t) {
-            return new BookTagResponse(t.id(), t.name(), t.source(), t.confidence());
+            return new BookTagResponse(t.id(), t.name(), t.source(), t.confidence(), t.llmCallId());
         }
     }
 
@@ -76,9 +78,10 @@ class BookOrganizationController {
     }
 
     public record BookCategoryResponse(UUID id, @Schema(nullable = true) UUID parentId, String name, TagSource source,
-            @Schema(nullable = true) Double confidence) {
+            @Schema(nullable = true) Double confidence, @Schema(nullable = true) UUID llmCallId) {
         static BookCategoryResponse of(AssignedCategory c) {
-            return new BookCategoryResponse(c.id(), c.parentId(), c.name(), c.source(), c.confidence());
+            return new BookCategoryResponse(c.id(), c.parentId(), c.name(), c.source(), c.confidence(),
+                    c.llmCallId());
         }
     }
 

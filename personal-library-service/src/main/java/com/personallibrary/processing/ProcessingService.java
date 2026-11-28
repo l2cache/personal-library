@@ -42,6 +42,16 @@ public class ProcessingService {
     }
 
     /**
+     * Queues a finished stage of the book again at the owner's request; with {@code forgetAnswers} the stage asks its
+     * models again instead of reusing the answers it stored. Returns whether the stage was queued (a stage that is
+     * running or waits is left alone).
+     */
+    public boolean rerunStage(BookId bookId, StageKey stage, boolean forgetAnswers) {
+        engine.view(bookId);
+        return engine.rerun(bookId, stage, forgetAnswers) > 0;
+    }
+
+    /**
      * Changes how the book is indexed from now on and returns the new state; see {@link JobEngine#switchMode}.
      *
      * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)

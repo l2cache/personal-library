@@ -270,3 +270,11 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 3. Keep `runOnline` as the complete path. `EmbedStage` (plan, obtain, store) and `TocParseStage` / `TocParser` (a collector that
    gathers the windows without a stored answer instead of calling the model) are the two examples.
 4. Test it with the stub: `BatchIndexingIT` and `BatchLifecycleIT` drive the engine and the poller by hand.
+
+## Enrichment stages
+
+`Stage.enrichment()` marks a stage that adds to a book but is not needed to answer questions about it (CLASSIFY). Such
+stages are left out of the book's `indexing_status` and batch hint and are reported with `enrichment: true` in
+`GET /api/books/{id}/processing`. CLASSIFY runs after `CHUNK` and, softly, after `EMBED` (see
+[classify-stage.md](classify-stage.md)). The memoised model answers of a stage go through `processing/StageMemo`
+(table `stage_model_result`).

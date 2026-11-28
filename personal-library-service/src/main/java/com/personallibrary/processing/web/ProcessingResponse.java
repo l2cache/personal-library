@@ -21,7 +21,8 @@ public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode ind
     public record StageResponse(String stage, List<String> after, String status, int attempts,
             @Schema(nullable = true) Instant startedAt, @Schema(nullable = true) Instant finishedAt,
             @Schema(nullable = true) String summary, @Schema(nullable = true) String error,
-            @Schema(nullable = true) String degradedReason, @Schema(nullable = true) BatchResponse batch) {
+            @Schema(nullable = true) String degradedReason, @Schema(nullable = true) BatchResponse batch,
+            boolean enrichment) {
     }
 
     /**
@@ -39,7 +40,8 @@ public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode ind
                         s.status(), s.attempts(), s.startedAt(), s.finishedAt(), s.summary(), s.error(), s.degradedReason(),
                         s.batch() == null ? null : new BatchResponse(s.batch().vendor(), s.batch().submittedAt(),
                                 s.batch().expiresAt(), s.batch().batches(), s.batch().requests(), s.batch().done(),
-                                s.batch().failed(), s.batch().detail())))
+                                s.batch().failed(), s.batch().detail()),
+                        s.enrichment()))
                 .toList());
     }
 }

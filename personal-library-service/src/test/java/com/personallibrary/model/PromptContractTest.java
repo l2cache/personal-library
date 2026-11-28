@@ -61,9 +61,19 @@ class PromptContractTest extends AbstractIntegrationTest {
     /** Any key of a sample item answers with a text, so a decision file renders without knowing its item fields. */
     private static final class SampleItem extends java.util.AbstractMap<String, Object> {
         private final String key;
+        private final boolean nested;
 
         SampleItem(String key) {
+            this(key, false);
+        }
+
+        private SampleItem(String key, boolean nested) {
             this.key = key;
+            this.nested = nested;
+        }
+
+        private List<SampleItem> candidates() {
+            return List.of(new SampleItem("c1", true), new SampleItem("c2", true));
         }
 
         @Override
@@ -73,12 +83,23 @@ class PromptContractTest extends AbstractIntegrationTest {
 
         @Override
         public Object get(Object name) {
-            return "key".equals(name) ? key : "sample " + name;
+            if ("key".equals(name)) {
+                return key;
+            }
+            return "candidates".equals(name) && !nested ? candidates() : "sample " + name;
         }
 
         @Override
         public java.util.Set<Entry<String, Object>> entrySet() {
-            return java.util.Set.of(Map.entry("key", key));
+            java.util.Set<Entry<String, Object>> all = new java.util.LinkedHashSet<>();
+            all.add(Map.entry("key", key));
+            for (String field : List.of("name", "label", "description", "id", "summary")) {
+                all.add(Map.entry(field, "sample " + field + " " + key));
+            }
+            if (!nested) {
+                all.add(Map.entry("candidates", candidates()));
+            }
+            return all;
         }
     }
 
@@ -98,6 +119,10 @@ class PromptContractTest extends AbstractIntegrationTest {
                 Object forEach = ((Map<?, ?>) q).get("for-each");
                 if (forEach != null) {
                     lists.add(String.valueOf(forEach));
+                }
+                Object optionsFrom = ((Map<?, ?>) q).get("options-from");
+                if (optionsFrom != null) {
+                    lists.add(String.valueOf(optionsFrom));
                 }
             });
             doc.variables().forEach(v -> variables.put(v, lists.contains(v)

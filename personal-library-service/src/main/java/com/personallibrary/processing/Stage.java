@@ -59,6 +59,16 @@ public interface Stage {
         return false;
     }
 
+    /**
+     * Whether the stage only enriches the book (tags, categories, summaries): the book is usable without it. An
+     * enrichment stage does not take part in the book's indexing status: while it runs, waits for a batch, waits for
+     * a vendor or fails, the book is {@code READY} as soon as its other stages are done, and the stage shows its own
+     * state in the processing view. Default: false.
+     */
+    default boolean enrichment() {
+        return false;
+    }
+
     /** Called before {@link #runOnline} and {@link #toBatchRequests}; gathers inputs. Default: nothing. */
     default void prepare(StageContext context) throws Exception {
     }

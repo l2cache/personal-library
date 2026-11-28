@@ -79,6 +79,25 @@ public final class BookCategories {
         return with(new BookCategory(categoryId, row.source(), row.confidence(), false, row.llmCallId()));
     }
 
+    /**
+     * A new classification run replaces what the previous one assigned: every model row the owner did not reject is
+     * dropped, then the given categories are assigned wherever the book has no row yet (the owner's rows and
+     * rejections stay as they are).
+     */
+    public BookCategories withModelCategoriesReplaced(java.util.List<BookCategory> assignments) {
+        Map<UUID, BookCategory> kept = new HashMap<>();
+        rows.forEach((id, row) -> {
+            if (row.source() != TagSource.MODEL || row.rejectedByUser()) {
+                kept.put(id, row);
+            }
+        });
+        BookCategories result = new BookCategories(kept);
+        for (BookCategory a : assignments) {
+            result = result.withModelCategory(a.categoryId(), a.confidence(), a.llmCallId());
+        }
+        return result;
+    }
+
     /** The model assigns a category; nothing changes when the book has a row for it (assigned or rejected). */
     public BookCategories withModelCategory(UUID categoryId, Double confidence, UUID llmCallId) {
         if (rows.containsKey(categoryId)) {

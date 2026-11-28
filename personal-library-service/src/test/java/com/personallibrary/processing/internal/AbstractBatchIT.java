@@ -10,6 +10,7 @@ import com.personallibrary.model.BatchGateway;
 import com.personallibrary.model.StubBatchControl;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 
@@ -24,6 +25,12 @@ abstract class AbstractBatchIT extends AbstractSectionIT {
     BatchGateway batches;
     @Autowired
     StubBatchControl stub;
+
+    /** Unfinished books of earlier tests in the shared database must not take the vendor failures armed here. */
+    @BeforeEach
+    void quietUnfinishedJobsOfOtherBooks() {
+        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE status IN ('PENDING', 'AWAITING_BATCH')");
+    }
 
     @AfterEach
     void resetStubBatch() {

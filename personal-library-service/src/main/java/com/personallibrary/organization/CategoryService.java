@@ -38,7 +38,8 @@ public class CategoryService {
     }
 
     /** A category of a book; {@code source} says who assigned it, {@code confidence} is the model's. */
-    public record AssignedCategory(UUID id, UUID parentId, String name, TagSource source, Double confidence) {
+    public record AssignedCategory(UUID id, UUID parentId, String name, TagSource source, Double confidence,
+            UUID llmCallId) {
     }
 
     /** A model assignment the owner removed; it can be restored. */
@@ -276,6 +277,25 @@ public class CategoryService {
         save(bookId.value(), before, after);
     }
 
+    /**
+     * The result of a classification run: the model's categories of this book become exactly these (see
+     * {@link BookCategories#withModelCategoriesReplaced}). Owner assignments and the model assignments the owner
+     * removed are never touched; categories that no longer exist are skipped.
+     *
+     * @throws ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    @Transactional
+    public void replaceModelCategories(BookId bookId, List<ModelCategory> assignments) {
+        books.requireExists(bookId);
+        CategoryTree tree = snapshot();
+        lock.lock(bookId.value());
+        BookCategories before = load(bookId.value());
+        List<BookCategory> rows = assignments.stream().filter(a -> tree.contains(a.categoryId()))
+                .map(a -> new BookCategory(a.categoryId(), TagSource.MODEL, a.confidence(), false, a.llmCallId()))
+                .toList();
+        save(bookId.value(), before, before.withModelCategoriesReplaced(rows));
+    }
+
     private BookCategories load(UUID bookId) {
         return BookCategories.of(jdbc.sql("""
                 SELECT category_id, source, confidence, rejected_by_user, llm_call_id
@@ -329,7 +349,7 @@ public class CategoryService {
                 rejected.add(new RejectedCategory(category.id(), category.parentId(), category.name()));
             } else {
                 shown.add(new AssignedCategory(category.id(), category.parentId(), category.name(), row.source(),
-                        row.confidence()));
+                        row.confidence(), row.llmCallId()));
             }
         }
         shown.sort(Comparator.comparing((AssignedCategory c) -> c.name().toLowerCase(Locale.ROOT))

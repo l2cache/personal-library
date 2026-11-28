@@ -15,7 +15,7 @@ public record ProcessingView(IndexingStatus indexingStatus, IndexingMode mode, L
      * {@code degradedReason} ended with a fallback result because a vendor call failed.
      */
     public record StageView(StageKey stage, Set<StageKey> after, String status, int attempts, Instant startedAt,
-            Instant finishedAt, String summary, String error, String degradedReason, BatchView batch) {
+            Instant finishedAt, String summary, String error, String degradedReason, BatchView batch, boolean enrichment) {
     }
 
     /**
