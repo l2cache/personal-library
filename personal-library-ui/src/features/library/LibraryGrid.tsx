@@ -1,15 +1,24 @@
 import { Anchor, Card, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { bookFileUrl, type BookCard } from '../../api/client'
 import { BookCover } from '../../shared/BookCover'
 import { ReadinessBadge } from '../../shared/ReadinessBadge'
+import { AddToCollectionMenu } from '../collections/AddToCollectionMenu'
 import { FavoriteToggle, ReadingStatusMenu } from '../organization/ReadingControls'
 
 /** The catalog as a grid of covers; each card links to the book page and offers the favourite star, the reading status, Read and Download. */
-export function LibraryGrid({ books }: { books: BookCard[] }) {
+export function LibraryGrid({
+  books,
+  extra,
+}: {
+  books: BookCard[]
+  /** Page-specific controls under a card (the collection page puts move and remove here). */
+  extra?: (book: BookCard, index: number) => ReactNode
+}) {
   return (
     <SimpleGrid cols={{ base: 2, sm: 3, md: 4, xl: 6 }} spacing="md" data-testid="book-grid">
-      {books.map((book) => (
+      {books.map((book, index) => (
         <Card key={book.id} withBorder padding="sm" data-testid="book-card">
           <Stack gap="xs" h="100%">
             <Link to={`/books/${book.id}`} aria-label={`Open ${book.title}`}>
@@ -30,6 +39,8 @@ export function LibraryGrid({ books }: { books: BookCard[] }) {
               <FavoriteToggle bookId={book.id} title={book.title} favorite={book.favorite} />
               <ReadingStatusMenu bookId={book.id} title={book.title} status={book.readingStatus} />
             </Group>
+            <AddToCollectionMenu bookId={book.id} title={book.title} />
+            {extra?.(book, index)}
             <Group gap="md" mt="auto" wrap="nowrap">
               <Anchor component={Link} to={`/books/${book.id}/read`} size="sm" aria-label={`Read ${book.title}`}>
                 Read

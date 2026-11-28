@@ -307,3 +307,28 @@ export function bookOrganizationHandlers(
     http.get(`/api/books/${bookId}/categories`, () => HttpResponse.json({ categories: [], rejected: [] })),
   ]
 }
+
+export type Collection = components['schemas']['CollectionResponse']
+
+/** A manual collection as `GET /api/collections` returns it. */
+export function sampleCollection(overrides: Partial<Collection> = {}): Collection {
+  return {
+    id: '0196a000-0000-7000-8000-0000000000e1',
+    name: 'Java',
+    description: null,
+    kind: 'MANUAL',
+    bookCount: 0,
+    dangling: noDangling,
+    createdAt: '2026-11-28T10:00:00Z',
+    updatedAt: '2026-11-28T10:00:00Z',
+    ...overrides,
+  }
+}
+
+/** No collections: the sidebar and the book page sections of the app find nothing; tests override what they need. */
+export function collectionHandlers() {
+  return [
+    http.get('/api/collections', () => HttpResponse.json({ items: [] })),
+    http.get('/api/books/:id/collections', () => HttpResponse.json({ items: [] })),
+  ]
+}

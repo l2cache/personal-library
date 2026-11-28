@@ -21,6 +21,8 @@ import {
  * lists are marked stale (they reload when next shown) instead of being reloaded while the owner is working elsewhere.
  */
 function markListsStale(queryClient: QueryClient) {
+  // smart collections are searches over the same tags and categories: their counts and books may change too
+  void queryClient.invalidateQueries({ queryKey: ['collections'] })
   return queryClient.invalidateQueries({
     queryKey: ['books', 'list'],
     refetchType: 'none',

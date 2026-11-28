@@ -27,6 +27,7 @@ the reference implementation is `catalog/Book` with `catalog/internal/BookReposi
   named after the record components); child rows are `@MappedCollection(idColumn = "book_id")` of records, a `List`
   with `keyColumn` for order (`Book.authors`) or a `Set`. Children are deleted and re-inserted on every
   save of the root.
+- A component of a non-simple type stored as `jsonb` (`BookCollection.criteria`) needs reading and writing converters; `organization/CriteriaJsonConverters` registers them (it extends `AbstractJdbcConfiguration`, so another module needing converters adds them there).
 - Read models, joins, full-text and vector queries use `JdbcClient` with hand-written SQL, not repositories.
 - Another module refers to an aggregate by id only.
 

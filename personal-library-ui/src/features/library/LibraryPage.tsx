@@ -2,6 +2,7 @@ import { Button, Drawer, Group, Stack, TextInput, Title } from '@mantine/core'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useDebouncedValue } from '../../shared/useDebouncedValue'
+import { SaveSmartCollection } from '../collections/SaveSmartCollection'
 import { UploadDialog } from '../upload/UploadDialog'
 import { BookResults } from './BookResults'
 import { CriteriaEditor } from './CriteriaEditor'
@@ -63,6 +64,7 @@ export function LibraryPage() {
         <Button variant="default" onClick={() => setFiltersOpen(true)}>
           {filters > 0 ? `Filters (${filters})` : 'Filters'}
         </Button>
+        <SaveSmartCollection criteria={criteria} />
         {!isEmptyCriteria(criteria) && (
           <Button
             variant="subtle"

@@ -35,7 +35,10 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
       })
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['books'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['books'] }),
+        queryClient.invalidateQueries({ queryKey: ['collections'] }),
+      ])
     },
     onSettled: () => setIdentifying(false),
   })

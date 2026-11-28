@@ -22,7 +22,7 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
   `nextCursor`; the pages are flattened into one grid.
 - A card (`data-testid="book-card"`, grid `data-testid="book-grid"`) has the cover and the title (both link to
   `/books/:id`, the book page), the authors (`data-testid="book-authors"`, "Author unknown" when none), the readiness
-  badge, the favourite star and the reading-status select ([organization.md](organization.md)) and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"
+  badge, the favourite star and the reading-status select ([organization.md](organization.md)) the "Collections" menu ([collections.md](collections.md)) and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"
   (`/api/books/{id}/file?download=true`). The links carry `aria-label`s `Read <title>` / `Download <title>`.
 - After an upload the dialog invalidates `['books']` (all cached lists), so the new card appears without a reload.
 

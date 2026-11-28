@@ -18,7 +18,7 @@
 query parameters; its JSON form (only non-empty components, sets sorted, so equal criteria serialise equally) carries a
 `version` (currently 1). The reader is tolerant: unknown properties and null set elements are ignored, a missing
 version is the current one, and a newer version is `400 CRITERIA_INVALID`. Control characters are removed from `text`.
-`CatalogSearch.search(criteria, sort, cursor, limit)` and `count(criteria)` are the entry points for any module.
+`CatalogSearch.search(criteria, sort, cursor, limit)`, `count(criteria)`, `bookIds(criteria)` (every matching id, newest first) and `cards(ids)` (cards in the order given) are the entry points for any module; smart collections ([../organization/collections.md](../organization/collections.md)) store criteria and evaluate them through them.
 
 **Dangling ids.** Ids of authors, tags or categories that no longer exist are dropped before evaluation, in `search`
 and `count` alike (`CatalogSearch.resolve`; tags and categories are checked through the `CriteriaReferences` interface

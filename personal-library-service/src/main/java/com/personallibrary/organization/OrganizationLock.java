@@ -26,6 +26,12 @@ class OrganizationLock {
                 .query().singleRow();
     }
 
+    /** Serialises changes to the books and the order of one manual collection. */
+    void lockCollection(UUID collectionId) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+                .param("key", "organization:collection:" + collectionId).query().singleRow();
+    }
+
     void lockAll(Collection<UUID> bookIds) {
         bookIds.stream().sorted().forEach(this::lock);
     }

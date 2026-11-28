@@ -11,7 +11,7 @@ module.
 - `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
 - `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `Book`/`Author`, `CatalogSearch`/`CatalogCriteria`, `PdfExtractor`, `BookIdentifier`, the events `BookCatalogued`, `BookStored` and `BookCardRefreshed`, `internal/` repositories, `web/BookController` (see the catalog topics).
-- `organization/` - `Tag`, `BookTags`/`BookTagging`, `Category`/`CategoryTree`/`CategoryService`, `ReadingState`, `CardFacetProjector`, `internal/` repositories, `web/` controllers (see the organization topics).
+- `organization/` - `Tag`, `BookTags`/`BookTagging`, `Category`/`CategoryTree`/`CategoryService`, `ReadingState`, `BookCollection`/`CollectionService`/`CollectionMembership`, `CardFacetProjector`, `internal/` repositories, `web/` controllers (see the organization topics).
 - `model/` - public gateways, resolver, prompt repository, call types and the read ports `LlmCallQueries` and `ModelStatus` in the root package; `internal/` (all package-private) holds the vendors, gateways, `LlmCallLog`, `VendorRegistry` and prompt loading (see the model topics).
 - `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`), plus the controllers that show the model layer: `ModelsController`, `PromptsController`, `LlmCallsController`. They use only the public ports of `model`.
 

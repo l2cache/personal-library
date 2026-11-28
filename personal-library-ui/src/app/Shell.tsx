@@ -1,9 +1,10 @@
 import { Anchor, AppShell, Group, NavLink, Stack, Text, Title } from '@mantine/core'
 import { Link, NavLink as RouterNavLink, Outlet } from 'react-router'
+import { CollectionsSidebar } from '../features/collections/CollectionsSidebar'
 import { SystemFooter } from '../features/system/SystemFooter'
 import { navItems } from './routes'
 
-const PLACEHOLDERS = ['Conversations', 'Discovery', 'Collections']
+const PLACEHOLDERS = ['Conversations', 'Discovery']
 
 export function Shell() {
   const sidebar = navItems.filter((item) => item.placement === 'sidebar')
@@ -22,6 +23,7 @@ export function Shell() {
             <NavLink key={label} label={label} disabled />
           ))}
         </Stack>
+        <CollectionsSidebar />
       </AppShell.Navbar>
       <AppShell.Main>
         <Outlet />

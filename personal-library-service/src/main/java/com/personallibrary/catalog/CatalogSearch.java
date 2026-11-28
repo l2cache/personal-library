@@ -121,6 +121,34 @@ public class CatalogSearch {
     }
 
     /**
+     * The ids of every catalog-ready book that matches (dangling ids ignored), newest first: the whole membership of
+     * a saved search for a caller that needs the set rather than a page.
+     */
+    public List<UUID> bookIds(CatalogCriteria requested) {
+        CatalogCriteriaSql.Fragment filter = CatalogCriteriaSql.of(resolve(requested).criteria());
+        return jdbc.sql("SELECT c.book_id FROM book_card c WHERE " + filter.where()
+                + " ORDER BY c.created_at DESC, c.book_id DESC").params(filter.params()).query(UUID.class).list();
+    }
+
+    /**
+     * The cards of the given books, in the order of {@code bookIds}; a book without a card (not catalog-ready, or
+     * unknown) is left out.
+     */
+    public List<BookCard> cards(List<UUID> bookIds) {
+        if (bookIds.isEmpty()) {
+            return List.of();
+        }
+        java.util.Map<UUID, BookCard> byId = new java.util.HashMap<>();
+        jdbc.sql("SELECT " + COLUMNS + " FROM book_card c WHERE c.book_id = ANY (CAST(:ids AS uuid[]))")
+                .param("ids", SqlArrays.uuids(bookIds)).query((rs, row) -> {
+                    BookCard card = card(rs);
+                    byId.put(card.id(), card);
+                    return null;
+                }).list();
+        return bookIds.stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
+    }
+
+    /**
      * @param sort   null for {@link #defaultSort}
      * @param cursor {@code nextCursor} of the previous page, null for the first page; it is bound to the criteria and
      *               the sort of that page
