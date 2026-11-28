@@ -104,7 +104,14 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
           <Table.Tbody>
             {stages.map((stage) => (
               <Table.Tr key={stage.stage} data-testid={`stage-${stage.stage}`}>
-                <Table.Td w={220}>{stageLabel(stage.stage)}</Table.Td>
+                <Table.Td w={220}>
+                  {stageLabel(stage.stage)}
+                  {stage.enrichment && (
+                    <Text size="xs" c="dimmed" data-testid="stage-enrichment">
+                      does not hold up questions
+                    </Text>
+                  )}
+                </Table.Td>
                 <Table.Td w={160}>
                   <Group gap={6} wrap="nowrap">
                     {stage.status === 'RUNNING' && <Loader size={12} />}

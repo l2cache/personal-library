@@ -20,6 +20,11 @@ export type CategoryNode = components['schemas']['CategoryResponse']
 export type BookCategory = components['schemas']['BookCategoryResponse']
 export type RejectedCategory = components['schemas']['RejectedCategoryResponse']
 export type BookCategories = components['schemas']['BookCategoriesResponse']
+/** A category the model proposed for a book when none of the owner's fits; the owner accepts or dismisses it. */
+export type CategorySuggestion = components['schemas']['CategorySuggestionResponse']
+/** What the last classification run of a book found and decided; `report` is null until a run finished. */
+export type Classification = components['schemas']['ClassificationResponse']
+export type ClassificationReport = NonNullable<Classification['report']>
 /** Ids of a search that name an author, tag or category that no longer exists; the search ignored them. */
 export type Dangling = components['schemas']['DanglingResponse']
 export type Collection = components['schemas']['CollectionResponse']
@@ -306,6 +311,17 @@ export const api = {
   /** Takes back a model tag the owner removed. */
   restoreBookTag: (bookId: string, tagId: string) =>
     sendEmpty<BookTags>('POST', `/api/books/${bookId}/tags/${tagId}/restore`),
+  /** The category suggestions of a book, newest first. */
+  categorySuggestions: (bookId: string, status = 'OPEN') =>
+    getJson<{ items: CategorySuggestion[] }>(`/api/category-suggestions?bookId=${bookId}&status=${status}`),
+  /** Creates the proposed category and assigns the book to it as the owner's. */
+  acceptCategorySuggestion: (id: string) => sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/accept`),
+  dismissCategorySuggestion: (id: string) =>
+    sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/dismiss`),
+  /** What the model found for the book: the proposals, the tags with their probabilities, the category decision. */
+  classification: (bookId: string) => getJson<Classification>(`/api/books/${bookId}/classification`),
+  /** Classifies the book again, asking the models again; the model's tags and categories are replaced. */
+  reclassify: (bookId: string) => sendEmpty<{ queued: boolean }>('POST', `/api/books/${bookId}/classification/rerun`),
   /** The vocabulary by name, one page at a time; `text` narrows it to names that contain or resemble it. */
   tags: (text = '', cursor: string | null = null, limit = 50) => {
     const params = new URLSearchParams({ limit: String(limit) })

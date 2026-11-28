@@ -51,3 +51,10 @@ The "Processing" panel of the book page and the readiness badge that follows pro
 
 - A new stage MUST get a display name in `stages.ts`; an unknown stage is shown by its key.
 - The panel MUST NOT assume a fixed stage list: it renders whatever the service returns.
+
+## Enrichment stages (CLASSIFY)
+
+- A stage with `enrichment: true` (CLASSIFY, shown as "Tags and categories") is not part of the book's `indexingStatus`
+  and does not hold up "Ready for questions"; the panel marks it "does not hold up questions".
+- Polling stops when the status is settled **and** no enrichment stage is `PENDING`, `RUNNING` or `AWAITING_BATCH`
+  (30 s while all of them await a batch). Reason: the tags arrive after the book is ready.

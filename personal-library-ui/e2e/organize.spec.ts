@@ -94,8 +94,8 @@ test('favourite, reading status, tag and subcategory of a book, then find it by 
   await expect(page.getByRole('heading', { name: 'No books match' })).toBeVisible()
   const tagId = await page.request
     .get(`/api/tags?q=${encodeURIComponent(tag)}`)
-    .then((r) => r.json() as Promise<{ items: { id: string }[] }>)
-    .then((r) => r.items[0]!.id)
+    .then((r) => r.json() as Promise<{ items: { id: string; name: string }[] }>)
+    .then((r) => r.items.find((t) => t.name === tag)!.id)
   await page.goto(`/?tag=${tagId}`)
   await expect(page.getByTestId('book-card')).toHaveCount(1)
   await expect(cardOf(page, title)).toHaveCount(1)

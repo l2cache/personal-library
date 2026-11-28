@@ -11,6 +11,7 @@ const LABELS: Record<string, string> = {
   SECTION_MAP: 'Chapters and sections',
   CHUNK: 'Passages',
   EMBED: 'Embeddings',
+  CLASSIFY: 'Tags and categories',
 }
 
 export function stageLabel(stage: string): string {

@@ -152,6 +152,53 @@ export function useBookCategoryActions(bookId: string) {
   }
 }
 
+/** The open category suggestions of a book: shelves the model proposed because none of the owner's fits. */
+export function useCategorySuggestions(bookId: string) {
+  return useQuery({
+    queryKey: queryKeys.bookCategorySuggestions(bookId),
+    queryFn: () => api.categorySuggestions(bookId),
+    select: (d) => d.items,
+  })
+}
+
+/**
+ * Accept (creates the category and assigns the book as the owner's) or dismiss (remembered, not proposed again) one
+ * suggestion. The suggestions, the categories of the book and the tree are reloaded afterwards.
+ */
+export function useCategorySuggestionActions(bookId: string) {
+  const queryClient = useQueryClient()
+  const done = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookCategorySuggestions(bookId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookCategories(bookId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories }),
+      markListsStale(queryClient),
+    ])
+  }
+  return {
+    accept: useMutation({ mutationFn: (id: string) => api.acceptCategorySuggestion(id), onSuccess: done }),
+    dismiss: useMutation({ mutationFn: (id: string) => api.dismissCategorySuggestion(id), onSuccess: done }),
+  }
+}
+
+/** What the last classification run of the book found and decided. */
+export function useClassification(bookId: string) {
+  return useQuery({
+    queryKey: queryKeys.bookClassification(bookId),
+    queryFn: () => api.classification(bookId),
+    select: (d) => d.report ?? null,
+  })
+}
+
+/** Classifies the book again; the processing view shows the stage running and the tags follow when it is done. */
+export function useReclassify(bookId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.reclassify(bookId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.bookProcessing(bookId) }),
+  })
+}
+
 export function useReadingState(bookId: string) {
   return useQuery({
     queryKey: queryKeys.bookReadingState(bookId),

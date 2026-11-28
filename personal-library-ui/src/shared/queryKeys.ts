@@ -16,6 +16,10 @@ export const queryKeys = {
   bookTags: (bookId: string) => ['books', bookId, 'tags'] as const,
   /** The categories of one book. */
   bookCategories: (bookId: string) => ['books', bookId, 'categories'] as const,
+  /** The category suggestions of one book. */
+  bookCategorySuggestions: (bookId: string) => ['books', bookId, 'category-suggestions'] as const,
+  /** What the last classification run of one book found. */
+  bookClassification: (bookId: string) => ['books', bookId, 'classification'] as const,
   /** The favourite flag and reading status of one book. */
   bookReadingState: (bookId: string) => ['books', bookId, 'reading-state'] as const,
   /** The processing state of one book. */

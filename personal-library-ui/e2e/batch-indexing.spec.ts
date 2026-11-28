@@ -67,7 +67,7 @@ test("a batch-indexed book is in the catalog and readable while indexing is pend
   );
   await expect(
     page.getByTestId("processing-panel").getByTestId("processing-progress"),
-  ).toHaveText("8 of 8 stages finished");
+  ).toHaveText("9 of 9 stages finished", { timeout: 60_000 }); // the tags and categories follow the embeddings
   await expect(
     page.getByTestId("processing-panel").getByTestId("stage-EMBED").getByTestId("stage-detail"),
   ).toContainText("batch API");
@@ -86,7 +86,7 @@ test("a waiting batch book can be switched to synchronous indexing and finishes 
   await panel.getByRole("button", { name: "Switch to synchronous indexing" }).click();
 
   await expect(panel.getByTestId("indexing-mode-value")).toHaveText("synchronous");
-  await expect(panel.getByTestId("processing-progress")).toHaveText("8 of 8 stages finished", {
+  await expect(panel.getByTestId("processing-progress")).toHaveText("9 of 9 stages finished", {
     timeout: 60_000,
   });
   await expect(page.getByTestId("readiness-badge").first()).toHaveText("Ready for questions");

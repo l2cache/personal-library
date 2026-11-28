@@ -72,6 +72,58 @@ describe('ProcessingPanel', () => {
     expect(calls).toBe(settledCalls)
   })
 
+  it('labels the classification stage and says it does not hold up questions', async () => {
+    server.use(
+      processingHandler({
+        ...sampleProcessing,
+        stages: [
+          ...sampleProcessing.stages,
+          {
+            stage: 'CLASSIFY',
+            after: ['CHUNK'],
+            status: 'DONE',
+            attempts: 1,
+            enrichment: true,
+            startedAt: '2026-11-28T10:01:00Z',
+            finishedAt: '2026-11-28T10:01:04Z',
+            summary: '3 tags and 1 category assigned',
+            error: null,
+          },
+        ],
+      }),
+    )
+    renderPanel()
+
+    const classify = await screen.findByTestId('stage-CLASSIFY')
+    expect(within(classify).getByText('Tags and categories')).toBeInTheDocument()
+    expect(within(classify).getByTestId('stage-enrichment')).toHaveTextContent('does not hold up questions')
+    expect(within(classify).getByTestId('stage-detail')).toHaveTextContent('3 tags and 1 category assigned')
+  })
+
+  it('keeps polling after the book is ready while the classification still runs', async () => {
+    let calls = 0
+    const classifying = (status: string) => ({
+      ...sampleProcessing,
+      stages: [
+        ...sampleProcessing.stages,
+        { stage: 'CLASSIFY', after: ['CHUNK'], status, attempts: 0, enrichment: true, error: null },
+      ],
+    })
+    server.use(
+      http.get('/api/books/:id/processing', () => {
+        calls += 1
+        return HttpResponse.json(classifying(calls === 1 ? 'RUNNING' : 'DONE'))
+      }),
+    )
+    renderPanel()
+
+    expect(await screen.findByTestId('stage-CLASSIFY')).toBeInTheDocument()
+    await waitFor(
+      () => expect(within(screen.getByTestId('stage-CLASSIFY')).getByTestId('stage-status')).toHaveTextContent('Done'),
+      { timeout: 5000 },
+    )
+  })
+
   it('polls slowly while a model batch is awaited instead of every two seconds', async () => {
     let calls = 0
     server.use(

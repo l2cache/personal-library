@@ -8,6 +8,9 @@ How the owner organises books. Code in `src/features/organization`; the grid and
   and `ReadingStatusMenu` (a native select labelled `Reading status of <title>`; labels in `shared/readingStatus.ts`).
   Both save at once with `PUT /api/books/{id}/reading-state`.
 - `TagEditor.tsx` - the tags of one book (`data-testid="tag-editor"`).
+- `CategorySuggestions.tsx` - the shelves the model proposed when none of the owner's categories fits
+  (`data-testid="category-suggestions"`); `ClassificationPanel.tsx` - Re-classify and "How the model decided"
+  (`data-testid="classification-panel"`).
 - `BookCategories.tsx` - the categories of one book (`data-testid="book-categories"`); `categoryOptions` builds the
   grouped select options and is reused by the search filters.
 - `CategoryTree.tsx` - the taxonomy editor; `CategoryPages.tsx` - `/categories` (editor) and `/categories/:categoryId`
@@ -16,7 +19,8 @@ How the owner organises books. Code in `src/features/organization`; the grid and
   tags and categories below the metadata form.
 - `useOrganization.ts` - the query and mutation hooks (`['tags']`, `['categories']`, `['books', id, 'tags' |
   'categories' | 'reading-state']`, `['authors', ...]`); `routes.tsx` - routes and the "Categories" sidebar entry.
-- Tests: `TagEditor.test.tsx`, `CategoryTree.test.tsx`; Playwright `e2e/organize.spec.ts`.
+- Tests: `TagEditor.test.tsx`, `CategoryTree.test.tsx`, `ClassificationUi.test.tsx`; Playwright
+  `e2e/organize.spec.ts`, `e2e/classify.spec.ts`.
 
 ## Behaviour
 
@@ -44,5 +48,16 @@ How the owner organises books. Code in `src/features/organization`; the grid and
 
 - A component that changes favourite, status, tags or categories MUST use the hooks in `useOrganization.ts`. Reason:
   they keep the cached grids and vocabulary current.
-- Model-assigned tags and categories need no UI change: they arrive with `source: 'MODEL'` and are shown and removable
-  like the owner's.
+- Model-assigned tags and categories arrive with `source: 'MODEL'` and are shown and removable like the owner's.
+
+## Model classification (CLASSIFY stage)
+
+- A model tag shows `keep` (adds the same tag as the owner's: `POST /api/books/{id}/tags`, so a re-run leaves it alone)
+  and `why` (link to `/system/llm-calls/{llmCallId}`, the call that decided it). Owner tags show neither.
+- **Suggested category** (`GET /api/category-suggestions?bookId=`): a chip `Parent / Name · model` with Accept (creates
+  the category and assigns the book as the owner's) and Dismiss (not proposed again for the book) and a `why` link.
+  Nothing is created by the model.
+- **Re-classify** (`POST /api/books/{id}/classification/rerun`) queues the stage again; "How the model decided" lists the
+  proposals (`EXISTING`, `NEW`, `OWNER_HAS_IT`, `REJECTED`, `CAPPED`), the category state and links to the calls.
+- When the CLASSIFY stage finishes (seen in the polled processing state) the hook `useProcessing` reloads the tags,
+  categories, suggestions, classification report and vocabulary, so the page fills without a reload.

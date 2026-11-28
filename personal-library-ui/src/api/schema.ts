@@ -163,6 +163,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/category-suggestions/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismisses a suggestion
+         * @description Nothing is created; the same path is not proposed again for this book.
+         */
+        post: operations["dismiss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/category-suggestions/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accepts a suggestion
+         * @description Creates the proposed category (and subcategory) unless they exist, assigns the book as the owner's and closes the suggestion.
+         */
+        post: operations["accept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/categories": {
         parameters: {
             query?: never;
@@ -307,6 +347,26 @@ export interface paths {
         put?: never;
         /** Takes back a model tag the owner removed */
         post: operations["restoreTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/classification/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classifies the book again
+         * @description Asks the models again (stored answers are not reused). The model tags and categories of the book are replaced by the new result; the owner's tags, categories and removals stay.
+         */
+        post: operations["rerun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -541,6 +601,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/category-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the categories the model proposed
+         * @description Newest first. status narrows to OPEN, ACCEPTED or DISMISSED; bookId to one book.
+         */
+        get: operations["list_5"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/sections": {
         parameters: {
             query?: never;
@@ -643,6 +723,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the last classification run found
+         * @description The proposals and what became of each, the tags assigned with their probabilities, the category decision and the calls (in the call log) that decided.
+         */
+        get: operations["report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/categories": {
         parameters: {
             query?: never;
@@ -670,7 +770,7 @@ export interface paths {
          * Authors of catalog-ready books with their book counts, by sort name
          * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
          */
-        get: operations["list_5"];
+        get: operations["list_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -805,6 +905,8 @@ export interface components {
             source: "USER" | "MODEL";
             /** Format: double */
             confidence?: number | null;
+            /** Format: uuid */
+            llmCallId?: string | null;
         };
         RejectedCategoryResponse: {
             /** Format: uuid */
@@ -863,6 +965,24 @@ export interface components {
             /** @enum {string} */
             kind: "MANUAL" | "SMART";
             criteria?: components["schemas"]["CriteriaBody"];
+        };
+        CategorySuggestionResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            bookId: string;
+            parentName?: string | null;
+            name: string;
+            /** @enum {string} */
+            status: "OPEN" | "ACCEPTED" | "DISMISSED";
+            /** Format: uuid */
+            llmCallId?: string | null;
+            /** Format: uuid */
+            categoryId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
         };
         CategoryCreate: {
             name: string;
@@ -976,6 +1096,7 @@ export interface components {
             error?: string | null;
             degradedReason?: string | null;
             batch?: components["schemas"]["BatchResponse"];
+            enrichment: boolean;
         };
         ModeRequest: {
             /** @enum {string} */
@@ -1000,6 +1121,11 @@ export interface components {
             source: "USER" | "MODEL";
             /** Format: double */
             confidence?: number | null;
+            /**
+             * Format: uuid
+             * @description The model call (in the call log) that decided this tag; null for owner tags
+             */
+            llmCallId?: string | null;
         };
         BookTagsResponse: {
             tags: components["schemas"]["BookTagResponse"][];
@@ -1009,6 +1135,9 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        RerunResponse: {
+            queued: boolean;
         };
         TagPatch: {
             name?: string | null;
@@ -1264,6 +1393,9 @@ export interface components {
             nextCursor?: string | null;
             dangling: components["schemas"]["CollectionDanglingResponse"];
         };
+        CategorySuggestionsResponse: {
+            items: components["schemas"]["CategorySuggestionResponse"][];
+        };
         CategoryTreeResponse: {
             items: components["schemas"]["CategoryResponse"][];
         };
@@ -1364,6 +1496,49 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        Calls: {
+            /** Format: uuid */
+            propose: string;
+            /** Format: uuid */
+            canonical: string;
+            /** Format: uuid */
+            applies: string;
+            /** Format: uuid */
+            category: string;
+            /** Format: uuid */
+            subcategory: string;
+        };
+        CategoryOutcome: {
+            state: string;
+            category: string;
+            subcategory: string;
+            /** Format: double */
+            probability: number;
+            suggestion: string[];
+        };
+        ClassificationReport: {
+            proposals: components["schemas"]["ProposalOutcome"][];
+            tags: components["schemas"]["TagOutcome"][];
+            /** Format: int32 */
+            tagsAsked: number;
+            category: components["schemas"]["CategoryOutcome"];
+            calls: components["schemas"]["Calls"];
+        };
+        ClassificationResponse: {
+            report?: components["schemas"]["ClassificationReport"];
+        };
+        ProposalOutcome: {
+            label: string;
+            description: string;
+            outcome: string;
+            tag: string;
+        };
+        TagOutcome: {
+            name: string;
+            /** Format: double */
+            probability: number;
+            isNew: boolean;
         };
         AuthorPageResponse: {
             items: components["schemas"]["AuthorResponse"][];
@@ -1697,6 +1872,50 @@ export interface operations {
             };
         };
     };
+    dismiss: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategorySuggestionResponse"];
+                };
+            };
+        };
+    };
+    accept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategorySuggestionResponse"];
+                };
+            };
+        };
+    };
     tree: {
         parameters: {
             query?: never;
@@ -1988,6 +2207,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookTagsResponse"];
+                };
+            };
+        };
+    };
+    rerun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunResponse"];
                 };
             };
         };
@@ -2457,6 +2698,30 @@ export interface operations {
             };
         };
     };
+    list_5: {
+        parameters: {
+            query?: {
+                status?: "OPEN" | "ACCEPTED" | "DISMISSED";
+                bookId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategorySuggestionsResponse"];
+                };
+            };
+        };
+    };
     get_6: {
         parameters: {
             query?: never;
@@ -2593,6 +2858,28 @@ export interface operations {
             };
         };
     };
+    report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassificationResponse"];
+                };
+            };
+        };
+    };
     categories: {
         parameters: {
             query?: never;
@@ -2615,7 +2902,7 @@ export interface operations {
             };
         };
     };
-    list_5: {
+    list_6: {
         parameters: {
             query?: {
                 q?: string;

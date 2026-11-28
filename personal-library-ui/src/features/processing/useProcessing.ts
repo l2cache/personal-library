@@ -11,6 +11,8 @@ const SLOW_POLL_MS = 30_000
  * batch indexing (which does not change by itself), so polling can stop.
  */
 const SETTLED: IndexingStatus[] = ['READY', 'FAILED', 'NO_TEXT_LAYER', 'BATCH_INCOMPLETE']
+/** Stage states in which a stage still has work to do (or waits for a vendor). */
+const ACTIVE = ['PENDING', 'RUNNING', 'AWAITING_BATCH']
 
 /**
  * The processing state of a book, polled every two seconds (every 30 seconds while a model batch is awaited) until it
@@ -23,8 +25,14 @@ export function useProcessing(bookId: string) {
     queryKey: queryKeys.bookProcessing(bookId),
     queryFn: () => api.processing(bookId),
     refetchInterval: (q) => {
-      const state = q.state.data?.indexingStatus
-      if (state && SETTLED.includes(state)) return false
+      const data = q.state.data
+      const state = data?.indexingStatus
+      // A stage that only enriches the book (tags and categories) goes on after the book is ready for questions.
+      const enrichment = data?.stages.filter((s) => s.enrichment && ACTIVE.includes(s.status)) ?? []
+      if (state && SETTLED.includes(state)) {
+        if (enrichment.length === 0) return false
+        return enrichment.every((s) => s.status === 'AWAITING_BATCH') ? SLOW_POLL_MS : POLL_MS
+      }
       return state === 'AWAITING_BATCH' ? SLOW_POLL_MS : POLL_MS
     },
   })
@@ -36,6 +44,17 @@ export function useProcessing(bookId: string) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.bookPages(bookId) })
     void queryClient.invalidateQueries({ queryKey: queryKeys.bookSections(bookId) })
   }, [status, bookId, queryClient])
+  // The tags and categories the model assigned appear when CLASSIFY finishes, which can be after the book is ready.
+  const classified = query.data?.stages.find((s) => s.stage === 'CLASSIFY' && s.status === 'DONE')?.finishedAt
+  useEffect(() => {
+    if (!classified) return
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookTags(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookCategories(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookCategorySuggestions(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookClassification(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tags })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.categories })
+  }, [classified, bookId, queryClient])
   return query
 }
 

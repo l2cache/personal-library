@@ -1,5 +1,6 @@
-import { Alert, Autocomplete, Badge, Button, CloseButton, Group, Stack, Text } from '@mantine/core'
+import { Alert, Anchor, Autocomplete, Badge, Button, CloseButton, Group, Stack, Text } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import type { BookTag } from '../../api/client'
 import { useBookTagActions, useBookTags, useTagVocabulary } from './useOrganization'
 
@@ -12,6 +13,8 @@ function sourceLabel(tag: BookTag): string {
  * The tags of one book. Every tag shows who attached it: "you" for the owner's, "model" (with the model's confidence)
  * for those the model identified. Adding and removing act on one tag each, so a list that is out of date cannot undo a
  * change made meanwhile. A model tag the owner removed is not assigned again; it is listed below and can be restored.
+ * "keep" makes a model tag the owner's (a later classification run then leaves it alone); "why" opens the model call
+ * that decided it.
  */
 export function TagEditor({ bookId }: { bookId: string }) {
   const tags = useBookTags(bookId)
@@ -51,24 +54,48 @@ export function TagEditor({ bookId }: { bookId: string }) {
           </Text>
         )}
         {shown.map((tag) => (
-          <Badge
-            key={tag.id}
-            size="lg"
-            variant={tag.source === 'USER' ? 'light' : 'outline'}
-            color={tag.source === 'USER' ? 'blue' : 'grape'}
-            data-testid="book-tag"
-            data-source={tag.source}
-            rightSection={
-              <CloseButton
-                size="xs"
-                aria-label={`Remove tag ${tag.name}`}
-                disabled={busy}
-                onClick={() => actions.remove.mutate(tag.id)}
-              />
-            }
-          >
-            {tag.name} · {sourceLabel(tag)}
-          </Badge>
+          <Group key={tag.id} gap={4} wrap="nowrap">
+            <Badge
+              size="lg"
+              variant={tag.source === 'USER' ? 'light' : 'outline'}
+              color={tag.source === 'USER' ? 'blue' : 'grape'}
+              data-testid="book-tag"
+              data-source={tag.source}
+              rightSection={
+                <CloseButton
+                  size="xs"
+                  aria-label={`Remove tag ${tag.name}`}
+                  disabled={busy}
+                  onClick={() => actions.remove.mutate(tag.id)}
+                />
+              }
+            >
+              {tag.name} · {sourceLabel(tag)}
+            </Badge>
+            {tag.source === 'MODEL' && (
+              <>
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  disabled={busy}
+                  aria-label={`Keep tag ${tag.name}`}
+                  onClick={() => actions.add.mutate(tag.name)}
+                >
+                  keep
+                </Button>
+                {tag.llmCallId && (
+                  <Anchor
+                    component={Link}
+                    to={`/system/llm-calls/${tag.llmCallId}`}
+                    size="xs"
+                    aria-label={`Why tag ${tag.name}`}
+                  >
+                    why
+                  </Anchor>
+                )}
+              </>
+            )}
+          </Group>
         ))}
       </Group>
       {rejected.length > 0 && (

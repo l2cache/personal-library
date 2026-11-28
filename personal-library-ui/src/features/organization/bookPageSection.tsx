@@ -2,6 +2,8 @@ import { Group, Stack } from '@mantine/core'
 import type { BookDetail } from '../../api/client'
 import type { BookPageSection } from '../book/bookPageSections'
 import { BookCategories } from './BookCategories'
+import { CategorySuggestions } from './CategorySuggestions'
+import { ClassificationPanel } from './ClassificationPanel'
 import { FavoriteToggle, ReadingStatusMenu } from './ReadingControls'
 import { TagEditor } from './TagEditor'
 import { useReadingState } from './useOrganization'
@@ -18,6 +20,8 @@ function OrganizationSection({ book }: { book: BookDetail }) {
       )}
       <TagEditor bookId={book.id} />
       <BookCategories bookId={book.id} />
+      <CategorySuggestions bookId={book.id} />
+      <ClassificationPanel bookId={book.id} />
     </Stack>
   )
 }

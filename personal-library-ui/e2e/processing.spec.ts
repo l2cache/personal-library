@@ -44,7 +44,7 @@ test("the processing panel follows the stages to completion and the reader shows
   const panel = page.getByTestId("processing-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("processing-progress")).toHaveText(
-    "8 of 8 stages finished",
+    "9 of 9 stages finished",
     { timeout: 60_000 },
   );
   for (const stage of ["COVER", "EXTRACT_TEXT", "PAGE_LABELS", "TOC_LOCATE", "SECTION_MAP", "CHUNK", "EMBED"]) {
