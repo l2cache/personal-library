@@ -1,11 +1,10 @@
 package com.personallibrary.model.internal;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Base64;
-import java.util.HexFormat;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,10 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.personallibrary.model.MediaAttachment;
 
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * What the vendor was actually sent and answered during one logged call, per vendor request and per attempt: the
@@ -43,77 +39,122 @@ final class RawExchange {
 
     private static final Map<String, RawExchange> OPEN = new ConcurrentHashMap<>();
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    /** A non-streamed body above this is stored as its first bytes only; real answers are far smaller. */
-    private static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
+    private static final long DEFAULT_MAX_BODY = 16L * 1024 * 1024;
+    /** The most bytes kept of one response body or event stream, for every role (property max-body). */
+    private static volatile long maxBodyBytes = DEFAULT_MAX_BODY;
+
+    static void configure(long maxBody) {
+        maxBodyBytes = maxBody <= 0 ? DEFAULT_MAX_BODY : maxBody;
+    }
+
+    /** Registered exchanges; zero when no call is in flight. */
+    static int openCount() {
+        return OPEN.size();
+    }
 
     /** The attempt that is being (or was) made; a stream's body grows while it is read. */
     static final class Attempt {
         private final int number;
+        private final long cap = maxBodyBytes;
         private Integer status;
         private String error;
         private boolean stream;
-        private final ByteArrayOutputStream body = new ByteArrayOutputStream();
+        /** Complete or cut response (not streamed); shares the caller's array when it fits, no copy. */
+        private byte[] whole = new byte[0];
+        private long total;
+        private final ByteArrayOutputStream streamed = new ByteArrayOutputStream();
 
         private Attempt(int number) {
             this.number = number;
         }
 
         /** The attempt got a complete (buffered) response. */
-        void response(int status, byte[] bytes) {
-            synchronized (body) {
-                this.status = status;
-                body.write(bytes, 0, bytes.length);
-            }
+        synchronized void response(int status, byte[] bytes) {
+            this.status = status;
+            this.total = bytes.length;
+            this.whole = bytes.length > cap ? Arrays.copyOf(bytes, (int) cap) : bytes;
         }
 
-        /** The attempt got a streamed response; what is read is appended with {@link #received}. */
-        void streaming(int status) {
-            synchronized (body) {
-                this.status = status;
-                this.stream = true;
-            }
+        /** The attempt got a streamed response; what is read goes to out(). */
+        synchronized void streaming(int status) {
+            this.status = status;
+            this.stream = true;
         }
 
-        void received(byte[] bytes, int length) {
-            synchronized (body) {
-                body.write(bytes, 0, length);
-            }
+        /** Receives the bytes of a stream as they are read; only the first max-body bytes are kept. */
+        OutputStream out() {
+            return new OutputStream() {
+                @Override
+                public void write(int b) {
+                    write(new byte[] { (byte) b }, 0, 1);
+                }
+
+                @Override
+                public void write(byte[] bytes, int off, int len) {
+                    synchronized (Attempt.this) {
+                        long room = cap - streamed.size();
+                        if (room > 0) {
+                            streamed.write(bytes, off, (int) Math.min(room, len));
+                        }
+                        total += len;
+                    }
+                }
+            };
         }
 
-        void failure(String error) {
-            synchronized (body) {
-                this.error = error;
-            }
+        synchronized void failure(String error) {
+            this.error = error;
         }
 
-        byte[] bytes() {
-            synchronized (body) {
-                return body.toByteArray();
-            }
+        private synchronized byte[] stored() {
+            return stream ? streamed.toByteArray() : whole;
         }
 
-        boolean succeeded() {
+        synchronized boolean succeeded() {
             return status != null && status >= 200 && status < 300;
         }
 
-        Map<String, Object> asMap() {
+        synchronized Map<String, Object> asMap() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("attempt", number);
-            byte[] bytes = bytes();
-            synchronized (body) {
-                if (status != null) {
-                    m.put("status", status);
-                    m.put("body", stream ? text(bytes) : body(bytes));
-                    if (stream) {
-                        m.put("stream", true);
-                    }
+            byte[] bytes = stored();
+            if (status != null) {
+                boolean truncated = total > bytes.length;
+                m.put("status", status);
+                if (truncated) {
+                    int end = utf8Boundary(bytes, bytes.length);
+                    m.put("body", new String(bytes, 0, end, StandardCharsets.UTF_8));
+                    m.put("truncated", true);
+                    m.put("originalBytes", total);
+                    m.put("storedBytes", end);
+                } else {
+                    m.put("body", stream ? new String(bytes, StandardCharsets.UTF_8) : body(bytes));
                 }
-                if (error != null) {
-                    m.put("error", error);
+                if (stream) {
+                    m.put("stream", true);
                 }
+            }
+            if (error != null) {
+                m.put("error", error);
             }
             return m;
         }
+    }
+
+    /** The length of the longest prefix of bytes[0..length) that does not end inside a UTF-8 character. */
+    static int utf8Boundary(byte[] bytes, int length) {
+        int i = length;
+        int back = 0;
+        while (i > 0 && back < 4 && (bytes[i - 1] & 0xC0) == 0x80) {
+            i--;
+            back++;
+        }
+        if (i == 0) {
+            return length;
+        }
+        int lead = bytes[i - 1] & 0xFF;
+        int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        return need > back + 1 ? i - 1 : length;
     }
 
     private static final class VendorRequest {
@@ -129,6 +170,8 @@ final class RawExchange {
     private final List<VendorRequest> requests = new CopyOnWriteArrayList<>();
     /** SHA-256 of an attachment's bytes to its source, so a redacted media part names where it came from. */
     private final Map<String, String> mediaSources = new ConcurrentHashMap<>();
+    /** Decision requests carry text only; their bodies are not scanned for media. */
+    private boolean media = true;
 
     RawExchange() {
     }
@@ -138,6 +181,12 @@ final class RawExchange {
         for (MediaAttachment a : attachments) {
             mediaSources.put(a.sha256(), a.source());
         }
+        return this;
+    }
+
+    /** For roles whose requests cannot contain media: bodies are stored as they are. */
+    RawExchange withoutMedia() {
+        this.media = false;
         return this;
     }
 
@@ -174,7 +223,7 @@ final class RawExchange {
         boolean retry = current != null && !current.attempts.isEmpty()
                 && !current.attempts.get(current.attempts.size() - 1).succeeded();
         if (!retry) {
-            current = new VendorRequest(requestBody == null ? null : redactedBody(requestBody));
+            current = new VendorRequest(requestBody == null ? null : requestBody(requestBody));
             requests.add(current);
         }
         Attempt attempt = new Attempt(current.attempts.size() + 1);
@@ -193,7 +242,8 @@ final class RawExchange {
         }
         List<Attempt> attempts = requests.get(requests.size() - 1).attempts;
         Attempt last = attempts.get(attempts.size() - 1);
-        return last.status != null && last.status == 200 && !last.stream ? last.bytes() : null;
+        return last.status != null && last.status == 200 && !last.stream && last.total == last.whole.length
+                ? last.whole : null;
     }
 
     /** The last vendor request as stored in {@code llm_call.response} of a call with one vendor request. */
@@ -261,8 +311,10 @@ final class RawExchange {
         if (last.containsKey("status")) {
             response.put("status", last.get("status"));
             response.put("body", last.get("body"));
-            if (last.containsKey("stream")) {
-                response.put("stream", true);
+            for (String key : List.of("stream", "truncated", "originalBytes", "storedBytes")) {
+                if (last.containsKey(key)) {
+                    response.put(key, last.get(key));
+                }
             }
         }
         if (last.containsKey("error")) {
@@ -281,9 +333,6 @@ final class RawExchange {
         if (bytes == null || bytes.length == 0) {
             return null;
         }
-        if (bytes.length > MAX_BODY_BYTES) {
-            return new String(bytes, 0, MAX_BODY_BYTES, StandardCharsets.UTF_8) + " ... (truncated)";
-        }
         try {
             return JSON.readValue(bytes, Object.class);
         } catch (RuntimeException e) {
@@ -291,72 +340,8 @@ final class RawExchange {
         }
     }
 
-    private static String text(byte[] bytes) {
-        return new String(bytes, StandardCharsets.UTF_8);
-    }
-
-    /** The request body as JSON with base64 media replaced by descriptors; text when it is not JSON. */
-    private Object redactedBody(byte[] bytes) {
-        try {
-            JsonNode tree = JSON.readTree(bytes);
-            return JSON.convertValue(redact(tree), Object.class);
-        } catch (RuntimeException e) {
-            return new String(bytes, StandardCharsets.UTF_8);
-        }
-    }
-
-    private JsonNode redact(JsonNode node) {
-        if (node instanceof ObjectNode object) {
-            // Anthropic: {"type":"base64","media_type":"image/png","data":"..."}
-            if (object.path("data").isString() && object.path("media_type").isString()
-                    && "base64".equals(object.path("type").asString(""))) {
-                return descriptor(object.get("media_type").asString(), object.get("data").asString());
-            }
-            for (String name : List.copyOf(object.propertyNames())) {
-                JsonNode child = object.get(name);
-                JsonNode replaced = redact(child);
-                if (replaced != child) {
-                    object.set(name, replaced);
-                }
-            }
-            return object;
-        }
-        if (node instanceof ArrayNode array) {
-            for (int i = 0; i < array.size(); i++) {
-                JsonNode child = array.get(i);
-                JsonNode replaced = redact(child);
-                if (replaced != child) {
-                    array.set(i, replaced);
-                }
-            }
-            return array;
-        }
-        if (node != null && node.isString()) {
-            String value = node.asString();
-            if (value.startsWith("data:") && value.contains(";base64,")) {
-                int comma = value.indexOf(";base64,");
-                return descriptor(value.substring(5, comma), value.substring(comma + 8));
-            }
-        }
-        return node;
-    }
-
-    private JsonNode descriptor(String mediaType, String base64) {
-        ObjectNode d = JSON.createObjectNode();
-        d.put("redacted", "media");
-        d.put("mediaType", mediaType);
-        try {
-            byte[] decoded = Base64.getMimeDecoder().decode(base64);
-            String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(decoded));
-            d.put("bytes", decoded.length);
-            d.put("sha256", sha);
-            String source = mediaSources.get(sha);
-            if (source != null) {
-                d.put("source", source);
-            }
-        } catch (Exception e) {
-            d.put("bytes", base64.length());
-        }
-        return d;
+    /** The request body as sent: media replaced by descriptors (fail closed), or as it is where none can occur. */
+    private Object requestBody(byte[] bytes) {
+        return media ? new MediaRedactor(mediaSources).redact(bytes) : body(bytes);
     }
 }

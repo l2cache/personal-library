@@ -83,7 +83,7 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
         acquire(slots, System.nanoTime() + profile.totalDeadline().toNanos(), request.priority());
         // The deadline of the request itself starts once it has a slot: attempts and backoff get the full budget.
         long deadline = System.nanoTime() + profile.totalDeadline().toNanos();
-        RawExchange exchange = new RawExchange();
+        RawExchange exchange = new RawExchange().withoutMedia();
         DecisionResponse response;
         try {
             Future<DecisionResponse> future = executor.submit(

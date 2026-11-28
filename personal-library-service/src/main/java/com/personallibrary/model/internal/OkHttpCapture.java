@@ -66,10 +66,7 @@ final class OkHttpCapture implements Interceptor {
             public long read(Buffer sink, long byteCount) throws IOException {
                 long n = super.read(sink, byteCount);
                 if (n > 0) {
-                    Buffer copy = new Buffer();
-                    sink.copyTo(copy, sink.size() - n, n);
-                    byte[] bytes = copy.readByteArray();
-                    attempt.received(bytes, bytes.length);
+                    sink.copyTo(attempt.out(), sink.size() - n, n);
                 }
                 return n;
             }

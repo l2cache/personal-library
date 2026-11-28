@@ -98,8 +98,8 @@ class LlmCallLog implements LlmCallQueries {
                 .param("model", e.answeringModel != null ? e.answeringModel : e.model.model())
                 .param("mode", e.mode).param("parameters", toJson(e.parameters)).param("request", toJson(e.request))
                 .param("response", e.response == null ? null : toJson(e.response))
-                .param("result", e.result == null ? null : toJson(e.result)).param("responseText", e.responseText)
-                .param("status", e.status).param("error", e.error).param("in", e.usage.input())
+                .param("result", e.result == null ? null : toJson(e.result)).param("responseText", PayloadText.escape(e.responseText))
+                .param("status", e.status).param("error", PayloadText.escape(e.error)).param("in", e.usage.input())
                 .param("out", e.usage.output()).param("cacheRead", e.usage.cacheRead())
                 .param("cacheWrite", e.usage.cacheWrite()).param("reasoning", e.usage.reasoning())
                 .param("latency", e.latencyMs).param("batchId", e.batchId).param("customId", e.batchCustomId)
@@ -111,7 +111,11 @@ class LlmCallLog implements LlmCallQueries {
     }
 
     private String toJson(Object value) {
-        return json.writeValueAsString(value);
+        String text = json.writeValueAsString(value);
+        if (!text.contains("u0000")) {
+            return text;
+        }
+        return json.writeValueAsString(PayloadText.clean(json.valueToTree(value)));
     }
 
     @Override

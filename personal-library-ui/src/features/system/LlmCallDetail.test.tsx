@@ -56,6 +56,35 @@ describe('LlmCallDetail', () => {
     expect(screen.getByTestId('json-mapped-response')).toHaveTextContent('end_turn')
   })
 
+  it('shows a row written before the raw capture (no exchanges) as one response', async () => {
+    server.use(
+      llmCallHandler({
+        ...sampleDetail,
+        request: { user: 'hi' },
+        response: { id: 'msg_old', requests: 1, responses: [{ model: 'claude-haiku-5-5' }], toolInvocations: [] },
+      }),
+    )
+    renderDetail()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.getByTestId('json-response')).toHaveTextContent('msg_old')
+    expect(screen.queryByTestId('json-vendor-request')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('json-mapped-response')).not.toBeInTheDocument()
+  })
+
+  it('shows the truncation marker of a cut vendor response', async () => {
+    server.use(
+      llmCallHandler({
+        ...sampleDetail,
+        response: { exchanges: [{ status: 200, truncated: true, originalBytes: 99, storedBytes: 10, body: 'abc' }] },
+      }),
+    )
+    renderDetail()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.getByTestId('json-vendor-response-1-status')).toHaveTextContent('"truncated": true')
+  })
+
   it('shows requested versus effective vendor and model when another vendor answered', async () => {
     server.use(llmCallHandler({ ...sampleDetail, vendor: 'openai', model: 'gpt-5.5-2026-04-23', substituted: true }))
     renderDetail()

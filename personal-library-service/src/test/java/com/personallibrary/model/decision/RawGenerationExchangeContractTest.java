@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +46,17 @@ class RawGenerationExchangeContractTest extends AbstractDecisionContractTest {
     void reset() {
         ANTHROPIC.requests().clear();
         OPENAI.requests().clear();
+    }
+
+    /** The capture header ties a request to its exchange inside the application; no vendor may ever receive it. */
+    @AfterEach
+    void noRequestCarriesTheCaptureHeader() {
+        for (var mock : List.of(ANTHROPIC, OPENAI)) {
+            for (var request : mock.requests()) {
+                assertThat(request.headers().keySet()).as("headers of %s", request.path())
+                        .noneMatch(name -> name.equalsIgnoreCase("X-PL-Capture"));
+            }
+        }
     }
 
     // ----- vendor replies
@@ -369,6 +381,33 @@ class RawGenerationExchangeContractTest extends AbstractDecisionContractTest {
         assertImageNotStored("rawgen.openai.image", image);
     }
 
+    @Test
+    void twoAttachmentsAreStoredAsTwoDescriptorsWithTheirOwnSource() {
+        ANTHROPIC.respondWith(r -> Reply.json(ANTHROPIC_TEXT));
+        byte[] back = java.util.Arrays.copyOf(IMAGE, 1500);
+        MediaAttachment cover = new MediaAttachment("image/png", IMAGE, "book:42/COVER");
+        MediaAttachment last = new MediaAttachment("image/png", back, "book:42/BACK");
+
+        generation.complete(anthropic("rawgen.anthropic.two").withAttachments(List.of(cover, last)));
+
+        String sent = column("rawgen.anthropic.two", "request").get("vendorRequests").toString();
+        assertThat(sent).contains("book:42/COVER").contains("book:42/BACK").contains(cover.sha256())
+                .contains(last.sha256()).doesNotContain(Base64.getEncoder().encodeToString(IMAGE).substring(0, 100));
+    }
+
+    @Test
+    void aNulCharacterInTheVendorsAnswerDoesNotLoseTheRow() {
+        ANTHROPIC.respondWith(r -> Reply.json(ANTHROPIC_TEXT.replace("pong", "po\\u0000ng")));
+
+        GenerationResult result = generation.complete(anthropic("rawgen.anthropic.nul"));
+
+        assertThat(result.text()).contains("po").contains("ng");
+        assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE purpose = 'rawgen.anthropic.nul'")
+                .query(Long.class).single()).isEqualTo(1L);
+        assertThat(jdbc.sql("SELECT response_text FROM llm_call WHERE purpose = 'rawgen.anthropic.nul'")
+                .query(String.class).single()).doesNotContain("\0").contains("\\u0000");
+    }
+
     // ----- embeddings
 
     private static String embeddingReply(int count, int dims) {
@@ -380,21 +419,51 @@ class RawGenerationExchangeContractTest extends AbstractDecisionContractTest {
     }
 
     @Test
-    void openAiEmbeddingsStoreTheRequestAndTheResponseAsServed() {
+    void embeddingInputsWithoutAReferenceStayVerbatimAndVectorsAreReducedToTheirHash() {
         String reply = embeddingReply(2, 1536);
         OPENAI.respondWith(r -> Reply.json(reply));
 
         var result = embeddings.embed(EmbeddingGateway.Call.of(List.of("alpha", "beta"),
-                EmbeddingGateway.Purpose.DOCUMENT, CallContext.of("rawgen.embed.ok")));
+                EmbeddingGateway.Purpose.QUERY, CallContext.of("rawgen.embed.ok")));
 
         assertThat(result.vectors()).hasSize(2);
         JsonNode exchange = column("rawgen.embed.ok", "response").get("exchanges").get(0);
         assertThat(exchange.get("status").asInt()).isEqualTo(200);
-        assertThat(exchange.get("body")).isEqualTo(json(reply));
+        JsonNode served = json(reply);
+        JsonNode body = exchange.get("body");
+        assertThat(body.get("model")).isEqualTo(served.get("model"));
+        assertThat(body.get("usage")).isEqualTo(served.get("usage"));
+        assertThat(body.get("data")).hasSize(2);
+        JsonNode first = body.get("data").get(0);
+        assertThat(first.get("index").asInt()).isEqualTo(0);
+        assertThat(first.get("embedding").get("dimensions").asInt()).isEqualTo(1536);
+        assertThat(first.get("embedding").get("sha256").asString()).hasSize(64);
+        assertThat(exchange.toString()).as("no vector numbers are stored").doesNotContain("0.01");
         JsonNode sent = column("rawgen.embed.ok", "request").get("vendorRequests").get(0);
-        assertThat(sent).isEqualTo(json(OPENAI.requests().get(0).body()));
-        assertThat(sent.get("input").toString()).contains("alpha").contains("beta");
+        assertThat(sent.get("input")).isEqualTo(json("[\"alpha\",\"beta\"]"));
+        assertThat(sent.get("model")).isEqualTo(json(OPENAI.requests().get(0).body()).get("model"));
+        assertThat(column("rawgen.embed.ok", "request").get("inputs")).isEqualTo(json("[\"alpha\",\"beta\"]"));
         assertNoSecrets("rawgen.embed.ok");
+    }
+
+    @Test
+    void embeddingInputsWithAReferenceAreStoredAsDescriptorsInTheRequestAndTheVendorRequest() {
+        OPENAI.respondWith(r -> Reply.json(embeddingReply(2, 8)));
+        String chunk = "A long chunk of a book that must not be copied into the call log. ".repeat(20);
+
+        embeddings.embed(EmbeddingGateway.Call.of(List.of(chunk, "ad-hoc question"),
+                EmbeddingGateway.Purpose.DOCUMENT, CallContext.of("rawgen.embed.refs"))
+                .withReferences(java.util.Arrays.asList("chunk:7", null)));
+
+        assertThat(OPENAI.requests().get(0).body()).as("the vendor did get the text").contains("A long chunk");
+        JsonNode request = column("rawgen.embed.refs", "request");
+        for (JsonNode inputs : List.of(request.get("inputs"), request.get("vendorRequests").get(0).get("input"))) {
+            assertThat(inputs.get(0).get("chars").asInt()).isEqualTo(chunk.length());
+            assertThat(inputs.get(0).get("ref").asString()).isEqualTo("chunk:7");
+            assertThat(inputs.get(0).get("sha256").asString()).hasSize(64);
+            assertThat(inputs.get(1).asString()).isEqualTo("ad-hoc question");
+        }
+        assertThat(request.toString()).doesNotContain("A long chunk");
     }
 
     @Test

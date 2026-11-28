@@ -28,27 +28,53 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   A stream that ends early, by either cause, keeps the text delivered so far in `response_text` and the tokens the vendor
   had reported.
 - `request` is what was sent: for generation the rendered system and user text, the output schema, the tools and the
-  attachments; for embeddings every input text. An attachment (an image sent with the user message) is recorded by
+  attachments; for embeddings the inputs (see below). An attachment (an image sent with the user message) is recorded by
   description only, never as bytes or base64: `request.attachments[]` holds `mediaType`, `bytes` (size), `sha256` of the
   content and `source`, a reference to where the bytes come from (for example `book:<id>/COVER`, the book and the image
   kind), so the exact image can be found again and compared by hash.
 - `request.vendorRequests[]` is the JSON body of each HTTP request the vendor got, as sent (a tool loop has one per
-  vendor request), next to the logical request above. Binary media in it (Anthropic `base64` sources, OpenAI
-  `data:...;base64,` URLs) is replaced by `{redacted: "media", mediaType, bytes, sha256, source}`. Headers, and with
-  them the API key, are never stored.
+  vendor request), next to the logical request above. Inline media in it is replaced by `{redacted: "media",
+  mediaType, bytes, sha256, source}`, but only at the media positions of the vendor schemas, wherever they occur (tool
+  results included): Anthropic `base64` sources (image and document), OpenAI chat `image_url`, `file` (`file_data`) and
+  `input_audio` parts, OpenAI responses `input_image` and `input_file`. A string that merely looks like a data URL
+  elsewhere (for example in the prompt text) is kept. Redaction fails closed: a body that cannot be parsed or redacted
+  is stored as `{redactionFailed: true, bytes, sha256, reason}` and never as text. Decision requests carry no media and
+  are stored as they are. Headers, and with them the API key, are never stored.
 - `response` of a generation or embedding row has two parts. `response.exchanges[]` is what the vendor answered, one
   entry per vendor request in order: `status` and `body` as received (JSON when the body is JSON, otherwise text),
   `attemptCount`, and the earlier attempts of a retried request under `retried[]` (each with `attempt`, `status`,
   `body` or `error`). A stream is stored as its raw server-sent-events text with `stream: true`; a stream that is cut
   short keeps what was received. A request that never got a response has `error`. Error rows keep the exchanges of
-  the failed call. `response.mapped` is the typed view the application builds from Spring AI's objects: one entry per
-  vendor request under `responses` (content blocks including thinking and tool use, ids, model, usage with the native
-  usage object), `requests` (their count), `toolInvocations` with their results, `blocks` and `interrupted` for
-  streams, and the stop reason. Bodies of non-streamed responses above 16 MiB are cut.
+  the failed call. Vendor error bodies are stored as received: they can quote a masked fragment of the key. The row
+  of a call that never reached a vendor has no exchanges. `response.mapped` is the typed view the application builds
+  from Spring AI's objects: one entry per vendor request under `responses` (content blocks including thinking and
+  tool use, ids, model, usage with the native usage object), `requests` (their count), `toolInvocations` with their
+  results, `blocks` and `interrupted` for streams, and the stop reason. Rows written before the raw capture have no
+  `exchanges`; their `response` is that typed view itself.
+- **Size limit.** One limit applies to every role (generation, embeddings and decisions): at most
+  `personal-library.models.raw-capture.max-body` (default `16MB`) of one response body or one raw event stream is kept.
+  Decisions used to keep 4 MiB; they now share this limit. A longer body is cut on a character boundary (a multi-byte
+  character is never split), stored as text, and marked in its exchange (or retried attempt) with `truncated: true`,
+  `originalBytes` and `storedBytes`. A stream is copied only up to the limit while it is read, so a very long stream
+  does not grow the memory used; the call itself still receives all of it. Request bodies and the logical request are
+  not capped.
+- **Embeddings.** A library embeds every chunk, so storing each text and each vector verbatim would copy the chunk and
+  embedding tables into the call log many times over. An embedding row therefore keeps the exchange but not the
+  payload: each input the caller gave a reference for (`EmbeddingGateway.Call.references`, for example a chunk id) is
+  stored as `{chars, sha256, ref}`, in `request.inputs` and in `request.vendorRequests[].input`; an input without a
+  reference (an ad-hoc text such as a search query) stays verbatim so the row explains itself. Each `embedding` array in
+  `response.exchanges[].body.data[]` becomes `{dimensions, sha256}` (the hash is over the vector as big-endian 32-bit
+  floats). Model, usage, ids, status, attempts and errors stay as received. Setting
+  `personal-library.models.raw-capture.store-embedding-payloads=true` stores texts and vectors verbatim, for debugging
+  only.
 - The stub vendor makes no HTTP request: its exchange is synthetic and marked `stub: true`, with `status` 200 and the
   stub's answer as `body`; `request.vendorRequests[]` holds the stub's input, also marked `stub`.
 - For `DECISION` rows `response` is the vendor's HTTP response as received (status and body per attempt, never
   headers), see [classification.md](classification.md).
+- **Characters PostgreSQL rejects.** `jsonb` and `text` do not accept the NUL character, which text extracted from PDFs
+  contains. Every string of every stored payload (and `response_text` and `error`) is escaped before the insert: NUL is
+  written as a backslash followed by `u0000`, and a run of backslashes that already stands before `u0000` is doubled,
+  so the original is restored exactly (an odd run means NUL, an even run the literal text).
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.

@@ -41,7 +41,7 @@ final class OpenAiEmbeddingVendor implements EmbeddingVendor {
         if (dimensions != null) {
             options.dimensions(dimensions);
         }
-        RawExchange exchange = new RawExchange().open();
+        RawExchange exchange = new RawExchange().withoutMedia();
         EmbeddingResponse response;
         try {
             response = ScopedValue.where(RawExchange.CURRENT, exchange)
@@ -51,8 +51,6 @@ final class OpenAiEmbeddingVendor implements EmbeddingVendor {
                 throw e;
             }
             throw new VendorFailure(e, exchange.asCallResponse(null));
-        } finally {
-            exchange.close();
         }
         List<float[]> vectors = response.getResults().stream().map(e -> e.getOutput()).toList();
         Usage usage = response.getMetadata().getUsage();
