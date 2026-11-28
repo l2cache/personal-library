@@ -208,8 +208,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Runs the identification again for a book whose last attempt fell back
-         * @description Never overwrites fields with USER provenance. 409 when the book is identified already.
+         * Identifies the book again, in any state
+         * @description Never overwrites fields with USER provenance; a worse or empty model answer does not erase an earlier good one. The answer says what happened (outcome IDENTIFIED, KEPT or FALLBACK). 409 BOOK_IDENTIFICATION_IN_PROGRESS while another identification of the book runs.
          */
         post: operations["identify"];
         delete?: never;
@@ -782,6 +782,14 @@ export interface components {
             finishedAt?: string | null;
             summary?: string | null;
             error?: string | null;
+        };
+        IdentificationResultResponse: {
+            book: components["schemas"]["BookDetail"];
+            /** @enum {string} */
+            outcome: "IDENTIFIED" | "KEPT" | "FALLBACK";
+            message?: string | null;
+            /** Format: uuid */
+            callId?: string | null;
         };
         TagAddRequest: {
             name?: string | null;
@@ -1487,7 +1495,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookDetail"];
+                    "application/json": components["schemas"]["IdentificationResultResponse"];
                 };
             };
         };

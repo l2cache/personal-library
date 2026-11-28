@@ -94,4 +94,61 @@ class IdentifyBookLiveTest extends AbstractIntegrationTest {
         assertThat(book.get("authors").get(0).get("name").asText()).contains("Evans");
         assertThat(book.get("sources").get("TITLE").asText()).isEqualTo("MODEL");
     }
+
+    /** The layout that came back empty on the owner's library: a printed-book title page followed by its copyright page. */
+    private static byte[] packtTitlePages() {
+        return TestPdfFactory.withText("live-packt-" + System.nanoTime(), null, null,
+                "Artificial Intelligence with Power BI - Take your data analytics skills to the next level by"
+                        + " leveraging the AI capabilities in Power BI - Mary-Jo Diepeveen - BIRMINGHAM-MUMBAI",
+                "Artificial Intelligence with Power BI - Copyright 2022 Packt Publishing - All rights reserved."
+                        + " No part of this book may be reproduced, stored in a retrieval system, or transmitted in any"
+                        + " form or by any means, without the prior written permission of the publisher.",
+                "Publishing Product Manager: Reshma Raman - First published: April 2022 - Published by Packt"
+                        + " Publishing Ltd.");
+    }
+
+    @Test
+    void aPrintedBookTitlePageIsIdentifiedAndStaysIdentifiedWhenAskedAgain() throws Exception {
+        runRepeatedly("title page", "packt0001.pdf", packtTitlePages(), "power bi", "Diepeveen", 5);
+    }
+
+    @Test
+    void theTextFixtureIsIdentifiedReliably() throws Exception {
+        byte[] pdf = TestPdfFactory.withText("live-repeat-" + System.nanoTime(), null, null, "Domain-Driven Design",
+                "Tackling Complexity in the Heart of Software", "Eric Evans",
+                "Copyright 2003 by Eric Evans. Published by Addison-Wesley. ISBN 978-0-321-12521-7.");
+        runRepeatedly("text", "scan0044.pdf", pdf, "domain-driven design", "Evans", 5);
+    }
+
+    @Test
+    void theImageOnlyFixtureIsIdentifiedReliably() throws Exception {
+        byte[] pdf = TestPdfFactory.scanned("live-repeat-scan-" + System.nanoTime(), "Domain-Driven Design",
+                "Tackling Complexity in the Heart of Software", "Eric Evans");
+        runRepeatedly("image only", "scan0045.pdf", pdf, "domain", "Evans", 5);
+    }
+
+    /** Uploads the PDF and identifies it again {@code runs - 1} times; every run must find the title and the author. */
+    private void runRepeatedly(String label, String filename, byte[] pdf, String titlePart, String authorPart, int runs)
+            throws Exception {
+        JsonNode book = json.readTree(mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", filename,
+                        "application/pdf", pdf))).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString());
+        UUID id = UUID.fromString(book.get("id").asText());
+        for (int run = 1; run <= runs; run++) {
+            if (run > 1) {
+                book = json.readTree(mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                .post("/api/books/" + id + "/identification")).andExpect(status().isOk()).andReturn()
+                        .getResponse().getContentAsString()).get("book");
+            }
+            assertThat(book.get("identificationState").asText()).as(label + " run " + run).isEqualTo("IDENTIFIED");
+            assertThat(book.get("title").asText().toLowerCase()).as(label + " run " + run).contains(titlePart);
+            assertThat(book.get("authors").get(0).get("name").asText()).as(label + " run " + run).contains(authorPart);
+        }
+        Map<String, Object> usage = jdbc.sql("""
+                SELECT count(*) AS calls, sum(input_tokens) AS input, sum(output_tokens) AS output
+                FROM llm_call WHERE book_id = :id AND purpose = 'IDENTIFY_BOOK'""").param("id", id).query()
+                .singleRow();
+        System.out.println("LIVE repeat (" + label + "): runs=" + runs + " usage=" + usage);
+        assertThat(((Number) usage.get("calls")).intValue()).as(label + " needed no repeated attempt").isEqualTo(runs);
+    }
 }

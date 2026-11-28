@@ -60,16 +60,33 @@ the upload. The book stays stored and becomes catalog-ready with the best local 
 `llm_call`. The response is still `201` and carries `identificationState`, `identificationFailure` and
 `identificationCallId`; the grid card and the book page show the state.
 
-`POST /api/books/{id}/identification` runs the model step again for a `FALLBACK` (or `PENDING`) book. It uses the same
-path, never overwrites a field with `USER` provenance and answers `409 BOOK_IDENTIFICATION_NOT_RETRYABLE` for a book that
-is identified already.
+**What "identified" means.** A book is `IDENTIFIED` only when the model answered and the title after the merge has
+provenance `USER` or `MODEL` (`Identification.hasIdentifiedTitle`). A title that is only the PDF property or the file name is
+what the book had before; so an answer without a title is no identification, whatever else it holds:
+
+| Model answer | Result |
+|---|---|
+| title (with or without more fields) | `IDENTIFIED`, `outcome IDENTIFIED` |
+| authors or other fields but no title | the values are applied (authors with `MODEL` provenance), the book is `FALLBACK` with the reason "The model returned no title", the call id is recorded |
+| all fields empty and the evidence is substantial (at least 200 characters of text, a PDF title, or a scan with a cover image) | counted as a failed attempt; the model is asked once more in the same request (two `llm_call` rows); if that is empty too the book is `FALLBACK` with "The model returned no title: its answer was empty in 2 attempts" |
+| all fields empty and the evidence is trivial | `FALLBACK` after one call |
+| owner supplied title and authors | `SUPPLIED`, no model call (except for "Identify again") |
+
+**Identify again.** `POST /api/books/{id}/identification` runs the model step again in every state. The answer is
+`{book, outcome, message, callId}`; `outcome` is `IDENTIFIED` (the answer was applied), `KEPT` (the model failed or
+answered nothing and the book was `IDENTIFIED` with a title of the owner or the model already: nothing changes, `message`
+says why) or `FALLBACK`. Merge per field: `USER`, then the new model answer, then the model's earlier values (a worse or empty
+answer never erases them; a non-empty author list of the new answer replaces the old one), then the PDF properties, then the
+file name. `USER` fields are never overwritten. While an identification of the book runs in this process the endpoint
+answers `409 BOOK_IDENTIFICATION_IN_PROGRESS` (the background recovery just skips such a book). Migration `V101_1` put books
+that an empty model answer had left `IDENTIFIED` (no `MODEL` field, title from the file name or PDF) back to `FALLBACK`.
 
 ## Crash recovery
 
 A process that stops between the two transactions leaves a book in `PENDING`: stored, not listed. After startup
 `IdentificationRecovery` completes every such book in the background through the same path (re-extracting from the stored
 PDF), so a vendor that is unavailable ends in `FALLBACK` like an upload would. A book whose recovery fails stays pending
-and is tried again at the next start or by the retry endpoint.
+and is tried again at the next start or by "Identify again".
 
 ## Metadata part of the upload
 
@@ -105,7 +122,8 @@ of a catalog-ready book.
 - The cover MUST be stored in `book_image`, never only in the cache. Reason: covers are durable data.
 - Local extraction MUST NOT call a model, and a rendering or text failure MUST NOT reject the upload.
 - Supplied title and authors MUST skip the model; a single supplied field still asks the model for the rest.
-- Fields with `USER` provenance MUST NOT be overwritten by identification, including a retry.
+- Fields with `USER` provenance MUST NOT be overwritten by identification, including "Identify again".
+- A book MUST NOT be `IDENTIFIED` without a title from the owner or the model; an empty answer MUST NOT erase an earlier model result.
 - A change to what the grid shows MUST publish `BookMetadataChanged` in the same transaction.
 
 ## Limits

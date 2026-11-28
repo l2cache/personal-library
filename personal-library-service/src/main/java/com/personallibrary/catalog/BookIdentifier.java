@@ -67,8 +67,7 @@ class BookIdentifier {
         variables.put("boundary", boundary);
         variables.put("firstPages", first);
         variables.put("lastPages", last);
-        variables.put("suppliedTitle", supplied.title() == null ? "null" : json.writeValueAsString(supplied.title()));
-        variables.put("suppliedAuthors", json.writeValueAsString(supplied.authors()));
+        variables.put("ownerFacts", ownerFacts(supplied));
         variables.put("requestedFields", requested(supplied));
 
         PromptCall call = PromptCall.of(PROMPT, variables, CallContext.of(PURPOSE).forBook(bookId));
@@ -78,6 +77,19 @@ class BookIdentifier {
         }
         GenerationResult result = generation.complete(call);
         return IdentificationRules.sanitize(parse(result.structuredJson()));
+    }
+
+    /** What the owner stated, as JSON literals; nothing is said about fields the owner left empty. */
+    private String ownerFacts(IdentificationCandidate supplied) {
+        List<String> facts = new ArrayList<>();
+        if (supplied.title() != null && !supplied.title().isBlank()) {
+            facts.add("title " + json.writeValueAsString(supplied.title()));
+        }
+        if (!supplied.authors().isEmpty()) {
+            facts.add("authors " + json.writeValueAsString(supplied.authors()));
+        }
+        return facts.isEmpty() ? "The owner has not stated the title or the authors."
+                : "Stated by the owner and final (do not return them): " + String.join("; ", facts) + ".";
     }
 
     /** The fields the model is asked for: those the owner did not supply. */

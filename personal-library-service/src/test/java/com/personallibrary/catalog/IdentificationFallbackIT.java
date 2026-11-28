@@ -129,18 +129,17 @@ class IdentificationFallbackIT extends AbstractIntegrationTest {
         doCallRealMethod().when(responder).respond(any());
         mvc.perform(post("/api/books/" + id + "/identification"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.identificationState").value("IDENTIFIED"))
-                .andExpect(jsonPath("$.identificationFailure").doesNotExist())
-                .andExpect(jsonPath("$.title").value("Owner Title"))
-                .andExpect(jsonPath("$.sources.TITLE").value("USER"))
-                .andExpect(jsonPath("$.authors[0].name").value("Stub Author"))
-                .andExpect(jsonPath("$.sources.AUTHORS").value("MODEL"))
-                .andExpect(jsonPath("$.publisher").value("Stub Press"))
-                .andExpect(jsonPath("$.sources.PUBLISHER").value("MODEL"));
+                .andExpect(jsonPath("$.outcome").value("IDENTIFIED"))
+                .andExpect(jsonPath("$.book.identificationState").value("IDENTIFIED"))
+                .andExpect(jsonPath("$.book.identificationFailure").doesNotExist())
+                .andExpect(jsonPath("$.book.title").value("Owner Title"))
+                .andExpect(jsonPath("$.book.sources.TITLE").value("USER"))
+                .andExpect(jsonPath("$.book.authors[0].name").value("Stub Author"))
+                .andExpect(jsonPath("$.book.sources.AUTHORS").value("MODEL"))
+                .andExpect(jsonPath("$.book.publisher").value("Stub Press"))
+                .andExpect(jsonPath("$.book.sources.PUBLISHER").value("MODEL"));
 
-        // Identified books are not retried again, and the grid shows the new state.
-        mvc.perform(post("/api/books/" + id + "/identification")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("BOOK_IDENTIFICATION_NOT_RETRYABLE"));
+        // The grid shows the new state.
         assertThat(jdbc.sql("SELECT identification_state FROM book_card WHERE book_id = :id")
                 .param("id", UUID.fromString(id)).query(String.class).single()).isEqualTo("IDENTIFIED");
         assertThat(jdbc.sql("SELECT title FROM book_card WHERE book_id = :id").param("id", UUID.fromString(id))
