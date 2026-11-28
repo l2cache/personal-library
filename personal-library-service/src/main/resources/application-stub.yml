@@ -1,0 +1,3 @@
+# Offline profile: deterministic stub model vendor, no API keys needed.
+personal-library:
+  model-profile: stub

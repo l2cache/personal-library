@@ -1,0 +1,53 @@
+# Modules
+
+The service is a Spring Modulith modular monolith. Every direct sub-package of `com.personallibrary` is an application
+module.
+
+## Code locations
+
+- `src/main/java/com/personallibrary/<module>/package-info.java` - declares the module and its allowed dependencies
+  (`@ApplicationModule(allowedDependencies = ...)`).
+- `src/test/java/com/personallibrary/ModularityTest.java` - runs `ApplicationModules.verify()`.
+- `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`.
+- `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`).
+
+## Modules and allowed dependencies
+
+| Module | Responsibility | May depend on |
+|---|---|---|
+| `shared` | ids, error model (open module, usable by all) | - |
+| `storage` | PDF large objects, disposable cache | shared |
+| `model` | vendors, prompts, LLM gateway, call log | shared |
+| `catalog` | books, authors, upload, catalog read model | shared, storage, model |
+| `organization` | tags, categories, reading state, collections | shared, catalog |
+| `processing` | stage pipeline, text, sections, chunks, embeddings | shared, storage, model, catalog |
+| `knowledge` | classification, summaries, concept graph, overlap | shared, processing, model, organization |
+| `retrieval` | scope resolution, hybrid search | shared, processing, organization |
+| `conversation` | conversations, answers, citations | shared, retrieval, model, knowledge |
+| `discovery` | discovery queries, related books | shared, knowledge, retrieval, model |
+| `system` | application information, settings | shared, model |
+
+Only `shared` and `system` contain classes beyond `package-info.java` so far; the other modules are declared so that
+the dependency rules apply from the first class written.
+
+## Rules
+
+- A module MUST only use the root package of another module (its public API). Sub-packages (`internal`, ...) are
+  private. Reason: `ApplicationModules.verify()` fails otherwise.
+- REST controllers live in `<module>.web` and are part of the module, not of its API.
+- A dependency not listed in the table MUST be added to the module's `package-info.java` and to this table together.
+  Reason: the table and the verification must not diverge.
+- Cross-module reactions MUST use Modulith application events instead of direct calls when the dependency would point
+  against the table.
+
+## Shared building blocks
+
+- **Ids**: `UuidV7.generate()` creates time-ordered UUIDs; typed ids such as `BookId` wrap a `UUID`.
+- **Errors**: every error response is `application/problem+json` with a `code` property. Throw `ApiException(status,
+  code, message)` for domain errors; framework errors (404, 400, ...) get the HTTP status name as `code`; anything
+  unexpected becomes `500` with code `INTERNAL_SERVER_ERROR` and the detail is only logged.
+
+## OpenAPI
+
+springdoc serves `/v3/api-docs` and Swagger UI at `/swagger-ui.html`. Controllers SHOULD declare `produces =
+MediaType.APPLICATION_JSON_VALUE` so the generated client types are precise.

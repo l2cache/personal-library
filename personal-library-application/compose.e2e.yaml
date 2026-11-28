@@ -1,0 +1,16 @@
+# Overlay for end-to-end runs: separate project, data directory and port, stub model vendor.
+# Use together with compose.yaml:  docker compose -f compose.yaml -f compose.e2e.yaml up -d --build --wait
+name: pl-e2e
+
+services:
+  postgres:
+    volumes: !override
+      - ${PL_E2E_DATA_DIR:-../../personal-library-data/e2e}/postgres:/var/lib/postgresql
+    ports: !override
+      - "127.0.0.1:${PL_E2E_POSTGRES_PORT:-55433}:5432"
+  service:
+    environment:
+      SPRING_PROFILES_ACTIVE: stub
+  ui:
+    ports: !override
+      - "127.0.0.1:${PL_E2E_HTTP_PORT:-18080}:80"

@@ -25,3 +25,29 @@ repository.
 ./personal-library-ui/documentation/index.md
 ./personal-library-application/documentation/index.md
 ```
+
+## Common processes
+
+All commands are PowerShell. Prerequisites: Java 25, Docker with Compose, Node 26.13.1.
+
+**Node 26 prefix.** The PATH default Node is 22; the UI requires Node 26.13.1 (`engine-strict`). Every shell session
+that runs `npm` or `npx` starts with:
+
+```powershell
+$env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # must print v26.13.1
+```
+
+| Task | Command |
+|---|---|
+| Service build + all tests (needs Docker) | `cd personal-library-service; .\gradlew.bat check` |
+| Export OpenAPI document for the UI | `cd personal-library-service; .\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
+| UI install, checks, tests (after the Node prefix) | `cd personal-library-ui; npm ci; npm run check; npm test` |
+| Regenerate UI API types (after an API change; commit `src/api/schema.ts`) | `cd personal-library-ui; npm run api:generate` |
+| Start the stack, wait for healthy, open `http://localhost:8080` | `cd personal-library-application; .\scripts\up.ps1` |
+| Stop the stack (data is kept) | `cd personal-library-application; docker compose down` |
+| Recreate containers, optionally with an empty cache | `cd personal-library-application; .\scripts\recreate.ps1 [-WipeCache]` |
+| End-to-end specs against the isolated stub stack | `cd personal-library-application; .\scripts\e2e.ps1 [-NodeHome <dir>]` |
+| Dev loop | `docker compose up -d postgres`, `.\gradlew.bat bootRun --args="--spring.profiles.active=local"`, `npm run dev` |
+
+Details: `personal-library-service/documentation/index.md`, `personal-library-ui/documentation/index.md`,
+`personal-library-application/documentation/index.md`.

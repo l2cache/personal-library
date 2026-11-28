@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: personal-library-service
+  datasource:
+    url: ${PL_DB_URL:jdbc:postgresql://localhost:55432/personal_library}
+    username: ${PL_DB_USER:personal_library}
+    password: ${PL_DB_PASSWORD:personal_library}
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    enabled: true
+
+personal-library:
+  model-profile: default

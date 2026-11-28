@@ -1,0 +1,67 @@
+name: personal-library
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: personal_library
+      POSTGRES_USER: personal_library
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-personal_library}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - max_wal_size=2GB
+    volumes:
+      - ${PL_DATA_DIR:-../../personal-library-data}/postgres:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${PL_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U personal_library -d personal_library"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  service:
+    build:
+      context: ../personal-library-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PL_DB_URL: jdbc:postgresql://postgres:5432/personal_library
+      PL_DB_USER: personal_library
+      PL_DB_PASSWORD: ${POSTGRES_PASSWORD:-personal_library}
+      SPRING_PROFILES_ACTIVE: ${PL_MODEL_PROFILE:-default}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      PL_JEV_BASE_URL: ${PL_JEV_BASE_URL:-}
+      PL_JEV_API_KEY: ${PL_JEV_API_KEY:-}
+    volumes:
+      - pl-cache:/var/cache/personal-library
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  ui:
+    build:
+      context: ../personal-library-ui
+    restart: unless-stopped
+    depends_on:
+      service:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PL_HTTP_PORT:-8080}:80"
+
+volumes:
+  pl-cache:

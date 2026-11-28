@@ -1,0 +1,4 @@
+# Local development: service on the host, Postgres from compose on 127.0.0.1:55432.
+logging:
+  level:
+    com.personallibrary: DEBUG

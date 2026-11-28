@@ -1,0 +1,41 @@
+# Structure
+
+Where code lives in `personal-library-ui/src` and how the pieces connect.
+
+```
+src/
+  main.tsx            mounts <App /> inside BrowserRouter, imports Mantine styles
+  app/                App.tsx (providers + routes), Shell.tsx (layout), NotFoundPage.tsx
+  api/                schema.ts (generated, committed), client.ts (typed fetch helpers)
+  features/<area>/    one folder per feature: pages, components, query hooks
+  test/               Vitest setup, MSW server and handlers
+e2e/                  Playwright specs
+scripts/              api-check.mjs
+```
+
+## Flow
+
+`App` creates the TanStack `QueryClient` (retries disabled), the Mantine provider (colour scheme follows the OS) and
+the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with the sidebar and a footer.
+
+- Routes: `/` is the library (`features/library/LibraryPage.tsx`); any other path renders `NotFoundPage`. The app opens
+  directly into the library; there is no sign-in.
+- The library page shows the empty state "No books yet".
+- The sidebar links to Library; Conversations, Discovery and Collections are disabled entries without a destination.
+- The footer (`features/system/SystemFooter.tsx`) shows application name and version, PostgreSQL and pgvector versions
+  and the model profile from `GET /api/system/info` (`data-testid="system-info"`), or "Service unavailable".
+
+## API access
+
+- `src/api/schema.ts` is generated; never edit it by hand (see the toolchain topic).
+- `src/api/client.ts` exposes `api.<call>()` functions that use `fetch` with relative URLs (`/api/...`) and return types
+  from `schema.ts`. A non-2xx response throws.
+- Components read server state through TanStack Query hooks in the feature folder (for example `useSystemInfo`).
+
+## How to add a screen
+
+1. Add the folder `features/<area>/` with the page component and its query hooks.
+2. Add a `<Route>` under the `Shell` route in `app/App.tsx` and a sidebar entry in `app/Shell.tsx`.
+3. Add `api` functions in `api/client.ts`, using the generated types.
+4. Add a Vitest test that renders `<App />` in a `MemoryRouter` with MSW handlers (`test/handlers.ts`), and a
+   Playwright spec when the screen is part of an end-to-end flow.

@@ -1,0 +1,56 @@
+# Compose topology
+
+Services, ports, health checks and the scripts that operate them.
+
+## Code locations
+
+- `compose.yaml` - the stack (project name `personal-library`).
+- `compose.e2e.yaml` - overlay for end-to-end runs (project name `pl-e2e`).
+- `.env.example` - every variable; copy to `.env` (git-ignored) to override defaults.
+- `scripts/up.ps1`, `scripts/recreate.ps1`, `scripts/e2e.ps1`.
+
+## Services
+
+| Service | Image | Reachable at | Healthy when |
+|---|---|---|---|
+| `postgres` | `pgvector/pgvector:0.8.7-pg18` | `127.0.0.1:55432` (host), `postgres:5432` (network) | `pg_isready` succeeds |
+| `service` | built from `../personal-library-service` | `service:8081` (network only) | `/actuator/health/readiness` returns 200 |
+| `ui` | built from `../personal-library-ui` (nginx) | `http://localhost:8080` (bound to `127.0.0.1`) | nginx answers on `/` |
+
+`service` starts after `postgres` is healthy and `ui` after `service` is healthy. nginx proxies `/api/` and `/v3/` to
+the service, so the browser only talks to `localhost:8080`. There is no authentication; the published ports are bound
+to `127.0.0.1` only.
+
+## Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PL_HTTP_PORT` | `8080` | Host port of the UI |
+| `PL_POSTGRES_PORT` | `55432` | Host port of PostgreSQL (development access) |
+| `PL_DATA_DIR` | `../../personal-library-data` | Host directory that holds `postgres/` (see data-and-volumes) |
+| `POSTGRES_PASSWORD` | `personal_library` | Database password (shared by `postgres` and `service`) |
+| `PL_MODEL_PROFILE` | `default` | Passed to the service as `SPRING_PROFILES_ACTIVE`; `stub` runs offline |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY` | empty | Passed to the service |
+
+## Scripts (PowerShell, run from `personal-library-application`)
+
+| Script | Does |
+|---|---|
+| `.\scripts\up.ps1` | `docker compose up -d --build --wait`, prints the status and the URL |
+| `.\scripts\recreate.ps1 [-WipeCache]` | `docker compose down` (with `-WipeCache` also removes the `pl-cache` volume), then up again; the database is kept |
+| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning]` | Starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
+
+## End-to-end stack
+
+`compose.e2e.yaml` is layered over `compose.yaml` (`docker compose -f compose.yaml -f compose.e2e.yaml ...`). It uses
+the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
+port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
+library. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
+documentation).
+
+## Pitfalls
+
+- `docker compose up --wait` returns only when all services are healthy; the first build downloads the Gradle and npm
+  dependencies and takes minutes.
+- Changing `POSTGRES_PASSWORD` after the first start has no effect on an existing data directory; the password is fixed
+  when the directory is initialised.
