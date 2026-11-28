@@ -27,6 +27,16 @@ class PromptFrontmatterParserTest {
     }
 
     @Test
+    void theBlockClosesOnlyOnALineThatIsExactlyThreeDashes() {
+        var parsed = PromptFileParser.parse("---\nversion: 1\nnote: \"a --- b\"\ndash: ----\n---\nbody ---\n");
+
+        assertThat(parsed.frontmatter()).containsEntry("note", "a --- b").containsEntry("dash", "----");
+        assertThat(parsed.body()).isEqualTo("body ---\n");
+        assertThatThrownBy(() -> PromptFileParser.parse("---\nversion: 1\n--- trailing\nbody\n"))
+                .isInstanceOf(PromptFileParser.FormatException.class).hasMessageContaining("exactly '---'");
+    }
+
+    @Test
     void acceptsWindowsLineEndingsAndABom() {
         var parsed = PromptFileParser.parse("﻿---\r\nversion: 1\r\n---\r\nbody\r\n");
 

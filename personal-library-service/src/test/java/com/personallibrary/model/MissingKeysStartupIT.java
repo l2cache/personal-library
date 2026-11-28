@@ -26,6 +26,8 @@ class MissingKeysStartupIT extends AbstractIntegrationTest {
 
     @Autowired
     MockMvc mvc;
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
     @Test
     void startsAndReportsVendorsWithoutCredentialsAsUnavailable() throws Exception {
@@ -45,6 +47,12 @@ class MissingKeysStartupIT extends AbstractIntegrationTest {
                 .content("{\"vendor\":\"anthropic\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.errorCode").value("MODEL_VENDOR_UNAVAILABLE"));
+
+        // the refused call is in the log with the reason, although no vendor was reached
+        var row = jdbc.sql("SELECT status, error, vendor_requested FROM llm_call WHERE purpose = 'settings.test-model'"
+                + " AND status = 'ERROR' ORDER BY started_at DESC LIMIT 1").query().singleRow();
+        assertThat(row).containsEntry("vendor_requested", "anthropic");
+        assertThat((String) row.get("error")).startsWith("MODEL_VENDOR_UNAVAILABLE");
     }
 
     @Test

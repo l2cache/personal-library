@@ -15,7 +15,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 
 - Gradle wrapper, Kotlin DSL, Java toolchain 25. Run `.\gradlew.bat` from the service directory.
 - Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
-- Spring AI 2.1 is used through `spring-ai-anthropic` and `spring-ai-openai` only (no starters; auto-configuration is disabled with `spring.ai.model.*: none`). JMustache renders prompts and SnakeYAML parses their frontmatter.
+- Spring AI 2.1 is used through `spring-ai-anthropic` and `spring-ai-openai` only (no starters; auto-configuration is disabled with `spring.ai.model.*: none`). JMustache renders prompts, SnakeYAML parses their frontmatter and networknt json-schema-validator checks structured answers.
 - Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
 - Persistence is Spring Data JDBC for aggregates and `JdbcClient` for read models and other hand-written SQL; there is
   no JPA. Aggregate conventions: [../architecture/aggregates.md](../architecture/aggregates.md).
@@ -63,7 +63,7 @@ Actuator exposes `health` (with liveness/readiness probes) and `info`. The Docke
 ## Migrations
 
 `V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`; `V2__pdf_blob.sql` the PDF
-large-object table; `V3__book.sql` the book table; `V4__book_version.sql` its `version` column; `V030_1__model_layer.sql` the prompt revision and model call tables. Flyway runs on startup. The
+large-object table; `V3__book.sql` the book table; `V4__book_version.sql` its `version` column; `V030_1__model_layer.sql` the prompt revision and model call tables; `V030_2__model_layer_review.sql` the revision activation time and the call-log filter indexes. Flyway runs on startup. The
 database user must be allowed to create these extensions (the compose Postgres user is a superuser).
 
 ## Integration tests

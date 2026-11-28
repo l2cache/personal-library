@@ -36,6 +36,9 @@ export interface LlmCallFilter {
   trace?: string
   book?: string
   conversation?: string
+  /** ISO instants; `from` is inclusive, `to` exclusive. */
+  from?: string
+  to?: string
 }
 
 /** An `application/problem+json` response of the service. */
@@ -151,13 +154,13 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return (await response.json()) as T
 }
 
-function llmCallsUrl(filter: LlmCallFilter, limit: number, offset: number): string {
+function llmCallsUrl(filter: LlmCallFilter, limit: number, cursor: string | null): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(filter)) {
     if (value) params.set(key, value)
   }
   params.set('limit', String(limit))
-  params.set('offset', String(offset))
+  if (cursor) params.set('cursor', cursor)
   return `/api/llm-calls?${params.toString()}`
 }
 
@@ -180,8 +183,10 @@ export const api = {
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),
+  promptRevisions: (promptId: string) =>
+    getJson<PromptRevisionInfo[]>(`/api/prompts/revisions?promptId=${encodeURIComponent(promptId)}`),
   promptRevision: (id: string) => getJson<PromptRevisionInfo>(`/api/prompt-revisions/${id}`),
-  llmCalls: (filter: LlmCallFilter, limit: number, offset: number) =>
-    getJson<LlmCallPage>(llmCallsUrl(filter, limit, offset)),
+  llmCalls: (filter: LlmCallFilter, limit: number, cursor: string | null) =>
+    getJson<LlmCallPage>(llmCallsUrl(filter, limit, cursor)),
   llmCall: (id: string) => getJson<LlmCallDetail>(`/api/llm-calls/${id}`),
 }

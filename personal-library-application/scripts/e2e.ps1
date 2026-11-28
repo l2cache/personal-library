@@ -30,50 +30,59 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# The script sets PL_E2E_* for compose; restore them on exit so a second run in the same session starts clean.
+# The script changes PL_E2E_*, PL_BASE_URL and Path for compose and Playwright; whatever happens (including a failing
+# Node check), they are restored on exit so a second run in the same session starts clean.
 $savedEnv = @{}
 foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_BASE_URL', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $appDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 $uiDir = Join-Path (Split-Path -Parent $appDir) 'personal-library-ui'
-
-$branch = Get-GitBranch $appDir
-if (-not $Instance -and $branch -like 'step-*') { $Instance = $branch }
-
-if ($Instance) {
-    if ($Instance -notmatch '^[a-z0-9][a-z0-9_-]{0,30}$') {
-        throw "Invalid instance name '$Instance': use lower-case letters, digits, '-' and '_' (at most 31 characters)"
-    }
-    $ports = Get-InstancePorts $Instance
-    if ($HttpPort) { $ports.Http = $HttpPort }
-    if ($PostgresPort) { $ports.Postgres = $PostgresPort }
-    $e2eDataDir = Join-Path (Get-DataRoot $appDir) "e2e-instances\$Instance\e2e"
-    $project = "pl-e2e-$Instance"
-    $env:PL_E2E_HTTP_PORT = "$($ports.Http)"
-    $env:PL_E2E_POSTGRES_PORT = "$($ports.Postgres)"
-}
-else {
-    $project = 'pl-e2e'
-    $e2eDataDir = if ($savedEnv['PL_E2E_DATA_DIR']) { $savedEnv['PL_E2E_DATA_DIR'] } else { Join-Path (Split-Path -Parent $appDir) '..\personal-library-data\e2e' }
-    if ($HttpPort) { $env:PL_E2E_HTTP_PORT = "$HttpPort" }
-    if ($PostgresPort) { $env:PL_E2E_POSTGRES_PORT = "$PostgresPort" }
-}
-$e2eDataDir = [IO.Path]::GetFullPath($e2eDataDir, $appDir)
-if ((Split-Path -Leaf $e2eDataDir) -ne 'e2e') { throw "Refusing to wipe '$e2eDataDir': the e2e data directory must be named 'e2e'" }
-$env:PL_E2E_DATA_DIR = $e2eDataDir
-$httpPortInUse = if ($env:PL_E2E_HTTP_PORT) { $env:PL_E2E_HTTP_PORT } else { '18080' }
-Write-Host "e2e stack '$project': UI http://localhost:$httpPortInUse, data $e2eDataDir"
-
-$env:Path = "$NodeHome;$env:Path"
-$nodeVersion = (& node -v).Trim()
-if ($nodeVersion -ne 'v26.13.1') { throw "Node v26.13.1 is required but 'node -v' printed $nodeVersion (NodeHome: $NodeHome)" }
-
-$compose = @('compose', '-p', $project, '-f', 'compose.yaml', '-f', 'compose.e2e.yaml')
 $exitCode = 1
-Push-Location $appDir
+$location = $false
+
 try {
-    # Stop any previous stack of this project, then start from an empty database.
+    $branch = Get-GitBranch $appDir
+    if (-not $Instance -and $branch -like 'step-*') { $Instance = $branch }
+
+    if ($Instance) {
+        if ($Instance -notmatch '^[a-z0-9][a-z0-9_-]{0,30}$') {
+            throw "Invalid instance name '$Instance': use lower-case letters, digits, '-' and '_' (at most 31 characters)"
+        }
+        $ports = Get-InstancePorts $Instance
+        if ($HttpPort) { $ports.Http = $HttpPort }
+        if ($PostgresPort) { $ports.Postgres = $PostgresPort }
+        $e2eDataDir = Join-Path (Get-DataRoot $appDir) "e2e-instances\$Instance\e2e"
+        $project = "pl-e2e-$Instance"
+        $env:PL_E2E_HTTP_PORT = "$($ports.Http)"
+        $env:PL_E2E_POSTGRES_PORT = "$($ports.Postgres)"
+    }
+    else {
+        $project = 'pl-e2e'
+        $e2eDataDir = if ($savedEnv['PL_E2E_DATA_DIR']) { $savedEnv['PL_E2E_DATA_DIR'] } else { Join-Path (Split-Path -Parent $appDir) '..\personal-library-data\e2e' }
+        if ($HttpPort) { $env:PL_E2E_HTTP_PORT = "$HttpPort" }
+        if ($PostgresPort) { $env:PL_E2E_POSTGRES_PORT = "$PostgresPort" }
+    }
+    $e2eDataDir = [IO.Path]::GetFullPath($e2eDataDir, $appDir)
+    if ((Split-Path -Leaf $e2eDataDir) -ne 'e2e') { throw "Refusing to wipe '$e2eDataDir': the e2e data directory must be named 'e2e'" }
+    $env:PL_E2E_DATA_DIR = $e2eDataDir
+    $httpPortInUse = if ($env:PL_E2E_HTTP_PORT) { $env:PL_E2E_HTTP_PORT } else { '18080' }
+    $postgresPortInUse = if ($env:PL_E2E_POSTGRES_PORT) { $env:PL_E2E_POSTGRES_PORT } else { '55433' }
+    Write-Host "e2e stack '$project': UI http://localhost:$httpPortInUse, PostgreSQL $postgresPortInUse, data $e2eDataDir"
+
+    $env:Path = "$NodeHome;$env:Path"
+    $nodeVersion = (& node -v).Trim()
+    if ($nodeVersion -ne 'v26.13.1') { throw "Node v26.13.1 is required but 'node -v' printed $nodeVersion (NodeHome: $NodeHome)" }
+
+    $compose = @('compose', '-p', $project, '-f', 'compose.yaml', '-f', 'compose.e2e.yaml')
+    Push-Location $appDir
+    $location = $true
+
+    # Stop any previous stack of this project, then make sure nothing else holds the ports: a second instance whose
+    # name maps to the same slot (or any other program) would otherwise fail halfway through the start with a docker
+    # error that does not say why.
     docker @compose down --volumes
+    Assert-PortFree $httpPortInUse "UI of '$project'"
+    Assert-PortFree $postgresPortInUse "PostgreSQL of '$project'"
     if (Test-Path -LiteralPath $e2eDataDir) { Remove-Item -LiteralPath $e2eDataDir -Recurse -Force }
 
     docker @compose up -d --build --wait
@@ -93,10 +102,12 @@ try {
     }
 }
 finally {
-    if (-not $KeepRunning) {
-        docker @compose down --volumes
+    if ($location) {
+        if (-not $KeepRunning) {
+            docker @compose down --volumes
+        }
+        Pop-Location
     }
-    Pop-Location
     foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }
 }
 exit $exitCode

@@ -26,14 +26,15 @@ so that holds in each instance independently.
 - The data root is found from the **main** checkout through `git rev-parse --path-format=absolute --git-common-dir`, so
   every worktree writes to the same `personal-library-data`, not next to itself.
 - A run deletes its e2e data directory first. The script refuses to delete a directory whose last segment is not `e2e`.
-- `e2e.ps1` restores the `PL_E2E_*` environment variables when it ends. Reason: a second run in the same shell would
-  otherwise inherit the first run's ports and data directory.
+- `e2e.ps1` restores `PL_E2E_*`, `PL_BASE_URL` and `Path` when it ends, also when it fails early (for example on the Node check). Reason: a second run in the same shell would otherwise inherit the first run's ports and data directory.
+- After stopping its own previous stack the script checks that the UI and PostgreSQL ports are free and fails with a message naming them if not. Two instance names can hash to the same slot; pass `-HttpPort` and `-PostgresPort` for one of them.
 
 ## The real stack belongs to master
 
-`up.ps1` and `recreate.ps1` refuse to run on any branch other than `master` unless `-AllowNonMaster` is passed. Reason:
-the real stack uses the owner's database, and a worktree would migrate it with unmerged migrations and replace the
-owner's containers. A worktree uses `e2e.ps1 -Instance` (with `-KeepRunning` for a dev stack) instead.
+`up.ps1` and `recreate.ps1` refuse to run on any branch other than `master` unless `-AllowNonMaster` is passed, and
+even then refuse when the data directory (`PL_DATA_DIR`, default `personal-library-data` next to the main checkout)
+is the owner's real one. Reason: the real stack uses the owner's database, and a worktree would migrate it with
+unmerged migrations and replace the owner's containers. A worktree uses `e2e.ps1 -Instance` (with `-KeepRunning` for a dev stack) instead.
 
 ## Pitfalls
 

@@ -41,6 +41,17 @@ class TestResponders {
     }
 
     @Bean
+    StubResponder txnResponder() {
+        return responder("test/txn", StubResponder.Request::user);
+    }
+
+    /** Valid JSON that does not satisfy the schema of its prompt. */
+    @Bean
+    StubResponder wrongShapeResponder() {
+        return responder("test/wrongshape", r -> "{\"answer\":5}");
+    }
+
+    @Bean
     StubResponder badJsonResponder() {
         return responder("test/badjson", r -> "not json");
     }

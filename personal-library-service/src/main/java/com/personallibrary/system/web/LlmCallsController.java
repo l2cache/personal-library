@@ -1,4 +1,4 @@
-package com.personallibrary.model.web;
+package com.personallibrary.system.web;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -11,36 +11,40 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.personallibrary.model.LlmCallDetail;
+import com.personallibrary.model.LlmCallFilter;
+import com.personallibrary.model.LlmCallPage;
+import com.personallibrary.model.LlmCallQueries;
 import com.personallibrary.model.ModelException;
-import com.personallibrary.model.internal.LlmCallLog;
 
-/** Read access to the call log. */
+/** The model call log. */
 @RestController
 @RequestMapping(path = "/api/llm-calls", produces = MediaType.APPLICATION_JSON_VALUE)
 class LlmCallsController {
 
-    private final LlmCallLog log;
+    private final LlmCallQueries calls;
 
-    LlmCallsController(LlmCallLog log) {
-        this.log = log;
+    LlmCallsController(LlmCallQueries calls) {
+        this.calls = calls;
     }
 
+    /** Newest first; {@code cursor} is the {@code nextCursor} of the previous page. */
     @GetMapping
-    LlmCallLog.LlmCallPage list(@RequestParam(required = false) String purpose, @RequestParam(required = false) String prompt,
+    LlmCallPage list(@RequestParam(required = false) String purpose, @RequestParam(required = false) String prompt,
             @RequestParam(required = false) String role, @RequestParam(required = false) String vendor,
             @RequestParam(required = false) String model, @RequestParam(required = false) UUID book,
             @RequestParam(required = false) UUID conversation, @RequestParam(required = false) UUID trace,
             @RequestParam(required = false) String status, @RequestParam(required = false) Instant from,
-            @RequestParam(required = false) Instant to, @RequestParam(defaultValue = "50") int limit,
-            @RequestParam(defaultValue = "0") int offset) {
+            @RequestParam(required = false) Instant to, @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "50") int limit) {
         int bounded = Math.max(1, Math.min(limit, 200));
-        return log.list(new LlmCallLog.LlmCallFilter(blank(purpose), blank(prompt), blank(role), blank(vendor),
-                blank(model), book, conversation, trace, blank(status), from, to), bounded, Math.max(0, offset));
+        return calls.list(new LlmCallFilter(blank(purpose), blank(prompt), blank(role), blank(vendor), blank(model),
+                book, conversation, trace, blank(status), from, to), blank(cursor), bounded);
     }
 
     @GetMapping("/{id}")
-    LlmCallLog.LlmCallDetail get(@PathVariable UUID id) {
-        return log.find(id).orElseThrow(
+    LlmCallDetail get(@PathVariable UUID id) {
+        return calls.find(id).orElseThrow(
                 () -> new ModelException(HttpStatus.NOT_FOUND, "LLM_CALL_NOT_FOUND", "No such model call"));
     }
 

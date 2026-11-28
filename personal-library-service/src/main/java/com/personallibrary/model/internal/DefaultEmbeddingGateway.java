@@ -1,22 +1,28 @@
 package com.personallibrary.model.internal;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 import com.personallibrary.model.EmbeddingGateway;
 import com.personallibrary.model.ModelCapabilities;
 import com.personallibrary.model.ModelCatalog;
+import com.personallibrary.model.ModelException;
 import com.personallibrary.model.ModelOverride;
 import com.personallibrary.model.ModelProperties;
 import com.personallibrary.model.ModelResolver;
 import com.personallibrary.model.ModelRole;
 import com.personallibrary.model.ResolvedModel;
 
+/** Embeds texts and logs one {@code EMBEDDING} row per request, including requests that fail before the vendor. */
 @Component
 class DefaultEmbeddingGateway implements EmbeddingGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(DefaultEmbeddingGateway.class);
 
     private final ModelResolver resolver;
     private final ModelCatalog catalog;
@@ -35,40 +41,67 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
 
     @Override
     public Result embed(Call call) {
+        Instant started = Instant.now();
         String vendor = call.vendor() != null ? call.vendor() : defaultModel.vendor();
         String model = call.model() != null ? call.model() : defaultModel.model();
-        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, vendor, model, ModelOverride.NONE);
-        ModelCapabilities caps = catalog.capabilities(resolved.vendor(), resolved.model());
+        LlmCallEntry entry = new LlmCallEntry(call.context(), ModelRole.EMBEDDINGS, "EMBEDDING",
+                new ResolvedModel(String.valueOf(vendor), String.valueOf(model), String.valueOf(vendor),
+                        String.valueOf(model), "unresolved", null));
+        entry.startedAt = started;
+        entry.request.put("purpose", call.purpose().name());
+        entry.request.put("inputCount", call.texts().size());
+        entry.request.put("inputs", call.texts());
+        try {
+            return execute(call, entry, started, vendor, model);
+        } catch (RuntimeException e) {
+            if (entry.logged) {
+                throw e;
+            }
+            ModelException failure = VendorErrors.translate(e);
+            entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
+            record(entry);
+            log.warn("Embedding call {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
+            throw failure;
+        }
+    }
 
-        LlmCallEntry entry = new LlmCallEntry(call.context(), ModelRole.EMBEDDINGS, "EMBEDDING", resolved);
-        Map<String, Object> request = new LinkedHashMap<>();
-        request.put("purpose", call.purpose().name());
-        request.put("inputCount", call.texts().size());
-        request.put("inputChars", call.texts().stream().mapToLong(String::length).sum());
-        entry.request(request).parameter("source", resolved.source());
-        if (caps.dimensions() != null) {
-            entry.parameter("dimensions", caps.dimensions());
+    private Result execute(Call call, LlmCallEntry entry, Instant started, String vendor, String model) {
+        if (vendor == null || model == null) {
+            throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_NOT_IN_CATALOG",
+                    "No embedding model is configured");
+        }
+        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, vendor, model, ModelOverride.NONE);
+        entry.model = resolved;
+        ModelCapabilities caps = catalog.capabilities(resolved.vendor(), resolved.model());
+        entry.parameter("source", resolved.source());
+        // The stub vendor stands in for the requested model, so it produces vectors of that model's size.
+        Integer dimensions = caps.dimensions();
+        if ("stub".equals(resolved.vendor()) && !"stub".equals(resolved.vendorRequested())) {
+            Integer requested = catalog.capabilities(resolved.vendorRequested(), resolved.modelRequested())
+                    .dimensions();
+            dimensions = requested != null ? requested : dimensions;
+        }
+        if (dimensions != null) {
+            entry.parameter("dimensions", dimensions);
         }
         if (resolved.substituted()) {
             entry.parameter("substitution", resolved.substitutionReason());
         }
 
-        Instant started = Instant.now();
-        EmbeddingVendor.Response response;
-        try {
-            response = vendors.embeddings(resolved.vendor()).embed(resolved.model(), caps.dimensions(), call.texts(),
-                    call.purpose());
-        } catch (RuntimeException e) {
-            var failure = VendorErrors.translate(e);
-            entry.timing(started, Instant.now()).failed(failure.getMessage());
-            callLog.write(entry);
-            throw failure;
-        }
+        EmbeddingVendor.Response response = vendors.embeddings(resolved.vendor()).embed(resolved.model(),
+                dimensions, call.texts(), call.purpose());
         Instant finished = Instant.now();
-        entry.timing(started, finished).succeeded(response.raw(), null, null, response.usage(),
+        Map<String, Object> result = Map.of("dimensions", response.dimensions(), "vectors", response.vectors().size());
+        entry.timing(started, finished).succeeded(response.raw(), result, null, response.usage(),
                 response.answeringModel());
-        var callId = callLog.write(entry);
+        var callId = record(entry);
         return new Result(callId, response.vectors(), response.dimensions(), response.usage(), resolved,
                 finished.toEpochMilli() - started.toEpochMilli());
+    }
+
+    /** Hands the row to the call log once; a failure to store it is logged there and never thrown. */
+    private java.util.UUID record(LlmCallEntry entry) {
+        entry.logged = true;
+        return callLog.writeQuietly(entry);
     }
 }

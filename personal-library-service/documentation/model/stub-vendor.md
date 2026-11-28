@@ -14,8 +14,9 @@ An offline vendor that serves every role. Integration tests, the e2e stack and a
 - Generation: the `StubResponder` bean whose `promptId()` equals the prompt id builds the text from the rendered
   request. A prompt without a responder fails the call, which keeps tests honest about what they rely on.
   `system/ping` answers with the word it was asked to repeat.
-- Embeddings: deterministic hashed bag-of-words vectors of the configured dimension (1024 for `stub`), so texts that
-  share words are closer.
+- Embeddings: deterministic hashed bag-of-words vectors, so texts that share words are closer. The size is that of the
+  model that was requested (for example 1536 for `text-embedding-3-small`, 3072 for `-large`); 1024 only when the stub
+  itself is requested.
 - Batches: items are answered at submit; `personal-library.models.stub.batch-latency` (default `0s`) delays completion.
 
 ## How to add a responder

@@ -12,8 +12,11 @@ import com.personallibrary.model.ResolvedModel;
 import com.personallibrary.model.TokenUsage;
 import com.personallibrary.shared.UuidV7;
 
-/** One row of the call log under construction. {@code mode}: ONLINE, STREAM, BATCH, DECISION or EMBEDDING. */
-public final class LlmCallEntry {
+/**
+ * One row of the call log under construction. {@code mode}: ONLINE, STREAM, BATCH or EMBEDDING. {@code status}:
+ * SUCCEEDED, ERROR, or CANCELLED.
+ */
+final class LlmCallEntry {
 
     final UUID id = UuidV7.generate();
     CallContext context;
@@ -35,45 +38,33 @@ public final class LlmCallEntry {
     String batchCustomId;
     Instant startedAt = Instant.now();
     Instant finishedAt;
+    /** Set once the row has been handed to the log (written or attempted), so a failure is never logged twice. */
+    boolean logged;
 
-    public LlmCallEntry(CallContext context, ModelRole role, String mode, ResolvedModel model) {
+    LlmCallEntry(CallContext context, ModelRole role, String mode, ResolvedModel model) {
         this.context = context;
         this.role = role;
         this.mode = mode;
         this.model = model;
     }
 
-    public UUID id() {
-        return id;
-    }
-
-    public LlmCallEntry prompt(PromptDocument prompt) {
+    LlmCallEntry prompt(PromptDocument prompt) {
         this.prompt = prompt;
         return this;
     }
 
-    public LlmCallEntry parameter(String name, Object value) {
+    LlmCallEntry parameter(String name, Object value) {
         parameters.put(name, value);
         return this;
     }
 
-    public LlmCallEntry parameters(Map<String, Object> values) {
-        parameters.putAll(values);
-        return this;
-    }
-
-    public LlmCallEntry request(Map<String, Object> request) {
-        this.request = request;
-        return this;
-    }
-
-    public LlmCallEntry batch(UUID batchId, String customId) {
+    LlmCallEntry batch(UUID batchId, String customId) {
         this.batchId = batchId;
         this.batchCustomId = customId;
         return this;
     }
 
-    public LlmCallEntry succeeded(Object response, Object result, String responseText, TokenUsage usage,
+    LlmCallEntry succeeded(Object response, Object result, String responseText, TokenUsage usage,
             String answeringModel) {
         this.response = response;
         this.result = result;
@@ -83,16 +74,36 @@ public final class LlmCallEntry {
         return this;
     }
 
-    public LlmCallEntry failed(String error) {
+    LlmCallEntry failed(String error) {
         this.status = "ERROR";
         this.error = error;
         return this;
     }
 
-    public LlmCallEntry timing(Instant started, Instant finished) {
+    /** The consumer of a stream stopped listening; whatever arrived until then is kept. */
+    LlmCallEntry cancelled(String error) {
+        this.status = "CANCELLED";
+        this.error = error;
+        return this;
+    }
+
+    LlmCallEntry timing(Instant started, Instant finished) {
         this.startedAt = started;
         this.finishedAt = finished;
         this.latencyMs = finished.toEpochMilli() - started.toEpochMilli();
         return this;
+    }
+
+    /** What is known of a response that did not complete. */
+    LlmCallEntry partial(Object response, String responseText, TokenUsage usage, String answeringModel) {
+        this.response = response;
+        this.responseText = responseText;
+        this.usage = usage == null ? TokenUsage.NONE : usage;
+        this.answeringModel = answeringModel;
+        return this;
+    }
+
+    static String describe(com.personallibrary.model.ModelException e) {
+        return e.code() + ": " + e.getMessage();
     }
 }

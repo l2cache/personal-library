@@ -173,6 +173,7 @@ export const samplePrompts: PromptInfo[] = [
     variables: ['word'],
     valid: true,
     error: null,
+    warning: null,
     origin: 'file',
     sha256: 'b'.repeat(64),
     revisionId: '0196a000-0000-7000-8000-0000000000e1',
@@ -180,10 +181,14 @@ export const samplePrompts: PromptInfo[] = [
 ]
 
 /** Answers the call-log list; `onRequest` sees every request URL (to assert the filters that were sent). */
-export function llmCallsHandler(items: LlmCallSummary[] = [], onRequest?: (url: URL) => void) {
+export function llmCallsHandler(
+  items: LlmCallSummary[] = [],
+  onRequest?: (url: URL) => void,
+  nextCursor: string | null = null,
+) {
   return http.get('/api/llm-calls', ({ request }) => {
     onRequest?.(new URL(request.url))
-    return HttpResponse.json({ items, total: items.length })
+    return HttpResponse.json({ items, nextCursor })
   })
 }
 

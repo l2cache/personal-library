@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { App } from '../../app/App'
@@ -150,5 +151,28 @@ describe('Settings', () => {
     expect(within(registry).getByText('invalid')).toBeInTheDocument()
     expect(within(registry).getByText(/\{\{typo\}\}/)).toBeInTheDocument()
     expect(within(registry).getByText('Version 3 stays in use.')).toBeInTheDocument()
+  })
+
+  it('warns about a version that went backwards and lists the revisions with the one in use', async () => {
+    const revisions = [
+      { id: 'r2', promptId: 'system/ping', version: 1, sha256: 'a'.repeat(64), frontmatter: {}, body: 'x', firstSeenAt: '2026-11-28T09:00:00Z', lastActivatedAt: '2026-11-28T11:00:00Z', active: true },
+      { id: 'r1', promptId: 'system/ping', version: 2, sha256: 'b'.repeat(64), frontmatter: {}, body: 'y', firstSeenAt: '2026-11-28T10:00:00Z', lastActivatedAt: '2026-11-28T10:00:00Z', active: false },
+    ]
+    server.use(
+      modelsHandler(),
+      promptsHandler([{ ...samplePrompts[0]!, warning: 'Version 1 is lower than version 2, which was used before' }]),
+      http.get('/api/prompts/revisions', () => HttpResponse.json(revisions)),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    expect(await screen.findByTestId('prompt-warning')).toHaveTextContent('lower than version 2')
+    await user.click(screen.getByRole('button', { name: 'Revisions of system/ping' }))
+
+    const list = await screen.findByTestId('revisions-system/ping')
+    const rows = within(list).getAllByRole('row')
+    expect(rows[0]).toHaveTextContent('version 1')
+    expect(rows[0]).toHaveTextContent('in use')
+    expect(rows[1]).not.toHaveTextContent('in use')
   })
 })

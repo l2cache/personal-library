@@ -4,18 +4,31 @@ Every model call writes one row to `llm_call`; the UI shows them at `/system/llm
 
 ## Code locations
 
-- `db/migration/V030_1__model_layer.sql` - tables `llm_call` and `prompt_revision`.
-- `model/internal/LlmCallLog` (writes and reads), `LlmCallEntry`.
-- `model/web/LlmCallsController` - `GET /api/llm-calls` (filters purpose, prompt, role, vendor, model, book,
-  conversation, trace, status, from, to, limit, offset; newest first) and `GET /api/llm-calls/{id}`.
+- `db/migration/V030_1__model_layer.sql` (tables), `V030_2__model_layer_review.sql` (filter indexes, revision activation
+  time).
+- `model/internal/LlmCallLog` (writes and reads), `LlmCallEntry` (a row under construction).
+- `model/LlmCallQueries` - the public read port; `LlmCallSummary`, `LlmCallDetail`, `LlmCallFilter`, `LlmCallPage`.
+- `system/web/LlmCallsController` - `GET /api/llm-calls` (filters purpose, prompt, role, vendor, model, book,
+  conversation, trace, status, from, to, cursor, limit; newest first) and `GET /api/llm-calls/{id}`.
 
 ## What a row holds
 
 Purpose, role, mode, prompt id, prompt version and revision id, requested and effective vendor and model,
-`substituted`, status (`SUCCEEDED` / `ERROR`) and error text, token counts (input, output, cache read, cache write,
-reasoning; null when the vendor does not report them), latency, trace id, parent call id, book / conversation / message
-ids, batch id and custom id, and JSON for `parameters`, `request`, `response`, `result` plus the answer text.
+`substituted`, status and error text, token counts (input, output, cache read, cache write, reasoning; null when the
+vendor does not report them), latency, trace id, parent call id, book / conversation / message ids, batch id and
+custom id, and JSON for `parameters`, `request`, `response`, `result` plus the answer text.
 
+- **Every call has a row**, also when it fails before any vendor is reached (prompt not found or invalid, wrong role,
+  variable mismatch, render failure, unknown or unavailable vendor, strict mode) in the generation and the embedding
+  gateway. The error text starts with the error code (`PROMPT_NOT_FOUND: ...`). Before a prompt or a vendor is known
+  the vendor and model columns hold what was requested, or `unknown`.
+- **Status**: `SUCCEEDED`, `ERROR`, or `CANCELLED` (the consumer of a stream threw, for example the client went away).
+  A stream that ends early, by either cause, keeps the text delivered so far in `response_text` and the tokens the vendor
+  had reported.
+- `request` is what was sent: for generation the rendered system and user text, the output schema and the tools; for
+  embeddings every input text. `response` is the vendor response as returned: one entry per vendor request under
+  `responses` (content blocks including thinking and tool use, ids, model, usage with the native usage object), the
+  tool invocations with their results, the stop reason. Payloads are never capped or truncated.
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.
@@ -26,12 +39,17 @@ ids, batch id and custom id, and JSON for `parameters`, `request`, `response`, `
 
 - The row is written in its own transaction (`REQUIRES_NEW`). Reason: a failed or abandoned caller transaction must
   still leave its call logged, because the call cost money and time.
+- A failure to write the row MUST NOT change the outcome of the call: `LlmCallLog.writeQuietly` logs the problem and the
+  call returns its result (with a null `callId`) or throws its own error.
 - Request and response bodies MUST NOT contain API keys. They are built by the gateway, never copied from HTTP headers.
 - A trace id groups the calls of one user-visible operation; `CallContext` carries it together with the optional
   book, conversation, message and parent call.
-- Failures are logged too: status `ERROR` with the translated error.
 
-## Pitfalls
+## Reading
 
-- The list endpoint returns summaries without request and response; fetch one row for the bodies.
+- The list returns summaries only (no request, response or result bodies); fetch one row for the bodies.
+- Pagination is keyset: the page carries `nextCursor`, an opaque position (start time and id of the last row), and the
+  next request passes it as `cursor`. There is no total count and no offset. An invalid cursor is `CURSOR_INVALID`.
+- Each supported filter has an index that ends in `(started_at DESC, id DESC)`, the sort key of the list. A new filter
+  needs such an index.
 - `GET /api/llm-calls?trace=<id>` returns every call of a trace.

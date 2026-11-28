@@ -43,17 +43,55 @@ describe('LlmCallList', () => {
     expect(within(list).getByText('error')).toBeInTheDocument()
   })
 
-  it('sends the filters from the address and from the inputs to the service', async () => {
+  it('sends the filters from the address and the debounced inputs to the service', async () => {
     const urls: URL[] = []
     server.use(llmCallsHandler([sampleCall], (url) => urls.push(url)))
     renderList('/system/llm-calls?trace=abc')
     await screen.findByTestId('llm-call-list')
 
-    await userEvent.setup().type(screen.getByLabelText('Purpose'), 'embed')
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Purpose'), 'embed')
+    await user.type(screen.getByLabelText('Model'), 'gpt')
 
     await waitFor(() => expect(urls.at(-1)?.searchParams.get('purpose')).toBe('embed'))
+    expect(urls.at(-1)?.searchParams.get('model')).toBe('gpt')
     expect(urls.at(-1)?.searchParams.get('trace')).toBe('abc')
     expect(urls[0]!.searchParams.get('limit')).toBe('25')
+    // typing is debounced: one request per pause, not one per key
+    expect(urls.length).toBeLessThan(6)
+  })
+
+  it('exposes every filter of the service', async () => {
+    server.use(llmCallsHandler([sampleCall]))
+    renderList()
+    await screen.findByTestId('llm-call-list')
+
+    for (const label of ['Purpose', 'Prompt', 'Role', 'Vendor', 'Model', 'Trace', 'Book', 'Conversation', 'Status', 'From', 'To']) {
+      expect(screen.getAllByLabelText(label).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('walks the pages with the cursor of the service and returns to the newest', async () => {
+    const urls: URL[] = []
+    server.use(llmCallsHandler([sampleCall], (url) => urls.push(url), 'CURSOR-2'))
+    renderList()
+    await screen.findByTestId('llm-call-list')
+    const user = userEvent.setup()
+
+    expect(screen.getByRole('button', { name: 'Newest' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Older' }))
+
+    await waitFor(() => expect(urls.at(-1)?.searchParams.get('cursor')).toBe('CURSOR-2'))
+    await user.click(await screen.findByRole('button', { name: 'Newest' }))
+    await waitFor(() => expect(urls.at(-1)?.searchParams.get('cursor')).toBeNull())
+  })
+
+  it('has no Older button enabled on the last page', async () => {
+    server.use(llmCallsHandler([sampleCall]))
+    renderList()
+
+    await screen.findByTestId('llm-call-list')
+    expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled()
   })
 
   it('says so when nothing matches', async () => {

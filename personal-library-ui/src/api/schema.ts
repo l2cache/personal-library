@@ -330,6 +330,7 @@ export interface components {
             variables: string[];
             valid: boolean;
             error?: string | null;
+            warning?: string | null;
             origin?: string | null;
             sha256?: string | null;
             /** Format: uuid */
@@ -348,8 +349,11 @@ export interface components {
             body: string;
             /** Format: date-time */
             firstSeenAt: string;
+            /** Format: date-time */
+            lastActivatedAt: string;
+            active: boolean;
         };
-        ModelCatalogView: {
+        CatalogModelInfo: {
             vendor: string;
             model: string;
             roles: string[];
@@ -363,38 +367,37 @@ export interface components {
             /** Format: int32 */
             dimensions?: number | null;
         };
-        ModelRoleSwitchView: {
+        ModelsOverview: {
+            profile: string;
+            strictVendors: boolean;
+            vendors: components["schemas"]["VendorInfo"][];
+            roleSwitches: components["schemas"]["RoleSwitchInfo"][];
+            substitutions: components["schemas"]["SubstitutionInfo"][];
+            models: components["schemas"]["CatalogModelInfo"][];
+        };
+        RoleAvailability: {
+            role: string;
+            available: boolean;
+        };
+        RoleSwitchInfo: {
             role: string;
             vendor: string;
             model: string;
         };
-        ModelRoleView: {
-            role: string;
-            available: boolean;
-        };
-        ModelSubstitutionView: {
+        SubstitutionInfo: {
             vendor: string;
             substituteVendor: string;
             substituteModel: string;
             active: boolean;
         };
-        ModelVendorView: {
+        VendorInfo: {
             key: string;
             credentialsPresent: boolean;
-            roles: components["schemas"]["ModelRoleView"][];
-        };
-        ModelsOverview: {
-            profile: string;
-            strictVendors: boolean;
-            vendors: components["schemas"]["ModelVendorView"][];
-            roleSwitches: components["schemas"]["ModelRoleSwitchView"][];
-            substitutions: components["schemas"]["ModelSubstitutionView"][];
-            models: components["schemas"]["ModelCatalogView"][];
+            roles: components["schemas"]["RoleAvailability"][];
         };
         LlmCallPage: {
             items: components["schemas"]["LlmCallSummary"][];
-            /** Format: int64 */
-            total: number;
+            nextCursor?: string | null;
         };
         LlmCallSummary: {
             /** Format: uuid */
@@ -725,9 +728,7 @@ export interface operations {
     };
     overview: {
         parameters: {
-            query: {
-                profile: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -759,8 +760,8 @@ export interface operations {
                 status?: string;
                 from?: string;
                 to?: string;
+                cursor?: string;
                 limit?: number;
-                offset?: number;
             };
             header?: never;
             path?: never;

@@ -29,12 +29,14 @@ import com.personallibrary.model.PromptCall;
 import com.personallibrary.model.PromptDocument;
 import com.personallibrary.model.PromptRepository;
 import com.personallibrary.model.ResolvedModel;
+import com.personallibrary.model.TokenUsage;
 
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Renders the prompt file, resolves the vendor, calls it and writes the call log. Every request, successful or not,
- * leaves one {@code llm_call} row.
+ * Renders the prompt file, resolves the vendor, calls it and writes the call log. Every request leaves one
+ * {@code llm_call} row: also a request that fails before any vendor is called (unknown or invalid prompt, wrong
+ * variables, a vendor without key), and also a stream that was cut short.
  */
 @Component
 class DefaultGenerationGateway implements GenerationGateway {
@@ -76,31 +78,66 @@ class DefaultGenerationGateway implements GenerationGateway {
     /** The shared path of online, streamed, tool and batch-item calls. */
     GenerationResult run(PromptCall call, String mode, Consumer<String> sink, List<GenerationTool> tools,
             int maxRounds, UUID batchId, String customId) {
+        Instant started = Instant.now();
+        String vendorName = call.overrides().vendor() != null ? call.overrides().vendor() : "unknown";
+        String modelName = call.overrides().model() != null ? call.overrides().model() : "unknown";
+        LlmCallEntry entry = new LlmCallEntry(call.context(), ModelRole.GENERATION, mode(mode, batchId),
+                new ResolvedModel(vendorName, modelName, vendorName, modelName, "unresolved", null))
+                .batch(batchId, customId);
+        entry.startedAt = started;
+        entry.request.put("promptId", call.promptId());
+        entry.request.put("variables", new TreeSet<>(call.variables().keySet()));
+        try {
+            return execute(call, entry, started, sink, tools, maxRounds);
+        } catch (RuntimeException e) {
+            if (entry.logged) {
+                throw e;
+            }
+            ModelException failure = VendorErrors.translate(e);
+            entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
+            record(entry);
+            log.warn("Model call {} failed before reaching a vendor: {}", entry.id, failure.getMessage());
+            throw failure;
+        }
+    }
+
+    private GenerationResult execute(PromptCall call, LlmCallEntry entry, Instant started, Consumer<String> sink,
+            List<GenerationTool> tools, int maxRounds) {
         PromptDocument doc = prompts.get(call.promptId());
+        entry.prompt(doc);
+        entry.model = new ResolvedModel(doc.vendor(), doc.model(), doc.vendor(), doc.model(), "unresolved", null);
         if (doc.role() != ModelRole.GENERATION) {
             throw new ModelException(HttpStatus.BAD_REQUEST, "PROMPT_WRONG_ROLE",
                     "Prompt " + doc.id() + " has role " + doc.role().key() + ", not generation");
         }
         checkVariables(doc, call.variables());
-        PromptTemplates.Sections sections = PromptTemplates.sections(doc.body());
         String system;
         String user;
         try {
+            PromptTemplates.Sections sections = PromptTemplates.sections(doc.body());
             system = sections.system().isEmpty() ? "" : PromptTemplates.render(sections.system(), call.variables());
             user = PromptTemplates.render(sections.user(), call.variables());
         } catch (RuntimeException e) {
             throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "PROMPT_RENDER_FAILED",
                     "Prompt " + doc.id() + " could not be rendered: " + e.getMessage());
         }
+        entry.request.put("system", system);
+        entry.request.put("user", user);
         String schema = null;
         Object schemaPath = doc.frontmatter().get("output-schema");
         if (schemaPath != null) {
             schema = prompts.resource(String.valueOf(schemaPath)).orElseThrow(() -> new ModelException(
                     HttpStatus.INTERNAL_SERVER_ERROR, "PROMPT_INVALID", "Schema file of " + doc.id() + " is missing"));
+            entry.request.put("outputSchema", json.readTree(schema));
+        }
+        if (!tools.isEmpty()) {
+            entry.request.put("tools", tools.stream().map(GenerationTool::name).toList());
+            entry.request.put("maxToolRounds", maxRounds);
         }
 
         ResolvedModel resolved = resolver.resolve(ModelRole.GENERATION, doc.vendor(), doc.model(),
                 call.overrides());
+        entry.model = resolved;
         ModelCapabilities caps = catalog.capabilities(resolved.vendor(), resolved.model());
         Effort requestedEffort = call.overrides().effort() != null ? call.overrides().effort()
                 : doc.frontmatter().get("effort") == null ? null
@@ -110,8 +147,6 @@ class DefaultGenerationGateway implements GenerationGateway {
         Integer maxTokens = call.overrides().maxTokens() != null ? call.overrides().maxTokens()
                 : (Integer) doc.frontmatter().get("max-tokens");
 
-        LlmCallEntry entry = new LlmCallEntry(call.context(), ModelRole.GENERATION, mode(mode, batchId), resolved)
-                .prompt(doc).batch(batchId, customId);
         entry.parameter("source", resolved.source()).parameter("maxTokens", maxTokens);
         if (applied.effort() != null) {
             entry.parameter("effort", applied.effort().key());
@@ -125,65 +160,98 @@ class DefaultGenerationGateway implements GenerationGateway {
         if (resolved.substituted()) {
             entry.parameter("substitution", resolved.substitutionReason());
         }
-        Map<String, Object> request = new LinkedHashMap<>();
-        request.put("promptId", doc.id());
-        request.put("variables", new TreeSet<>(call.variables().keySet()));
-        request.put("system", system);
-        request.put("user", user);
-        if (schema != null) {
-            request.put("outputSchema", json.readTree(schema));
-        }
-        if (!tools.isEmpty()) {
-            request.put("tools", tools.stream().map(GenerationTool::name).toList());
-            request.put("maxToolRounds", maxRounds);
-        }
-        entry.request(request);
 
-        Instant started = Instant.now();
-        GenerationVendor.Response response;
-        try {
-            if (schema != null && !caps.structuredOutput()) {
-                throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_CAPABILITY_MISSING",
-                        resolved.model() + " does not support structured output");
-            }
-            if (!tools.isEmpty() && !caps.tools()) {
-                throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_CAPABILITY_MISSING",
-                        resolved.model() + " does not support tools");
-            }
-            GenerationVendor vendor = vendors.generation(resolved.vendor());
-            GenerationVendor.Request vendorRequest = new GenerationVendor.Request(doc.id(), call.variables(),
-                    resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema,
-                    tools, maxRounds);
-            response = sink != null ? vendor.stream(vendorRequest, sink) : vendor.call(vendorRequest);
-        } catch (RuntimeException e) {
-            ModelException failure = VendorErrors.translate(e);
-            entry.timing(started, Instant.now()).failed(failure.getMessage());
-            callLog.write(entry);
-            log.warn("Model call {} failed: {}", entry.id(), failure.getMessage(), failure.getCause());
-            throw failure;
+        if (schema != null && !caps.structuredOutput()) {
+            throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_CAPABILITY_MISSING",
+                    resolved.model() + " does not support structured output");
         }
+        if (!tools.isEmpty() && !caps.tools()) {
+            throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_CAPABILITY_MISSING",
+                    resolved.model() + " does not support tools");
+        }
+        GenerationVendor vendor = vendors.generation(resolved.vendor());
+        GenerationVendor.Request vendorRequest = new GenerationVendor.Request(doc.id(), call.variables(),
+                resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema, tools,
+                maxRounds);
+
+        Instant vendorStarted = Instant.now();
+        GenerationVendor.Response response = callVendor(vendor, vendorRequest, sink, entry, started);
 
         Instant finished = Instant.now();
-        String structured = null;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("finishReason", response.finishReason());
         entry.timing(started, finished).succeeded(response.raw(), result, response.text(), response.usage(),
                 response.answeringModel());
+        String structured = null;
         if (schema != null) {
-            try {
-                json.readTree(response.text());
-                structured = response.text();
-                result.put("structured", true);
-            } catch (RuntimeException e) {
-                entry.failed("The answer is not valid JSON: " + e.getMessage());
-                callLog.write(entry);
-                throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
-                        "The model's answer is not valid JSON");
+            List<String> violations = violations(schema, response.text());
+            if (!violations.isEmpty()) {
+                result.put("structured", false);
+                ModelException invalid = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
+                        "The model's answer does not satisfy the output schema: " + String.join("; ", violations));
+                entry.failed(LlmCallEntry.describe(invalid));
+                record(entry);
+                throw invalid;
             }
+            structured = response.text();
+            result.put("structured", true);
         }
-        UUID callId = callLog.write(entry);
+        UUID callId = record(entry);
         return new GenerationResult(callId, response.text(), structured, response.usage(), resolved,
-                response.answeringModel(), doc.version(), doc.revisionId(), finished.toEpochMilli() - started.toEpochMilli());
+                response.answeringModel(), doc.version(), doc.revisionId(),
+                finished.toEpochMilli() - vendorStarted.toEpochMilli());
+    }
+
+    /** Calls the vendor; a failure is logged here, with whatever a stream had delivered, and rethrown. */
+    private GenerationVendor.Response callVendor(GenerationVendor vendor, GenerationVendor.Request request,
+            Consumer<String> sink, LlmCallEntry entry, Instant started) {
+        StringBuilder delivered = new StringBuilder();
+        RuntimeException[] sinkFailure = new RuntimeException[1];
+        Consumer<String> guarded = sink == null ? null : delta -> {
+            try {
+                sink.accept(delta);
+            } catch (RuntimeException e) {
+                sinkFailure[0] = e;
+                throw e;
+            }
+            delivered.append(delta);
+        };
+        try {
+            return guarded != null ? vendor.stream(request, guarded) : vendor.call(request);
+        } catch (RuntimeException e) {
+            StreamInterruptedException interrupted = e instanceof StreamInterruptedException s ? s : null;
+            Throwable cause = interrupted != null ? interrupted.getCause() : e;
+            RuntimeException original = cause instanceof RuntimeException r ? r : e;
+            if (sink != null) {
+                entry.partial(interrupted == null ? null : interrupted.raw(), delivered.toString(),
+                        interrupted == null ? TokenUsage.NONE : interrupted.usage(),
+                        interrupted == null ? null : interrupted.answeringModel());
+            }
+            entry.timing(started, Instant.now());
+            if (sinkFailure[0] != null) {
+                entry.cancelled("The consumer of the stream failed: " + sinkFailure[0]);
+                record(entry);
+                throw sinkFailure[0];
+            }
+            ModelException failure = VendorErrors.translate(original);
+            entry.failed(LlmCallEntry.describe(failure));
+            record(entry);
+            log.warn("Model call {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
+            throw failure;
+        }
+    }
+
+    private List<String> violations(String schema, String answer) {
+        try {
+            json.readTree(answer);
+        } catch (RuntimeException e) {
+            return List.of("the answer is not valid JSON: " + e.getMessage());
+        }
+        try {
+            return OutputSchemaValidator.violations(schema, answer);
+        } catch (RuntimeException e) {
+            return List.of("the output schema could not be applied: " + e.getMessage());
+        }
     }
 
     private static String mode(String mode, UUID batchId) {
@@ -200,5 +268,11 @@ class DefaultGenerationGateway implements GenerationGateway {
             throw new ModelException(HttpStatus.BAD_REQUEST, "PROMPT_VARIABLES_MISMATCH",
                     "Variables of " + doc.id() + " do not match its declaration: " + String.join(", ", problems));
         }
+    }
+
+    /** Hands the row to the call log once; a failure to store it is logged there and never thrown. */
+    private java.util.UUID record(LlmCallEntry entry) {
+        entry.logged = true;
+        return callLog.writeQuietly(entry);
     }
 }

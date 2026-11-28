@@ -9,7 +9,7 @@ How a model call picks the vendor and model that answer it, and how the three ga
 - `model/internal/` - `DefaultGenerationGateway`, `DefaultEmbeddingGateway`, `StubBatchGateway`, `VendorRegistry`,
   `SpringAiGenerationVendor` with `AnthropicGenerationVendor` / `OpenAiGenerationVendor`, `OpenAiEmbeddingVendor`,
   `StubVendor`, `VendorErrors`.
-- `model/web/ModelsController` - `GET /api/models`, `POST /api/models/test`.
+- `model/ModelStatus` (public read port, `ModelsOverview`) - what `system/web/ModelsController` shows at `GET /api/models`; `POST /api/models/test` runs the `system/ping` prompt through `GenerationGateway`.
 - `application.yml` under `personal-library.models` - catalog, substitutions, defaults.
 
 ## Roles and vendors
@@ -55,14 +55,22 @@ Callers therefore never need to know vendor quirks.
 - `GenerationGateway.complete` / `stream` / `withTools` - render a prompt, resolve the model, call, log one row. A
   `withTools` exchange (the model asks for tools, the handler runs, the model continues) is **one** row; the number of
   vendor requests and the tool invocations are in `response.requests` and `response.toolInvocations`, and token usage
-  is summed. After `maxRounds` the tool result tells the model the budget is exhausted; a model that keeps asking
+  is summed. A tool handler that throws does not abort the call: the model receives the failure as the tool result,
+  the loop stays bounded by `maxRounds`, and the tokens of earlier rounds are kept. After `maxRounds` the tool result tells the model the budget is exhausted; a model that keeps asking
   fails with `MODEL_TOOL_LOOP`.
 - `EmbeddingGateway` - embeds texts with the configured embedding vendor (default `openai` / `text-embedding-3-small`,
-  1536 dimensions). The stub vendor produces deterministic hashed vectors.
+  1536 dimensions). The stub vendor produces deterministic hashed vectors of the size of the model that was
+  **requested** (the catalog `dimensions`), so a test can vary the embedding space by naming another model.
 - `BatchGateway` - submits items and polls. Only the stub implementation exists: items are answered at submit and
   completion is delayed by `personal-library.models.stub.batch-latency`. The batch id is a plain UUID.
 
-Structured output: when the prompt names a JSON schema the answer is validated; a violation is `MODEL_OUTPUT_INVALID`.
+Structured output: when the prompt declares `output-schema` the gateway validates the answer against that JSON schema
+(networknt json-schema-validator), for every vendor including the stub. An answer that is not JSON or violates the
+schema is `MODEL_OUTPUT_INVALID`; its row keeps the response and is marked `ERROR`.
+
+Streaming: `stream` hands deltas to the caller's sink. If the sink throws, the call is logged as `CANCELLED` with the
+text delivered so far and the sink's exception is rethrown unchanged; if the vendor fails mid-stream the row is
+`ERROR` with the partial text and the tokens known so far, and the translated error is thrown.
 
 ## Spring AI 2.1 behavior to know
 

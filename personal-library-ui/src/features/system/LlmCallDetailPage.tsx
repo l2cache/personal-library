@@ -2,20 +2,15 @@ import { Alert, Anchor, Badge, Center, Code, Collapse, Group, Loader, Stack, Tab
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { LlmCallDetail } from '../../api/client'
+import { diffLines } from '../../shared/diff'
 import { formatDuration, formatInstant } from '../../shared/format'
+import { LargeText } from '../../shared/LargeText'
 import { ModelCell, StatusBadge } from './LlmCallList'
-import { useLlmCall, usePromptRevision } from './useLlmCalls'
+import { useLlmCall, usePromptRevision, usePromptRevisions } from './useLlmCalls'
 
 function Json({ value, label }: { value: unknown; label: string }) {
   if (value == null) return null
-  return (
-    <Stack gap={4}>
-      <Title order={4}>{label}</Title>
-      <Code block data-testid={`json-${label.toLowerCase()}`}>
-        {JSON.stringify(value, null, 2)}
-      </Code>
-    </Stack>
-  )
+  return <LargeText title={label} text={JSON.stringify(value, null, 2)} testId={`json-${label.toLowerCase()}`} />
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -24,6 +19,47 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <Table.Th w={200}>{label}</Table.Th>
       <Table.Td>{children}</Table.Td>
     </Table.Tr>
+  )
+}
+
+const DIFF_COLORS = { same: undefined, added: 'var(--mantine-color-green-light)', removed: 'var(--mantine-color-red-light)' }
+const DIFF_SIGNS = { same: ' ', added: '+', removed: '-' }
+
+/** The prompt text the call used, and how it differs from the revision that is in use now. */
+function RevisionDiff({ promptId, usedBody, usedId }: { promptId: string; usedBody: string; usedId: string }) {
+  const [compare, setCompare] = useState(false)
+  const revisions = usePromptRevisions(promptId, compare)
+  const current = revisions.data?.find((r) => r.active)
+  return (
+    <Stack gap={4}>
+      <Anchor component="button" type="button" size="sm" onClick={() => setCompare((v) => !v)}>
+        {compare ? 'Hide' : 'Compare'} with the current prompt file
+      </Anchor>
+      <Collapse expanded={compare}>
+        {revisions.isPending && <Loader size="sm" />}
+        {revisions.isError && <Alert color="red">The revisions could not be loaded.</Alert>}
+        {revisions.isSuccess && !current && <Text size="sm">The prompt file is not in use any more.</Text>}
+        {current && current.id === usedId && (
+          <Text size="sm" data-testid="revision-diff">
+            This is the revision in use now; the file has not changed since this call.
+          </Text>
+        )}
+        {current && current.id !== usedId && (
+          <Stack gap={2}>
+            <Text size="xs" c="dimmed">
+              Used revision (-) against current version {current.version} (+), activated {formatInstant(current.lastActivatedAt)}
+            </Text>
+            <Code block data-testid="revision-diff">
+              {diffLines(usedBody, current.body).map((line, index) => (
+                <div key={index} style={{ background: DIFF_COLORS[line.kind], whiteSpace: 'pre-wrap' }}>
+                  {DIFF_SIGNS[line.kind]} {line.text}
+                </div>
+              ))}
+            </Code>
+          </Stack>
+        )}
+      </Collapse>
+    </Stack>
   )
 }
 
@@ -48,10 +84,14 @@ function PromptRevision({ call }: { call: LlmCallDetail }) {
           <Stack gap={4}>
             <Text size="xs" c="dimmed">
               sha256 {revision.data.sha256}, first seen {formatInstant(revision.data.firstSeenAt)}
+              {revision.data.active ? ', in use now' : ''}
             </Text>
             <Code block data-testid="prompt-revision-body">
               {revision.data.body}
             </Code>
+            {call.promptRevisionId && (
+              <RevisionDiff promptId={call.promptId} usedBody={revision.data.body} usedId={call.promptRevisionId} />
+            )}
           </Stack>
         )}
       </Collapse>
@@ -128,14 +168,7 @@ export function LlmCallDetailPage() {
       </Table>
       <Json label="Parameters" value={c.parameters} />
       <Json label="Request" value={c.request} />
-      {c.responseText != null && (
-        <Stack gap={4}>
-          <Title order={4}>Answer</Title>
-          <Code block data-testid="response-text">
-            {c.responseText}
-          </Code>
-        </Stack>
-      )}
+      {c.responseText != null && <LargeText title="Answer" text={c.responseText} testId="response-text" />}
       <Json label="Response" value={c.response} />
       <Json label="Result" value={c.result} />
     </Stack>
