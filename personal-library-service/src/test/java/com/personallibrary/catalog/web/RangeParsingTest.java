@@ -27,5 +27,11 @@ class RangeParsingTest {
         assertThat(BookController.parseRange("bytes=0-1,5-6", 100)).isNull();
         assertThat(BookController.parseRange("bytes=9-3", 100)).isNull();
         assertThat(BookController.parseRange("bytes=abc", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=--5", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=+5-10", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=5--10", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=-", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=1-2-3", 100)).isNull();
+        assertThat(BookController.parseRange("bytes=99999999999999999999-", 100)).isNull();
     }
 }

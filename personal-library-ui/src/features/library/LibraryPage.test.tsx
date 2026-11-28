@@ -1,8 +1,10 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
-import { booksHandler, sampleBook } from '../../test/handlers'
+import { booksHandler, sampleBook, type BookDetail, uploadHandler } from '../../test/handlers'
 import { server } from '../../test/server'
 import { LibraryPage } from './LibraryPage'
 
@@ -17,6 +19,29 @@ function renderPage() {
 }
 
 describe('LibraryPage', () => {
+  it('shows the new book after a successful upload without a reload', async () => {
+    let stored: BookDetail[] = []
+    server.use(
+      http.get('/api/books', () => HttpResponse.json(stored)),
+      uploadHandler(sampleBook),
+    )
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'No books yet' })).toBeInTheDocument()
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: 'Add book' }))
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await user.upload(input, new File(['%PDF-1.4'], 'ddd.pdf', { type: 'application/pdf' }))
+    stored = [sampleBook] // what the service lists once the upload is committed
+    await user.click(screen.getByRole('button', { name: 'Upload' }))
+    await screen.findByTestId('upload-success')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId('book-list')).getByText('Domain-Driven Design.pdf')).toBeInTheDocument(),
+    )
+  })
+
   it('lists uploaded books with pages, size and a download link', async () => {
     server.use(booksHandler([sampleBook]))
     renderPage()

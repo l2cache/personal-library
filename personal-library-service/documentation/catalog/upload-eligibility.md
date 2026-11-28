@@ -6,8 +6,8 @@ How a PDF becomes a book, which files are rejected, and the API around it. Modul
 
 - `catalog/UploadService` - the upload flow; `catalog/EligibilityPolicy` - the rules; `catalog/UploadProperties` - the
   limits; `catalog/UploadRejectedException` - rejection reasons and codes.
-- `catalog/Book`, `catalog/BookService` (queries), `catalog/internal/BookRepository` (SQL, table `book`, migration
-  `V3__book.sql`).
+- `catalog/Book` (aggregate root, table `book`, migrations `V3__book.sql`, `V4__book_version.sql`),
+  `catalog/internal/BookRepository` (Spring Data JDBC), `catalog/BookService` (queries).
 - `catalog/web/BookController` - the endpoints; `catalog/web/BookDetail` - the response.
 
 ## Flow of `POST /api/books` (multipart part `file`)
@@ -33,12 +33,12 @@ temporary file (threshold 64 KB), so the request itself is not held in memory ei
 | Size in bytes | `personal-library.upload.max-bytes`, default 209,715,200 (200 MiB), inclusive | `UPLOAD_TOO_LARGE` (413) |
 | Page count | `personal-library.upload.max-pages`, default 2000, inclusive | `UPLOAD_TOO_MANY_PAGES` (422) |
 | Needs a user password to open | - | `UPLOAD_ENCRYPTED` (422) |
-| SHA-256 already stored | - | `UPLOAD_DUPLICATE` (409), problem property `existingBookId` |
+| SHA-256 already stored | - | `UPLOAD_DUPLICATE` (409), problem property `existingBookId` (also when a concurrent identical upload wins the race: the loser is looked up after its rollback) |
 
 A PDF protected only by an owner password (permissions) opens with an empty password and is accepted.
 `spring.servlet.multipart.max-file-size` and `max-request-size` are 256 MB, above the eligibility limit, so the
 service normally answers with its own code; if the parser limit trips anyway, `ProblemExceptionHandler` maps it to
-`UPLOAD_TOO_LARGE`. A missing `file` part is `400 BAD_REQUEST`.
+`UPLOAD_TOO_LARGE`. A missing `file` part is `400 UPLOAD_MISSING_FILE`. A PDF without pages is `UPLOAD_NOT_PDF` with the message "The PDF has no pages"; a failure to read the local copy is a server error (500), not a rejection.
 
 ## Rules
 
@@ -46,13 +46,14 @@ service normally answers with its own code; if the parser limit trips anyway, `P
   `EligibilityPolicyTest` and `ExactLimitUploadIT`.
 - An upload MUST stay one transaction; do not commit the large object before the PDF is inspected. Reason: a rejected
   file must leave no large object (`RejectedUploadLeavesNoLargeObjectIT`).
-- The stored original file name has any directory part removed; it feeds `Content-Disposition`.
+- The stored original file name has any directory part removed (`book.pdf` when nothing is left); it feeds
+  `Content-Disposition`.
 
 ## Other endpoints
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/books` | Every book, newest first (no filtering yet) |
+| `GET /api/books` | Every book, newest first |
 | `GET /api/books/{id}` | One book; `404 BOOK_NOT_FOUND` |
 | `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file |
 

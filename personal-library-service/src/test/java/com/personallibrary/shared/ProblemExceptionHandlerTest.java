@@ -50,12 +50,25 @@ class ProblemExceptionHandlerTest {
                 .andExpect(content().string(Matchers.not(Matchers.containsString("secret internal detail"))));
     }
 
+    @Test
+    void oversizedMultipartIsUploadTooLarge() throws Exception {
+        mvc.perform(get("/boom/multipart"))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("UPLOAD_TOO_LARGE"));
+    }
+
     @RestController
     static class ThrowingController {
 
         @GetMapping("/boom/api")
         String api() {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UPLOAD_TOO_LARGE", "File is too large");
+        }
+
+        @GetMapping("/boom/multipart")
+        String multipart() {
+            throw new org.springframework.web.multipart.MaxUploadSizeExceededException(1024);
         }
 
         @GetMapping("/boom/unexpected")

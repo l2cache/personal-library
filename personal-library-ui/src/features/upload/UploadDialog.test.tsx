@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { booksHandler, sampleBook, uploadHandler } from '../../test/handlers'
 import { server } from '../../test/server'
@@ -48,6 +48,7 @@ describe('UploadDialog', () => {
     ['UPLOAD_TOO_MANY_PAGES', 422, 'more than 2,000 pages'],
     ['UPLOAD_ENCRYPTED', 422, 'protected by a password'],
     ['UPLOAD_DUPLICATE', 409, 'already in your library'],
+    ['UPLOAD_MISSING_FILE', 400, 'No file was sent'],
   ])('shows a readable message for %s', async (code, status, message) => {
     server.use(uploadHandler({ status, code, detail: 'technical detail' }))
     renderDialog()
@@ -67,6 +68,40 @@ describe('UploadDialog', () => {
     await chooseAndUpload()
 
     expect(await screen.findByTestId('upload-error')).toHaveTextContent('larger than 200 MiB')
+  })
+
+  it('explains an unreachable service', async () => {
+    server.use(http.post('/api/books', () => HttpResponse.error()))
+    renderDialog()
+
+    await chooseAndUpload()
+
+    expect(await screen.findByTestId('upload-error')).toHaveTextContent('could not be reached')
+  })
+
+  it('cancels an upload in flight, closes and leaves a clean dialog', async () => {
+    let aborted = false
+    server.use(
+      http.post('/api/books', async ({ request }) => {
+        request.signal.addEventListener('abort', () => (aborted = true))
+        await delay('infinite')
+        return HttpResponse.json(sampleBook, { status: 201 })
+      }),
+    )
+    const { onClose } = renderDialog()
+    const user = userEvent.setup()
+
+    await chooseAndUpload()
+    const cancel = await screen.findByRole('button', { name: 'Cancel' })
+    expect(cancel).toBeEnabled()
+    expect(await screen.findByRole('progressbar', { name: 'Upload progress' })).toBeInTheDocument()
+    await user.click(cancel)
+
+    expect(onClose).toHaveBeenCalledOnce()
+    await waitFor(() => expect(aborted).toBe(true))
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('upload-error')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled()
   })
 
   it('falls back to the service message for an unknown rejection', async () => {

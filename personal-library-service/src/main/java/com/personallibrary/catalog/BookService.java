@@ -30,14 +30,14 @@ public class BookService {
     }
 
     public List<BookWithFile> list() {
-        List<Book> all = books.findAllNewestFirst();
+        List<Book> all = books.findAllByOrderByCreatedAtDescIdDesc();
         Map<UUID, BlobInfo> files = blobStore.findAll(all.stream().map(Book::pdfBlobId).toList());
         return all.stream().map(book -> new BookWithFile(book, files.get(book.pdfBlobId()))).toList();
     }
 
     /** @throws ApiException {@code BOOK_NOT_FOUND} (404) */
     public BookWithFile get(BookId id) {
-        Book book = books.findById(id).orElseThrow(() -> notFound(id));
+        Book book = books.findById(id.value()).orElseThrow(() -> notFound(id));
         BlobInfo file = blobStore.find(book.pdfBlobId())
                 .orElseThrow(() -> new IllegalStateException("Book " + id + " has no stored PDF"));
         return new BookWithFile(book, file);

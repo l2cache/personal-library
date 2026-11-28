@@ -52,6 +52,8 @@ class UploadIT extends AbstractIntegrationTest {
         String id = json.readTree(created.getResponse().getContentAsString()).get("id").asText();
 
         assertThat(largeObjects()).isEqualTo(before + 1);
+        assertThat(jdbc.sql("SELECT version = 0 AND created_at IS NOT NULL AND updated_at >= created_at FROM book WHERE id = ?")
+                .param(java.util.UUID.fromString(id)).query(Boolean.class).single()).isTrue();
         assertThat(created.getResponse().getHeader("Location")).isEqualTo("/api/books/" + id);
 
         mvc.perform(get("/api/books/" + id))
@@ -85,7 +87,7 @@ class UploadIT extends AbstractIntegrationTest {
     void missingFilePartIsBadRequest() throws Exception {
         mvc.perform(multipart("/api/books"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+                .andExpect(jsonPath("$.code").value("UPLOAD_MISSING_FILE"));
     }
 
     @Test
@@ -98,6 +100,10 @@ class UploadIT extends AbstractIntegrationTest {
                         "PK-not-a-pdf".getBytes())))
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(jsonPath("$.code").value("UPLOAD_NOT_PDF"));
+        mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "empty.pdf", "application/pdf",
+                        TestPdfFactory.pdf(0, "zero-pages"))))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.detail").value("The PDF has no pages"));
         mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "big.pdf", "application/pdf",
                         TestPdfFactory.pdf(2001, "too-many"))))
                 .andExpect(status().isUnprocessableContent())

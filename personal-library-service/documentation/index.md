@@ -7,6 +7,7 @@ repository `CLAUDE.md`.
 |---|---|
 | [build/build-and-run.md](build/build-and-run.md) | Building, testing or running the service; changing dependencies, profiles or the Docker image; adding an integration test |
 | [architecture/modules.md](architecture/modules.md) | Adding code to a module, a new module or a cross-module call; reading the module dependency rules; touching `shared`, errors or ids |
+| [architecture/aggregates.md](architecture/aggregates.md) | Adding or changing an aggregate root (ids, `@Version`, auditing, repositories) |
 | [storage/pdf-large-objects.md](storage/pdf-large-objects.md) | Storing, reading or range-reading PDFs; changing `pdf_blob`; anything that touches PostgreSQL large objects |
 | [storage/cache.md](storage/cache.md) | Needing a local file of a PDF (PDFBox); the cache directory, its budget and eviction; the rule that the cache is disposable |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |

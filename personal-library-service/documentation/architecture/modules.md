@@ -8,7 +8,7 @@ module.
 - `src/main/java/com/personallibrary/<module>/package-info.java` - declares the module and its allowed dependencies
   (`@ApplicationModule(allowedDependencies = ...)`).
 - `src/test/java/com/personallibrary/ModularityTest.java` - runs `ApplicationModules.verify()`.
-- `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`.
+- `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
 - `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `internal/BookRepository`, `web/BookController`.
 - `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`).

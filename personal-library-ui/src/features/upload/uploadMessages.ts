@@ -6,6 +6,7 @@ const MESSAGES: Record<string, string> = {
   UPLOAD_TOO_MANY_PAGES: 'This PDF has more than 2,000 pages, the limit for a book.',
   UPLOAD_ENCRYPTED: 'This PDF is protected by a password. Remove the password and try again.',
   UPLOAD_DUPLICATE: 'This PDF is already in your library.',
+  UPLOAD_MISSING_FILE: 'No file was sent. Choose a PDF and try again.',
   NETWORK_ERROR: 'The service could not be reached. Check that it is running and try again.',
 }
 

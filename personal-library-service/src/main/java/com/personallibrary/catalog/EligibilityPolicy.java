@@ -1,7 +1,9 @@
 package com.personallibrary.catalog;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.util.Locale;
 
@@ -77,7 +79,8 @@ public class EligibilityPolicy {
     /**
      * Opens the PDF from a local file (temp-file-only stream cache, so memory stays small), rejects it when a user
      * password is required and returns its page count. A PDF protected only by an owner password opens without a
-     * password and is accepted.
+     * password and is accepted. A malformed PDF is rejected as {@code UPLOAD_NOT_PDF}; a failure to read the local
+     * file itself is rethrown.
      */
     public int inspect(Path pdf) throws IOException {
         try (PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(pdf.toFile()), "", null, null,
@@ -85,11 +88,15 @@ public class EligibilityPolicy {
             int pages = document.getNumberOfPages();
             checkPageCount(pages);
             if (pages < 1) {
-                throw notPdf();
+                throw new UploadRejectedException(Reason.NOT_PDF, "The PDF has no pages");
             }
             return pages;
         } catch (InvalidPasswordException e) {
             throw new UploadRejectedException(Reason.ENCRYPTED, "The PDF is protected by a password");
+        } catch (FileSystemException | FileNotFoundException e) {
+            throw e; // the local copy cannot be read: a server problem, not a bad upload
+        } catch (IOException e) {
+            throw notPdf(); // PDFBox signals malformed structure with plain IOExceptions
         }
     }
 

@@ -27,9 +27,10 @@ docker compose exec postgres psql -U personal_library -d personal_library -c "DR
 ## Cache volume
 
 The named volume `pl-cache` is mounted into the service at `/var/cache/personal-library`. It is disposable: everything
-in it can be rebuilt from the database. The service reads the location from `PL_CACHE_DIR` (set by its Docker image) and
-stores materialised PDF copies there; downloads never use it (they stream from the database), so deleting the volume
-is harmless. The PDFs themselves are PostgreSQL large objects inside the bind-mounted data directory. `scripts\recreate.ps1 -WipeCache` removes it together with the containers.
+in it can be rebuilt from the database. The service reads the location from `PL_CACHE_DIR` (set by its Docker image)
+and stores materialised PDF copies there. Downloads never use it (they stream from the database), so deleting the
+volume is harmless. The PDFs themselves are PostgreSQL large objects inside the bind-mounted data directory.
+`scripts\recreate.ps1 -WipeCache` removes the volume together with the containers.
 
 ## Flyway and extensions
 

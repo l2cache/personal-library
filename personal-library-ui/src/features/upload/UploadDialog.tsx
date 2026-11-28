@@ -1,6 +1,6 @@
 import { Alert, Button, FileInput, Group, Modal, Progress, Stack, Text } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { uploadErrorMessage } from './uploadMessages'
 
@@ -13,16 +13,22 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState(0)
+  const controller = useRef<AbortController | null>(null)
 
   const upload = useMutation({
-    mutationFn: (selected: File) => api.uploadBook(selected, setProgress),
+    mutationFn: (selected: File) => {
+      controller.current = new AbortController()
+      return api.uploadBook(selected, setProgress, controller.current.signal)
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['books'] })
     },
   })
 
   function close() {
-    if (upload.isPending) return
+    // Closing while an upload runs cancels it.
+    controller.current?.abort()
+    controller.current = null
     setFile(null)
     setProgress(0)
     upload.reset()
@@ -66,7 +72,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               </Alert>
             )}
             <Group justify="flex-end">
-              <Button variant="default" onClick={close} disabled={upload.isPending}>
+              <Button variant="default" onClick={close}>
                 Cancel
               </Button>
               <Button

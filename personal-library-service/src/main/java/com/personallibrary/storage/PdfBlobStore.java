@@ -22,6 +22,7 @@ import com.personallibrary.shared.UuidV7;
 import org.postgresql.PGConnection;
 import org.postgresql.largeobject.LargeObject;
 import org.postgresql.largeobject.LargeObjectManager;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.stereotype.Service;
@@ -42,7 +43,7 @@ public class PdfBlobStore {
     private final JdbcClient jdbc;
     private final TransactionTemplate readTx;
 
-    PdfBlobStore(DataSource dataSource, JdbcClient jdbc, PlatformTransactionManager transactionManager) {
+    public PdfBlobStore(DataSource dataSource, JdbcClient jdbc, PlatformTransactionManager transactionManager) {
         this.dataSource = dataSource;
         this.jdbc = jdbc;
         this.readTx = new TransactionTemplate(transactionManager);
@@ -54,7 +55,7 @@ public class PdfBlobStore {
      * (required: the large-object API needs one), so rolling it back removes the object.
      *
      * @throws BlobTooLargeException  when more than {@code maxBytes} bytes arrive (the limit itself is allowed)
-     * @throws DuplicateBlobException when a blob with the same SHA-256 exists
+     * @throws DuplicateBlobException when a blob with the same SHA-256 exists or is being committed concurrently
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public BlobInfo store(InputStream in, long maxBytes) throws IOException {
@@ -80,11 +81,16 @@ public class PdfBlobStore {
             Optional<UUID> existing = jdbc.sql("SELECT id FROM pdf_blob WHERE sha256 = ?").param(sha256)
                     .query(UUID.class).optional();
             if (existing.isPresent()) {
-                throw new DuplicateBlobException(existing.get());
+                throw new DuplicateBlobException(sha256, existing.get());
             }
             UUID id = UuidV7.generate();
-            jdbc.sql("INSERT INTO pdf_blob (id, oid, size_bytes, sha256) VALUES (?, ?, ?, ?)")
-                    .params(id, oid, size, sha256).update();
+            try {
+                jdbc.sql("INSERT INTO pdf_blob (id, oid, size_bytes, sha256) VALUES (?, ?, ?, ?)")
+                        .params(id, oid, size, sha256).update();
+            } catch (DuplicateKeyException e) {
+                // A concurrent upload of the same content committed first; the caller rolls back.
+                throw new DuplicateBlobException(sha256, null);
+            }
             return new BlobInfo(id, size, sha256);
         } catch (SQLException e) {
             throw new IOException("Large object access failed", e);
@@ -95,6 +101,13 @@ public class PdfBlobStore {
 
     public Optional<BlobInfo> find(UUID id) {
         return Optional.ofNullable(findAll(List.of(id)).get(id));
+    }
+
+    public Optional<BlobInfo> findBySha256(String sha256) {
+        return jdbc.sql("SELECT id, size_bytes, sha256 FROM pdf_blob WHERE sha256 = ?").param(sha256)
+                .query((rs, row) -> new BlobInfo(rs.getObject("id", UUID.class), rs.getLong("size_bytes"),
+                        rs.getString("sha256").trim()))
+                .optional();
     }
 
     public Map<UUID, BlobInfo> findAll(Collection<UUID> ids) {

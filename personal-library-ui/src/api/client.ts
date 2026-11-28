@@ -48,11 +48,19 @@ async function getJson<T>(path: string): Promise<T> {
 
 /**
  * Uploads a PDF as multipart form data. XMLHttpRequest is used instead of fetch because it reports upload progress
- * (a fraction between 0 and 1).
+ * (a fraction between 0 and 1). Aborting `signal` cancels the request (rejects with code `UPLOAD_CANCELLED`); the
+ * service then rolls its transaction back and keeps nothing.
  */
-function uploadBook(file: File, onProgress?: (fraction: number) => void): Promise<BookDetail> {
+function uploadBook(file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<BookDetail> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
+    const cancelled = () => new ApiProblem(0, 'UPLOAD_CANCELLED', 'The upload was cancelled')
+    if (signal?.aborted) {
+      reject(cancelled())
+      return
+    }
+    signal?.addEventListener('abort', () => request.abort(), { once: true })
+    request.onabort = () => reject(cancelled())
     request.open('POST', '/api/books')
     request.setRequestHeader('Accept', 'application/json')
     request.upload.onprogress = (event) => {

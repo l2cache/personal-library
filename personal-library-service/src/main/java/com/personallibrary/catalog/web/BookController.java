@@ -5,10 +5,14 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.personallibrary.catalog.Book;
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.BookService.BookWithFile;
+import com.personallibrary.catalog.UploadRejectedException;
+import com.personallibrary.catalog.UploadRejectedException.Reason;
 import com.personallibrary.catalog.UploadService;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
@@ -45,12 +49,16 @@ class BookController {
 
     @Operation(summary = "Uploads a PDF", responses = @ApiResponse(responseCode = "201", description = "Created"))
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<BookDetail> upload(@RequestPart("file") MultipartFile file) throws IOException {
+    ResponseEntity<BookDetail> upload(@RequestPart(name = "file", required = false) MultipartFile file)
+            throws IOException {
+        if (file == null) {
+            throw new UploadRejectedException(Reason.MISSING_FILE, "The request has no file part");
+        }
         Book book;
         try (InputStream content = file.getInputStream()) {
             book = uploads.upload(file.getOriginalFilename(), file.getContentType(), file.getSize(), content);
         }
-        BookDetail detail = BookDetail.of(books.get(book.id()));
+        BookDetail detail = BookDetail.of(books.get(book.bookId()));
         return ResponseEntity.created(URI.create("/api/books/" + detail.id())).body(detail);
     }
 
@@ -113,6 +121,9 @@ class BookController {
         response.flushBuffer();
     }
 
+    /** One range of the form bytes=first-last, bytes=first- or bytes=-suffix; digits only. */
+    private static final Pattern RANGE = Pattern.compile("(?i)bytes=([0-9]*)-([0-9]*)");
+
     private static boolean matches(String header, String etag) {
         if (header == null) {
             return false;
@@ -132,38 +143,30 @@ class BookController {
      * otherwise {@code {first, last}} (both inclusive).
      */
     static long[] parseRange(String header, long size) {
-        String spec = header.trim();
-        if (!spec.regionMatches(true, 0, "bytes=", 0, 6) || spec.contains(",")) {
-            return null;
-        }
-        spec = spec.substring(6).trim();
-        int dash = spec.indexOf('-');
-        if (dash < 0) {
+        Matcher matcher = RANGE.matcher(header.trim());
+        if (!matcher.matches()) {
             return null;
         }
         try {
-            String from = spec.substring(0, dash).trim();
-            String to = spec.substring(dash + 1).trim();
+            String from = matcher.group(1);
+            String to = matcher.group(2);
             long first;
             long last;
             if (from.isEmpty()) {
                 long suffix = Long.parseLong(to);
-                if (suffix <= 0) {
+                if (suffix == 0) {
                     return new long[0];
                 }
                 first = Math.max(0, size - suffix);
                 last = size - 1;
             } else {
                 first = Long.parseLong(from);
-                last = to.isEmpty() ? size - 1 : Math.min(Long.parseLong(to), size - 1);
-                if (to.length() > 0 && Long.parseLong(to) < first) {
+                if (!to.isEmpty() && Long.parseLong(to) < first) {
                     return null;
                 }
+                last = to.isEmpty() ? size - 1 : Math.min(Long.parseLong(to), size - 1);
             }
-            if (first >= size) {
-                return new long[0];
-            }
-            return new long[] {first, last};
+            return first >= size ? new long[0] : new long[] {first, last};
         } catch (NumberFormatException e) {
             return null;
         }

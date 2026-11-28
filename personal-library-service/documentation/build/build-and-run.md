@@ -17,7 +17,8 @@ How to build, test and run `personal-library-service`, and what the build is mad
 - Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
 - The Spring AI BOM is imported but no Spring AI starter is on the classpath.
 - Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
-- Persistence is `JdbcClient` over Spring JDBC (the Spring Data JDBC starter is on the classpath, no aggregate uses it yet); there is no JPA.
+- Persistence is Spring Data JDBC for aggregates and `JdbcClient` for read models and other hand-written SQL; there is
+  no JPA. Aggregate conventions: [../architecture/aggregates.md](../architecture/aggregates.md).
 - Apache PDFBox 3.0.8 opens uploaded PDFs; the PostgreSQL JDBC driver is an `implementation` dependency because the
   large-object API is used directly.
 - `jar` is disabled; `bootJar` writes `build/libs/app.jar`.
@@ -58,7 +59,7 @@ Actuator exposes `health` (with liveness/readiness probes) and `info`. The Docke
 ## Migrations
 
 `V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`; `V2__pdf_blob.sql` the PDF
-large-object table; `V3__book.sql` the book table. Flyway runs on startup. The
+large-object table; `V3__book.sql` the book table; `V4__book_version.sql` its `version` column. Flyway runs on startup. The
 database user must be allowed to create these extensions (the compose Postgres user is a superuser).
 
 ## Integration tests

@@ -27,7 +27,11 @@ recently used first (`lastModified`, refreshed on every open); pinned files and 
 - Download and Range requests MUST NOT use the cache; they stream from the large object (see
   [pdf-large-objects.md](pdf-large-objects.md)). Reason: download URLs must work with an empty cache without a
   materialisation delay.
-- Materialisation runs under the `CacheDirectory` monitor, so concurrent opens are serialised.
+- Opening is locked per blob: concurrent callers of one blob wait for a single materialisation, other blobs are not
+  blocked. The pin map has its own short critical section; a file is pinned before its existence is checked, so
+  eviction cannot remove it in between.
+- Half-written `<id>-*.part` files left by a crash are deleted when `CacheDirectory` is created; they never count
+  against the budget (only `.pdf` files do).
 
 ## Configuration
 

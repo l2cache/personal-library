@@ -71,7 +71,21 @@ class EligibilityPolicyTest {
     void fileWithPdfHeaderButBrokenStructureIsRejected() throws IOException {
         Path broken = dir.resolve("broken.pdf");
         Files.writeString(broken, "%PDF-1.4\nthis is not a pdf at all", StandardCharsets.US_ASCII);
-        assertThatThrownBy(() -> policy.inspect(broken)).isInstanceOf(IOException.class);
+        assertRejected(() -> policy.inspect(broken), Reason.NOT_PDF);
+    }
+
+    @Test
+    void pdfWithoutPagesGetsASpecificMessage() throws IOException {
+        Path empty = file(TestPdfFactory.pdf(0, "no-pages"));
+        assertThatThrownBy(() -> policy.inspect(empty)).isInstanceOfSatisfying(UploadRejectedException.class,
+                e -> assertThat(e.getMessage()).isEqualTo("The PDF has no pages"));
+    }
+
+    @Test
+    void unreadableLocalFileIsAnIoFailureNotARejection() {
+        Path missing = dir.resolve("missing.pdf");
+        assertThatThrownBy(() -> policy.inspect(missing)).isInstanceOf(IOException.class)
+                .isNotInstanceOf(UploadRejectedException.class);
     }
 
     @Test
