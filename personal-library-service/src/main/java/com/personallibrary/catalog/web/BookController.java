@@ -21,6 +21,7 @@ import com.personallibrary.catalog.CatalogSearch;
 import com.personallibrary.catalog.CatalogSort;
 import com.personallibrary.catalog.IndexingStatus;
 import com.personallibrary.catalog.ReadingStatus;
+import com.personallibrary.catalog.IdentificationOutcome;
 import com.personallibrary.catalog.IdentificationService;
 import com.personallibrary.catalog.PageLabelService;
 import com.personallibrary.catalog.UploadRejectedException;
@@ -131,13 +132,16 @@ class BookController {
         return ResponseEntity.ok().cacheControl(CacheControl.noCache()).eTag(etag(detail)).body(detail);
     }
 
-    @Operation(summary = "Runs the identification again for a book whose last attempt fell back",
-            description = "Never overwrites fields with USER provenance. 409 when the book is identified already.")
+    @Operation(summary = "Identifies the book again, in any state",
+            description = "Never overwrites fields with USER provenance; a worse or empty model answer does not erase an"
+                    + " earlier good one. The answer says what happened (outcome IDENTIFIED, KEPT or FALLBACK)."
+                    + " 409 BOOK_IDENTIFICATION_IN_PROGRESS while another identification of the book runs.")
     @PostMapping(path = "/{id}/identification", produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<BookDetail> identify(@PathVariable UUID id) {
-        identification.retry(new BookId(id));
+    ResponseEntity<IdentificationResultResponse> identify(@PathVariable UUID id) {
+        IdentificationOutcome outcome = identification.reidentify(new BookId(id));
         BookDetail detail = BookDetail.of(books.view(new BookId(id)));
-        return ResponseEntity.ok().eTag(etag(detail)).body(detail);
+        return ResponseEntity.ok().eTag(etag(detail)).body(new IdentificationResultResponse(detail,
+                outcome.result(), outcome.message(), outcome.callId()));
     }
 
     @Operation(summary = "Corrects metadata; the fields that are set get the provenance USER",

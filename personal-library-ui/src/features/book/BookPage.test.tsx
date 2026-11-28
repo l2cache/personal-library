@@ -126,7 +126,9 @@ describe('BookPage', () => {
     }
     server.use(
       http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(fallback)),
-      http.post(`/api/books/${sampleBook.id}/identification`, () => HttpResponse.json(sampleBook)),
+      http.post(`/api/books/${sampleBook.id}/identification`, () =>
+        HttpResponse.json({ book: sampleBook, outcome: 'IDENTIFIED', message: null, callId: null }),
+      ),
     )
     renderPage()
     const user = userEvent.setup()
@@ -138,10 +140,50 @@ describe('BookPage', () => {
       'href',
       `/system/llm-calls/${sampleBook.identificationCallId}`,
     )
-    await user.click(screen.getByRole('button', { name: 'Retry identification' }))
+    await user.click(screen.getByRole('button', { name: 'Identify again' }))
 
     await waitFor(() => expect(screen.queryByTestId('identification-alert')).not.toBeInTheDocument())
     expect(screen.queryByTestId('identification-badge')).not.toBeInTheDocument()
+    expect(screen.getByTestId('identification-outcome')).toHaveTextContent('Identified again.')
+  })
+
+  it('offers "Identify again" for an identified book and says when the earlier result was kept', async () => {
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(sampleBook)),
+      http.post(`/api/books/${sampleBook.id}/identification`, () =>
+        HttpResponse.json({
+          book: sampleBook,
+          outcome: 'KEPT',
+          message: 'The model returned no title: its answer was empty in 2 attempts',
+          callId: null,
+        }),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Identify again' }))
+
+    expect(await screen.findByTestId('identification-outcome')).toHaveTextContent('earlier identification was kept')
+    expect(screen.queryByTestId('identification-alert')).not.toBeInTheDocument()
+  })
+
+  it('shows why a refused identification could not run', async () => {
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(sampleBook)),
+      http.post(`/api/books/${sampleBook.id}/identification`, () =>
+        HttpResponse.json(
+          { status: 409, code: 'BOOK_IDENTIFICATION_IN_PROGRESS', detail: 'The book is being identified right now' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Identify again' }))
+
+    expect(await screen.findByTestId('identification-retry-error')).toHaveTextContent('being identified right now')
   })
 
   it('does not allow saving an empty title', async () => {

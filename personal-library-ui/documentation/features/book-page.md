@@ -29,8 +29,12 @@
   optional field is sent as an empty string and the service clears it. After saving, the fields show "Entered by you".
   Authors are added with Enter only (a comma is part of the name). A correction made on a stale page is refused by the service (`412`) and the form shows its message.
 - A book with `identificationState` `FALLBACK` shows an orange alert (`data-testid="identification-alert"`) with the
-  failure reason, a link to the failed model call and the button "Retry identification"; a successful retry replaces the
-  book (values with provenance "Entered by you" are kept) and the alert disappears.
+  failure reason (for an empty model answer: "The model returned no title") and a link to the failed model call.
+- The button "Identify again" (`data-testid="identify-again"`) is shown in every state. It calls
+  `POST /api/books/{id}/identification`, replaces the cached book with the answer's `book` (values with provenance
+  "Entered by you" are kept; a worse model answer never erases an earlier good one) and shows the outcome in
+  `identification-outcome`: "Identified again.", "The earlier identification was kept: <reason>" (outcome `KEPT`) or
+  "Not identified: <reason>" (outcome `FALLBACK`). A 409 `BOOK_IDENTIFICATION_IN_PROGRESS` is shown as the error.
 
 ## Rules
 
