@@ -70,7 +70,7 @@ Model defaults (all configurable; see §8):
 |---|---|---|---|
 | generation (answers, summaries, knowledge extraction, TOC parsing, identification) | Anthropic | `claude-opus-5-5` for answers; `claude-haiku-5-5` for extraction-type prompts | yes |
 | classification (tags, categories, concept canonicalisation, reference resolution) | "Jev" | configured Jev model | substituted by `openai` / `gpt-5.4-mini` while Jev has no credentials |
-| embeddings | Voyage | `voyage-4` (1024 d) | default embedding space falls back to `openai` / `text-embedding-3-small` (1536 d) while `VOYAGE_API_KEY` is absent |
+| embeddings | Voyage | `voyage-4` (1024 d) | yes: key `PL_VOYAGE_API_KEY` exists; the default embedding space is Voyage `voyage-4`. OpenAI `text-embedding-3-small` (1536 d) is the switchable alternative and the fallback only while `PL_VOYAGE_API_KEY` is absent |
 | OpenAI alternatives | OpenAI | `gpt-5.5` (generation), `gpt-5.4-mini` (classification), `text-embedding-3-small` / `-large` | yes |
 
 Important vendor facts that shape the design:
@@ -648,7 +648,7 @@ host:  ../personal-library-data/postgres  ──bind──►  postgres:/var/lib
 - Services: `postgres` (`pgvector/pgvector:0.8.7-pg18`, healthcheck `pg_isready`), `service` (multi-stage
   Dockerfile, depends_on healthy postgres, healthcheck actuator), `ui` (multi-stage build → nginx; SPA fallback; proxy
   with `proxy_buffering off` for SSE and `client_max_body_size 210m`).
-- Env (`.env.example`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY`,
+- Env (`.env.example`): `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY`,
   `PL_MODEL_PROFILE` (`default` | `stub`), `PL_DATA_DIR`, `PL_HTTP_PORT`, `POSTGRES_PASSWORD`.
 - Cache volume is named and disposable: `scripts/recreate.ps1 -WipeCache` removes containers and the cache volume and
   starts again — the recreation check for R11.4–R11.6.
@@ -726,8 +726,9 @@ No copyrighted PDFs in the repo.
 1. **"Jev"** is unknown. Assumed: an OpenAI-compatible Chat Completions API (base URL + bearer key), no batch API.
    Until credentials exist, classification prompts declaring `vendor: jev` run on `openai/gpt-5.4-mini` via visible
    substitution. Please confirm the vendor and its API.
-2. **Voyage**: no key available; the default embedding space falls back to OpenAI `text-embedding-3-small`. When a key
-   is added, activating the Voyage space triggers additional indexing of all books.
+2. **Voyage**: a key is available (`PL_VOYAGE_API_KEY`, verified live: `voyage-4` returns 1024 dimensions), so the default
+   embedding space is Voyage `voyage-4`. Switching to OpenAI `text-embedding-3-small` (and back) is an explicit
+   activation that triggers additional indexing of all books; without the key the app falls back to the OpenAI space.
 3. **Temperature**: current Anthropic models reject it and many OpenAI reasoning models ignore it. Assumed acceptable
    that the temperature control is enabled only for models that support it (shown greyed otherwise).
 4. **200 MB** interpreted as 200 MiB = 209,715,200 bytes (configurable). Confirm.

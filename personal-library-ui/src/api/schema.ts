@@ -25,12 +25,12 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         SystemInfo: {
-            applicationName?: string;
-            applicationVersion?: string;
-            databaseVersion?: string;
-            pgvectorVersion?: string;
-            modelProfile?: string;
-            activeProfiles?: string[];
+            applicationName: string;
+            applicationVersion: string;
+            databaseVersion: string;
+            pgvectorVersion: string;
+            modelProfile: string;
+            activeProfiles: string[];
         };
     };
     responses: never;

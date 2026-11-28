@@ -49,5 +49,10 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | End-to-end specs against the isolated stub stack | `cd personal-library-application; .\scripts\e2e.ps1 [-NodeHome <dir>]` |
 | Dev loop | `docker compose up -d postgres`, `.\gradlew.bat bootRun --args="--spring.profiles.active=local"`, `npm run dev` |
 
+**API keys.** `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY` (and `PL_JEV_*`) are Windows user-scope
+variables and keep the same name inside the containers. A shell started before they were added does not have them;
+`up.ps1` and `recreate.ps1` load missing ones with `[Environment]::GetEnvironmentVariable('PL_ANTHROPIC_API_KEY','User')`.
+Never print or commit key values.
+
 Details: `personal-library-service/documentation/index.md`, `personal-library-ui/documentation/index.md`,
 `personal-library-application/documentation/index.md`.

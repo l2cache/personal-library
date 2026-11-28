@@ -25,7 +25,8 @@ public class SystemInfoService {
     }
 
     public SystemInfo info() {
-        String databaseVersion = jdbc.sql("SHOW server_version").query(String.class).single();
+        // server_version looks like "18.7 (Debian 18.7-1.pgdg12+2)"; keep only the version number.
+        String databaseVersion = jdbc.sql("SHOW server_version").query(String.class).single().split(" ")[0];
         String pgvectorVersion = jdbc.sql("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
                 .query(String.class).optional().orElse("not installed");
         return new SystemInfo(build.getName(), build.getVersion(), databaseVersion, pgvectorVersion, modelProfile,

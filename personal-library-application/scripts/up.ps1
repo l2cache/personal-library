@@ -7,6 +7,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'common.ps1')
+Import-UserScopeVariables
 
 Push-Location $root
 try {

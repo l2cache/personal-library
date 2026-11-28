@@ -1,0 +1,69 @@
+# Build and run
+
+How to build, test and run `personal-library-service`, and what the build is made of.
+
+## Code locations
+
+- `build.gradle.kts`, `gradle/libs.versions.toml` - build definition; versions of Spring Boot, Spring AI, Spring
+  Modulith, springdoc and Testcontainers live only in the catalog.
+- `src/main/resources/application*.yml` - configuration and profiles.
+- `src/main/resources/db/migration/` - Flyway SQL migrations (`V<n>__<name>.sql`).
+- `Dockerfile` - image of the service.
+- `src/test/java/com/personallibrary/AbstractIntegrationTest.java` - base class of integration tests.
+
+## Toolchain and dependencies
+
+- Gradle wrapper, Kotlin DSL, Java toolchain 25. Run `.\gradlew.bat` from the service directory.
+- Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
+- The Spring AI BOM is imported but no Spring AI starter is on the classpath.
+- Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
+- Persistence is Spring Data JDBC and `JdbcClient`; there is no JPA.
+- `jar` is disabled; `bootJar` writes `build/libs/app.jar`.
+
+## Commands
+
+| Task | Command |
+|---|---|
+| Build and run all tests | `.\gradlew.bat check` |
+| Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
+| Run against the compose database | `docker compose up -d postgres` (in `personal-library-application`), then `.\gradlew.bat bootRun --args="--spring.profiles.active=local"` |
+
+The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTest`; the UI generates its types from it
+(see the UI documentation).
+
+## Configuration
+
+| Property / variable | Default | Meaning |
+|---|---|---|
+| `PL_DB_URL`, `PL_DB_USER`, `PL_DB_PASSWORD` | `jdbc:postgresql://localhost:55432/personal_library`, `personal_library`, `personal_library` | Datasource; the defaults match the compose Postgres published on `127.0.0.1:55432` |
+| `server.port` | `8081` | HTTP port inside the container and on the host |
+| `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
+
+Profiles:
+
+- `local` - debug logging for `com.personallibrary`, for running the service on the host.
+- `stub` - offline model profile. Integration tests always run with it; compose activates it when
+  `PL_MODEL_PROFILE=stub` (compose passes `PL_MODEL_PROFILE` as `SPRING_PROFILES_ACTIVE`).
+
+Actuator exposes `health` (with liveness/readiness probes) and `info`. The Docker health check calls
+`/actuator/health/readiness`.
+
+## Migrations
+
+`V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`. Flyway runs on startup. The
+database user must be allowed to create these extensions (the compose Postgres user is a superuser).
+
+## Integration tests
+
+- MUST extend `AbstractIntegrationTest`. It starts one `pgvector/pgvector:0.8.7-pg18` container per JVM and wires it
+  through `@ServiceConnection`; it activates the `stub` profile. Reason: one container keeps the suite fast and every
+  test sees the real extensions.
+- MUST NOT need an API key. Reason: tests run offline.
+- Controller tests use `@AutoConfigureMockMvc` (package `org.springframework.boot.webmvc.test.autoconfigure`).
+- Docker must be running for `check`.
+
+## Docker image
+
+Multi-stage: `eclipse-temurin:25-jdk` builds `bootJar` (tests are skipped there); `eclipse-temurin:25-jre` runs it as
+the non-root user `app`. `curl` is installed in the runtime image for the health check. The directory
+`/var/cache/personal-library` is owned by `app` so a named volume mounted there is writable.

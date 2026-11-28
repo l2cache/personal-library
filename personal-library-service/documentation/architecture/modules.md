@@ -27,8 +27,8 @@ module.
 | `discovery` | discovery queries, related books | shared, knowledge, retrieval, model |
 | `system` | application information, settings | shared, model |
 
-Only `shared` and `system` contain classes beyond `package-info.java` so far; the other modules are declared so that
-the dependency rules apply from the first class written.
+Modules without classes beyond `package-info.java` are declared so that the dependency rules apply from the first
+class written.
 
 ## Rules
 
@@ -51,3 +51,8 @@ the dependency rules apply from the first class written.
 
 springdoc serves `/v3/api-docs` and Swagger UI at `/swagger-ui.html`. Controllers SHOULD declare `produces =
 MediaType.APPLICATION_JSON_VALUE` so the generated client types are precise.
+
+**Requiredness convention.** `shared/OpenApiConfig` marks every property of every schema as `required`; a DTO field
+that may be absent or null MUST be annotated `@Schema(nullable = true)`. Reason: springdoc lists no required
+properties on its own, which makes every generated TypeScript field optional. The UI therefore treats non-nullable
+fields as always present.

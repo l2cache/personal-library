@@ -136,7 +136,7 @@ Anthropic + OpenAI keys; tests use the stub.
 
 **In scope**
 - `model` module per architecture §8: `VendorRegistry` (anthropic, openai, jev as OpenAI-compatible adapter with
-  configurable base URL, stub; voyage arrives in step 21), Spring AI auto-config disabled, clients built only when keys
+  configurable base URL, stub; voyage embeddings arrive in step 08), Spring AI auto-config disabled, clients built only when keys
   exist; `ModelCatalog` with capabilities (effort levels, temperature support, structured output, tools);
   substitution rules (`jev → openai/gpt-5.4-mini` by default, `strict-vendors` switch).
 - `PromptRepository`: Markdown + YAML frontmatter (`id, version, role, vendor, model, effort, max-tokens,
@@ -160,7 +160,7 @@ Anthropic + OpenAI keys; tests use the stub.
   `PL_PROMPTS_DIR=/app/prompts`; `PL_MODEL_PROFILE=stub` supported.
 - Opt-in `liveTest` Gradle task (tag `live`): ping per configured vendor; skipped when keys are absent.
 
-**Out of scope:** batch vendors (step 09), Voyage and embedding spaces (steps 08, 21).
+**Out of scope:** batch vendors (step 09), the Voyage adapter and embedding spaces (step 08), space switching (step 21).
 
 **Requirements:** R11.1 (Spring AI), R12.1 (provider roles, Jev slot), R12.2 (OpenAI switch for generation and
 classification), R12.3, R12.4, R12.5, R12.6, R12.7.
@@ -334,23 +334,27 @@ R11.3 (extracted text in PG).
 
 **In scope**
 - `CHUNK` stage (≈700 tokens, 15 % overlap within a section, never across sections, heading path, page range).
-- `embedding_space` registry from config with the default fallback space `openai/text-embedding-3-small` (and `stub`
-  space under the stub profile); per-space partial HNSW index creation; `chunk_embedding`; `book_embedding_state`.
+- Voyage `EmbeddingModel` adapter (`RestClient`, `input_type` document/query, batching, retries, usage logging;
+  key `PL_VOYAGE_API_KEY`).
+- `embedding_space` registry from config with the default space `voyage/voyage-4` (1024 d), the alternative
+  `openai/text-embedding-3-small` (also the fallback while `PL_VOYAGE_API_KEY` is absent) and a `stub` space under the
+  stub profile; per-space partial HNSW index creation; `chunk_embedding`; `book_embedding_state`.
 - `EMBED` stage (online, batched requests of N texts) → `chatReadyAt`.
 - Stage `CLASSIFY` etc. not yet: the run ends after EMBED in this step.
 - UI: readiness badge "Ready for chat" with timestamp; book page shows chunk count and active embedding space.
 
-**Out of scope:** retrieval API (12), batch path (09), Voyage (21).
+**Out of scope:** retrieval API (12), batch path (09), space switching (21).
 
 **Requirements:** R2.7, R5.1 (sync choice), R5.3 (chat availability visible), R11.3 (chunks, embeddings),
 R12.2 (OpenAI embeddings).
 
 **Acceptance criteria**
 - Unit: `SectionBoundedChunkerTest` (no chunk crosses sections; offsets/pages correct; tiny sections).
+- Unit: `VoyageRequestMappingTest` (WireMock-free: request body/headers built correctly).
 - Integration: `SyncIndexingIT` (upload in SYNC → chatReadyAt set; embeddings in active space; `llm_call` rows of mode
   EMBEDDING), `EmbeddingSpaceIndexIT` (partial HNSW index exists and is used by `EXPLAIN`).
 - UI: `ReadinessBadge.test.tsx`.
-- Verify: upload real book in SYNC with OpenAI key; badge turns "Ready for chat"; Model calls shows embedding calls.
+- Verify: upload real book in SYNC with the Voyage key (and again after the OpenAI fallback space is selected); badge turns "Ready for chat"; Model calls shows embedding calls.
 
 **Docs:** service `processing/chunking.md`, `processing/embedding-spaces.md`; UI `shared/readiness.md`.
 
@@ -721,31 +725,29 @@ assess overlap between books, and show related books in the catalog.
 
 ---
 
-## Step 21 — Requested providers: Voyage embeddings, Jev classification, switching spaces
+## Step 21 — Requested providers: Jev classification, switching embedding spaces
 
-**Goal:** the requested provider set (Anthropic / Jev / Voyage) works when credentials exist, and embedding vendors can
-be switched with additional indexing.
+**Goal:** the requested provider set (Anthropic / Jev / Voyage) works when credentials exist (Voyage is already the
+default embedding vendor from step 08), and embedding vendors can be switched with additional indexing.
 
 **In scope**
-- Voyage `EmbeddingModel` adapter (`RestClient`, `input_type` document/query, batching, retries, usage logging);
-  `voyage/voyage-4` space becomes the configured default when `VOYAGE_API_KEY` is set.
 - Jev adapter finalised (OpenAI-compatible assumption; config `PL_JEV_BASE_URL`, `PL_JEV_API_KEY`, model); substitution
   disappears automatically when available.
 - Embedding space switching: `POST /api/embedding-spaces/{key}/activate` → `BACKFILLING` (EMBED jobs for every book in
   the chosen mode, plus concept embeddings) → `ACTIVE` when complete; retrieval keeps using the previous space until
   then; per-book chat readiness per space. Settings UI "Embedding spaces" with progress and cost note.
-- Live tests (tag `live`) for Voyage/Jev skipped without keys.
+- Live tests (tag `live`) for Voyage/Jev skipped without keys (`PL_VOYAGE_API_KEY`, `PL_JEV_*`).
 
 **Requirements:** R12.1, R12.2 ("OpenAI embeddings with additional indexing" and back).
 
 **Acceptance criteria**
-- Unit: `VoyageRequestMappingTest` (WireMock-free: request body/headers built correctly), `JevAdapterConfigTest`.
+- Unit: `JevAdapterConfigTest`.
 - Integration: `EmbeddingSpaceSwitchIT` (stub space A → stub space B with different dimensions; retrieval uses A until
   backfill completes, then B; both indexes exist), `VendorAvailabilityIT` (setting Jev credentials removes
   substitution).
 - UI: `EmbeddingSpaces.test.tsx`.
-- Verify: with only Anthropic + OpenAI keys the app runs unchanged; Settings shows Voyage/Jev "not configured"
-  and the active substitutions.
+- Verify: Settings shows Voyage active and Jev "not configured" with its substitution; switching to the OpenAI space
+  backfills and back again; without `PL_VOYAGE_API_KEY` the app runs on the OpenAI space.
 
 **Docs:** service `model/vendors-and-substitution.md`, `processing/embedding-spaces.md` (switching recipe); UI
 `features/settings.md`; application `compose/configuration.md`.

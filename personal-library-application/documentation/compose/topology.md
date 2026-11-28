@@ -30,22 +30,27 @@ to `127.0.0.1` only.
 | `PL_DATA_DIR` | `../../personal-library-data` | Host directory that holds `postgres/` (see data-and-volumes) |
 | `POSTGRES_PASSWORD` | `personal_library` | Database password (shared by `postgres` and `service`) |
 | `PL_MODEL_PROFILE` | `default` | Passed to the service as `SPRING_PROFILES_ACTIVE`; `stub` runs offline |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY` | empty | Passed to the service |
+| `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY` | empty | Passed to the service under the same names |
+| `PL_E2E_DATA_DIR`, `PL_E2E_HTTP_PORT`, `PL_E2E_POSTGRES_PORT` | `../../personal-library-data/e2e`, `18080`, `55433` | Data directory and ports of the e2e stack |
+
+The owner keeps the API keys at Windows user scope; a shell started before they were added does not have them.
+`scripts/common.ps1` (`Import-UserScopeVariables`, used by `up.ps1` and `recreate.ps1`) copies a missing process
+variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User')`. Values are never printed.
 
 ## Scripts (PowerShell, run from `personal-library-application`)
 
 | Script | Does |
 |---|---|
-| `.\scripts\up.ps1` | `docker compose up -d --build --wait`, prints the status and the URL |
+| `.\scripts\up.ps1` | Loads missing key variables from user scope, `docker compose up -d --build --wait`, prints the status and the URL |
 | `.\scripts\recreate.ps1 [-WipeCache]` | `docker compose down` (with `-WipeCache` also removes the `pl-cache` volume), then up again; the database is kept |
-| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning]` | Starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
+| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning]` | Stops any previous e2e stack, deletes the e2e data directory (only a directory named `e2e` is ever deleted), starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
 
 ## End-to-end stack
 
 `compose.e2e.yaml` is layered over `compose.yaml` (`docker compose -f compose.yaml -f compose.e2e.yaml ...`). It uses
 the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
 port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
-library. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
+library. Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
 documentation).
 
 ## Pitfalls

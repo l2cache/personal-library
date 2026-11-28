@@ -24,7 +24,7 @@ class SystemInfoIT extends AbstractIntegrationTest {
         mvc.perform(get("/api/system/info"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pgvectorVersion").value("0.8.7"))
-                .andExpect(jsonPath("$.databaseVersion").value(org.hamcrest.Matchers.startsWith("18")))
+                .andExpect(jsonPath("$.databaseVersion").value(org.hamcrest.Matchers.matchesPattern("18\\.\\d+")))
                 .andExpect(jsonPath("$.applicationName").value("personal-library-service"))
                 .andExpect(jsonPath("$.modelProfile").value("stub"));
     }
