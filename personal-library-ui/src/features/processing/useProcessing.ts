@@ -31,6 +31,7 @@ export function useProcessing(bookId: string) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.book(bookId), exact: true })
     void queryClient.invalidateQueries({ predicate: (q) => isBookListKey(q.queryKey) })
     void queryClient.invalidateQueries({ queryKey: queryKeys.bookPages(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookSections(bookId) })
   }, [status, bookId, queryClient])
   return query
 }

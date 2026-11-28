@@ -442,7 +442,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/books/{id}/processing": {
+    "/api/books/{id}/sections": {
         parameters: {
             query?: never;
             header?: never;
@@ -450,6 +450,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_4"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -554,7 +570,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_5"];
+        get: operations["get_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1031,6 +1047,33 @@ export interface components {
             authorIds: string[];
             tagIds: string[];
             categoryIds: string[];
+        };
+        SectionResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            /** Format: int32 */
+            ordinal: number;
+            /** Format: int32 */
+            level: number;
+            kind: string;
+            kindBasis: string;
+            title: string;
+            printedPageLabel?: string | null;
+            /** Format: int32 */
+            pdfPageStart?: number | null;
+            /** Format: int32 */
+            pdfPageEnd?: number | null;
+            /** Format: int64 */
+            charStart?: number | null;
+            /** Format: int64 */
+            charEnd?: number | null;
+            pageBasis: string;
+        };
+        SectionsResponse: {
+            source?: string | null;
+            sections: components["schemas"]["SectionResponse"][];
         };
         PageLabelsResponse: {
             /** @enum {string} */
@@ -1906,6 +1949,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["SectionsResponse"];
+                };
+            };
+        };
+    };
+    get_5: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["ProcessingResponse"];
                 };
             };
@@ -2028,7 +2093,7 @@ export interface operations {
             };
         };
     };
-    get_5: {
+    get_6: {
         parameters: {
             query?: never;
             header?: never;

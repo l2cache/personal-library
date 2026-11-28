@@ -9,7 +9,7 @@ Module `processing`.
   `TocLocations` - the `toc_location` table; public result `processing/TocLocation`, read through
   `ProcessingService.tocLocation`.
 - Tests: `TocPageScorerTest`, `TocHeadingsTest` (every heading form, headingless pages, brief versus detailed),
-  `TocLocationIT` (back, front, none, user override, outline).
+  `TocLocationIT` (back, front, none, user override, outline), `AmbiguousTocPageDecisionIT`.
 
 ## Decision order
 
@@ -40,12 +40,14 @@ entry and does not count.
   the entries of each other run. Otherwise `ambiguous` is true. Without such a run the order is by score (earlier page
   first on a tie) and `ambiguous` is true when the best score is below 0.60 or the second run is within 0.10 of it.
 
-The stage uses the first run as the range and stores all ranked candidates (`toc_location.candidates`: pages, score,
+The stage uses the first run as the range, unless the scorer was `ambiguous`: then the decision `processing/toc-page` chooses among
+the candidate pages and its run is the range (`toc_location.decision_call_id` is the decision's call row; see
+[toc-and-sections.md](toc-and-sections.md)). The owner's pages and the outline never reach the decision. The stage stores all ranked candidates (`toc_location.candidates`: pages, score,
 entries, depth) with `ambiguous`, so both a brief and a detailed contents stay available.
 
 ## Rules
 
 - The owner's pages MUST win over detection and the scorer MUST NOT run then. Reason: user-supplied values are never
   overridden.
-- The scorer MUST NOT call a model; it only reports whether it was decisive.
+- The scorer MUST NOT call a model; it only reports whether it was decisive. The decision is called by `TocLocateStage`, never by the scorer.
 - Pages that are not consecutive MUST NOT join a run. Reason: the front and back windows are far apart.

@@ -3,7 +3,8 @@
 The durable, per-book stage pipeline that runs after a book is catalogued: the job table, the engine that runs it, the
 lease fence, the stage contract, status aggregation, restart behaviour and how to add a stage. Module `processing`. The
 local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md](printed-pages.md) and
-[toc-location.md](toc-location.md).
+[toc-location.md](toc-location.md); the model stages `TOC_PARSE` and `SECTION_MAP` are in
+[toc-and-sections.md](toc-and-sections.md).
 
 ## Code locations
 
@@ -86,7 +87,7 @@ row still carries that identity.
 
 `NO_TEXT_LAYER` and `READY` therefore appear only when every stage finished, so a client may stop polling on
 `READY`, `FAILED` and `NO_TEXT_LAYER`. `READY` means "every registered stage finished", which today is "text, printed
-page labels and contents location are stored". It does not mean that the book can be used in chat or discovery: no stage sets
+page labels, contents location and the section tree are stored". It does not mean that the book can be used in chat or discovery: no stage sets
 such a readiness, and the UI shows `READY` as "text extracted". The stage list in the processing resource says what
 each stage did. When a stage is added to the application, the existing books get its job at the next start and their
 status returns to `RUNNING` until it finishes; the stage list shows why.
@@ -134,7 +135,7 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 - A stage MUST NOT swallow an I/O error as a result for the unit it was processing; it propagates it so the attempt
   fails and is retried.
 - Stage keys MUST match `[A-Z][A-Z0-9_]*`; the claim query inlines them. `StageKey` enforces this.
-- Local stages MUST NOT call a model.
+- Local stages MUST NOT call a model. A stage that does (`TOC_PARSE`, `SECTION_MAP`, and `TOC_LOCATE` for its tie-break) MUST store each answer through `fenced` with a hash of its input and reuse it on a repeated run ([toc-and-sections.md](toc-and-sections.md)).
 - The engine MUST NOT be started in a test context that does not drive it: tests set
   `personal-library.processing.workers-enabled=false` (`AbstractIntegrationTest`) and call `runUntilIdle()`.
 

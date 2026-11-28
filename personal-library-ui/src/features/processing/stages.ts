@@ -6,6 +6,8 @@ const LABELS: Record<string, string> = {
   EXTRACT_TEXT: 'Extract text',
   PAGE_LABELS: 'Printed page numbers',
   TOC_LOCATE: 'Locate table of contents',
+  TOC_PARSE: 'Read table of contents',
+  SECTION_MAP: 'Chapters and sections',
 }
 
 export function stageLabel(stage: string): string {

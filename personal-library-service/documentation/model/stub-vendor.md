@@ -27,6 +27,10 @@ An offline vendor that serves every role (generation, classification, embeddings
   requested.
 - Batches: items are answered at submit; `personal-library.models.stub.batch-latency` (default `0s`) delays completion.
 
+`processing` owns the stubs of its files (`TocStubs`): `processing/toc-parse` answers with a regular expression over the
+contents text, `processing/toc-page` says a page is contents when it lists entries whose page numbers rise, and
+`processing/section-kind` applies the keyword and level rule at confidence 0.8 to 0.9.
+
 ## How to add a decider
 
 Create a `@Component` implementing `StubDecider` next to the code that owns the decision file; component scanning finds

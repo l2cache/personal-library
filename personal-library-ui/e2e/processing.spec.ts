@@ -44,10 +44,10 @@ test("the processing panel follows the stages to completion and the reader shows
   const panel = page.getByTestId("processing-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("processing-progress")).toHaveText(
-    "4 of 4 stages finished",
+    "6 of 6 stages finished",
     { timeout: 60_000 },
   );
-  for (const stage of ["COVER", "EXTRACT_TEXT", "PAGE_LABELS", "TOC_LOCATE"]) {
+  for (const stage of ["COVER", "EXTRACT_TEXT", "PAGE_LABELS", "TOC_LOCATE", "SECTION_MAP"]) {
     await expect(
       panel.getByTestId(`stage-${stage}`).getByTestId("stage-status"),
     ).toHaveText("Done");

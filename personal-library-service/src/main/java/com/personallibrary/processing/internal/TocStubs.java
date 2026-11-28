@@ -129,7 +129,8 @@ class TocStubs {
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
                     String title = between(question.text(), "\"", "\" (level ");
-                    int level = Integer.parseInt(between(question.text(), "(level ", ")"));
+                    String levelText = between(question.text(), "(level ", ")");
+                    int level = levelText.matches("\\d{1,2}") ? Integer.parseInt(levelText) : 1;
                     Kind kind = SectionKindHeuristic.kind(title, level);
                     boolean sure = SectionKindHeuristic.recognised(title, level);
                     verdicts.put(question.key(),

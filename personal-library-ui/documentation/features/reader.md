@@ -11,7 +11,8 @@ The integrated PDF reader. Code in `src/features/reader`.
 - `PdfPageView.tsx` - one page: canvas, text layer, highlight overlay, render error.
 - `zoom.ts` - zoom steps and the zoom to viewport scale rule.
 - `ReaderPageIndicator.tsx`, `pageLabel.ts` - the "p. xii · PDF 14" indicator and `?page=` parsing.
-- `OutlineSidebar.tsx` - PDF outline tree and destination resolution.
+- `OutlineSidebar.tsx` - PDF outline tree and destination resolution. `ReaderSidebar.tsx` - the side panel: the contents
+  from the book's sections (`features/contents`) with a Contents / PDF outline switch.
 - `HighlightOverlay.tsx` - highlight rectangles and `rectToPixels`.
 - `useBookData.ts` - queries for the book and its page labels (`GET /api/books/{id}`, `GET /api/books/{id}/pages`;
   labels use `staleTime: 30_000`: they change once, when the processing pipeline finishes inferring them, and the
@@ -45,6 +46,16 @@ The integrated PDF reader. Code in `src/features/reader`.
   lower resolution.
 - Outline: an entry that resolves to a page navigates to it; one that does not (no destination, or a page reference
   pdf.js cannot resolve) shows a message in the sidebar. A PDF without outline shows "This PDF has no outline."
+
+## Contents sidebar
+
+When the service found sections that are not synthetic page blocks (`GET /api/books/{id}/sections`, `source` TOC,
+OUTLINE or HEADINGS), the sidebar shows them as a tree (`features/contents/TocSidebar.tsx`, `data-testid="toc"`, entries
+`toc-entry`): the title, the page as `p. <printed> · PDF <n>`, a badge for part, front matter, back matter and appendix.
+A click goes to the section's first PDF page (history entry like any move). A section whose page could not be found is
+shown disabled with "page not found". A segmented control (`sidebar-switch`) switches to the PDF's own outline. Without
+sections (not yet built, or only synthetic blocks) the sidebar is the PDF outline alone. The sections are refreshed when
+processing reaches a new status (`queryKeys.bookSections`). Tests: `TocSidebar.test.tsx`, `e2e/toc.spec.ts`.
 
 ## Text layer
 

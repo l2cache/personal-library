@@ -22,6 +22,8 @@ export const queryKeys = {
   bookProcessing: (bookId: string) => ['books', bookId, 'processing'] as const,
   /** The printed page labels of one book. */
   bookPages: (bookId: string) => ['books', bookId, 'pages'] as const,
+  /** The chapters and sections of one book. */
+  bookSections: (bookId: string) => ['books', bookId, 'sections'] as const,
   /** Every cached tag query (vocabulary, suggestions, search, by ids). */
   tags: ['tags'] as const,
   tagSuggestions: (text: string) => ['tags', 'suggest', text] as const,

@@ -2,9 +2,9 @@ import { ActionIcon, Alert, Anchor, Button, Center, Group, Loader, Stack, Text, 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { bookFileUrl } from '../../api/client'
-import { OutlineSidebar } from './OutlineSidebar'
 import { PdfPageView } from './PdfPageView'
 import { ReaderPageIndicator } from './ReaderPageIndicator'
+import { ReaderSidebar } from './ReaderSidebar'
 import { parsePageParam } from './pageLabel'
 import { useBook, usePageLabels } from './useBookData'
 import { usePdf } from './usePdf'
@@ -179,7 +179,7 @@ export function ReaderPage() {
       <Group align="flex-start" wrap="nowrap" gap="md">
         {outlineOpen && (
           <div style={{ width: 260, flexShrink: 0, maxHeight: '75vh', overflow: 'auto' }}>
-            <OutlineSidebar pdf={pdf.pdf} onNavigate={goTo} />
+            <ReaderSidebar bookId={bookId} pdf={pdf.pdf} onNavigate={goTo} />
           </div>
         )}
         <div

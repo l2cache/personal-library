@@ -100,6 +100,7 @@ export function readerHandlers(book: BookDetail = sampleBook, labels: (string | 
         labels,
       }),
     ),
+    http.get(`/api/books/${book.id}/sections`, () => HttpResponse.json({ source: null, sections: [] })),
   ]
 }
 

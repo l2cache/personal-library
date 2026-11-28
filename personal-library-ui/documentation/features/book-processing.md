@@ -21,8 +21,8 @@ The "Processing" panel of the book page and the readiness badge that follows pro
   "n of m stages finished".
 - It polls every 2 seconds until the book's status is `READY`, `FAILED` or `NO_TEXT_LAYER` (the service reports these only
   when every stage finished or failed), and every 30 seconds while the status is `AWAITING_BATCH`. Whenever the status
-  changes it refreshes the cached book (`queryKeys.book`), every library list (`isBookListKey`) and the page labels, so
-  the badge on the page and in the grid and the reader's printed page numbers follow without a reload.
+  changes it refreshes the cached book (`queryKeys.book`), every library list (`isBookListKey`), the page labels and the sections, so
+  the badge on the page and in the grid, the reader's printed page numbers and its contents follow without a reload.
 - `NO_TEXT_LAYER` shows an orange explanation (the PDF is a scan). A failed stage shows "Retry failed stages".
 - The badge texts say what is true: "Catalogued · processing queued" (`PENDING`), "· processing" (`RUNNING`), "· waiting
   for model batch", "· text extracted" (`READY`: every stage finished; it does not claim that the book can be used in chat),
