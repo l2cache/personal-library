@@ -52,7 +52,7 @@ class UploadIT extends AbstractIntegrationTest {
         String id = json.readTree(created.getResponse().getContentAsString()).get("id").asText();
 
         assertThat(largeObjects()).isEqualTo(before + 1);
-        assertThat(jdbc.sql("SELECT version = 0 AND created_at IS NOT NULL AND updated_at >= created_at FROM book WHERE id = ?")
+        assertThat(jdbc.sql("SELECT version = 1 AND created_at IS NOT NULL AND updated_at >= created_at FROM book WHERE id = ?")
                 .param(java.util.UUID.fromString(id)).query(Boolean.class).single()).isTrue();
         assertThat(created.getResponse().getHeader("Location")).isEqualTo("/api/books/" + id);
 

@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "subtitle", "authors", "edition", "publisher", "year", "isbn", "language", "description"],
+  "properties": {
+    "title": { "type": ["string", "null"] },
+    "subtitle": { "type": ["string", "null"] },
+    "authors": { "type": "array", "items": { "type": "string" } },
+    "edition": { "type": ["string", "null"] },
+    "publisher": { "type": ["string", "null"] },
+    "year": { "type": ["integer", "null"] },
+    "isbn": { "type": ["string", "null"] },
+    "language": { "type": ["string", "null"] },
+    "description": { "type": ["string", "null"] }
+  }
+}

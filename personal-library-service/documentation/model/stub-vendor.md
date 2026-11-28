@@ -14,7 +14,8 @@ An offline vendor that serves every role (generation, classification, embeddings
   vendor and model that were requested, so e2e runs exercise the real resolution logic.
 - Generation: the `StubResponder` bean whose `promptId()` equals the prompt id builds the text from the rendered
   request. A prompt without a responder fails the call, which keeps tests honest about what they rely on.
-  `system/ping` answers with the word it was asked to repeat.
+  `system/ping` answers with the word it was asked to repeat. `StubResponder.Request.attachments()` lists the images
+  that were sent with the request, so a responder can show that it received them.
 - Embeddings: deterministic hashed bag-of-words vectors, so texts that share words are closer. The size is that of the
   model that was requested (for example 1536 for `text-embedding-3-small`, 3072 for `-large`); 1024 only when the stub
   itself is requested.
@@ -33,5 +34,6 @@ it. Keys of the returned map are `name` or, for a `for-each` question, `name#ite
 
 ## How to add a responder
 
-Create a `@Component` implementing `StubResponder` in the module that owns the prompt; component scanning finds it,
+Create a `@Component` implementing `StubResponder` in the module that owns the prompt (`catalog` owns
+`IdentifyBookStubResponder`, which answers `catalog/identify-book` with the file name as title and "Stub Author"); component scanning finds it,
 there is no registry. Tests can add responders as beans in a `@TestConfiguration`.

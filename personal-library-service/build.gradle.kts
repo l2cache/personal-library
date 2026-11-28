@@ -34,6 +34,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("org.springframework.modulith:spring-modulith-starter-core")
+    implementation("org.springframework.modulith:spring-modulith-starter-jdbc") // event publication registry
     implementation(libs.springdoc.openapi)
     implementation("org.springframework.ai:spring-ai-anthropic") // model adapters only, never the starters
     implementation("org.springframework.ai:spring-ai-openai")

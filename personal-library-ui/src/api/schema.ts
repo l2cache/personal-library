@@ -27,14 +27,58 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Catalog-ready books, newest first, one page at a time */
         get: operations["list"];
         put?: never;
-        /** Uploads a PDF */
+        /**
+         * Uploads a PDF; the optional JSON part 'metadata' carries what the owner knows
+         * @description Returns when the book is catalog-ready. When the model could not identify it, the book is still created and its identificationState is FALLBACK.
+         */
         post: operations["upload"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/identification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Runs the identification again for a book whose last attempt fell back
+         * @description Never overwrites fields with USER provenance. 409 when the book is identified already.
+         */
+        post: operations["identify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Corrects metadata; the fields that are set get the provenance USER
+         * @description Send the version of the book you loaded as If-Match (an ETag as returned by GET); 412 when the book changed since.
+         */
+        patch: operations["patch"];
         trace?: never;
     };
     "/api/system/info": {
@@ -140,22 +184,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/books/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
         get: operations["get_1"];
         put?: never;
         post?: never;
@@ -198,6 +226,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The cover (page 1 fitted into 600 x 1200 px) or its thumbnail (200 x 400 px)
+         * @description Immutable: the ETag identifies the bytes, the response is cached for a year.
+         */
+        get: operations["cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -228,6 +276,19 @@ export interface components {
             errorCode?: string | null;
             error?: string | null;
         };
+        UploadMetadata: {
+            title?: string | null;
+            authors?: string[] | null;
+            tocPages?: string | null;
+            tags?: string[] | null;
+            /** @enum {string|null} */
+            indexingMode?: "SYNC" | "BATCH" | null;
+        };
+        AuthorRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         BookDetail: {
             /** Format: uuid */
             id: string;
@@ -241,6 +302,59 @@ export interface components {
             indexingStatus: "PENDING";
             /** Format: date-time */
             createdAt: string;
+            /** Format: date-time */
+            catalogReadyAt?: string | null;
+            title: string;
+            subtitle?: string | null;
+            authors: components["schemas"]["AuthorRef"][];
+            edition?: string | null;
+            publisher?: string | null;
+            /** Format: int32 */
+            publicationYear?: number | null;
+            isbn?: string | null;
+            language?: string | null;
+            description?: string | null;
+            sources: {
+                [key: string]: "USER" | "PDF_METADATA" | "MODEL" | "FILENAME";
+            };
+            tags: components["schemas"]["TagRef"][];
+            /** @enum {string} */
+            indexingMode: "SYNC" | "BATCH";
+            tocPages: components["schemas"]["PageRange"][];
+            hasCover: boolean;
+            /** Format: int64 */
+            version: number;
+            /** @enum {string} */
+            identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
+            identificationFailure?: string | null;
+            /** Format: uuid */
+            identificationCallId?: string | null;
+        };
+        PageRange: {
+            /** Format: int32 */
+            from: number;
+            /** Format: int32 */
+            to: number;
+        };
+        TagRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            source: "USER" | "MODEL";
+        };
+        BookPatch: {
+            title?: string | null;
+            subtitle?: string | null;
+            authors?: string[] | null;
+            edition?: string | null;
+            publisher?: string | null;
+            /** Format: int32 */
+            publicationYear?: number | null;
+            isbn?: string | null;
+            language?: string | null;
+            description?: string | null;
+            tags?: string[] | null;
         };
         SystemInfo: {
             applicationName: string;
@@ -429,6 +543,26 @@ export interface components {
             } | null;
             responseText?: string | null;
         };
+        BookCardPageResponse: {
+            items: components["schemas"]["BookCardResponse"][];
+            nextCursor?: string | null;
+        };
+        BookCardResponse: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            originalFilename: string;
+            /** Format: int32 */
+            pageCount: number;
+            /** @enum {string} */
+            indexingStatus: "PENDING";
+            /** @enum {string} */
+            identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
+            /** Format: date-time */
+            catalogReadyAt: string;
+            hasCover: boolean;
+        };
         PageLabelsResponse: {
             /** @enum {string} */
             source: "PDF_PAGE_LABELS" | "NONE";
@@ -469,7 +603,10 @@ export interface operations {
     };
     list: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -482,7 +619,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookDetail"][];
+                    "application/json": components["schemas"]["BookCardPageResponse"];
                 };
             };
         };
@@ -499,12 +636,85 @@ export interface operations {
                 "multipart/form-data": {
                     /** Format: binary */
                     file?: string;
+                    metadata?: components["schemas"]["UploadMetadata"];
                 };
             };
         };
         responses: {
             /** @description Created */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    identify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -652,28 +862,6 @@ export interface operations {
             };
         };
     };
-    get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LlmCallDetail"];
-                };
-            };
-        };
-    };
     get_1: {
         parameters: {
             query?: never;
@@ -691,7 +879,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookDetail"];
+                    "application/json": components["schemas"]["LlmCallDetail"];
                 };
             };
         };
@@ -737,6 +925,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cover: {
+        parameters: {
+            query?: {
+                size?: string;
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
             };
         };
     };

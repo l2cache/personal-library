@@ -15,7 +15,8 @@ public class UploadRejectedException extends ApiException {
         TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE),
         TOO_MANY_PAGES(HttpStatus.UNPROCESSABLE_CONTENT),
         ENCRYPTED(HttpStatus.UNPROCESSABLE_CONTENT),
-        DUPLICATE(HttpStatus.CONFLICT);
+        DUPLICATE(HttpStatus.CONFLICT),
+        INVALID_METADATA(HttpStatus.BAD_REQUEST);
 
         private final HttpStatus status;
 

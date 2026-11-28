@@ -83,7 +83,7 @@ database user must be allowed to create these extensions (the compose Postgres u
 
 ## Live tests
 
-`liveTest` runs the classes tagged `live` (`GenerationLiveTest`, `TypeSafeDecisionLiveTest`, `OpenAiDecisionLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
+`liveTest` runs the classes tagged `live` (`GenerationLiveTest`, `IdentifyBookLiveTest`, which uploads a generated PDF and lets the real model identify it, `TypeSafeDecisionLiveTest`, `OpenAiDecisionLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
 
 ## Large-file tests
 
@@ -95,5 +95,6 @@ HTTP as a streamed multipart body, downloads it again and compares SHA-256, and 
 ## Docker image
 
 Multi-stage: `eclipse-temurin:25-jdk` builds `bootJar` (tests are skipped there); `eclipse-temurin:25-jre` runs it as
-the non-root user `app`. `curl` is installed in the runtime image for the health check. The directory
+the non-root user `app`. `curl` is installed in the runtime image for the health check, and `fontconfig`, `libfreetype6` and `fonts-dejavu-core`
+because PDFBox renders the cover through Java AWT. The directory
 `/var/cache/personal-library` is owned by `app` so a named volume mounted there is writable. The image sets `PL_CACHE_DIR` to that directory.

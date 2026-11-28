@@ -1,0 +1,33 @@
+# Library grid
+
+The library page: covers of catalog-ready books. Code in `src/features/library`, shared pieces in `src/shared`.
+
+## Code locations
+
+- `features/library/LibraryPage.tsx` - "Add book" button, loading/error/empty states ("No books yet"), the grid;
+  `LibraryGrid.tsx` - the cards; `useBooks.ts` - infinite query `['books']` (`GET /api/books?cursor=&limit=48`, pages of
+  `{items, nextCursor}`).
+- `shared/BookCover.tsx` - the cover image from `/api/books/{id}/cover?size=` (`thumb` in the grid, `full` on the
+  book page; covers never change, so the browser caches them) or, when the service has no cover (`hasCover=false`), a placeholder showing the title.
+- `shared/ReadinessBadge.tsx` - "Catalogued · indexing pending" (yellow) for a catalogued book whose indexing status is
+  `PENDING`, "Processing" when it is not catalog-ready, plus "Not identified" (orange) when the model could not identify
+  the book (`identificationState` `FALLBACK`).
+- Tests: `LibraryGrid.test.tsx`, `LibraryPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
+
+## Behaviour
+
+- The page shows what `GET /api/books` returns: the service lists only catalog-ready books, so there is no "processing"
+  card; the badge handles the state anyway. It loads 48 books and a "Load more" button appears while the service reports a
+  `nextCursor`; the pages are flattened into one grid.
+- A card (`data-testid="book-card"`, grid `data-testid="book-grid"`) has the cover and the title (both link to
+  `/books/:id`, the book page), the authors (`data-testid="book-authors"`, "Author unknown" when none), the readiness
+  badge and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"
+  (`/api/books/{id}/file?download=true`). The links carry `aria-label`s `Read <title>` / `Download <title>`.
+- After an upload the dialog invalidates `['books']`, so the new card appears without a reload.
+
+## Rules
+
+- Anything that lists books MUST use `BookCard` (the grid line) from `api/client.ts`; the full `BookDetail` is only for
+  the book page and the reader.
+- A spec or test that looks for a book MUST find its card by the unique title (under the stub model profile the title of
+  a book uploaded without metadata is its file name without `.pdf`), never by position or count.

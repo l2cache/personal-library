@@ -27,7 +27,7 @@ class VendorResolutionTest {
 
     private static ModelProperties.CatalogEntry entry(String vendor, String model, ModelRole role) {
         return new ModelProperties.CatalogEntry(vendor, model, List.of(role), false, List.of(), false, null, false,
-                false, null);
+                false, null, false);
     }
 
     private static ModelResolver resolver(Set<String> withKeys, Map<String, ModelProperties.Choice> roles,

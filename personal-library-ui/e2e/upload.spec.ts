@@ -34,11 +34,12 @@ test('uploads a PDF, lists it and downloads identical bytes', async ({ page }) =
   await expect(page.getByTestId('upload-success')).toContainText(name)
   await page.getByRole('button', { name: 'Close' }).click()
 
-  const row = page.getByTestId('book-list').getByRole('row', { name: new RegExp(name) })
-  await expect(row).toContainText('1')
+  // The stub model identifies the book by its file name, so the card is titled after it.
+  const card = page.getByTestId('book-card').filter({ hasText: name.replace(/\.pdf$/, '') })
+  await expect(card).toHaveCount(1)
 
   const downloadPromise = page.waitForEvent('download')
-  await row.getByRole('link', { name: /Download/ }).click()
+  await card.getByRole('link', { name: /^Download/ }).click()
   const download = await downloadPromise
   const downloaded = await readFile(await download.path())
   expect(createHash('sha256').update(downloaded).digest('hex')).toBe(createHash('sha256').update(pdf).digest('hex'))

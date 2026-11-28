@@ -19,8 +19,10 @@ async function uploadSample(page: Page, options: Parameters<typeof testPdf>[0]) 
 }
 
 async function bookIdByName(page: Page, name: string): Promise<string> {
-  const books = (await (await page.request.get('/api/books')).json()) as { id: string; originalFilename: string }[]
-  const book = books.find((b) => b.originalFilename === name)
+  const { items } = (await (await page.request.get('/api/books?limit=200')).json()) as {
+    items: { id: string; originalFilename: string }[]
+  }
+  const book = items.find((b) => b.originalFilename === name)
   if (!book) throw new Error(`Book ${name} not found`)
   return book.id
 }
@@ -32,7 +34,11 @@ test('opens a book at ?page=5 and shows the printed label next to the PDF page',
   await page.goto('/')
 
   // The Read action of the library opens the reader on the first page.
-  await page.getByTestId('book-list').getByRole('row', { name: new RegExp(name) }).getByRole('link', { name: /Read/ }).click()
+  await page
+    .getByTestId('book-card')
+    .filter({ hasText: name.replace(/\.pdf$/, '') })
+    .getByRole('link', { name: /^Read/ })
+    .click()
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\?page=1$/)
   await expect(renderedPage(page)).toHaveAttribute('data-rendered', 'true')
   await expect(page.getByTestId('page-indicator')).toHaveText('p. i · PDF 1')

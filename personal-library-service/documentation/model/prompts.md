@@ -66,4 +66,8 @@ Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used v
    answer ([stub-vendor.md](stub-vendor.md)).
 4. Every later edit bumps `version`.
 
-The shipped prompts are `system/ping` and the decision file `system/ping-decision`, used by the Settings "Test model" and "Test decisions" buttons. Each gateway accepts only its own role (`PROMPT_WRONG_ROLE`).
+Shipped prompts: `system/ping` (the Settings "Test model" button), the decision file `system/ping-decision` (the
+"Test decisions" button) and `catalog/identify-book` (book identification at upload, with the structured-output schema
+`schemas/identify-book.json` named by `output-schema`; see
+[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)). Each gateway accepts only its own
+role (`PROMPT_WRONG_ROLE`).

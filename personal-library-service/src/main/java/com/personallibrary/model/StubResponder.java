@@ -20,8 +20,14 @@ public interface StubResponder {
      * @param system    the rendered system section, may be empty
      * @param user      the rendered user section
      * @param tools     tools offered to the model; a responder may invoke their handlers itself
+     * @param attachments images that were sent with the request, empty for none
      */
     record Request(String promptId, Map<String, Object> variables, String system, String user,
-            String outputSchemaJson, List<GenerationTool> tools) {
+            String outputSchemaJson, List<GenerationTool> tools, List<MediaAttachment> attachments) {
+
+        public Request(String promptId, Map<String, Object> variables, String system, String user,
+                String outputSchemaJson, List<GenerationTool> tools) {
+            this(promptId, variables, system, user, outputSchemaJson, tools, List.of());
+        }
     }
 }

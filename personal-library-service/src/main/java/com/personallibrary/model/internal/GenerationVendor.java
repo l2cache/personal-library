@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 import com.personallibrary.model.Effort;
 import com.personallibrary.model.GenerationTool;
+import com.personallibrary.model.MediaAttachment;
 import com.personallibrary.model.TokenUsage;
 
 /** Adapter of one vendor for the generation role. Parameters in the request are already capability-checked. */
@@ -17,10 +18,18 @@ public interface GenerationVendor {
      * @param tools            tools offered to the model, empty for none
      * @param maxToolRounds    rounds of tool results the model may receive
      * @param variables        template variables (used by the stub vendor to build its answer)
+     * @param attachments      images for the user message, empty for none
      */
     record Request(String promptId, Map<String, Object> variables, String model, String system, String user,
             Integer maxTokens, Effort effort, Double temperature, String outputSchemaJson,
-            List<GenerationTool> tools, int maxToolRounds) {
+            List<GenerationTool> tools, int maxToolRounds, List<MediaAttachment> attachments) {
+
+        public Request(String promptId, Map<String, Object> variables, String model, String system, String user,
+                Integer maxTokens, Effort effort, Double temperature, String outputSchemaJson,
+                List<GenerationTool> tools, int maxToolRounds) {
+            this(promptId, variables, model, system, user, maxTokens, effort, temperature, outputSchemaJson, tools,
+                    maxToolRounds, List.of());
+        }
     }
 
     /**

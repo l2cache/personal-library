@@ -1,0 +1,39 @@
+# Book page
+
+`/books/:bookId`: one book with its cover, editable identification, tags, readiness and actions. Code in
+`src/features/book`.
+
+## Code locations
+
+- `BookPage.tsx` - layout, loading and "Book not found" states; `routes.tsx` - the route (a `Feature`, registered in
+  `app/routes.tsx`).
+- `MetadataForm.tsx` - the editable fields and the Save button; `patchOf` builds the PATCH body from what changed.
+- `useBookDetail.ts` - `useBookDetail` (query `['books', bookId]`, shared with the reader), `useUpdateBook`
+  (`PATCH /api/books/{id}` with `If-Match` = the version of the loaded book; the answer replaces the cached book and
+  refreshes the grid) and `useRetryIdentification` (`POST /api/books/{id}/identification`).
+- `provenance.ts` - the text under each field: "Entered by you", "Identified by the model", "From the PDF properties",
+  "From the file name".
+- `bookPageSections.ts` - the registry of sections other features contribute; `features/reader/bookPageSection.tsx`
+  contributes the "Read" button.
+- Tests: `BookPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
+
+## Behaviour
+
+- The header shows the cover, the readiness badge, title, authors and the actions: the sections registered with area
+  `actions` (Read) and the Download button (the original PDF as an attachment). Below: file facts, the indexing plan
+  (mode and the table-of-contents pages given at upload) and the form.
+- The form edits title, subtitle, authors, edition, publisher, year, ISBN, language, description and the owner's tags.
+  Save is enabled only when something changed and the title is not empty; it sends only the changed fields. An emptied
+  optional field is sent as an empty string and the service clears it. After saving, the fields show "Entered by you".
+  Model tags are not shown in the editable tag list. Authors and Tags are added with Enter only (a comma is part of the
+  name). A correction made on a stale page is refused by the service (`412`) and the form shows its message.
+- A book with `identificationState` `FALLBACK` shows an orange alert (`data-testid="identification-alert"`) with the
+  failure reason, a link to the failed model call and the button "Retry identification"; a successful retry replaces the
+  book (values with provenance "Entered by you" are kept) and the alert disappears.
+
+## Rules
+
+- A feature that adds something to the book page MUST export a `BookPageSection` from
+  `features/<name>/bookPageSection.tsx` and add one line to the array in `bookPageSections.ts`; it MUST NOT edit
+  `BookPage.tsx`. Reason: parallel features would otherwise conflict in one file.
+- The form is keyed by book id and keeps its own draft; after a successful save the draft is reset from the answer.

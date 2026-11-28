@@ -43,6 +43,7 @@ public record ModelProperties(
             Integer contextWindow,
             boolean structuredOutput,
             boolean tools,
-            Integer dimensions) {
+            Integer dimensions,
+            boolean vision) {
     }
 }

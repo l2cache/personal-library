@@ -9,11 +9,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.personallibrary.catalog.Book;
+import com.personallibrary.catalog.BookPatch;
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.BookService.BookWithFile;
+import com.personallibrary.catalog.IdentificationService;
 import com.personallibrary.catalog.PageLabelService;
 import com.personallibrary.catalog.UploadRejectedException;
 import com.personallibrary.catalog.UploadRejectedException.Reason;
+import com.personallibrary.catalog.UploadMetadata;
 import com.personallibrary.catalog.UploadService;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
@@ -22,15 +25,19 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,39 +47,96 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/books")
 class BookController {
 
+    private static final CacheControl IMMUTABLE = CacheControl.maxAge(java.time.Duration.ofDays(365)).cachePublic()
+            .immutable();
+
     private final UploadService uploads;
     private final BookService books;
     private final PageLabelService pageLabels;
+    private final IdentificationService identification;
 
-    BookController(UploadService uploads, BookService books, PageLabelService pageLabels) {
+    BookController(UploadService uploads, BookService books, PageLabelService pageLabels,
+            IdentificationService identification) {
         this.uploads = uploads;
         this.books = books;
         this.pageLabels = pageLabels;
+        this.identification = identification;
     }
 
-    @Operation(summary = "Uploads a PDF", responses = @ApiResponse(responseCode = "201", description = "Created"))
+    @Operation(summary = "Uploads a PDF; the optional JSON part 'metadata' carries what the owner knows",
+            description = "Returns when the book is catalog-ready. When the model could not identify it, the book is"
+                    + " still created and its identificationState is FALLBACK.",
+            responses = @ApiResponse(responseCode = "201", description = "Created"))
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<BookDetail> upload(@RequestPart(name = "file", required = false) MultipartFile file)
-            throws IOException {
+    ResponseEntity<BookDetail> upload(@RequestPart(name = "file", required = false) MultipartFile file,
+            @RequestPart(name = "metadata", required = false) UploadMetadata metadataPart) throws IOException {
         if (file == null) {
             throw new UploadRejectedException(Reason.MISSING_FILE, "The request has no file part");
         }
+        UploadMetadata metadata = metadataPart == null ? UploadMetadata.NONE : metadataPart;
         Book book;
         try (InputStream content = file.getInputStream()) {
-            book = uploads.upload(file.getOriginalFilename(), file.getContentType(), file.getSize(), content);
+            book = uploads.upload(file.getOriginalFilename(), file.getContentType(), file.getSize(), content,
+                    metadata);
         }
-        BookDetail detail = BookDetail.of(books.get(book.bookId()));
-        return ResponseEntity.created(URI.create("/api/books/" + detail.id())).body(detail);
+        BookDetail detail = BookDetail.of(books.view(book.bookId()));
+        return ResponseEntity.created(URI.create("/api/books/" + detail.id())).eTag(etag(detail.version()))
+                .body(detail);
     }
 
+    @Operation(summary = "Catalog-ready books, newest first, one page at a time")
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
-    List<BookDetail> list() {
-        return books.list().stream().map(BookDetail::of).toList();
+    BookCardPageResponse list(@RequestParam(name = "cursor", required = false) String cursor,
+            @RequestParam(name = "limit", defaultValue = "" + BookService.DEFAULT_PAGE_SIZE) int limit) {
+        return BookCardPageResponse.of(books.cards(cursor, limit));
     }
 
     @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
-    BookDetail get(@PathVariable UUID id) {
-        return BookDetail.of(books.get(new BookId(id)));
+    ResponseEntity<BookDetail> get(@PathVariable UUID id) {
+        BookDetail detail = BookDetail.of(books.view(new BookId(id)));
+        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+    }
+
+    @Operation(summary = "Runs the identification again for a book whose last attempt fell back",
+            description = "Never overwrites fields with USER provenance. 409 when the book is identified already.")
+    @PostMapping(path = "/{id}/identification", produces = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<BookDetail> identify(@PathVariable UUID id) {
+        identification.retry(new BookId(id));
+        BookDetail detail = BookDetail.of(books.view(new BookId(id)));
+        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+    }
+
+    @Operation(summary = "Corrects metadata; the fields that are set get the provenance USER",
+            description = "Send the version of the book you loaded as If-Match (an ETag as returned by GET); 412 when"
+                    + " the book changed since.")
+    @PatchMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<BookDetail> patch(@PathVariable UUID id, @RequestBody BookPatch patch,
+            @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
+        BookDetail detail = BookDetail.of(books.update(new BookId(id), patch, version(ifMatch)));
+        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+    }
+
+    @Operation(summary = "The cover (page 1 fitted into 600 x 1200 px) or its thumbnail (200 x 400 px)",
+            description = "Immutable: the ETag identifies the bytes, the response is cached for a year.")
+    @GetMapping(path = "/{id}/cover", produces = MediaType.IMAGE_PNG_VALUE)
+    ResponseEntity<byte[]> cover(@PathVariable UUID id,
+            @RequestParam(name = "size", defaultValue = "full") String size,
+            @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch) {
+        BookService.CoverSize coverSize = switch (size) {
+            case "full" -> BookService.CoverSize.FULL;
+            case "thumb" -> BookService.CoverSize.THUMB;
+            default -> throw new ApiException(HttpStatus.BAD_REQUEST, "COVER_SIZE_INVALID",
+                    "The cover size must be 'thumb' or 'full'");
+        };
+        BookService.CoverImage image = books.cover(new BookId(id), coverSize).orElseThrow(
+                () -> new ApiException(HttpStatus.NOT_FOUND, "COVER_NOT_FOUND", "This book has no cover image"));
+        String etag = "\"" + image.id() + "\"";
+        if (matches(ifNoneMatch, etag)) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).eTag(etag).cacheControl(IMMUTABLE).build();
+        }
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(image.contentType())).eTag(etag)
+                .cacheControl(IMMUTABLE).body(image.data());
     }
 
     @Operation(summary = "Printed page labels declared by the PDF")
@@ -128,6 +192,23 @@ class BookController {
         response.setContentLengthLong(length);
         books.readFile(entry.book(), offset, length, response.getOutputStream());
         response.flushBuffer();
+    }
+
+    private static String etag(long version) {
+        return "\"" + version + "\"";
+    }
+
+    /** The version in an {@code If-Match} header such as {@code "3"}; null when absent. */
+    private static Long version(String ifMatch) {
+        if (ifMatch == null || ifMatch.isBlank() || ifMatch.strip().equals("*")) {
+            return null;
+        }
+        try {
+            return Long.parseLong(ifMatch.strip().replaceFirst("^W/", "").replace("\"", ""));
+        } catch (NumberFormatException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "IF_MATCH_INVALID",
+                    "If-Match must be the ETag of the book as returned by GET");
+        }
     }
 
     /** One range of the form bytes=first-last, bytes=first- or bytes=-suffix; digits only. */
