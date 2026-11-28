@@ -41,9 +41,17 @@ class BookCataloguedEventIT extends AbstractIntegrationTest {
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(jdbc.sql("""
                 SELECT count(*) FROM event_publication
                 WHERE event_type LIKE '%BookCatalogued' AND serialized_event LIKE :id
-                  AND completion_date IS NOT NULL""").param("id", "%" + id + "%").query(Integer.class).single())
+                  AND completion_date IS NOT NULL AND listener_id LIKE '%BookCataloguedLogger%'""")
+                .param("id", "%" + id + "%").query(Integer.class).single())
                 .isEqualTo(1));
-        assertThat(jdbc.sql("SELECT serialized_event FROM event_publication WHERE serialized_event LIKE :id")
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(jdbc.sql("""
+                SELECT count(*) FROM event_publication
+                WHERE event_type LIKE '%BookCatalogued' AND serialized_event LIKE :id
+                  AND completion_date IS NOT NULL""").param("id", "%" + id + "%").query(Integer.class).single())
+                .isEqualTo(2));
+        // one publication per listener: the catalog's logger and the processing pipeline's starter
+        assertThat(jdbc.sql("SELECT serialized_event FROM event_publication WHERE serialized_event LIKE :id"
+                + " AND listener_id LIKE '%BookCataloguedLogger%'")
                 .param("id", "%" + id + "%").query(String.class).single()).contains("BATCH");
     }
 

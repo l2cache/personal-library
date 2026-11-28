@@ -94,7 +94,9 @@ class BookController {
     @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<BookDetail> get(@PathVariable UUID id) {
         BookDetail detail = BookDetail.of(books.view(new BookId(id)));
-        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+        // The ETag is the version (the If-Match of a correction), which processing does not bump when it changes the
+        // indexing status; a browser that kept the answer would revalidate into a 304 and show a stale status.
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).eTag(etag(detail.version())).body(detail);
     }
 
     @Operation(summary = "Runs the identification again for a book whose last attempt fell back",

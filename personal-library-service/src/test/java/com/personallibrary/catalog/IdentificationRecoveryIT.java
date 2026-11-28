@@ -83,7 +83,8 @@ class IdentificationRecoveryIT extends AbstractIntegrationTest {
         assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE book_id = :id").param("id", id)
                 .query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM event_publication WHERE event_type LIKE '%BookCatalogued'"
-                + " AND serialized_event LIKE :id").param("id", "%" + id + "%").query(Integer.class).single())
+                + " AND listener_id LIKE '%BookCataloguedLogger%' AND serialized_event LIKE :id")
+                .param("id", "%" + id + "%").query(Integer.class).single())
                 .isEqualTo(1);
     }
 
