@@ -52,6 +52,11 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | Opt-in live model tests (real key loaded into the process, a few tokens; `BatchLiveTest` follows one real batch per vendor for `PL_LIVE_BATCH_WAIT_SECONDS`, default 240, then cancels it) | `cd personal-library-service; .\gradlew.bat liveTest` |
 | Dev loop | `docker compose up -d postgres`, `.\gradlew.bat bootRun --args="--spring.profiles.active=local"`, `npm run dev` |
 
+**Gradle caches.** `personal-library-service/gradle.properties` turns on the build cache and the configuration cache. A test task whose
+inputs did not change is `UP-TO-DATE` or `FROM-CACHE` and does not run again, so a green `check` can mean "nothing changed". When a test
+must really re-execute (flaky test, environment change, verification before delivery), use `.\gradlew.bat check --rerun-tasks` (everything)
+or `.\gradlew.bat cleanTest test --tests "*SomeIT"` (one class). `liveTest` is never cached and never up to date.
+
 **API keys.** `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_TYPESAFE_API_KEY` are Windows user-scope
 variables and keep the same name inside the containers. A shell started before they were added does not have them;
 `up.ps1` and `recreate.ps1` load missing ones with `[Environment]::GetEnvironmentVariable('PL_ANTHROPIC_API_KEY','User')`.

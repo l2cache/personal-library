@@ -19,7 +19,11 @@ repositories {
 }
 
 springBoot {
-    buildInfo()
+    // No build time in build-info.properties: it changed on every build, so the resources, the test classpath and with it
+    // every test task were never up to date nor cacheable. Nothing reads the build time.
+    buildInfo {
+        excludes = setOf("time")
+    }
 }
 
 dependencies {
@@ -60,6 +64,8 @@ tasks.test {
     useJUnitPlatform {
         excludeTags("large", "live")
     }
+    // OpenApiSpecExportTest writes this file; declaring it as an output lets a cached run restore it for the UI's api:check.
+    outputs.file(layout.buildDirectory.file("openapi.json"))
 }
 
 val largeFileTest = tasks.register<Test>("largeFileTest") {
@@ -100,5 +106,7 @@ val liveTest = tasks.register<Test>("liveTest") {
         showStandardStreams = true
         events("passed", "skipped", "failed")
     }
+    // Never cached and never up to date: a live test must really call the vendor every time it is asked for.
+    outputs.cacheIf { false }
     outputs.upToDateWhen { false }
 }
