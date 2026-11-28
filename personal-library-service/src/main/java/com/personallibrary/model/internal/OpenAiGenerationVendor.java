@@ -2,6 +2,7 @@ package com.personallibrary.model.internal;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -25,7 +26,8 @@ final class OpenAiGenerationVendor extends SpringAiGenerationVendor {
         if (baseUrl != null && !baseUrl.isBlank()) {
             defaults.baseUrl(baseUrl);
         }
-        this.chatModel = OpenAiChatModel.builder().options(defaults.build()).build();
+        this.chatModel = OpenAiChatModel.builder().options(defaults.build())
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
     }
 
     @Override
@@ -39,8 +41,10 @@ final class OpenAiGenerationVendor extends SpringAiGenerationVendor {
     }
 
     @Override
-    protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream) {
-        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder().model(request.model());
+    protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream,
+            Map<String, String> captureHeaders) {
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder().model(request.model())
+                .customHeaders(captureHeaders);
         if (request.maxTokens() != null) {
             builder.maxCompletionTokens(request.maxTokens());
         }

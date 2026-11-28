@@ -31,12 +31,24 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   attachments; for embeddings every input text. An attachment (an image sent with the user message) is recorded by
   description only, never as bytes or base64: `request.attachments[]` holds `mediaType`, `bytes` (size), `sha256` of the
   content and `source`, a reference to where the bytes come from (for example `book:<id>/COVER`, the book and the image
-  kind), so the exact image can be found again and compared by hash. `response` is the vendor response as returned: one entry per vendor request under
-  `responses` (content blocks including thinking and tool use, ids, model, usage with the native usage object), the
-  tool invocations with their results, the stop reason. Payloads are never capped or truncated.
+  kind), so the exact image can be found again and compared by hash.
+- `request.vendorRequests[]` is the JSON body of each HTTP request the vendor got, as sent (a tool loop has one per
+  vendor request), next to the logical request above. Binary media in it (Anthropic `base64` sources, OpenAI
+  `data:...;base64,` URLs) is replaced by `{redacted: "media", mediaType, bytes, sha256, source}`. Headers, and with
+  them the API key, are never stored.
+- `response` of a generation or embedding row has two parts. `response.exchanges[]` is what the vendor answered, one
+  entry per vendor request in order: `status` and `body` as received (JSON when the body is JSON, otherwise text),
+  `attemptCount`, and the earlier attempts of a retried request under `retried[]` (each with `attempt`, `status`,
+  `body` or `error`). A stream is stored as its raw server-sent-events text with `stream: true`; a stream that is cut
+  short keeps what was received. A request that never got a response has `error`. Error rows keep the exchanges of
+  the failed call. `response.mapped` is the typed view the application builds from Spring AI's objects: one entry per
+  vendor request under `responses` (content blocks including thinking and tool use, ids, model, usage with the native
+  usage object), `requests` (their count), `toolInvocations` with their results, `blocks` and `interrupted` for
+  streams, and the stop reason. Bodies of non-streamed responses above 16 MiB are cut.
+- The stub vendor makes no HTTP request: its exchange is synthetic and marked `stub: true`, with `status` 200 and the
+  stub's answer as `body`; `request.vendorRequests[]` holds the stub's input, also marked `stub`.
 - For `DECISION` rows `response` is the vendor's HTTP response as received (status and body per attempt, never
-  headers), see [classification.md](classification.md). For generation rows it is built from Spring AI's response
-  objects (ids, content blocks, usage), not from the HTTP body.
+  headers), see [classification.md](classification.md).
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.

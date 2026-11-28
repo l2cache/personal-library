@@ -28,10 +28,11 @@ public final class MockVendorServer implements AutoCloseable {
     }
 
     /** What the mock answers. */
-    public record Reply(int status, String body, Map<String, String> headers, long delayMillis) {
+    public record Reply(int status, String body, Map<String, String> headers, long delayMillis, String contentType,
+            Integer declaredLength) {
 
         public Reply(int status, String body, Map<String, String> headers) {
-            this(status, body, headers, 0);
+            this(status, body, headers, 0, "application/json", null);
         }
 
         public static Reply json(String body) {
@@ -48,7 +49,17 @@ public final class MockVendorServer implements AutoCloseable {
 
         /** The same reply, sent after {@code millis} milliseconds. */
         public Reply after(long millis) {
-            return new Reply(status, body, headers, millis);
+            return new Reply(status, body, headers, millis, contentType, declaredLength);
+        }
+
+        /** A server-sent events reply. */
+        public static Reply sse(String body) {
+            return new Reply(200, body, Map.of(), 0, "text/event-stream", null);
+        }
+
+        /** The same reply, but the connection ends after the body although more was announced (a cut stream). */
+        public Reply cutShort() {
+            return new Reply(status, body, headers, delayMillis, contentType, body.length() + 4096);
         }
     }
 
@@ -105,11 +116,13 @@ public final class MockVendorServer implements AutoCloseable {
         }
         byte[] out = reply.body().getBytes(StandardCharsets.UTF_8);
         reply.headers().forEach((k, v) -> exchange.getResponseHeaders().add(k, v));
-        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.getResponseHeaders().add("Content-Type", reply.contentType());
         try {
-            exchange.sendResponseHeaders(reply.status(), out.length == 0 ? -1 : out.length);
+            exchange.sendResponseHeaders(reply.status(), reply.declaredLength() != null ? reply.declaredLength()
+                    : out.length == 0 ? -1 : out.length);
             if (out.length > 0) {
                 exchange.getResponseBody().write(out);
+                exchange.getResponseBody().flush();
             }
         } catch (IOException e) {
             // the client gave up (a timeout test): nothing to answer

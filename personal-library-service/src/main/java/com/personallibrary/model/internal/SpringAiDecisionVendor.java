@@ -92,7 +92,7 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
                 response = future.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 future.cancel(true);
-                throw new DecisionVendorFailure(new ModelException(HttpStatus.GATEWAY_TIMEOUT, "MODEL_CALL_TIMEOUT",
+                throw new VendorFailure(new ModelException(HttpStatus.GATEWAY_TIMEOUT, "MODEL_CALL_TIMEOUT",
                         "The " + key() + " request did not finish within " + profile.totalDeadline().toSeconds()
                                 + " s (" + request.priority().name().toLowerCase() + " profile)"),
                         exchange.asResponse());
@@ -102,12 +102,12 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
                 if (lenient != null) {
                     return lenient;
                 }
-                throw new DecisionVendorFailure(cause instanceof RuntimeException r ? r
+                throw new VendorFailure(cause instanceof RuntimeException r ? r
                         : new IllegalStateException(cause), exchange.asResponse());
             } catch (InterruptedException e) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
-                throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
+                throw new VendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
                         "MODEL_CALL_FAILED", "Interrupted while waiting for the " + key() + " answer"),
                         exchange.asResponse());
             }
@@ -168,7 +168,7 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
     private void acquire(Semaphore slots, long deadline, DecisionPriority priority) {
         try {
             if (!slots.tryAcquire(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
-                throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
+                throw new VendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE,
                         "VENDOR_RATE_LIMITED", "No free " + key() + " request slot within "
                                 + profile(priority).totalDeadline().toSeconds() + " s ("
                                 + priority.name().toLowerCase() + " profile)"),
@@ -176,7 +176,7 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new DecisionVendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_CALL_FAILED",
+            throw new VendorFailure(new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_CALL_FAILED",
                     "Interrupted while waiting for a free " + key() + " request slot"), Map.of());
         }
     }

@@ -61,7 +61,16 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
         raw.put("model", MODEL);
         raw.put("finishReason", "stop");
         raw.put("text", text);
-        return new GenerationVendor.Response(text, TokenUsage.of(in, estimateTokens(text)), MODEL, "stop", raw);
+        Map<String, Object> sent = new LinkedHashMap<>();
+        sent.put("stub", true);
+        sent.put("model", request.model());
+        sent.put("system", request.system());
+        sent.put("user", request.user());
+        if (!request.attachments().isEmpty()) {
+            sent.put("attachments", request.attachments().stream().map(a -> a.describe()).toList());
+        }
+        return new GenerationVendor.Response(text, TokenUsage.of(in, estimateTokens(text)), MODEL, "stop",
+                RawExchange.synthetic(sent, raw, raw));
     }
 
     @Override
@@ -81,7 +90,8 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
         List<float[]> vectors = texts.stream().map(t -> embedOne(t, dims)).toList();
         int tokens = texts.stream().mapToInt(StubVendor::estimateTokens).sum();
         Map<String, Object> raw = Map.of("model", MODEL, "count", vectors.size(), "dimensions", dims);
-        return new EmbeddingVendor.Response(vectors, dims, new TokenUsage(tokens, null, null, null, null), MODEL, raw);
+        return new EmbeddingVendor.Response(vectors, dims, new TokenUsage(tokens, null, null, null, null), MODEL,
+                RawExchange.synthetic(Map.of("stub", true, "model", model, "input", texts), raw, raw));
     }
 
     /** Words and word pairs hashed into a unit vector: texts that share words are close in cosine distance. */

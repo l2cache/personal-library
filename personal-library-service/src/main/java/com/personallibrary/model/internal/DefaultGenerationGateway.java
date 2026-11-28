@@ -233,7 +233,13 @@ class DefaultGenerationGateway implements GenerationGateway {
         };
         try {
             return guarded != null ? vendor.stream(request, guarded) : vendor.call(request);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException caught) {
+            RuntimeException e = caught;
+            if (e instanceof VendorFailure failed) {
+                // What the vendor was sent and answered before it failed belongs in the row.
+                entry.rawResponse(failed.raw());
+                e = failed.original();
+            }
             StreamInterruptedException interrupted = e instanceof StreamInterruptedException s ? s : null;
             Throwable cause = interrupted != null ? interrupted.getCause() : e;
             RuntimeException original = cause instanceof RuntimeException r ? r : e;

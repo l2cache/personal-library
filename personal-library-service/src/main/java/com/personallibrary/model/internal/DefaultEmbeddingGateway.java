@@ -57,7 +57,12 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
             if (entry.logged) {
                 throw e;
             }
-            ModelException failure = VendorErrors.translate(e);
+            RuntimeException original = e;
+            if (e instanceof VendorFailure failed) {
+                entry.rawResponse(failed.raw());
+                original = failed.original();
+            }
+            ModelException failure = VendorErrors.translate(original);
             entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
             record(entry);
             log.warn("Embedding call {} failed: {}", entry.id, failure.getMessage(), failure.getCause());

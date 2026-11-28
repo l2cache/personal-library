@@ -66,9 +66,37 @@ class GenerationLiveTest extends AbstractIntegrationTest {
         assertThat(r.usage().output()).isPositive();
         Map<String, Object> row = row(r);
         assertThat(row).containsEntry("vendor", vendor).containsEntry("status", "SUCCEEDED");
+        assertVendorsOwnBodies(row, vendor);
         System.out.println("LIVE " + vendor + ": requested=" + r.model().modelRequested() + " answered="
                 + r.answeringModel() + " tokens=" + r.usage() + " latencyMs=" + r.latencyMs() + " text='"
                 + r.text().strip() + "'");
+    }
+
+    /** The stored exchange is the vendor's own: HTTP 200, its body shape, the request body as sent, no key material. */
+    private void assertVendorsOwnBodies(Map<String, Object> row, String vendor) {
+        tools.jackson.databind.json.JsonMapper mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        var response = mapper.readTree(row.get("response").toString());
+        var request = mapper.readTree(row.get("request").toString());
+        var exchange = response.get("exchanges").get(0);
+        assertThat(exchange.get("status").asInt()).isEqualTo(200);
+        var body = exchange.get("body");
+        if (exchange.path("stream").asBoolean(false)) {
+            assertThat(body.asString()).contains("data:");
+        } else if ("anthropic".equals(vendor)) {
+            assertThat(body.get("type").asString()).isEqualTo("message");
+            assertThat(body.get("id").asString()).startsWith("msg_");
+        } else {
+            assertThat(body.get("id").asString()).startsWith("chatcmpl-");
+        }
+        assertThat(request.get("vendorRequests").get(0).has("model")).isTrue();
+        String stored = row.get("request") + " " + row.get("response") + " " + row.get("parameters");
+        for (String name : List.of("PL_ANTHROPIC_API_KEY", "PL_OPENAI_API_KEY")) {
+            String key = System.getenv(name);
+            if (key != null && !key.isBlank()) {
+                assertThat(stored).doesNotContain(key);
+            }
+        }
+        assertThat(stored.toLowerCase()).doesNotContain("authorization").doesNotContain("x-api-key");
     }
 
     @Test
@@ -156,6 +184,9 @@ class GenerationLiveTest extends AbstractIntegrationTest {
         assertThat(r.model().vendor()).isEqualTo("openai");
         assertThat(r.vectors()).hasSize(1);
         assertThat(r.dimensions()).isEqualTo(1536);
+        var stored = jdbc.sql("SELECT response::text FROM llm_call WHERE id = :id").param("id", r.callId())
+                .query(String.class).single();
+        assertThat(stored).contains("\"object\": \"list\"").contains("\"status\": 200");
         assertThat(r.usage().input()).isPositive();
         System.out.println("LIVE openai embeddings: dims=" + r.dimensions() + " tokens=" + r.usage());
     }
