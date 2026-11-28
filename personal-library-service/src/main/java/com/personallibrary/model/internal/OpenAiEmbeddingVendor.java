@@ -25,7 +25,8 @@ final class OpenAiEmbeddingVendor implements EmbeddingVendor {
         if (baseUrl != null && !baseUrl.isBlank()) {
             defaults.baseUrl(baseUrl);
         }
-        this.model = OpenAiEmbeddingModel.builder().options(defaults.build()).build();
+        this.model = OpenAiEmbeddingModel.builder().options(defaults.build())
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
     }
 
     @Override
@@ -40,7 +41,17 @@ final class OpenAiEmbeddingVendor implements EmbeddingVendor {
         if (dimensions != null) {
             options.dimensions(dimensions);
         }
-        EmbeddingResponse response = model.call(new EmbeddingRequest(texts, options.build()));
+        RawExchange exchange = new RawExchange().withoutMedia();
+        EmbeddingResponse response;
+        try {
+            response = ScopedValue.where(RawExchange.CURRENT, exchange)
+                    .call(() -> model.call(new EmbeddingRequest(texts, options.build())));
+        } catch (RuntimeException e) {
+            if (exchange.isEmpty()) {
+                throw e;
+            }
+            throw new VendorFailure(e, exchange.asCallResponse(null));
+        }
         List<float[]> vectors = response.getResults().stream().map(e -> e.getOutput()).toList();
         Usage usage = response.getMetadata().getUsage();
         Map<String, Object> raw = new LinkedHashMap<>();
@@ -50,6 +61,6 @@ final class OpenAiEmbeddingVendor implements EmbeddingVendor {
         TokenUsage tokens = usage == null ? TokenUsage.NONE
                 : new TokenUsage(usage.getPromptTokens(), null, null, null, null);
         return new Response(vectors, vectors.isEmpty() ? 0 : vectors.get(0).length, tokens,
-                response.getMetadata().getModel(), raw);
+                response.getMetadata().getModel(), exchange.asCallResponse(raw));
     }
 }

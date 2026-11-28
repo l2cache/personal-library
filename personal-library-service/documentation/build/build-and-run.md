@@ -52,6 +52,7 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 | `personal-library.vendors.<vendor>.max-concurrency` | `4` | Background decision requests of one vendor in flight at the same time |
 | `personal-library.decision.*` | see `application.yml` | Decision retry profiles (`background`, `interactive`: retries, attempt timeout, total deadline, backoff), `interactive-slots` and the per-vendor request budgets; see [../model/classification.md](../model/classification.md) |
 | `personal-library.models.*` | see `application.yml` | Catalog, role switches, substitutions, `strict-vendors`, stub batch latency; see [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md) |
+| `personal-library.models.raw-capture.*` | `max-body=16MB`, `store-embedding-payloads=false` | Largest vendor response body or event stream kept in the call log (all roles) and whether embedding texts and vectors are stored verbatim; see [../model/llm-call-log.md](../model/llm-call-log.md) |
 | `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
 
 Profiles:

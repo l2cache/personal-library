@@ -13,6 +13,7 @@ import com.personallibrary.model.ModelProperties;
 import com.personallibrary.model.ModelResolver;
 import com.personallibrary.model.StubDecider;
 import com.personallibrary.model.StubResponder;
+import com.personallibrary.model.RawCaptureProperties;
 import com.personallibrary.model.VendorProperties;
 
 /**
@@ -20,7 +21,8 @@ import com.personallibrary.model.VendorProperties;
  * clients are created by {@link VendorRegistry} only for vendors with a key.
  */
 @Configuration
-@EnableConfigurationProperties({ ModelProperties.class, VendorProperties.class, DecisionProperties.class })
+@EnableConfigurationProperties({ ModelProperties.class, VendorProperties.class, DecisionProperties.class,
+        RawCaptureProperties.class })
 class ModelConfiguration {
 
     @Bean

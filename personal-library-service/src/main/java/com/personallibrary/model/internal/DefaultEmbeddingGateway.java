@@ -29,9 +29,11 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
     private final VendorRegistry vendors;
     private final LlmCallLog callLog;
     private final ModelProperties.Choice defaultModel;
+    private final boolean verbatim;
 
     DefaultEmbeddingGateway(ModelResolver resolver, ModelCatalog catalog, VendorRegistry vendors, LlmCallLog callLog,
-            ModelProperties properties) {
+            ModelProperties properties, com.personallibrary.model.RawCaptureProperties rawCapture) {
+        this.verbatim = rawCapture.storeEmbeddingPayloads();
         this.resolver = resolver;
         this.catalog = catalog;
         this.vendors = vendors;
@@ -50,14 +52,19 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
         entry.startedAt = started;
         entry.request.put("purpose", call.purpose().name());
         entry.request.put("inputCount", call.texts().size());
-        entry.request.put("inputs", call.texts());
+        entry.request.put("inputs", verbatim ? call.texts() : EmbeddingPayloads.inputs(call));
         try {
             return execute(call, entry, started, vendor, model);
         } catch (RuntimeException e) {
             if (entry.logged) {
                 throw e;
             }
-            ModelException failure = VendorErrors.translate(e);
+            RuntimeException original = e;
+            if (e instanceof VendorFailure failed) {
+                entry.rawResponse(compact(failed.raw(), call));
+                original = failed.original();
+            }
+            ModelException failure = VendorErrors.translate(original);
             entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
             record(entry);
             log.warn("Embedding call {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
@@ -92,11 +99,20 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
                 dimensions, call.texts(), call.purpose());
         Instant finished = Instant.now();
         Map<String, Object> result = Map.of("dimensions", response.dimensions(), "vectors", response.vectors().size());
-        entry.timing(started, finished).succeeded(response.raw(), result, null, response.usage(),
+        entry.timing(started, finished).succeeded(compact(response.raw(), call), result, null, response.usage(),
                 response.answeringModel());
         var callId = record(entry);
         return new Result(callId, response.vectors(), response.dimensions(), response.usage(), resolved,
                 finished.toEpochMilli() - started.toEpochMilli());
+    }
+
+    private Object compact(Object raw, Call call) {
+        if (verbatim || !(raw instanceof Map<?, ?>)) {
+            return raw;
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> map = (Map<String, Object>) raw;
+        return EmbeddingPayloads.compact(map, call);
     }
 
     /** Hands the row to the call log once; a failure to store it is logged there and never thrown. */
