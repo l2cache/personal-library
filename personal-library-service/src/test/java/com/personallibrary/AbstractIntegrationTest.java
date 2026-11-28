@@ -1,14 +1,21 @@
 package com.personallibrary;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
  * Base class for integration tests: full application context on the {@code stub} profile against a single
- * pgvector container that is shared by all test classes of the JVM.
+ * pgvector container and one temporary cache directory that are shared by all test classes of the JVM.
  */
 @SpringBootTest
 @ActiveProfiles("stub")
@@ -18,7 +25,20 @@ public abstract class AbstractIntegrationTest {
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
             DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"));
 
+    /** Cache directory of the application under test; tests may delete it, it is recreated on demand. */
+    protected static final Path CACHE_DIR;
+
     static {
         POSTGRES.start();
+        try {
+            CACHE_DIR = Files.createTempDirectory("pl-test-cache");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void cacheDirectory(DynamicPropertyRegistry registry) {
+        registry.add("personal-library.cache.directory", CACHE_DIR::toString);
     }
 }

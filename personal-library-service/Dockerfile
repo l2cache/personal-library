@@ -19,6 +19,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build --chown=app:app /workspace/app.jar /app/app.jar
 USER app
+ENV PL_CACHE_DIR=/var/cache/personal-library
 EXPOSE 8081
 HEALTHCHECK --interval=10s --timeout=5s --start-period=40s --retries=5 \
     CMD curl --fail --silent http://localhost:8081/actuator/health/readiness || exit 1

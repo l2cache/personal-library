@@ -40,6 +40,7 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | Task | Command |
 |---|---|
 | Service build + all tests (needs Docker) | `cd personal-library-service; .\gradlew.bat check` |
+| Only the large-file tests (200 MiB upload under a 256 MB heap; part of `check`) | `cd personal-library-service; .\gradlew.bat largeFileTest` |
 | Export OpenAPI document for the UI | `cd personal-library-service; .\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
 | UI install, checks, tests (after the Node prefix) | `cd personal-library-ui; npm ci; npm run check; npm test` |
 | Regenerate UI API types (after an API change; commit `src/api/schema.ts`) | `cd personal-library-ui; npm run api:generate` |

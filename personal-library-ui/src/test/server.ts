@@ -1,4 +1,4 @@
 import { setupServer } from 'msw/node'
-import { systemInfoHandler } from './handlers'
+import { booksHandler, systemInfoHandler } from './handlers'
 
-export const server = setupServer(systemInfoHandler())
+export const server = setupServer(systemInfoHandler(), booksHandler())

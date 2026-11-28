@@ -35,7 +35,8 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("org.springframework.modulith:spring-modulith-starter-core")
     implementation(libs.springdoc.openapi)
-    runtimeOnly("org.postgresql:postgresql")
+    implementation(libs.pdfbox)
+    implementation("org.postgresql:postgresql") // large-object API in storage
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
@@ -46,8 +47,28 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.withType<Test> {
-    useJUnitPlatform()
+// Tests tagged "large" stream 200 MiB files and run in their own JVM with a small heap, proving that PDFs are never
+// held in memory. The regular test task excludes them.
+tasks.test {
+    useJUnitPlatform {
+        excludeTags("large")
+    }
+}
+
+val largeFileTest = tasks.register<Test>("largeFileTest") {
+    description = "Upload and download of files at the size limits under a 256 MB heap."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    maxHeapSize = "256m"
+    useJUnitPlatform {
+        includeTags("large")
+    }
+    shouldRunAfter(tasks.test)
+}
+
+tasks.check {
+    dependsOn(largeFileTest)
 }
 
 tasks.jar {

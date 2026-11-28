@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -25,6 +26,7 @@ class ProblemExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> handleApiException(ApiException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.status(), ex.getMessage());
         problem.setProperty("code", ex.code());
+        ex.properties().forEach(problem::setProperty);
         return ResponseEntity.status(ex.status()).body(problem);
     }
 
@@ -44,7 +46,9 @@ class ProblemExceptionHandler extends ResponseEntityExceptionHandler {
         if (response != null && response.getBody() instanceof ProblemDetail problem
                 && problem.getProperties() == null) {
             HttpStatus status = HttpStatus.resolve(statusCode.value());
-            problem.setProperty("code", status != null ? status.name() : String.valueOf(statusCode.value()));
+            String code = ex instanceof MaxUploadSizeExceededException ? "UPLOAD_TOO_LARGE"
+                    : status != null ? status.name() : String.valueOf(statusCode.value());
+            problem.setProperty("code", code);
         }
         return response;
     }

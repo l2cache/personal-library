@@ -20,7 +20,7 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
 
 - Routes: `/` is the library (`features/library/LibraryPage.tsx`); any other path renders `NotFoundPage`. The app opens
   directly into the library; there is no sign-in.
-- The library page shows the empty state "No books yet".
+- The library page (`features/library`) has an "Add book" button (`features/upload`, see [features/upload.md](features/upload.md)), the empty state "No books yet" and a table of uploaded books.
 - The sidebar links to Library; Conversations, Discovery and Collections are disabled entries without a destination.
 - The footer (`features/system/SystemFooter.tsx`) shows application name and version, PostgreSQL and pgvector versions
   and the model profile from `GET /api/system/info` (`data-testid="system-info"`), or "Service unavailable".
@@ -28,9 +28,9 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
 ## API access
 
 - `src/api/schema.ts` is generated; never edit it by hand (see the toolchain topic).
-- `src/api/client.ts` exposes `api.<call>()` functions that use `fetch` with relative URLs (`/api/...`) and return types
-  from `schema.ts`. A non-2xx response throws.
-- Components read server state through TanStack Query hooks in the feature folder (for example `useSystemInfo`).
+- `src/api/client.ts` exposes `api.<call>()` functions that use `fetch` (uploads use `XMLHttpRequest` for progress) with
+  relative URLs (`/api/...`) and return types from `schema.ts`.
+- Components read server state through TanStack Query hooks in the feature folder (for example `useSystemInfo`, `useBooks`). A non-2xx response throws `ApiProblem` (status, `code`, detail).
 
 ## How to add a screen
 

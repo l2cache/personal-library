@@ -7,6 +7,13 @@ spring:
     password: ${PL_DB_PASSWORD:personal_library}
   flyway:
     locations: classpath:db/migration
+  servlet:
+    multipart:
+      # Uploads are spooled to disk. The limit leaves room above the 200 MiB eligibility limit so the service can
+      # answer with its own UPLOAD_TOO_LARGE problem.
+      max-file-size: 256MB
+      max-request-size: 256MB
+      file-size-threshold: 64KB
   mvc:
     problemdetails:
       enabled: true
@@ -30,3 +37,9 @@ springdoc:
 
 personal-library:
   model-profile: default
+  upload:
+    max-bytes: 209715200
+    max-pages: 2000
+  cache:
+    directory: ${PL_CACHE_DIR:${java.io.tmpdir}/personal-library-cache}
+    max-bytes: ${PL_CACHE_MAX_BYTES:10737418240}

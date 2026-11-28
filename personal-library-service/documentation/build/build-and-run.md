@@ -17,14 +17,18 @@ How to build, test and run `personal-library-service`, and what the build is mad
 - Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
 - The Spring AI BOM is imported but no Spring AI starter is on the classpath.
 - Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
-- Persistence is Spring Data JDBC and `JdbcClient`; there is no JPA.
+- Persistence is `JdbcClient` over Spring JDBC (the Spring Data JDBC starter is on the classpath, no aggregate uses it yet); there is no JPA.
+- Apache PDFBox 3.0.8 opens uploaded PDFs; the PostgreSQL JDBC driver is an `implementation` dependency because the
+  large-object API is used directly.
 - `jar` is disabled; `bootJar` writes `build/libs/app.jar`.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| Build and run all tests | `.\gradlew.bat check` |
+| Build and run all tests, including `largeFileTest` | `.\gradlew.bat check` |
+| Only the large-file tests (256 MB heap) | `.\gradlew.bat largeFileTest` |
+| Everything except the large-file tests | `.\gradlew.bat test` |
 | Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
 | Run against the compose database | `docker compose up -d postgres` (in `personal-library-application`), then `.\gradlew.bat bootRun --args="--spring.profiles.active=local"` |
 
@@ -37,6 +41,9 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 |---|---|---|
 | `PL_DB_URL`, `PL_DB_USER`, `PL_DB_PASSWORD` | `jdbc:postgresql://localhost:55432/personal_library`, `personal_library`, `personal_library` | Datasource; the defaults match the compose Postgres published on `127.0.0.1:55432` |
 | `server.port` | `8081` | HTTP port inside the container and on the host |
+| `personal-library.upload.max-bytes`, `.max-pages` | `209715200`, `2000` | Inclusive upload limits, see [../catalog/upload-eligibility.md](../catalog/upload-eligibility.md) |
+| `personal-library.cache.directory` (`PL_CACHE_DIR`), `.max-bytes` (`PL_CACHE_MAX_BYTES`) | temp dir, 10 GiB | Disposable cache, see [../storage/cache.md](../storage/cache.md) |
+| `spring.servlet.multipart.*` | 256 MB file and request, 64 KB spool threshold | Uploads are spooled to disk |
 | `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
 
 Profiles:
@@ -50,7 +57,8 @@ Actuator exposes `health` (with liveness/readiness probes) and `info`. The Docke
 
 ## Migrations
 
-`V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`. Flyway runs on startup. The
+`V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`; `V2__pdf_blob.sql` the PDF
+large-object table; `V3__book.sql` the book table. Flyway runs on startup. The
 database user must be allowed to create these extensions (the compose Postgres user is a superuser).
 
 ## Integration tests
@@ -59,11 +67,22 @@ database user must be allowed to create these extensions (the compose Postgres u
   through `@ServiceConnection`; it activates the `stub` profile. Reason: one container keeps the suite fast and every
   test sees the real extensions.
 - MUST NOT need an API key. Reason: tests run offline.
+- Tests use `TestPdfFactory` for PDFs (never committed binaries); `AbstractIntegrationTest.CACHE_DIR` is the temporary
+  cache directory of the context.
+- A test that streams files at the size limits MUST be tagged `@Tag("large")` (see below). Reason: `test` excludes the
+  tag so that the normal run stays fast and keeps a normal heap.
 - Controller tests use `@AutoConfigureMockMvc` (package `org.springframework.boot.webmvc.test.autoconfigure`).
 - Docker must be running for `check`.
+
+## Large-file tests
+
+`largeFileTest` (a `Test` task, part of `check`) runs the classes tagged `large` in a separate JVM with `maxHeapSize =
+256m`; `test` excludes that tag. `ExactLimitUploadIT` generates a PDF of exactly 200 MiB on disk, uploads it over real
+HTTP as a streamed multipart body, downloads it again and compares SHA-256, and checks the +1 byte, 2000-page and
+2001-page cases. It fails with an out-of-memory error if any step buffers a whole file.
 
 ## Docker image
 
 Multi-stage: `eclipse-temurin:25-jdk` builds `bootJar` (tests are skipped there); `eclipse-temurin:25-jre` runs it as
 the non-root user `app`. `curl` is installed in the runtime image for the health check. The directory
-`/var/cache/personal-library` is owned by `app` so a named volume mounted there is writable.
+`/var/cache/personal-library` is owned by `app` so a named volume mounted there is writable. The image sets `PL_CACHE_DIR` to that directory.

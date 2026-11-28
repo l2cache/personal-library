@@ -1,0 +1,67 @@
+# Upload and eligibility
+
+How a PDF becomes a book, which files are rejected, and the API around it. Module `catalog`.
+
+## Code locations
+
+- `catalog/UploadService` - the upload flow; `catalog/EligibilityPolicy` - the rules; `catalog/UploadProperties` - the
+  limits; `catalog/UploadRejectedException` - rejection reasons and codes.
+- `catalog/Book`, `catalog/BookService` (queries), `catalog/internal/BookRepository` (SQL, table `book`, migration
+  `V3__book.sql`).
+- `catalog/web/BookController` - the endpoints; `catalog/web/BookDetail` - the response.
+
+## Flow of `POST /api/books` (multipart part `file`)
+
+One transaction (`TransactionTemplate` in `UploadService`):
+
+1. Declared content type and declared size are checked; the first 5 bytes must be `%PDF-`.
+2. The stream is copied into a large object with SHA-256 and byte counting (`PdfBlobStore.store`, see
+   [../storage/pdf-large-objects.md](../storage/pdf-large-objects.md)); exceeding the limit aborts the copy.
+3. A local copy is materialised from the large object ([../storage/cache.md](../storage/cache.md)) and PDFBox opens
+   it with a temp-file-only stream cache (`EligibilityPolicy.inspect`): page count, password check.
+4. The `book` row is inserted (`indexing_status = PENDING`) and the transaction commits.
+
+Any rejection throws before the commit, so the large object disappears with the rollback and the cached copy is
+discarded. The response is `201` with `BookDetail` and a `Location` header. The multipart parser spools the part to a
+temporary file (threshold 64 KB), so the request itself is not held in memory either.
+
+## Eligibility
+
+| Rule | Limit | Code (HTTP) |
+|---|---|---|
+| Content type `application/pdf`, `application/x-pdf` or generic `application/octet-stream` (or absent), `%PDF-` magic, and PDFBox can parse it | - | `UPLOAD_NOT_PDF` (415) |
+| Size in bytes | `personal-library.upload.max-bytes`, default 209,715,200 (200 MiB), inclusive | `UPLOAD_TOO_LARGE` (413) |
+| Page count | `personal-library.upload.max-pages`, default 2000, inclusive | `UPLOAD_TOO_MANY_PAGES` (422) |
+| Needs a user password to open | - | `UPLOAD_ENCRYPTED` (422) |
+| SHA-256 already stored | - | `UPLOAD_DUPLICATE` (409), problem property `existingBookId` |
+
+A PDF protected only by an owner password (permissions) opens with an empty password and is accepted.
+`spring.servlet.multipart.max-file-size` and `max-request-size` are 256 MB, above the eligibility limit, so the
+service normally answers with its own code; if the parser limit trips anyway, `ProblemExceptionHandler` maps it to
+`UPLOAD_TOO_LARGE`. A missing `file` part is `400 BAD_REQUEST`.
+
+## Rules
+
+- Limits MUST stay inclusive and configurable through `UploadProperties`; a boundary change needs a matching change in
+  `EligibilityPolicyTest` and `ExactLimitUploadIT`.
+- An upload MUST stay one transaction; do not commit the large object before the PDF is inspected. Reason: a rejected
+  file must leave no large object (`RejectedUploadLeavesNoLargeObjectIT`).
+- The stored original file name has any directory part removed; it feeds `Content-Disposition`.
+
+## Other endpoints
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/books` | Every book, newest first (no filtering yet) |
+| `GET /api/books/{id}` | One book; `404 BOOK_NOT_FOUND` |
+| `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file |
+
+`BookDetail` fields: id, originalFilename, pageCount, sizeBytes, sha256, indexingStatus, createdAt. The OpenAPI
+convention (every field required unless `@Schema(nullable = true)`) applies; see
+[../architecture/modules.md](../architecture/modules.md).
+
+## Tests
+
+Test PDFs come from `TestPdfFactory` (hand-written PDFs, padded to an exact size by an unreferenced stream object,
+plus PDFBox for encrypted files); no PDFs are committed. `ExactLimitUploadIT` (tag `large`) runs in the
+`largeFileTest` task, see [../build/build-and-run.md](../build/build-and-run.md).

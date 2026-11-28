@@ -9,6 +9,8 @@ module.
   (`@ApplicationModule(allowedDependencies = ...)`).
 - `src/test/java/com/personallibrary/ModularityTest.java` - runs `ApplicationModules.verify()`.
 - `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`.
+- `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
+- `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `internal/BookRepository`, `web/BookController`.
 - `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`).
 
 ## Modules and allowed dependencies
@@ -28,7 +30,7 @@ module.
 | `system` | application information, settings | shared, model |
 
 Modules without classes beyond `package-info.java` are declared so that the dependency rules apply from the first
-class written.
+class written. `storage` and `catalog` have code; `catalog` calls only the root package of `storage`.
 
 ## Rules
 
@@ -45,7 +47,8 @@ class written.
 - **Ids**: `UuidV7.generate()` creates time-ordered UUIDs; typed ids such as `BookId` wrap a `UUID`.
 - **Errors**: every error response is `application/problem+json` with a `code` property. Throw `ApiException(status,
   code, message)` for domain errors; framework errors (404, 400, ...) get the HTTP status name as `code`; anything
-  unexpected becomes `500` with code `INTERNAL_SERVER_ERROR` and the detail is only logged.
+  unexpected becomes `500` with code `INTERNAL_SERVER_ERROR` and the detail is only logged. `ApiException` can carry
+  extra problem properties (for example `existingBookId`), which are written into the problem body.
 
 ## OpenAPI
 
