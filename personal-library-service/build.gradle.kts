@@ -62,7 +62,7 @@ dependencies {
 // held in memory. The regular test task excludes them.
 tasks.test {
     useJUnitPlatform {
-        excludeTags("large", "live")
+        excludeTags("large", "live", "timing")
     }
     // OpenApiSpecExportTest writes this file; declaring it as an output lets a cached run restore it for the UI's api:check.
     outputs.file(layout.buildDirectory.file("openapi.json"))
@@ -82,6 +82,24 @@ val largeFileTest = tasks.register<Test>("largeFileTest") {
 
 tasks.check {
     dependsOn(largeFileTest)
+}
+
+// PassageSearchTimingIT seeds 450,000 chunks and builds an HNSW index (6-9 minutes): on demand only, never part of
+// `check`, never cached, own JVM.
+val timingTest = tasks.register<Test>("timingTest") {
+    description = "Passage-search timing on 450,000 chunks (slow; on demand)."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("timing")
+    }
+    testLogging {
+        showStandardStreams = true
+        events("passed", "skipped", "failed")
+    }
+    outputs.cacheIf { false }
+    outputs.upToDateWhen { false }
 }
 
 tasks.jar {

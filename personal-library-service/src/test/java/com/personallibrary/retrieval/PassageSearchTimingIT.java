@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 
 import com.personallibrary.AbstractIntegrationTest;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * numbers show that scope, readiness and ranking cost no more than the index scan). The bounds are loose so that a slow
  * machine does not fail the build; the measured times are printed.
  */
+@Tag("timing")
 class PassageSearchTimingIT extends AbstractIntegrationTest {
 
     private static final int BOOKS = 300;

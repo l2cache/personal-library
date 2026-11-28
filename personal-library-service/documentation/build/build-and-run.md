@@ -27,9 +27,10 @@ How to build, test and run `personal-library-service`, and what the build is mad
 
 | Task | Command |
 |---|---|
-| Build and run all tests, including `largeFileTest` | `.\gradlew.bat check` |
+| Build and run all tests, including `largeFileTest` (not `timingTest`) | `.\gradlew.bat check` |
 | Only the large-file tests (256 MB heap) | `.\gradlew.bat largeFileTest` |
-| Everything except the large-file and live tests | `.\gradlew.bat test` |
+| Passage-search timing on 450,000 chunks (6-9 minutes, on demand) | `.\gradlew.bat timingTest` |
+| Everything except the large-file, live and timing tests | `.\gradlew.bat test` |
 | Opt-in live vendor tests (real API keys, a few tokens) | `.\gradlew.bat liveTest` |
 | Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
 | Run against the compose database | `docker compose up -d postgres` (in `personal-library-application`), then `.\gradlew.bat bootRun --args="--spring.profiles.active=local"` |
@@ -90,6 +91,11 @@ database user must be allowed to create these extensions (the compose Postgres u
 ## Live tests
 
 `liveTest` runs the classes tagged `live` (`GenerationLiveTest`, `IdentifyBookLiveTest`, which uploads a generated PDF and lets the real model identify it, `TypeSafeDecisionLiveTest`, `OpenAiDecisionLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
+
+## Timing test
+
+`timingTest` runs the classes tagged `timing` (`PassageSearchTimingIT`: 450,000 chunks and an HNSW build) in its own JVM. It is
+not part of `check` and `test` excludes the tag; it is never cached or up to date, so it always executes when asked for.
 
 ## Large-file tests
 
