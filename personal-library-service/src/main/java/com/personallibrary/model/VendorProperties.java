@@ -10,13 +10,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * credentials and no client is built for it.
  */
 @ConfigurationProperties("personal-library.vendors")
-public record VendorProperties(@DefaultValue Vendor anthropic, @DefaultValue Vendor openai) {
+public record VendorProperties(@DefaultValue Vendor anthropic, @DefaultValue Vendor openai,
+        @DefaultValue Vendor typesafe) {
 
     /**
-     * @param baseUrl overrides the vendor's default endpoint (used by tests against a local server)
+     * @param baseUrl        overrides the vendor's default endpoint (used by tests against a local server)
+     * @param maxConcurrency requests of one vendor in flight at the same time (decisions); keeps background workers
+     *                       under the vendor's rate limits
      */
     public record Vendor(String apiKey, String baseUrl, @DefaultValue("120s") Duration timeout,
-            @DefaultValue("2") int maxRetries) {
+            @DefaultValue("2") int maxRetries, @DefaultValue("4") int maxConcurrency) {
 
         public boolean hasKey() {
             return apiKey != null && !apiKey.isBlank();

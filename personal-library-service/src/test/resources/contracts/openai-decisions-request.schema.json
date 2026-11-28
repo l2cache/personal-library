@@ -1,0 +1,149 @@
+{
+  "$comment": "Excerpt of the request body of POST /v1/decisions, written from the OpenAI API reference page https://developers.openai.com/api/reference/resources/decisions/methods/create (retrieved 2026-11-28, re-checked 2026-11-28 after review). Only what the application sends is modelled. Every maxLength, minItems and maxItems below is stated on that page: questions 1..400, choices 2..255, levels 2..10, instructions maxLength 1048576, input 10485760 (string) or 131072 items (array), prompt_cache_key 64, safety_identifier 128. The page does not state a name pattern, so none is modelled.",
+  "type": "object",
+  "required": [
+    "model",
+    "input",
+    "questions"
+  ],
+  "properties": {
+    "model": {
+      "const": "gpt-6-luna"
+    },
+    "input": {
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 10485760
+        },
+        {
+          "type": "array",
+          "maxItems": 131072
+        }
+      ]
+    },
+    "prompt_cache_key": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "safety_identifier": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 400,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "instructions"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "predicate"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string",
+                "maxLength": 1048576
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "instructions",
+              "choices"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "choice"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string",
+                "maxLength": 1048576
+              },
+              "choices": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 255,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "value"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "boolean"
+                      ]
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "instructions",
+              "levels"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "score"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string",
+                "maxLength": 1048576
+              },
+              "levels": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

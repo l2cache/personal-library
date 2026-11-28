@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
   Brings up the isolated end-to-end stack (stub model profile), runs the Playwright specs and tears the stack down.

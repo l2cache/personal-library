@@ -666,6 +666,15 @@ export interface components {
             /** Format: int32 */
             dimensions?: number | null;
         };
+        ClassificationInfo: {
+            vendorRequested?: string | null;
+            modelRequested?: string | null;
+            vendor?: string | null;
+            model?: string | null;
+            substituted: boolean;
+            source?: string | null;
+            problem?: string | null;
+        };
         ModelsOverview: {
             profile: string;
             strictVendors: boolean;
@@ -673,6 +682,7 @@ export interface components {
             roleSwitches: components["schemas"]["RoleSwitchInfo"][];
             substitutions: components["schemas"]["SubstitutionInfo"][];
             models: components["schemas"]["CatalogModelInfo"][];
+            classification: components["schemas"]["ClassificationInfo"];
         };
         RoleAvailability: {
             role: string;

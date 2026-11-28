@@ -2,6 +2,11 @@
 
 Prompts are Markdown files with YAML frontmatter, read from disk on every use.
 
+The frontmatter is read as **YAML 1.2** (snakeyaml-engine, JSON-style scalars) for every role: only `true`, `false`,
+`null`, integers and decimals are non-text, so `yes`, `no`, `on`, `off`, `007`, `1_0`, `1:30`, `~` and dates stay the
+text that was written. Duplicate keys in a mapping are an error, and every mapping key must be text (a key that reads as
+`true`, `null` or a number is refused with "put it in quotes").
+
 ## Code locations
 
 - `src/main/resources/prompts/<area>/<name>.md` - the files; the id is the path without extension (`system/ping`).
@@ -48,7 +53,8 @@ id (spaces and the like) is listed by `/api/prompts` as invalid with the reason,
 ## Validation
 
 Core keys are checked by the repository; `PromptValidator` beans check the rest per role (`GenerationPromptValidator`
-for `generation`): effort, token limit, output schema file, the section structure, that **both sections compile as
+for `generation`, `DecisionPromptValidator` for `classification`, see [decision-files.md](decision-files.md)). The
+generation validator checks: effort, token limit, output schema file, the section structure, that **both sections compile as
 Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used variables agree.
 
 - An edit that does not validate is reported by `/api/prompts` with its error while the **last valid revision stays in
@@ -65,6 +71,8 @@ Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used v
    answer ([stub-vendor.md](stub-vendor.md)).
 4. Every later edit bumps `version`.
 
-Shipped prompts: `system/ping` (the Settings "Test model" button) and `catalog/identify-book` (book identification at
-upload, with the structured-output schema `schemas/identify-book.json` named by `output-schema`; see
-[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)).
+Shipped prompts: `system/ping` (the Settings "Test model" button), the decision file `system/ping-decision` (the
+"Test decisions" button) and `catalog/identify-book` (book identification at upload, with the structured-output schema
+`schemas/identify-book.json` named by `output-schema`; see
+[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)). Each gateway accepts only its own
+role (`PROMPT_WRONG_ROLE`).

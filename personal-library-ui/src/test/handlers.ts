@@ -163,6 +163,15 @@ export const sampleOverview: ModelsOverview = {
     },
   ],
   roleSwitches: [],
+  classification: {
+    vendorRequested: 'typesafe',
+    modelRequested: 'jev-1.14.0',
+    vendor: 'typesafe',
+    model: 'jev-1.14.0',
+    substituted: false,
+    source: 'prompt',
+    problem: null,
+  },
   substitutions: [{ vendor: 'anthropic', substituteVendor: 'openai', substituteModel: 'gpt-5.5', active: false }],
   models: [
     {

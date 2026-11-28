@@ -18,6 +18,8 @@ repository `CLAUDE.md`.
 | [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
+| [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
+| [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |
 | [model/prompts.md](model/prompts.md) | Writing or editing a prompt file; hot reload, revisions, validation; adding a prompt validator |
 | [model/llm-call-log.md](model/llm-call-log.md) | Reading or changing the `llm_call` table, the call-log endpoints or what a call row records |
 | [model/stub-vendor.md](model/stub-vendor.md) | Writing offline tests or e2e flows that need model answers; adding a `StubResponder` |

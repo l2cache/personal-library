@@ -28,7 +28,8 @@ repository.
 
 ## Common processes
 
-All commands are PowerShell. Prerequisites: Java 25, Docker with Compose, Node 26.13.1.
+All commands are PowerShell 7 (`pwsh`); the scripts in `personal-library-application/scripts` declare `#Requires -Version 7.0` and refuse to run
+in Windows PowerShell 5.1. Prerequisites: Java 25, Docker with Compose, Node 26.13.1.
 
 **Node 26 prefix.** The PATH default Node is 22; the UI requires Node 26.13.1 (`engine-strict`). Every shell session
 that runs `npm` or `npx` starts with:
