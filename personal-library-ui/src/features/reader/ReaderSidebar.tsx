@@ -1,4 +1,4 @@
-import { SegmentedControl, Stack } from '@mantine/core'
+import { Loader, SegmentedControl, Stack } from '@mantine/core'
 import { useState } from 'react'
 import { TocSidebar } from '../contents/TocSidebar'
 import { useSections } from '../contents/useSections'
@@ -22,6 +22,8 @@ export function ReaderSidebar({
   const sections = useSections(bookId)
   const [view, setView] = useState<'contents' | 'outline'>('contents')
   const list = sections.data
+  // the PDF outline is not shown while the answer is on its way: it would flash and then be replaced
+  if (sections.isPending) return <Loader size="xs" data-testid="sidebar-loading" />
   const hasContents = !!list && list.source !== null && list.source !== 'SYNTHETIC' && list.sections.length > 0
   if (!hasContents) return <OutlineSidebar pdf={pdf} onNavigate={onNavigate} />
   return (

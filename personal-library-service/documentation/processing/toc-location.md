@@ -14,9 +14,13 @@ Module `processing`.
 ## Decision order
 
 1. **Owner's pages** (`book.toc_page_ranges` from the upload): source `USER`, those ranges, no scoring.
-2. **PDF outline** with at least 3 top-level entries: source `OUTLINE`, no page ranges (the outline is the contents).
-3. **Scoring** of the stored text of the first 40 and the last 40 pages (all pages of a book of up to 80): source
-   `SCORED` with the best run as the single range, or `NONE` when no page looks like contents.
+2. **A rich PDF outline** (`TocLocateStage.RICH_OUTLINE_ENTRIES` entries or more, with at least 3 top-level ones):
+   source `OUTLINE`, no page ranges (the outline is the contents, no model call).
+3. **Scoring** of the stored text of the first and last `TocPageScorer.WINDOW` pages (all pages of a shorter book):
+   source `SCORED` with the best run as the single range. A coarse outline (usable but not rich) does not take
+   precedence over a printed contents: both are kept and `SECTION_MAP` compares them
+   ([toc-and-sections.md](toc-and-sections.md)).
+4. **No page looks like contents**: the coarse outline when there is one (source `OUTLINE`), else `NONE`.
 
 ## Scoring (`TocPageScorer`)
 
@@ -40,14 +44,19 @@ entry and does not count.
   the entries of each other run. Otherwise `ambiguous` is true. Without such a run the order is by score (earlier page
   first on a tie) and `ambiguous` is true when the best score is below 0.60 or the second run is within 0.10 of it.
 
-The stage uses the first run as the range, unless the scorer was `ambiguous`: then the decision `processing/toc-page` chooses among
-the candidate pages and its run is the range (`toc_location.decision_call_id` is the decision's call row; see
-[toc-and-sections.md](toc-and-sections.md)). The owner's pages and the outline never reach the decision. The stage stores all ranked candidates (`toc_location.candidates`: pages, score,
-entries, depth) with `ambiguous`, so both a brief and a detailed contents stay available.
+The stage uses the first run as the range, unless the scorer was `ambiguous`: then the decision `processing/toc-page`
+chooses among the candidate pages and its run is the range (`toc_location.decision_call_id` is the decision's call row; see
+[toc-and-sections.md](toc-and-sections.md)). The owner's pages and the outline never reach the decision. The stage
+stores all ranked candidates (`toc_location.candidates`: pages, score, entries, depth) with `ambiguous`, so both a
+brief and a detailed contents stay available, and `SECTION_MAP` can read the next candidate when the chosen run cannot
+be placed. A decision that fails keeps the scorer's best run; the stage summary says so. The stage is at version 2
+(`Stage.version()`): books located before the tie-break existed are located again on the next start, with the stages
+behind it.
 
 ## Rules
 
 - The owner's pages MUST win over detection and the scorer MUST NOT run then. Reason: user-supplied values are never
   overridden.
-- The scorer MUST NOT call a model; it only reports whether it was decisive. The decision is called by `TocLocateStage`, never by the scorer.
+- The scorer MUST NOT call a model; it only reports whether it was decisive. The decision is called by `TocLocateStage`,
+  never by the scorer.
 - Pages that are not consecutive MUST NOT join a run. Reason: the front and back windows are far apart.

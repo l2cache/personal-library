@@ -13,17 +13,19 @@ import org.junit.jupiter.api.Test;
 class SectionKindDecisionIT extends AbstractSectionIT {
 
     @Test
-    void oneDecisionPerBookLabelsBibliographyAndIndexAsBackMatter() throws Exception {
+    void oneDecisionPerBookLabelsBibliographyAndIndex() throws Exception {
         UUID id = upload(TocBooks.contentsAtBack("kinds-" + System.nanoTime(), true));
         engine.runUntilIdle();
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE book_id = ? AND mode = 'DECISION' "
                 + "AND prompt_id = 'processing/section-kind'", Integer.class, id)).isEqualTo(1);
         SectionTree tree = tree(id);
-        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BACK_MATTER);
-        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.BACK_MATTER);
+        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BIBLIOGRAPHY);
+        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.INDEX);
         assertThat(section(tree, "Chapter 4 Reasoning").kind()).isEqualTo(Kind.CHAPTER);
-        assertThat(tree.sections()).allSatisfy(s -> assertThat(s.kindBasis()).isEqualTo(KindBasis.DECISION));
+        // the sections the service created itself were not decided
+        assertThat(tree.sections()).allSatisfy(s -> assertThat(s.kindBasis())
+                .isEqualTo(s.pageBasis() == SectionTree.PageBasis.IMPLIED ? KindBasis.DEFAULT : KindBasis.DECISION));
     }
 
     @Test
@@ -35,6 +37,6 @@ class SectionKindDecisionIT extends AbstractSectionIT {
 
         assertThat(stageStatus(id, "SECTION_MAP")).isEqualTo("DONE");
         assertThat(calls(id, "SECTION_KIND")).isEqualTo(1);
-        assertThat(tree(id).sections()).hasSize(12);
+        assertThat(tree(id).sections()).hasSize(14);
     }
 }

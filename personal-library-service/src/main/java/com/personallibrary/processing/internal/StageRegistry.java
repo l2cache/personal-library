@@ -68,15 +68,47 @@ public class StageRegistry {
         return result;
     }
 
+    /** The stages that wait for {@code key} without being blocked by its failure, directly or through others. */
+    public Set<StageKey> softDependents(StageKey key) {
+        Set<StageKey> result = new LinkedHashSet<>();
+        for (Stage stage : stages.values()) {
+            if (stage.softAfter().contains(key)) {
+                result.add(stage.key());
+                result.addAll(dependents(stage.key()));
+            }
+        }
+        return result;
+    }
+
+    /** Every stage with the predecessors that must be DONE or SKIPPED. */
     Map<StageKey, Set<StageKey>> predecessors() {
         Map<StageKey, Set<StageKey>> result = new LinkedHashMap<>();
         stages.forEach((key, stage) -> result.put(key, stage.after()));
         return result;
     }
 
+    /** Every stage with the predecessors that must only have finished, successfully or not. */
+    Map<StageKey, Set<StageKey>> softPredecessors() {
+        Map<StageKey, Set<StageKey>> result = new LinkedHashMap<>();
+        stages.forEach((key, stage) -> result.put(key, stage.softAfter()));
+        return result;
+    }
+
+    /** The stages {@code key} waits for, whether or not their failure blocks it. */
+    public Set<StageKey> allPredecessors(StageKey key) {
+        Set<StageKey> all = new LinkedHashSet<>(get(key).after());
+        all.addAll(get(key).softAfter());
+        return all;
+    }
+
+    public int version(StageKey key) {
+        return get(key).version();
+    }
+
     private static List<StageKey> topologicalOrder(Map<StageKey, Stage> byKey) {
         for (Stage stage : byKey.values()) {
-            for (StageKey predecessor : stage.after()) {
+            for (StageKey predecessor : java.util.stream.Stream.concat(stage.after().stream(),
+                    stage.softAfter().stream()).toList()) {
                 if (!byKey.containsKey(predecessor)) {
                     throw new IllegalStateException("Stage " + stage.key() + " runs after unknown stage " + predecessor);
                 }
@@ -87,7 +119,8 @@ public class StageRegistry {
         while (placed.size() < byKey.size()) {
             boolean progressed = false;
             for (Stage stage : byKey.values()) {
-                if (!placed.contains(stage.key()) && placed.containsAll(stage.after())) {
+                if (!placed.contains(stage.key()) && placed.containsAll(stage.after())
+                        && placed.containsAll(stage.softAfter())) {
                     placed.add(stage.key());
                     sorted.add(stage.key());
                     progressed = true;

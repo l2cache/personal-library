@@ -8,7 +8,11 @@ import com.personallibrary.shared.BookId;
 
 import org.springframework.stereotype.Service;
 
-/** Read access to the section tree built by {@code SECTION_MAP}; the port of chunking and of the reader. */
+/**
+ * Read access to the section tree built by {@code SECTION_MAP}; the port of chunking and of the reader. A tree is
+ * served only while it belongs to the active text generation of the book: offsets of another generation would point
+ * into other text.
+ */
 @Service
 public class SectionService {
 
@@ -28,5 +32,16 @@ public class SectionService {
     public Optional<SectionTree> tree(BookId bookId) {
         books.get(bookId);
         return sections.find(bookId);
+    }
+
+    /**
+     * The deepest section that holds a character of the book text (a passage, a citation), empty when the tree is
+     * missing or not current.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    public Optional<SectionTree.Section> sectionAt(BookId bookId, long charOffset) {
+        books.get(bookId);
+        return sections.sectionAt(bookId, charOffset);
     }
 }

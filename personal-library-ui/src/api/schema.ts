@@ -548,7 +548,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_5"];
+        get: operations["get_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -670,7 +670,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_6"];
+        get: operations["get_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1270,7 +1270,7 @@ export interface components {
         };
         PageLabelsResponse: {
             /** @enum {string} */
-            source: "PDF_PAGE_LABELS" | "HEADER_FOOTER" | "NONE";
+            source: "PDF_PAGE_LABELS" | "HEADER_FOOTER" | "TOC_OFFSET" | "NONE";
             labels: (string | null)[];
         };
         BookCollectionsResponse: {
@@ -2347,7 +2347,7 @@ export interface operations {
             };
         };
     };
-    get_5: {
+    get_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -2508,7 +2508,7 @@ export interface operations {
             };
         };
     };
-    get_6: {
+    get_7: {
         parameters: {
             query?: never;
             header?: never;

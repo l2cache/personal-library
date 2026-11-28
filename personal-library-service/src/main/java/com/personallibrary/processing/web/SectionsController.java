@@ -47,7 +47,9 @@ class SectionsController {
     /**
      * A section. The page and character fields are null when the section's start could not be placed
      * ({@code pageBasis} UNRESOLVED). {@code printedPageLabel} is the page as printed, null when the book shows none.
-     * {@code pageBasis}: LABEL, OFFSET, OUTLINE, HEADING, SYNTHETIC or UNRESOLVED; {@code kindBasis}: DECISION,
+     * {@code kind}: FRONT_MATTER, CONTENTS, PART, CHAPTER, SECTION, APPENDIX, BIBLIOGRAPHY, INDEX, GLOSSARY or
+     * BACK_MATTER. {@code pageBasis}: LABEL, INTERPOLATED, OFFSET, OUTLINE, SCAN, HEADING, IMPLIED (front matter,
+     * contents and back matter the service derived), SYNTHETIC or UNRESOLVED; {@code kindBasis}: DECISION,
      * HEURISTIC or DEFAULT.
      */
     record SectionResponse(UUID id, @Schema(nullable = true) UUID parentId, int ordinal, int level, String kind,

@@ -18,6 +18,11 @@ and footers, and how `GET /api/books/{id}/pages` serves them. Modules `processin
 2. Otherwise numbers read from the page margins: source `HEADER_FOOTER`.
 3. Otherwise none: source `NONE`, every label null.
 
+A fourth source is written by `SECTION_MAP`, not by this stage: when the book has no labels at all and its contents
+fit one page offset, the pages the offset covers get `TOC_OFFSET` labels (see
+[toc-and-sections.md](toc-and-sections.md)), so the reader and citations show printed pages. A better source replaces
+them: this stage clears the labels of a new run first, and `SECTION_MAP` never overwrites another source.
+
 The result is stored in one transaction with the job's completion, on the pages of the active generation
 (`book_page.printed_label`, `label_source`) and per book (`book_text.label_source`, set only when the stage finished).
 A new extraction (a new generation) starts without labels and runs the stage again only through a retry.

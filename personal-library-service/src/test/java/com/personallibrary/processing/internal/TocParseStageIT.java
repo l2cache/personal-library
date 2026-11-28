@@ -34,7 +34,7 @@ class TocParseStageIT extends AbstractSectionIT {
         runAgain(id, "TOC_PARSE");
 
         assertThat(stageStatus(id, "TOC_PARSE")).isEqualTo("DONE");
-        assertThat(stageSummary(id, "TOC_PARSE")).contains("reused, no model call");
+        assertThat(stageSummary(id, "TOC_PARSE")).contains("no model call, 1 batch reused");
         assertThat(calls(id, "TOC_PARSE")).isEqualTo(1);
     }
 
@@ -47,9 +47,13 @@ class TocParseStageIT extends AbstractSectionIT {
         runAgain(id, "TOC_PARSE");
 
         assertThat(calls(id, "TOC_PARSE")).isEqualTo(2);
+        // the merged entries and the answer of the one batch; the batch answer is the new one, not the old hash
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM stage_model_result WHERE book_id = ? AND stage = 'TOC_PARSE'", Integer.class, id))
-                .isEqualTo(1);
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT input_hash FROM stage_model_result WHERE book_id = ? AND purpose = 'TOC_PARSE:29-30'""",
+                String.class, id)).isNotEqualTo("other");
     }
 
     @Test

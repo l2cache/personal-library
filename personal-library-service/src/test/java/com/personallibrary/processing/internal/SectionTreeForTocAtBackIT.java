@@ -22,7 +22,17 @@ class SectionTreeForTocAtBackIT extends AbstractSectionIT {
         assertThat(jobStatuses(id).values()).containsOnly("DONE");
         SectionTree tree = tree(id);
         assertThat(tree.source()).isEqualTo(SectionTree.Source.TOC);
-        assertThat(tree.sections()).hasSize(12);
+        // 12 listed entries, the front pages before the first one and the contents pages themselves
+        assertThat(tree.sections()).hasSize(14);
+        Section front = tree.sections().get(0);
+        assertThat(front.kind()).isEqualTo(Kind.FRONT_MATTER);
+        assertThat(front.pageBasis()).isEqualTo(PageBasis.IMPLIED);
+        assertThat(front.charStart()).isZero();
+        assertThat(front.pdfPageEnd()).isEqualTo(2);
+        Section contents = section(tree, "Contents");
+        assertThat(contents.kind()).isEqualTo(Kind.CONTENTS);
+        assertThat(contents.pdfPageStart()).isEqualTo(29);
+        assertThat(contents.pdfPageEnd()).isEqualTo(30);
 
         Section chapter1 = section(tree, "Chapter 1 Memory");
         Section short1 = section(tree, "1.1 Short term memory");
@@ -52,18 +62,15 @@ class SectionTreeForTocAtBackIT extends AbstractSectionIT {
         // the kinds come from the decision
         assertThat(chapter1.kind()).isEqualTo(Kind.CHAPTER);
         assertThat(short1.kind()).isEqualTo(Kind.SECTION);
-        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BACK_MATTER);
-        assertThat(index.kind()).isEqualTo(Kind.BACK_MATTER);
+        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BIBLIOGRAPHY);
+        assertThat(index.kind()).isEqualTo(Kind.INDEX);
         assertThat(index.kindBasis()).isEqualTo(KindBasis.DECISION);
 
-        // the own ranges of a chapter are the text outside its sections; together with the sections they tile it
-        long covered = 0;
-        for (Section s : tree.sections()) {
-            covered += tree.ownRanges(s).stream().mapToLong(SectionTree.CharRange::length).sum();
-        }
-        long total = tree.sections().stream().filter(s -> s.parentId() == null)
-                .mapToLong(s -> s.charEnd() - s.charStart()).sum();
-        assertThat(covered).isEqualTo(total);
+        // every character of the book is in the own range of exactly one section
+        assertCoversTheText(id, tree);
+        // the tree belongs to the text generation it was computed from
+        assertThat(tree.textGeneration()).isEqualTo(jdbc.queryForObject(
+                "SELECT generation FROM book_text WHERE book_id = ?", Long.class, id));
     }
 
     @Test
@@ -77,6 +84,16 @@ class SectionTreeForTocAtBackIT extends AbstractSectionIT {
         assertThat(chapter3.pdfPageStart()).isEqualTo(17);
         assertThat(chapter3.pageBasis()).isEqualTo(PageBasis.OFFSET);
         assertThat(stageSummary(id, "SECTION_MAP")).contains("page offset +2");
+        // the offset gives the pages their printed labels, with a source of their own
+        assertThat(jdbc.queryForObject("SELECT label_source FROM book_text WHERE book_id = ?", String.class, id))
+                .isEqualTo("TOC_OFFSET");
+        assertThat(jdbc.queryForList("""
+                SELECT coalesce(printed_label, '-') FROM book_page_active WHERE book_id = ?
+                AND page_no IN (2, 3, 10, 28, 29) ORDER BY page_no""", String.class, id))
+                .containsExactly("-", "1", "8", "26", "-");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM book_page_active WHERE book_id = ? AND printed_label IS NOT NULL
+                AND label_source <> 'TOC_OFFSET'""", Integer.class, id)).isZero();
     }
 
     @Test

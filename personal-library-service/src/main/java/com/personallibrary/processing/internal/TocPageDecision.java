@@ -153,7 +153,8 @@ class TocPageDecision {
             callId = stored.get().callId();
         } else {
             context.checkActive();
-            DecisionOutcome outcome = classification.decide(DecisionCall.of(DECISION, Map.of("pages", pages),
+            DecisionOutcome outcome = classification.decide(DecisionCall.of(DECISION,
+                    Map.of("boundary", Boundary.of(json.writeValueAsString(pages)), "pages", pages),
                     CallContext.of(PURPOSE).forBook(bookId.value())));
             accepted = accepted(numbers(outcome.acceptedItems("isContents")),
                     numbers(outcome.acceptedItems("continuesContents")));

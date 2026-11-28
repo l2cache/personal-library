@@ -11,8 +11,11 @@ class SectionKindHeuristicTest {
 
     @Test
     void keywordsAndLevelsDecideWhenTheDecisionDoesNot() {
-        assertThat(SectionKindHeuristic.kind("Index", 1)).isEqualTo(Kind.BACK_MATTER);
-        assertThat(SectionKindHeuristic.kind("Bibliography", 1)).isEqualTo(Kind.BACK_MATTER);
+        assertThat(SectionKindHeuristic.kind("Index", 1)).isEqualTo(Kind.INDEX);
+        assertThat(SectionKindHeuristic.kind("Bibliography", 1)).isEqualTo(Kind.BIBLIOGRAPHY);
+        assertThat(SectionKindHeuristic.kind("References", 1)).isEqualTo(Kind.BIBLIOGRAPHY);
+        assertThat(SectionKindHeuristic.kind("Glossary", 1)).isEqualTo(Kind.GLOSSARY);
+        assertThat(SectionKindHeuristic.kind("Table of Contents", 1)).isEqualTo(Kind.CONTENTS);
         assertThat(SectionKindHeuristic.kind("Notes", 1)).isEqualTo(Kind.BACK_MATTER);
         assertThat(SectionKindHeuristic.kind("Preface", 1)).isEqualTo(Kind.FRONT_MATTER);
         assertThat(SectionKindHeuristic.kind("Acknowledgements", 1)).isEqualTo(Kind.FRONT_MATTER);

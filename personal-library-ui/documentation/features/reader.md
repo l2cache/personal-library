@@ -50,12 +50,15 @@ The integrated PDF reader. Code in `src/features/reader`.
 ## Contents sidebar
 
 When the service found sections that are not synthetic page blocks (`GET /api/books/{id}/sections`, `source` TOC,
-OUTLINE or HEADINGS), the sidebar shows them as a tree (`features/contents/TocSidebar.tsx`, `data-testid="toc"`, entries
-`toc-entry`): the title, the page as `p. <printed> · PDF <n>`, a badge for part, front matter, back matter and appendix.
-A click goes to the section's first PDF page (history entry like any move). A section whose page could not be found is
-shown disabled with "page not found". A segmented control (`sidebar-switch`) switches to the PDF's own outline. Without
-sections (not yet built, or only synthetic blocks) the sidebar is the PDF outline alone. The sections are refreshed when
-processing reaches a new status (`queryKeys.bookSections`). Tests: `TocSidebar.test.tsx`, `e2e/toc.spec.ts`.
+OUTLINE or HEADINGS), the sidebar shows them as a tree (`features/contents/TocSidebar.tsx`, `data-testid="toc"`,
+entries `toc-entry`): the title, the page as `p. <printed> · PDF <n>`, and a badge for the kinds worth naming (part,
+front matter, contents, appendix, bibliography, index, glossary, back matter; not when it repeats the title). A click
+goes to the section's first PDF page (history entry like any move). A section whose page could not be found is shown
+disabled with "page not found". A segmented control (`sidebar-switch`) switches to the PDF's own outline. While the
+sections load the sidebar shows a small loader (`ReaderSidebar.tsx`, `sidebar-loading`), not the PDF outline, so that
+it does not flash and then change. When the book has no sections, or only synthetic blocks, the sidebar is the PDF
+outline alone. The sections are refreshed when processing reaches a new status (`queryKeys.bookSections`). Tests:
+`TocSidebar.test.tsx`, `ReaderSidebar.test.tsx`, `e2e/toc.spec.ts`.
 
 ## Text layer
 

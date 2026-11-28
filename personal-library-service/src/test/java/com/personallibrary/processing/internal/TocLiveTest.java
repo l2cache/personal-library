@@ -164,6 +164,34 @@ class TocLiveTest extends AbstractSectionIT {
         assertThat(tree(bothBook).sections()).hasSizeGreaterThanOrEqualTo(12);
     }
 
+    @Test
+    void liveLongContentsAndTwinContentsPages() throws Exception {
+        // 600 entries on 20 pages given by the owner: more than one answer holds, so the parse goes in batches
+        UUID longBook = upload(TocBooks.longContents("live-long-" + System.nanoTime(), 600, 30), "\"tocPages\":\"2-21\"");
+        // two pages that look like a contents: one with the heading and a list that does not fit the book, one
+        // with the real chapters; the stage reads the next candidate when the first cannot be placed
+        UUID twinBook = upload(TocBooks.twinContents("live-twins-" + System.nanoTime()));
+        engine.runUntilIdle();
+
+        System.out.println("LIVE ==== long contents ====");
+        System.out.println("LIVE stages " + jobStatuses(longBook));
+        System.out.println("LIVE TOC_PARSE: " + stageSummary(longBook, "TOC_PARSE"));
+        System.out.println("LIVE SECTION_MAP: " + stageSummary(longBook, "SECTION_MAP"));
+        for (Map<String, Object> call : jdbc.queryForList("""
+                SELECT purpose, status, input_tokens, output_tokens, latency_ms FROM llm_call WHERE book_id = ?
+                ORDER BY started_at""", longBook)) {
+            System.out.println("LIVE   call " + call);
+        }
+        report("twin contents pages", twinBook);
+        System.out.println("LIVE twin location " + jdbc.queryForMap(
+                "SELECT source, page_ranges, ambiguous, candidates::text AS candidates, decision_call_id "
+                        + "FROM toc_location WHERE book_id = ?", twinBook));
+
+        assertThat(stageStatus(longBook, "TOC_PARSE")).isEqualTo("DONE");
+        assertThat(stageStatus(longBook, "SECTION_MAP")).isEqualTo("DONE");
+        assertThat(tree(twinBook).source()).isEqualTo(SectionTree.Source.TOC);
+    }
+
     private static String[] concat(String heading, List<String> entries) {
         List<String> lines = new ArrayList<>();
         lines.add(heading);

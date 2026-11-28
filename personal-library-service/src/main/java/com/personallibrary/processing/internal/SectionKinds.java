@@ -13,6 +13,7 @@ import com.personallibrary.model.DecisionCall;
 import com.personallibrary.model.DecisionOutcome;
 import com.personallibrary.model.PromptRepository;
 import com.personallibrary.processing.SectionTree.Kind;
+import com.personallibrary.processing.StageCancelledException;
 import com.personallibrary.processing.StageContext;
 import com.personallibrary.processing.StageKey;
 import com.personallibrary.shared.BookId;
@@ -39,8 +40,12 @@ class SectionKinds {
     record EntryInfo(String title, int depth, String page) {
     }
 
-    /** @param kinds one per entry, null where the decision accepted no kind; @param callId the decision's first row */
-    record Decided(List<Kind> kinds, UUID callId) {
+    /**
+     * @param kinds   one per entry, null where the decision accepted no kind
+     * @param callId  the decision's first row
+     * @param failure why the decision could not be asked (every kind is then null), or null
+     */
+    record Decided(List<Kind> kinds, UUID callId, String failure) {
     }
 
     private final ClassificationGateway classification;
@@ -79,10 +84,26 @@ class SectionKinds {
                 kinds.add(node.isNull() ? null : Kind.valueOf(node.asString()));
             }
             if (kinds.size() == entries.size()) {
-                return new Decided(kinds, stored.get().callId());
+                return new Decided(kinds, stored.get().callId(), null);
             }
         }
         context.checkActive();
+        try {
+            return ask(context, bookId, bookTitle, entries, outline, hash);
+        } catch (StageCancelledException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // A vendor that fails must not lose the tree: the keyword rule decides, and the stage says so.
+            List<Kind> none = new ArrayList<>();
+            entries.forEach(x -> none.add(null));
+            String reason = e instanceof com.personallibrary.shared.ApiException api ? api.code()
+                    : e.getClass().getSimpleName();
+            return new Decided(none, null, reason);
+        }
+    }
+
+    private Decided ask(StageContext context, BookId bookId, String bookTitle, List<EntryInfo> entries,
+            String outline, String hash) {
         List<Map<String, Object>> items = new ArrayList<>();
         for (int i = 0; i < entries.size(); i++) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -93,6 +114,7 @@ class SectionKinds {
             items.add(item);
         }
         Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("boundary", Boundary.of(outline));
         variables.put("title", bookTitle == null ? "" : bookTitle);
         variables.put("outline", outline);
         variables.put("entries", items);
@@ -108,7 +130,7 @@ class SectionKinds {
             StageResults.save(t, bookId, StageKey.SECTION_MAP, PURPOSE, hash, result, callId);
             return null;
         });
-        return new Decided(kinds, callId);
+        return new Decided(kinds, callId, null);
     }
 
     private static Kind kindOf(DecisionOutcome outcome, String key) {

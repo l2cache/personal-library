@@ -6,41 +6,48 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalInt;
-import java.util.Set;
 
+import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.PageBasis;
 import com.personallibrary.processing.internal.SectionMapper.Entry;
 import com.personallibrary.processing.internal.SectionMapper.Node;
 import com.personallibrary.processing.internal.SectionMapper.PageFacts;
+import com.personallibrary.processing.internal.SectionMapper.Run;
 
 import org.junit.jupiter.api.Test;
 
 class SectionMapperTest {
 
-    /** A book of 100-character pages; headings maps a PDF page to the first line of its text; labels may be null. */
-    private static final class Book {
+    /** A book of short pages; headings maps a PDF page to the lines that start its text; labels may be null. */
+    static final class Book {
         final List<PageFacts> facts = new ArrayList<>();
         final Map<Integer, String> texts = new HashMap<>();
+        final long end;
 
         Book(int pages, Map<Integer, String> headings, java.util.function.IntFunction<String> label) {
             long offset = 0;
             for (int p = 1; p <= pages; p++) {
                 String text = (headings.containsKey(p) ? headings.get(p) + "\n" : "") + "x".repeat(60);
                 texts.put(p, text);
-                long end = offset + text.codePointCount(0, text.length());
-                facts.add(new PageFacts(p, offset, end, label.apply(p), SectionMapper.topOf(text)));
-                offset = end + 1;
+                long pageEnd = offset + text.codePointCount(0, text.length());
+                facts.add(new PageFacts(p, offset, pageEnd, label.apply(p), SectionMapper.topOf(text)));
+                offset = pageEnd + 1;
             }
+            end = facts.get(pages - 1).charEnd();
         }
 
-        SectionMapper.Result map(List<Entry> entries, boolean labelsUsable, Set<Integer> toc, OptionalInt tocFirst) {
-            return SectionMapper.map(entries, facts, labelsUsable, texts::get, toc, tocFirst);
+        SectionMapper.Result map(List<Entry> entries, boolean labelsUsable, List<Run> contents) {
+            return SectionMapper.map(entries, facts, labelsUsable, texts::get, contents, PageBasis.OUTLINE);
         }
     }
 
     private static Entry e(String title, int level, String printed) {
         return new Entry(title, level, printed, null);
+    }
+
+    /** The listed entries of a result, without the sections the mapper created. */
+    static List<Node> entries(SectionMapper.Result result) {
+        return result.nodes().stream().filter(n -> n.kind() == null).toList();
     }
 
     @Test
@@ -49,16 +56,72 @@ class SectionMapperTest {
         Book book = new Book(30, Map.of(3, "Chapter 1 Memory", 10, "Chapter 2 Attention", 20, "Index"),
                 p -> p >= 3 && p <= 28 ? Integer.toString(p - 2) : null);
 
-        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Chapter 2 Attention", 1, "8"), e("Index", 1, "18")),
-                true, Set.of(29, 30), OptionalInt.of(29));
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Chapter 2 Attention", 1, "8"),
+                e("Index", 1, "18")), true, List.of(new Run(29, 30)));
 
-        assertThat(result.nodes()).extracting(Node::pdfStart).containsExactly(3, 10, 20);
-        assertThat(result.nodes()).extracting(Node::basis).containsOnly(PageBasis.LABEL);
-        // the last section ends before the contents, not with the book
-        Node index = result.nodes().get(2);
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(3, 10, 20);
+        assertThat(entries(result)).extracting(Node::basis).containsOnly(PageBasis.LABEL);
+        // the last section ends where the contents begin; the contents run to the end of the book
+        Node index = entries(result).get(2);
         assertThat(index.charEnd()).isEqualTo(book.facts.get(28).charStart());
         assertThat(index.pdfEnd()).isEqualTo(28);
-        assertThat(result.nodes().get(0).charEnd()).isEqualTo(result.nodes().get(1).charStart());
+        assertThat(result.nodes()).extracting(Node::kind).containsExactly(Kind.FRONT_MATTER, null, null, null,
+                Kind.CONTENTS);
+        assertThat(result.nodes().get(0).charStart()).isZero();
+        assertThat(result.nodes().get(0).charEnd()).isEqualTo(book.facts.get(2).charStart());
+        assertThat(result.nodes().get(4).charEnd()).isEqualTo(book.end);
+    }
+
+    @Test
+    void textAfterTheContentsPagesAtTheBackIsBackMatter() {
+        Book book = new Book(30, Map.of(3, "Chapter 1 Memory", 10, "Chapter 2 Attention"),
+                p -> p >= 3 ? Integer.toString(p - 2) : null);
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Chapter 2 Attention", 1, "8")), true,
+                List.of(new Run(26, 27)));
+
+        assertThat(result.nodes()).extracting(Node::kind).containsExactly(Kind.FRONT_MATTER, null, null,
+                Kind.CONTENTS, Kind.BACK_MATTER);
+        assertThat(result.nodes().get(4).charStart()).isEqualTo(book.facts.get(27).charStart());
+        assertThat(result.nodes().get(4).charEnd()).isEqualTo(book.end);
+    }
+
+    @Test
+    void frontContentsAreASectionBetweenTwoPiecesOfFrontMatter() {
+        Book book = new Book(20, Map.of(6, "Chapter 1 Memory", 12, "Chapter 2 Attention"), p -> null);
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Chapter 2 Attention", 1, "7")), false,
+                List.of(new Run(3, 3)));
+
+        assertThat(result.nodes()).extracting(Node::kind).containsExactly(Kind.FRONT_MATTER, Kind.CONTENTS,
+                Kind.FRONT_MATTER, null, null);
+        assertThat(result.nodes().get(1).pdfStart()).isEqualTo(3);
+        assertThat(result.nodes().get(2).pdfStart()).isEqualTo(4);
+    }
+
+    @Test
+    void anUnlistedIndexAndBibliographyAreFoundByTheirHeading() {
+        Book book = new Book(30, Map.of(3, "Chapter 1 Memory", 10, "Chapter 2 Attention", 26, "Bibliography",
+                29, "Index"), p -> Integer.toString(p - 2));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Chapter 2 Attention", 1, "8")), true,
+                List.of());
+
+        assertThat(result.nodes()).extracting(Node::kind).containsExactly(Kind.FRONT_MATTER, null, null,
+                Kind.BIBLIOGRAPHY, Kind.INDEX);
+        assertThat(result.nodes().get(2).charEnd()).isEqualTo(book.facts.get(25).charStart());
+        assertThat(result.nodes().get(3).pdfStart()).isEqualTo(26);
+        assertThat(result.nodes().get(4).pdfStart()).isEqualTo(29);
+    }
+
+    @Test
+    void anIndexThatTheContentsListIsNotCreatedTwice() {
+        Book book = new Book(20, Map.of(3, "Chapter 1 Memory", 18, "Index"), p -> Integer.toString(p - 2));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1"), e("Index", 1, "16")), true, List.of());
+
+        assertThat(result.nodes()).extracting(n -> n.entry().title()).containsExactly("Front matter",
+                "Chapter 1 Memory", "Index");
     }
 
     @Test
@@ -66,11 +129,87 @@ class SectionMapperTest {
         Book book = new Book(30, Map.of(5, "Memory systems", 12, "Attention span", 20, "Language use"), p -> null);
 
         var result = book.map(List.of(e("Memory systems", 1, "1"), e("Attention span", 1, "8"),
-                e("Language use", 1, "16")), false, Set.of(), OptionalInt.empty());
+                e("Language use", 1, "16")), false, List.of());
 
         assertThat(result.offset()).isEqualTo(4);
-        assertThat(result.nodes()).extracting(Node::pdfStart).containsExactly(5, 12, 20);
-        assertThat(result.nodes()).extracting(Node::basis).containsOnly(PageBasis.OFFSET);
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(5, 12, 20);
+        assertThat(entries(result)).extracting(Node::basis).containsOnly(PageBasis.OFFSET);
+    }
+
+    @Test
+    void aPrintedPageBetweenTwoLabelledPagesOfOneRunIsInterpolated() {
+        // printed 24 and 26 are labelled (PDF pages 26 and 28), 25 is not: PDF page 27
+        Book book = new Book(40, Map.of(27, "Chapter 9 Reasoning", 36, "Chapter 10 Judgement"),
+                p -> p == 26 || p == 28 ? Integer.toString(p - 2) : p > 30 ? Integer.toString(p - 2) : null);
+
+        var result = book.map(List.of(e("Chapter 9 Reasoning", 1, "25"), e("Chapter 10 Judgement", 1, "34")), true,
+                List.of());
+
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(27, 36);
+        assertThat(entries(result).get(0).basis()).isEqualTo(PageBasis.INTERPOLATED);
+        assertThat(entries(result).get(1).basis()).isEqualTo(PageBasis.LABEL);
+    }
+
+    @Test
+    void interpolationNeverCrossesAnOffsetChange() {
+        // labels 24 on PDF page 26 and 26 on PDF page 30: the pages in between are not one run, 25 is not guessed
+        Book book = new Book(40, Map.of(), p -> p == 26 ? "24" : p == 30 ? "26" : null);
+
+        var result = book.map(List.of(e("Alpha", 1, "24"), e("Beta", 1, "25"), e("Gamma", 1, "26")), true,
+                List.of());
+
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(26, null, 30);
+    }
+
+    @Test
+    void severalSectionsOnOnePageSplitAtTheirHeadings() {
+        String page = "Chapter 1 Memory\nSome words about memory.\nChapter 2 Attention\nWords about attention.";
+        Book book = new Book(6, Map.of(3, page), p -> Integer.toString(p));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "3"), e("Chapter 2 Attention", 1, "3")), true,
+                List.of());
+
+        List<Node> nodes = entries(result);
+        long pageStart = book.facts.get(2).charStart();
+        assertThat(nodes.get(0).charStart()).isEqualTo(pageStart);
+        assertThat(nodes.get(1).charStart()).isEqualTo(pageStart + "Chapter 1 Memory\nSome words about memory.\n".length());
+        assertThat(nodes.get(0).charEnd()).isEqualTo(nodes.get(1).charStart());
+        assertThat(nodes.get(0).pdfStart()).isEqualTo(3);
+        assertThat(nodes.get(1).pdfStart()).isEqualTo(3);
+    }
+
+    @Test
+    void aSecondEntryOnTheSamePageWithoutAHeadingIsLeftUnresolvedNotEmpty() {
+        Book book = new Book(6, Map.of(3, "Chapter 1 Memory"), p -> Integer.toString(p));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "3"), e("Something not on the page", 1, "3"),
+                e("Chapter 3", 1, "5")), true, List.of());
+
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(3, null, 5);
+        assertThat(entries(result).get(0).charEnd()).isGreaterThan(entries(result).get(0).charStart());
+    }
+
+    @Test
+    void romanAndArabicLabelsDoNotCollide() {
+        // pages 1-4 are i-iv, page 5 on is 1, 2, ...; "1" is page 5, not page 1, and "iv" is page 4
+        Book book = new Book(20, Map.of(4, "Preface", 5, "Chapter 1 Memory", 9, "Chapter 2 Attention"),
+                p -> p <= 4 ? new String[] {"i", "ii", "iii", "iv"}[p - 1] : Integer.toString(p - 4));
+
+        var result = book.map(List.of(e("Preface", 1, "iv"), e("Chapter 1 Memory", 1, "1"),
+                e("Chapter 2 Attention", 1, "5")), true, List.of());
+
+        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(4, 5, 9);
+    }
+
+    @Test
+    void aRestartedNumberingPicksThePageThatShowsTheTitle() {
+        // the label "1" is on pages 2 and 5; the chapter is on page 5
+        Book book = new Book(10, Map.of(2, "Foreword", 5, "Chapter 1 Memory"),
+                p -> p < 5 ? Integer.toString(p - 1) : Integer.toString(p - 4));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "1")), true, List.of());
+
+        assertThat(entries(result).get(0).pdfStart()).isEqualTo(5);
     }
 
     @Test
@@ -79,14 +218,16 @@ class SectionMapperTest {
                 p -> Integer.toString(p));
 
         var result = book.map(List.of(e("Part One", 1, "2"), e("Chapter 1", 2, "3"), e("Chapter 2", 2, "6"),
-                e("Part Two", 1, "12")), true, Set.of(), OptionalInt.empty());
+                e("Part Two", 1, "12")), true, List.of());
 
-        assertThat(result.nodes()).extracting(Node::depth).containsExactly(1, 2, 2, 1);
-        assertThat(result.nodes()).extracting(Node::parent).containsExactly(-1, 0, 0, -1);
-        Node part = result.nodes().get(0);
-        assertThat(part.pdfStart()).isEqualTo(2);
-        assertThat(part.charEnd()).isEqualTo(result.nodes().get(3).charStart());
-        assertThat(result.nodes().get(2).charEnd()).isEqualTo(result.nodes().get(3).charStart());
+        List<Node> nodes = entries(result);
+        assertThat(nodes).extracting(Node::depth).containsExactly(1, 2, 2, 1);
+        assertThat(nodes.get(1).parent()).isEqualTo(nodes.get(0).index());
+        assertThat(nodes.get(2).parent()).isEqualTo(nodes.get(0).index());
+        assertThat(nodes.get(3).parent()).isEqualTo(-1);
+        assertThat(nodes.get(0).pdfStart()).isEqualTo(2);
+        assertThat(nodes.get(0).charEnd()).isEqualTo(nodes.get(3).charStart());
+        assertThat(nodes.get(2).charEnd()).isEqualTo(nodes.get(3).charStart());
     }
 
     @Test
@@ -94,14 +235,15 @@ class SectionMapperTest {
         Book book = new Book(30, Map.of(), p -> Integer.toString(p));
 
         var result = book.map(List.of(e("A", 1, "3"), e("B", 1, "25"), e("C", 1, "9"), e("D", 1, "12"),
-                e("E", 1, "400")), true, Set.of(), OptionalInt.empty());
+                e("E", 1, "400")), true, List.of());
 
+        List<Node> nodes = entries(result);
         // B (25) breaks the order of 3, 9, 12; E does not exist
-        assertThat(result.nodes()).extracting(Node::pdfStart).containsExactly(3, null, 9, 12, null);
-        assertThat(result.nodes().get(1).basis()).isEqualTo(PageBasis.UNRESOLVED);
-        assertThat(result.nodes().get(1).charStart()).isNull();
+        assertThat(nodes).extracting(Node::pdfStart).containsExactly(3, null, 9, 12, null);
+        assertThat(nodes.get(1).basis()).isEqualTo(PageBasis.UNRESOLVED);
+        assertThat(nodes.get(1).charStart()).isNull();
         // the unresolved ones do not cut the ranges of the others
-        assertThat(result.nodes().get(0).charEnd()).isEqualTo(result.nodes().get(2).charStart());
+        assertThat(nodes.get(0).charEnd()).isEqualTo(nodes.get(2).charStart());
     }
 
     @Test
@@ -110,10 +252,10 @@ class SectionMapperTest {
                 p -> Integer.toString(p));
 
         var result = book.map(List.of(e("Chapter One", 1, "4"), e("Interlude about time", 1, null),
-                e("Chapter Two", 1, "15")), true, Set.of(), OptionalInt.empty());
+                e("Chapter Two", 1, "15")), true, List.of());
 
-        assertThat(result.nodes().get(1).pdfStart()).isEqualTo(9);
-        assertThat(result.nodes().get(1).basis()).isEqualTo(PageBasis.HEADING);
+        assertThat(entries(result).get(1).pdfStart()).isEqualTo(9);
+        assertThat(entries(result).get(1).basis()).isEqualTo(PageBasis.HEADING);
     }
 
     @Test
@@ -121,9 +263,36 @@ class SectionMapperTest {
         Book book = new Book(10, Map.of(5, "Chapter 7 Memory"), p -> Integer.toString(p));
 
         // the contents say page 4 but the heading is on page 5
-        var result = book.map(List.of(e("Chapter 7 Memory", 1, "4")), true, Set.of(), OptionalInt.empty());
+        var result = book.map(List.of(e("Chapter 7 Memory", 1, "4")), true, List.of());
 
-        assertThat(result.nodes().get(0).pdfStart()).isEqualTo(5);
+        assertThat(entries(result).get(0).pdfStart()).isEqualTo(5);
+    }
+
+    @Test
+    void theNeighbourPageShiftNeverGoesPastTheNextEntry() {
+        // entry A says page 4 but its heading is on page 5, where entry B (page 5) also starts after it: A moves to 5,
+        // and B stays behind A on the page; the starts do not run backwards
+        Map<Integer, String> headings = Map.of(5, "Chapter A Alpha\nwords\nChapter B Beta");
+        Book book = new Book(10, headings, p -> Integer.toString(p));
+
+        var result = book.map(List.of(e("Chapter A Alpha", 1, "4"), e("Chapter B Beta", 1, "5")), true, List.of());
+
+        List<Node> nodes = entries(result);
+        assertThat(nodes.get(0).charStart()).isLessThan(nodes.get(1).charStart());
+        assertThat(nodes.get(0).charEnd()).isEqualTo(nodes.get(1).charStart());
+    }
+
+    @Test
+    void aSectionWithoutAPageKeepsItsResolvedChildrenInsideTheirResolvedParent() {
+        Book book = new Book(30, Map.of(3, "Chapter 1 Memory", 5, "1.2 Recall", 8, "1.2.1 Cues"), p -> Integer.toString(p));
+
+        // 1.1 cannot be placed; 1.2 is a resolved child of an unresolved level in between
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "3"), e("1.1 Unplaced", 2, "999"),
+                e("1.1.1 Deep", 3, "998"), e("1.2 Recall", 2, "5"), e("1.2.1 Cues", 3, "8")), true, List.of());
+
+        List<Node> nodes = entries(result);
+        assertThat(nodes).extracting(Node::pdfStart).containsExactly(3, null, null, 5, 8);
+        assertThat(nodes.get(0).charEnd()).isEqualTo(result.nodes().get(result.nodes().size() - 1).charEnd());
     }
 
     @Test
@@ -136,5 +305,14 @@ class SectionMapperTest {
         assertThat(SectionMapper.findHeading(text, "Language", false)).isEmpty();
         // code points, not UTF-16 units
         assertThat(SectionMapper.findHeading("😀 x\nMemory", "Memory", false)).hasValue(4);
+    }
+
+    @Test
+    void findHeadingWantsTheWholeLineNotALongerTitleThatStartsWithIt() {
+        assertThat(SectionMapper.findHeading("Memory systems\nbody", "Memory", true)).isEmpty();
+        assertThat(SectionMapper.findHeading("Memory\nbody", "Memory", true)).hasValue(0);
+        // a running page number after the title is not part of it
+        assertThat(SectionMapper.findHeading("Memory 45\nbody", "Memory", true)).hasValue(0);
+        assertThat(SectionMapper.findHeading("Memory iv\nbody", "Memory", true)).hasValue(0);
     }
 }

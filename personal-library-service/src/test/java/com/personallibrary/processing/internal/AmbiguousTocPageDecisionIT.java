@@ -74,4 +74,23 @@ class AmbiguousTocPageDecisionIT extends AbstractSectionIT {
         assertThat(location.ranges()).containsExactly(new PageRange(58, 58));
         assertThat(calls(id, "TOC_PAGE")).isZero();
     }
+
+    @Test
+    void aFailingDecisionKeepsTheScorersRunAndTheTreeStillUsesTheRealContents() throws Exception {
+        controls.failTocPage = true;
+        UUID id = upload(twoContentsLikeRuns("ambiguous-failing-" + System.nanoTime()));
+        engine.runUntilIdle();
+
+        // the decision could not be asked: the scorer's first run (the scrambled page 3) is the located contents ...
+        TocLocation location = processing.tocLocation(bookId(id)).orElseThrow();
+        assertThat(stageStatus(id, "TOC_LOCATE")).isEqualTo("DONE");
+        assertThat(location.ranges()).containsExactly(new PageRange(3, 3));
+        assertThat(stageSummary(id, "TOC_LOCATE")).contains("the decision failed");
+        // ... it cannot be placed, so the next ranked candidate is read as well (this book has no headings to place
+        // either list, so the tree falls back to blocks of pages and says what it tried)
+        assertThat(stageStatus(id, "SECTION_MAP")).isEqualTo("DONE");
+        assertThat(stageSummary(id, "SECTION_MAP")).contains("contents on PDF pages 3").contains("not usable")
+                .contains("contents on PDF pages 58");
+        assertThat(calls(id, "TOC_PARSE")).isEqualTo(2);
+    }
 }

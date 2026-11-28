@@ -21,15 +21,20 @@ final class SectionKindHeuristic {
             "(?i)^(appendix|appendices|annex|anhang|annexe|ap[eé]ndice|appendice)\\b.*");
     private static final Pattern NUMBER_PREFIX = Pattern.compile("^[\\divxlc]+[.:)]?\\s+");
     private static final List<String> FRONT = List.of("preface", "foreword", "prologue", "acknowledgements",
-            "acknowledgments", "dedication", "contents", "table of contents", "introduction", "about this book",
-            "how to use this book", "list of figures", "list of tables", "list of illustrations", "abbreviations",
-            "vorwort", "einleitung", "inhalt", "avant-propos", "préface", "prefacio", "prefazione", "wstęp",
+            "acknowledgments", "dedication", "introduction", "about this book", "how to use this book",
+            "abbreviations", "vorwort", "einleitung", "avant-propos", "préface", "prefacio", "prefazione", "wstęp",
             "title page", "copyright", "half title", "note to the reader");
-    private static final List<String> BACK = List.of("index", "bibliography", "references", "glossary", "notes",
-            "endnotes", "about the author", "about the authors", "further reading", "afterword", "epilogue",
-            "colophon", "credits", "literatur", "literaturverzeichnis", "register", "bibliographie",
-            "bibliografía", "bibliografia", "works cited", "suggested reading", "postscript",
-            "selected bibliography");
+    private static final List<String> CONTENTS = List.of("contents", "table of contents", "brief contents",
+            "detailed contents", "list of figures", "list of tables", "list of illustrations", "inhalt",
+            "inhaltsverzeichnis", "table des matières", "sommaire", "índice general", "indice generale");
+    private static final List<String> INDEX = List.of("index", "subject index", "name index", "author index",
+            "register", "sachregister", "index of names");
+    private static final List<String> BIBLIOGRAPHY = List.of("bibliography", "references", "works cited",
+            "further reading", "suggested reading", "selected bibliography", "literatur", "literaturverzeichnis",
+            "bibliographie", "bibliografía", "bibliografia");
+    private static final List<String> GLOSSARY = List.of("glossary", "glossar", "glossaire", "glosario", "glossario");
+    private static final List<String> BACK = List.of("notes", "endnotes", "about the author", "about the authors",
+            "afterword", "epilogue", "colophon", "credits", "postscript");
 
     private SectionKindHeuristic() {
     }
@@ -43,11 +48,25 @@ final class SectionKindHeuristic {
         if (PART.matcher(t).matches() && level <= 2) {
             return Kind.PART;
         }
-        if (level == 1 && matches(plain, BACK)) {
-            return Kind.BACK_MATTER;
-        }
-        if (level == 1 && matches(plain, FRONT)) {
-            return Kind.FRONT_MATTER;
+        if (level == 1) {
+            if (matches(plain, CONTENTS)) {
+                return Kind.CONTENTS;
+            }
+            if (matches(plain, INDEX)) {
+                return Kind.INDEX;
+            }
+            if (matches(plain, BIBLIOGRAPHY)) {
+                return Kind.BIBLIOGRAPHY;
+            }
+            if (matches(plain, GLOSSARY)) {
+                return Kind.GLOSSARY;
+            }
+            if (matches(plain, BACK)) {
+                return Kind.BACK_MATTER;
+            }
+            if (matches(plain, FRONT)) {
+                return Kind.FRONT_MATTER;
+            }
         }
         return level <= 1 ? Kind.CHAPTER : Kind.SECTION;
     }

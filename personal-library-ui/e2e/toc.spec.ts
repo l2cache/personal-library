@@ -43,7 +43,8 @@ test("chapter 3 in the reader's contents opens its first page, with the contents
 
   await page.goto(`/books/${bookId}/read`);
   const toc = page.getByTestId("toc");
-  await expect(toc.getByTestId("toc-entry")).toHaveCount(6);
+  // six listed entries, the two front pages and the contents page itself
+  await expect(toc.getByTestId("toc-entry")).toHaveCount(8);
   await toc.getByText("Chapter 3 Language").click();
 
   // printed page 9 is PDF page 11: two front pages come first and the book is numbered from the third
@@ -65,12 +66,12 @@ test("the book page lists the chapters with printed and PDF pages and links into
 
   const panel = page.getByTestId("contents-panel");
   await expect(panel).toBeVisible({ timeout: 90_000 });
-  await expect(panel.getByTestId("contents-row")).toHaveCount(6);
+  await expect(panel.getByTestId("contents-row")).toHaveCount(8);
   const row = panel.getByTestId("contents-row").filter({ hasText: "Chapter 2 Attention" });
   await expect(row.getByTestId("contents-page")).toHaveText("p. 5 · PDF 7");
-  await expect(
-    panel.getByTestId("contents-row").filter({ hasText: "Index" }).getByText("Back matter"),
-  ).toBeVisible();
+  // the text no entry lists has sections of its own
+  await expect(panel.getByTestId("contents-row").first()).toContainText("Front matter");
+  await expect(panel.getByTestId("contents-row").last()).toContainText("Contents");
   await row.getByRole("link", { name: "Chapter 2 Attention" }).click();
   await expect(page).toHaveURL(/\/read\?page=7$/);
 });

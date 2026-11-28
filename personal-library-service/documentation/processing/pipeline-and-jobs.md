@@ -87,7 +87,8 @@ row still carries that identity.
 
 `NO_TEXT_LAYER` and `READY` therefore appear only when every stage finished, so a client may stop polling on
 `READY`, `FAILED` and `NO_TEXT_LAYER`. `READY` means "every registered stage finished", which today is "text, printed
-page labels, contents location and the section tree are stored". It does not mean that the book can be used in chat or discovery: no stage sets
+page labels, contents location and the section tree are stored". It does not mean that the book can be used in chat or
+discovery: no stage sets
 such a readiness, and the UI shows `READY` as "text extracted". The stage list in the processing resource says what
 each stage did. When a stage is added to the application, the existing books get its job at the next start and their
 status returns to `RUNNING` until it finishes; the stage list shows why.
@@ -120,6 +121,21 @@ A stage is a Spring bean implementing `Stage`: `key()`, `after()` (its predecess
 `applyBatchResults`. The engine runs every stage through `prepare` + `runOnline`; a stage that does not support batch
 mode runs online in either indexing mode. All methods receive the `StageContext`.
 
+## Soft dependencies, versions and re-queueing
+
+- `Stage.softAfter()` names predecessors that must have finished but whose failure does not block the stage: the claim
+  accepts `DONE`, `SKIPPED`, `FAILED` and `BLOCKED` for them, and `StageRegistry.dependents` (what a failure blocks)
+  ignores them. When a failed stage is retried (`JobEngine.retryFailed`), the stages that soft-depend on it run again.
+  `SECTION_MAP` uses it for `TOC_PARSE`: a contents that cannot be read shows as a failed stage and the section map
+  falls back.
+- `Stage.version()` is the version of a stage's output; `processing_job.stage_version` records the version a job
+  finished with. `JobEngine.enqueue` (every upload, and every startup for every catalog-ready book) queues again the
+  finished jobs whose stage has a higher version, with every stage behind them. Raise it when the output of a stage
+  changes, so that the books processed earlier get the new output.
+- `EXTRACT_TEXT` queues every stage behind it again in the transaction that makes a new text generation: what was
+  computed from the old text (labels, contents, sections) is stale. Stages reuse their stored model answers when the
+  text they were given is unchanged.
+
 ## Rules
 
 - A stage MUST write its output only through `StageContext.fenced` / `complete`. Reason: only they verify that the
@@ -135,7 +151,9 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 - A stage MUST NOT swallow an I/O error as a result for the unit it was processing; it propagates it so the attempt
   fails and is retried.
 - Stage keys MUST match `[A-Z][A-Z0-9_]*`; the claim query inlines them. `StageKey` enforces this.
-- Local stages MUST NOT call a model. A stage that does (`TOC_PARSE`, `SECTION_MAP`, and `TOC_LOCATE` for its tie-break) MUST store each answer through `fenced` with a hash of its input and reuse it on a repeated run ([toc-and-sections.md](toc-and-sections.md)).
+- Local stages MUST NOT call a model. A stage that does (`TOC_PARSE`, `SECTION_MAP`, and `TOC_LOCATE` for its tie-break)
+  MUST store each answer through `fenced` with a hash of its input and reuse it on a repeated run
+  ([toc-and-sections.md](toc-and-sections.md)).
 - The engine MUST NOT be started in a test context that does not drive it: tests set
   `personal-library.processing.workers-enabled=false` (`AbstractIntegrationTest`) and call `runUntilIdle()`.
 

@@ -44,11 +44,17 @@ export function pageText(section: SectionItem): string {
 const KIND_LABEL: Record<string, string> = {
   PART: 'Part',
   FRONT_MATTER: 'Front matter',
-  BACK_MATTER: 'Back matter',
+  CONTENTS: 'Contents',
   APPENDIX: 'Appendix',
+  BIBLIOGRAPHY: 'Bibliography',
+  INDEX: 'Index',
+  GLOSSARY: 'Glossary',
+  BACK_MATTER: 'Back matter',
 }
 
 /** A label for the kinds that are worth showing (chapters and sections are the normal case). */
 export function kindLabel(section: SectionItem): string | null {
-  return KIND_LABEL[section.kind] ?? null
+  const label = KIND_LABEL[section.kind] ?? null
+  // a section called "Index" needs no second "Index" beside it
+  return label && label.toLowerCase() === section.title.trim().toLowerCase() ? null : label
 }

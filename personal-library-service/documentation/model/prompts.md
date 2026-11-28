@@ -74,6 +74,8 @@ Mustache** (an unclosed `{{#section}}` is invalid), and that declared and used v
 Shipped prompts: `system/ping` (the Settings "Test model" button), the decision file `system/ping-decision` (the
 "Test decisions" button) and `catalog/identify-book` (book identification at upload, with the structured-output schema
 `schemas/identify-book.json` named by `output-schema`; see
-[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)). The contents prompt `processing/toc-parse` (schema `schemas/toc-parse.json`) and the decisions `processing/toc-page` and
-`processing/section-kind` belong to [../processing/toc-and-sections.md](../processing/toc-and-sections.md). Each gateway accepts only its own
+[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)). The contents prompt
+`processing/toc-parse` (schema `schemas/toc-parse.json`) and the decisions `processing/toc-page` and
+`processing/section-kind` belong to [../processing/toc-and-sections.md](../processing/toc-and-sections.md). Each gateway
+accepts only its own
 role (`PROMPT_WRONG_ROLE`).

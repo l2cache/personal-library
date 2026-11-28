@@ -14,6 +14,13 @@ abstract class AbstractSectionIT extends AbstractPipelineIT {
 
     @Autowired
     SectionService sectionService;
+    @Autowired
+    TocStubs.Controls controls;
+
+    @org.junit.jupiter.api.AfterEach
+    void resetStubControls() {
+        controls.reset();
+    }
 
     SectionTree tree(UUID book) {
         return sectionService.tree(bookId(book)).orElseThrow();
@@ -27,6 +34,20 @@ abstract class AbstractSectionIT extends AbstractPipelineIT {
 
     List<String> titles(SectionTree tree) {
         return tree.sections().stream().map(Section::title).toList();
+    }
+
+    /** Every character of the book is in the own range of exactly one section: no gap, no overlap. */
+    void assertCoversTheText(UUID book, SectionTree tree) {
+        long end = jdbc.queryForObject("SELECT max(char_end) FROM book_page_active WHERE book_id = ?", Long.class, book);
+        List<SectionTree.CharRange> own = new java.util.ArrayList<>();
+        tree.sections().forEach(s -> own.addAll(tree.ownRanges(s)));
+        own.sort(java.util.Comparator.comparingLong(SectionTree.CharRange::start));
+        long position = 0;
+        for (SectionTree.CharRange range : own) {
+            org.assertj.core.api.Assertions.assertThat(range.start()).as("start of " + range).isEqualTo(position);
+            position = range.end();
+        }
+        org.assertj.core.api.Assertions.assertThat(position).isEqualTo(end);
     }
 
     int calls(UUID book, String purpose) {

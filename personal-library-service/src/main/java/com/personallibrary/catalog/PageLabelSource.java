@@ -6,6 +6,8 @@ public enum PageLabelSource {
     PDF_PAGE_LABELS,
     /** Page numbers read from the headers and footers of the pages and fitted into runs. */
     HEADER_FOOTER,
+    /** Printed labels derived from the table of contents: its entries fit one offset between PDF and printed pages. */
+    TOC_OFFSET,
     /** No labels are known. */
     NONE
 }

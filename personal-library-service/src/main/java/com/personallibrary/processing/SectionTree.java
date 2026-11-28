@@ -6,16 +6,24 @@ import java.util.UUID;
 
 /**
  * The sections of a book: the chapters and sections its table of contents lists (or, failing that, its PDF outline,
- * its headings, or fixed-size blocks of pages), as a tree in document order.
+ * its headings, or fixed-size blocks of pages), as a tree in document order, plus explicit sections for the text no
+ * entry lists (front matter, the contents pages, an unlisted index or bibliography, back matter).
  *
  * <p>{@link #sections()} is flat and in pre-order: a parent comes before its children and {@code ordinal} counts from
- * 0. A section's character range includes the ranges of its children; {@link #ownRanges} gives the parts that belong to
- * the section itself. A section whose start could not be placed in the book ({@link PageBasis#UNRESOLVED}) has no
- * page and no character range: the gap is explicit, nothing is guessed.
+ * 0. A section's character range includes the ranges of the sections below it; {@link #ownRanges} gives the parts that
+ * belong to the section itself. A section whose start could not be placed in the book ({@link PageBasis#UNRESOLVED})
+ * has no page and no character range: the gap is explicit, nothing is guessed. For ranges, the children of a resolved
+ * section are its nearest resolved descendants, so an unresolved section in between changes nothing.
  *
- * @param source which strategy built the tree
+ * <p>Invariants of a tree the service stores: the resolved starts do not decrease in pre-order; a resolved section
+ * lies inside its nearest resolved ancestor; no resolved section is empty; and every character of the book is in the
+ * own ranges of exactly one section, so chunking along the tree covers the text once.
+ *
+ * @param source          which strategy built the tree
+ * @param textGeneration  the generation of the extracted text ({@code book_text.generation}) the offsets refer to
+ * @param extractorVersion the version of the extractor that made that text
  */
-public record SectionTree(Source source, List<Section> sections) {
+public record SectionTree(Source source, long textGeneration, String extractorVersion, List<Section> sections) {
 
     public SectionTree {
         sections = List.copyOf(sections);
@@ -23,18 +31,31 @@ public record SectionTree(Source source, List<Section> sections) {
 
     public enum Source { TOC, OUTLINE, HEADINGS, SYNTHETIC }
 
-    public enum Kind { CHAPTER, SECTION, PART, FRONT_MATTER, BACK_MATTER, APPENDIX }
+    /**
+     * What a section is. A decision or a keyword rule picks one for every listed entry; the service itself creates
+     * {@code FRONT_MATTER}, {@code CONTENTS}, {@code BACK_MATTER} and, by heading, {@code INDEX},
+     * {@code BIBLIOGRAPHY} and {@code GLOSSARY} for text no entry lists.
+     */
+    public enum Kind {
+        FRONT_MATTER, CONTENTS, PART, CHAPTER, SECTION, APPENDIX, BIBLIOGRAPHY, INDEX, GLOSSARY, BACK_MATTER
+    }
 
     /** How the page of a section was found. */
     public enum PageBasis {
         /** The printed page of the entry, mapped through the page labels of the book. */
         LABEL,
+        /** The printed page lies between two labelled pages of one consistent run (24 and 26 give 25). */
+        INTERPOLATED,
         /** The printed page of the entry plus the single offset fitted from headings found in the text. */
         OFFSET,
         /** The destination of the PDF outline entry. */
         OUTLINE,
+        /** A heading recognised by its font size. */
+        SCAN,
         /** The title of the entry found at the top of a page (no usable page number). */
         HEADING,
+        /** A section the service derived from its neighbours: front matter, the contents pages, back matter. */
+        IMPLIED,
         /** A fixed block of pages (the fallback that gives every book some boundaries). */
         SYNTHETIC,
         /** The start could not be placed: no page, no range. */
@@ -79,10 +100,30 @@ public record SectionTree(Source source, List<Section> sections) {
     }
 
     /**
-     * The text that belongs to this section itself: its range minus the ranges of its resolved children, in order. A
+     * The nearest resolved descendants of a resolved section: its children, with every unresolved child replaced by
+     * the resolved sections below it. Their ranges lie inside the section's range and do not overlap.
+     */
+    public List<Section> rangeChildren(Section section) {
+        List<Section> result = new ArrayList<>();
+        collect(section.id(), result);
+        return result;
+    }
+
+    private void collect(UUID parentId, List<Section> into) {
+        for (Section child : children(parentId)) {
+            if (child.resolved()) {
+                into.add(child);
+            } else {
+                collect(child.id(), into);
+            }
+        }
+    }
+
+    /**
+     * The text that belongs to this section itself: its range minus the ranges of its range children, in order. A
      * leaf has its whole range; a chapter that opens with text before its first subsection has that text here. Empty
-     * for an unresolved section. Chunking along the tree reads these ranges, so every character of a resolved section
-     * is chunked exactly once.
+     * for an unresolved section. Chunking along the tree reads these ranges, so every character of the book is
+     * chunked exactly once.
      */
     public List<CharRange> ownRanges(Section section) {
         if (!section.resolved()) {
@@ -90,10 +131,7 @@ public record SectionTree(Source source, List<Section> sections) {
         }
         List<CharRange> result = new ArrayList<>();
         long position = section.charStart();
-        for (Section child : children(section.id())) {
-            if (!child.resolved()) {
-                continue;
-            }
+        for (Section child : rangeChildren(section)) {
             if (child.charStart() > position) {
                 result.add(new CharRange(position, child.charStart()));
             }

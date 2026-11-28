@@ -65,8 +65,11 @@ class ExtractTextStage implements Stage {
     private final CacheDirectory cache;
     private final PdfTextExtractor extractor;
     private final JdbcTemplate jdbc;
+    private final org.springframework.beans.factory.ObjectProvider<StageRegistry> registry;
 
-    ExtractTextStage(BookService books, CacheDirectory cache, PdfTextExtractor extractor, JdbcTemplate jdbc) {
+    ExtractTextStage(BookService books, CacheDirectory cache, PdfTextExtractor extractor, JdbcTemplate jdbc,
+            org.springframework.beans.factory.ObjectProvider<StageRegistry> registry) {
+        this.registry = registry;
         this.books = books;
         this.cache = cache;
         this.extractor = extractor;
@@ -156,6 +159,10 @@ class ExtractTextStage implements Stage {
                     PdfTextExtractor.EXTRACTOR_VERSION, totals.pages, totals.chars, totals.textPages, totals.failed,
                     textLayer);
             t.update("DELETE FROM book_page WHERE book_id = ? AND generation <> ?", bookId.value(), generation);
+            // The text is a new generation: what was computed from the old one (labels, contents, sections) is
+            // stale, so every stage behind this one runs again. Their stored model answers are reused when the
+            // text they were given is unchanged.
+            JobRepository.requeue(t, bookId, registry.getObject().dependents(StageKey.EXTRACT_TEXT));
             return outcome;
         });
     }

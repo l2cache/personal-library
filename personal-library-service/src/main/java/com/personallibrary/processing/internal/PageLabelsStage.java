@@ -77,6 +77,7 @@ class PageLabelsStage implements Stage {
             case PDF_PAGE_LABELS -> String.format(Locale.ROOT, "%d labels from the PDF page labels", labelled);
             case HEADER_FOOTER -> String.format(Locale.ROOT, "%d labels inferred from page headers and footers",
                     labelled);
+            case TOC_OFFSET -> throw new IllegalStateException("PAGE_LABELS never derives labels from the contents");
             case NONE -> "No printed page numbers found";
         });
         return context.complete(t -> {

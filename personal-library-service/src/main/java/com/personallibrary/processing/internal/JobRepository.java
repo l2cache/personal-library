@@ -78,17 +78,17 @@ class JobRepository {
      * @param onlyBook     restricts the claim to one book (tests); null: any book
      */
     Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
-            BookId onlyBook) {
+            Map<StageKey, Set<StageKey>> softPredecessors, BookId onlyBook) {
         // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
         String deps = predecessors.entrySet().stream()
-                .map(e -> "('" + e.getKey().value() + "', ARRAY[" + e.getValue().stream()
-                        .map(k -> "'" + k.value() + "'").collect(Collectors.joining(",")) + "]::text[])")
+                .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
+                        + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ")")
                 .collect(Collectors.joining(", "));
         if (deps.isEmpty()) {
             return Optional.empty();
         }
         return jdbc.sql("""
-                WITH deps(stage, after) AS (VALUES %s)
+                WITH deps(stage, after, soft) AS (VALUES %s)
                 UPDATE processing_job j
                 SET reclaims = j.reclaims + CASE WHEN j.status = 'RUNNING' THEN 1 ELSE 0 END,
                     status = 'RUNNING', claims = j.claims + 1, lease_owner = :owner,
@@ -102,6 +102,9 @@ class JobRepository {
                       AND NOT EXISTS (SELECT 1 FROM processing_job p
                                       WHERE p.book_id = c.book_id AND p.stage = ANY (d.after)
                                         AND p.status NOT IN ('DONE', 'SKIPPED'))
+                      AND NOT EXISTS (SELECT 1 FROM processing_job p
+                                      WHERE p.book_id = c.book_id AND p.stage = ANY (d.soft)
+                                        AND p.status NOT IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED'))
                     ORDER BY c.created_at, c.id
                     FOR UPDATE OF c SKIP LOCKED
                     LIMIT 1)
@@ -113,6 +116,11 @@ class JobRepository {
                         IndexingMode.valueOf(rs.getString("mode")), rs.getInt("claims"), rs.getInt("attempts"),
                         rs.getObject("trace_id", UUID.class), owner))
                 .optional();
+    }
+
+    private static String array(Set<StageKey> keys) {
+        return "ARRAY[" + keys.stream().map(k -> "'" + k.value() + "'").collect(Collectors.joining(","))
+                + "]::text[]";
     }
 
     /** Extends the lease while the job is still ours. Returns false when it was taken over. */
@@ -128,13 +136,14 @@ class JobRepository {
      * Marks the job DONE or SKIPPED if this execution still owns it. Stages that complete through
      * {@code StageContext.complete} have done this in their output transaction already.
      */
-    boolean finish(ClaimedJob job, String status, String summary) {
+    boolean finish(ClaimedJob job, String status, String summary, int stageVersion) {
         return jdbc.sql("""
                 UPDATE processing_job
                 SET status = :status, summary = :summary, error = NULL, finished_at = now(), updated_at = now(),
-                    lease_owner = NULL, lease_until = NULL
+                    lease_owner = NULL, lease_until = NULL, stage_version = :version
                 WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
-                .param("status", status).param("summary", summary).param("id", job.id()).param("owner", job.owner())
+                .param("status", status).param("summary", summary).param("version", stageVersion)
+                .param("id", job.id()).param("owner", job.owner())
                 .param("claims", job.claims()).update() > 0;
     }
 
@@ -190,6 +199,46 @@ class JobRepository {
                 UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
                     run_after = now(), finished_at = NULL, updated_at = now()
                 WHERE book_id = :book AND status IN ('FAILED', 'BLOCKED')""").param("book", bookId.value()).update();
+    }
+
+    /** A finished job with the version of its stage code. */
+    record Finished(StageKey stage, String status, int stageVersion) {
+    }
+
+    List<Finished> finished(BookId bookId) {
+        return jdbc.sql("""
+                SELECT stage, status, stage_version FROM processing_job
+                WHERE book_id = :book AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""")
+                .param("book", bookId.value())
+                .query((rs, n) -> new Finished(new StageKey(rs.getString("stage")), rs.getString("status"),
+                        rs.getInt("stage_version"))).list();
+    }
+
+    /**
+     * Puts the finished (DONE, SKIPPED, FAILED, BLOCKED) jobs of these stages back in the queue with a fresh budget.
+     * A job that is running or waiting is left alone. Returns how many were queued.
+     */
+    int requeue(BookId bookId, Collection<StageKey> stages) {
+        if (stages.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql(REQUEUE).param("book", bookId.value())
+                .param("stages", stages.stream().map(StageKey::value).toArray(String[]::new)).update();
+    }
+
+    private static final String REQUEUE = """
+            UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
+                run_after = now(), finished_at = NULL, updated_at = now()
+            WHERE book_id = :book AND stage = ANY (:stages) AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""";
+
+    /** Same as {@link #requeue(BookId, Collection)}, inside the transaction of the caller (a stage's output). */
+    static int requeue(org.springframework.jdbc.core.JdbcTemplate template, BookId bookId,
+            Collection<StageKey> stages) {
+        if (stages.isEmpty()) {
+            return 0;
+        }
+        return template.update(REQUEUE.replace(":book", "?").replace(":stages", "?::text[]"), bookId.value(),
+                stages.stream().map(StageKey::value).toArray(String[]::new));
     }
 
     List<JobRow> rows(BookId bookId) {

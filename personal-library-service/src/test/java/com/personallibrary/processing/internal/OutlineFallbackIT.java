@@ -39,7 +39,7 @@ class OutlineFallbackIT extends AbstractSectionIT {
         assertThat(calls(id, "TOC_PARSE")).isZero();
         SectionTree tree = tree(id);
         assertThat(tree.source()).isEqualTo(SectionTree.Source.OUTLINE);
-        assertThat(titles(tree)).containsExactly("Preface", "Chapter 1 Memory", "1.1 Short term",
+        assertThat(titles(tree)).containsExactly("Front matter", "Preface", "Chapter 1 Memory", "1.1 Short term",
                 "Chapter 2 Attention", "Index");
         var chapter1 = section(tree, "Chapter 1 Memory");
         assertThat(chapter1.pdfPageStart()).isEqualTo(5);
@@ -48,7 +48,7 @@ class OutlineFallbackIT extends AbstractSectionIT {
         assertThat(section(tree, "Preface").printedPageLabel()).isEqualTo("iii");
         assertThat(section(tree, "1.1 Short term").parentId()).isEqualTo(chapter1.id());
         assertThat(section(tree, "Preface").kind()).isEqualTo(Kind.FRONT_MATTER);
-        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.BACK_MATTER);
+        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.INDEX);
         assertThat(calls(id, "SECTION_KIND")).isEqualTo(1);
     }
 
@@ -67,7 +67,8 @@ class OutlineFallbackIT extends AbstractSectionIT {
 
         SectionTree tree = tree(id);
         assertThat(tree.source()).isEqualTo(SectionTree.Source.HEADINGS);
-        assertThat(titles(tree)).containsExactly("Memory", "Short term", "Attention", "Language");
+        assertThat(titles(tree)).containsExactly("Front matter", "Memory", "Short term", "Attention", "Language");
+        assertThat(section(tree, "Memory").pageBasis()).isEqualTo(PageBasis.SCAN);
         assertThat(section(tree, "Short term").level()).isEqualTo(2);
         assertThat(section(tree, "Language").pdfPageStart()).isEqualTo(12);
         assertThat(section(tree, "Language").pdfPageEnd()).isEqualTo(16);

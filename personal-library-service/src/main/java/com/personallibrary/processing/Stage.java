@@ -23,6 +23,24 @@ public interface Stage {
     }
 
     /**
+     * Stages that must have finished, {@code FAILED} included, before this one starts, but whose failure does not
+     * block it: this stage works without their result (or with a fallback) and reads what they stored, if anything.
+     * When such a predecessor is retried after a failure, this stage runs again. Default: none.
+     */
+    default Set<StageKey> softAfter() {
+        return Set.of();
+    }
+
+    /**
+     * The version of the stage's output. A book whose job for this stage finished with a lower version runs the stage
+     * and everything behind it again the next time its jobs are queued (at startup and after an upload), so a change
+     * of what a stage produces reaches the books processed earlier. Raise it when the output changes. Default: 1.
+     */
+    default int version() {
+        return 1;
+    }
+
+    /**
      * Whether the stage reads the extracted text. For a book whose PDF has no usable text layer the engine marks such
      * a stage {@code SKIPPED} (with the reason) instead of running it; stages that do not read the text (cover, PDF
      * page labels, contents from the outline or the owner) keep running. Default: false.

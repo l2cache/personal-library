@@ -83,12 +83,36 @@ public class JobEngine {
         if (jobs.ensureJobs(bookId, mode, registry.order()) > 0) {
             log.info("Queued {} processing stage(s) for book {}", registry.order().size(), bookId);
         }
+        requeueOutdated(bookId);
         refresh(bookId);
+    }
+
+    /**
+     * Queues again the stages whose job finished with an older {@link Stage#version()} than the code now has, with
+     * every stage behind them: a change of what a stage produces reaches the books processed earlier.
+     */
+    private void requeueOutdated(BookId bookId) {
+        java.util.Set<StageKey> outdated = new java.util.LinkedHashSet<>();
+        for (var finished : jobs.finished(bookId)) {
+            if (registry.contains(finished.stage()) && finished.stageVersion() < registry.version(finished.stage())) {
+                outdated.add(finished.stage());
+                outdated.addAll(registry.dependents(finished.stage()));
+            }
+        }
+        if (!outdated.isEmpty()) {
+            int queued = jobs.requeue(bookId, outdated);
+            log.info("Stage(s) {} of book {} changed since they ran; {} job(s) queued again", outdated, bookId, queued);
+        }
     }
 
     /** Puts the failed stages of a book (and the ones blocked behind them) back in the queue. Returns how many. */
     public int retryFailed(BookId bookId) {
+        java.util.Set<StageKey> softBehind = new java.util.LinkedHashSet<>();
+        jobs.finished(bookId).stream().filter(f -> f.status().equals("FAILED") && registry.contains(f.stage()))
+                .forEach(f -> softBehind.addAll(registry.softDependents(f.stage())));
         int count = jobs.retryFailed(bookId);
+        // A stage that worked around a failed one (a fallback) runs again now that the failed one is retried.
+        count += jobs.requeue(bookId, softBehind);
         refresh(bookId);
         return count;
     }
@@ -98,7 +122,7 @@ public class JobEngine {
         List<StageView> stages = jobs.rows(bookId).stream()
                 .filter(row -> registry.contains(row.stage()))
                 .sorted(Comparator.comparingInt(row -> registry.order().indexOf(row.stage())))
-                .map(row -> new StageView(row.stage(), registry.get(row.stage()).after(), row.status(), row.attempts(),
+                .map(row -> new StageView(row.stage(), registry.allPredecessors(row.stage()), row.status(), row.attempts(),
                         row.startedAt(), row.finishedAt(), row.summary(), row.error()))
                 .toList();
         return new ProcessingView(book.indexingStatus(), book.indexingMode(), stages);
@@ -132,7 +156,7 @@ public class JobEngine {
             jobs.block(abandoned.bookId(), registry.dependents(abandoned.stage()));
             refresh(abandoned.bookId());
         }
-        var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), onlyBook);
+        var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), registry.softPredecessors(), onlyBook);
         if (claimed.isEmpty()) {
             return false;
         }
@@ -165,7 +189,7 @@ public class JobEngine {
         Stage stage = registry.get(job.stage());
         RunContext context = new RunContext(job);
         if (stage.requiresTextLayer() && !hasTextLayer(job.bookId())) {
-            if (jobs.finish(job, "SKIPPED", "Skipped: the PDF has no text layer")) {
+            if (jobs.finish(job, "SKIPPED", "Skipped: the PDF has no text layer", stage.version())) {
                 log.info("Stage {} of book {} skipped: no text layer", job.stage(), job.bookId());
             }
             return;
@@ -185,7 +209,7 @@ public class JobEngine {
             heartbeat.interrupt();
             if (context.completed == null) {
                 String status = outcome.kind() == StageOutcome.Kind.SKIPPED ? "SKIPPED" : "DONE";
-                if (!jobs.finish(job, status, outcome.summary())) {
+                if (!jobs.finish(job, status, outcome.summary(), stage.version())) {
                     log.warn("Stage {} of book {} finished after its lease was taken over; the result is discarded",
                             job.stage(), job.bookId());
                 }
@@ -304,7 +328,7 @@ public class JobEngine {
                 lock("FOR UPDATE");
                 StageOutcome result = work.apply(template);
                 String status = result.kind() == StageOutcome.Kind.SKIPPED ? "SKIPPED" : "DONE";
-                if (!jobs.finish(job, status, result.summary())) {
+                if (!jobs.finish(job, status, result.summary(), registry.version(job.stage()))) {
                     throw new StageCancelledException(Reason.LEASE_LOST);
                 }
                 return result;

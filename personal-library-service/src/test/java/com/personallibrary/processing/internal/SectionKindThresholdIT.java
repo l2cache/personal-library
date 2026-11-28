@@ -48,9 +48,10 @@ class SectionKindThresholdIT extends AbstractSectionIT {
 
         SectionTree tree = tree(id);
         assertThat(calls(id, "SECTION_KIND")).isEqualTo(1);
-        assertThat(tree.sections()).allSatisfy(s -> assertThat(s.kindBasis()).isEqualTo(KindBasis.HEURISTIC));
-        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BACK_MATTER);
-        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.BACK_MATTER);
+        assertThat(tree.sections()).filteredOn(s -> s.pageBasis() != SectionTree.PageBasis.IMPLIED)
+                .allSatisfy(s -> assertThat(s.kindBasis()).isEqualTo(KindBasis.HEURISTIC));
+        assertThat(section(tree, "Bibliography").kind()).isEqualTo(Kind.BIBLIOGRAPHY);
+        assertThat(section(tree, "Index").kind()).isEqualTo(Kind.INDEX);
         assertThat(section(tree, "Chapter 2 Attention").kind()).isEqualTo(Kind.CHAPTER);
         assertThat(section(tree, "2.1 Selective attention").kind()).isEqualTo(Kind.SECTION);
     }

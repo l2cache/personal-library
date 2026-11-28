@@ -29,7 +29,9 @@ An offline vendor that serves every role (generation, classification, embeddings
 
 `processing` owns the stubs of its files (`TocStubs`): `processing/toc-parse` answers with a regular expression over the
 contents text, `processing/toc-page` says a page is contents when it lists entries whose page numbers rise, and
-`processing/section-kind` applies the keyword and level rule at confidence 0.8 to 0.9.
+`processing/section-kind` applies the keyword and level rule at confidence 0.8 to 0.9. A test can switch
+`TocStubs.Controls`: a limit on the length of the `processing/toc-parse` answer (a longer one is cut off, so the answer
+is invalid as at a vendor's output limit) and failures of the two decisions.
 
 ## How to add a decider
 

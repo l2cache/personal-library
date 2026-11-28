@@ -30,8 +30,30 @@ class TocStubs {
     private static final Pattern PART = Pattern.compile("(?i)^part\\s+\\S+.*");
     private static final Pattern PAGE_MARK = Pattern.compile("^=== Page (\\d+) ===$", Pattern.MULTILINE);
 
+    /**
+     * What a test can switch in the offline answers: the longest answer of {@code processing/toc-parse} in characters
+     * of JSON (a longer one is cut off, as a vendor does at its output limit), and whether the two decisions fail as
+     * an unavailable vendor does. Everything is off by default.
+     */
+    static final class Controls {
+        volatile int outputCharacters = Integer.MAX_VALUE;
+        volatile boolean failSectionKind;
+        volatile boolean failTocPage;
+
+        void reset() {
+            outputCharacters = Integer.MAX_VALUE;
+            failSectionKind = false;
+            failTocPage = false;
+        }
+    }
+
     @Bean
-    StubResponder tocParseStubResponder(JsonMapper json) {
+    Controls tocStubControls() {
+        return new Controls();
+    }
+
+    @Bean
+    StubResponder tocParseStubResponder(JsonMapper json, Controls controls) {
         return new StubResponder() {
             @Override
             public String promptId() {
@@ -61,7 +83,9 @@ class TocStubs {
                     entry.put("page", m.group("page"));
                     entries.add(entry);
                 }
-                return json.writeValueAsString(Map.of("entries", entries));
+                String answer = json.writeValueAsString(Map.of("entries", entries));
+                int limit = controls.outputCharacters;
+                return answer.length() > limit ? answer.substring(0, limit) : answer;
             }
         };
     }
@@ -86,7 +110,7 @@ class TocStubs {
     }
 
     @Bean
-    StubDecider tocPageStubDecider() {
+    StubDecider tocPageStubDecider(Controls controls) {
         return new StubDecider() {
             @Override
             public String decisionId() {
@@ -95,6 +119,9 @@ class TocStubs {
 
             @Override
             public Map<String, Verdict> decide(Request request) {
+                if (controls.failTocPage) {
+                    throw com.personallibrary.model.ModelException.unavailable("The stub vendor is switched off");
+                }
                 Map<String, String> pages = new LinkedHashMap<>();
                 Matcher marks = PAGE_MARK.matcher(request.state());
                 List<int[]> at = new ArrayList<>();
@@ -117,7 +144,7 @@ class TocStubs {
     }
 
     @Bean
-    StubDecider sectionKindStubDecider() {
+    StubDecider sectionKindStubDecider(Controls controls) {
         return new StubDecider() {
             @Override
             public String decisionId() {
@@ -126,6 +153,9 @@ class TocStubs {
 
             @Override
             public Map<String, Verdict> decide(Request request) {
+                if (controls.failSectionKind) {
+                    throw com.personallibrary.model.ModelException.unavailable("The stub vendor is switched off");
+                }
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
                     String title = between(question.text(), "\"", "\" (level ");

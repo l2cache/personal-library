@@ -29,25 +29,53 @@ public class Sections {
         this.jdbc = jdbc;
     }
 
+    /**
+     * The tree of the book, when it was computed from the text that is active now; empty before the section stage
+     * ran and while the text has a newer generation than the tree (the stage runs again then).
+     */
     public Optional<SectionTree> find(BookId bookId) {
         List<Section> rows = new ArrayList<>();
-        List<String> sources = new ArrayList<>();
-        jdbc.query("""
-                SELECT id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label, pdf_page_start,
-                       pdf_page_end, char_start, char_end, page_basis, source
-                FROM section WHERE book_id = ? ORDER BY ordinal""", rs -> {
-                    rows.add(new Section(rs.getObject("id", UUID.class), rs.getObject("parent_id", UUID.class),
-                            rs.getInt("ordinal"), rs.getInt("level"), Kind.valueOf(rs.getString("kind")),
-                            KindBasis.valueOf(rs.getString("kind_basis")), rs.getString("title"),
-                            rs.getString("printed_page_label"), (Integer) rs.getObject("pdf_page_start"),
-                            (Integer) rs.getObject("pdf_page_end"), (Long) rs.getObject("char_start"),
-                            (Long) rs.getObject("char_end"), PageBasis.valueOf(rs.getString("page_basis"))));
-                    sources.add(rs.getString("source"));
-                }, bookId.value());
+        List<Object[]> head = jdbc.query("""
+                SELECT t.source, t.text_generation, t.extractor_version
+                FROM section_tree t JOIN book_text x ON x.book_id = t.book_id AND x.generation = t.text_generation
+                WHERE t.book_id = ?""", (rs, n) -> new Object[] {rs.getString(1), rs.getLong(2), rs.getString(3)},
+                bookId.value());
+        if (head.isEmpty()) {
+            return Optional.empty();
+        }
+        jdbc.query(SELECT + " WHERE book_id = ? ORDER BY ordinal", rs -> {
+            rows.add(row(rs));
+        }, bookId.value());
         if (rows.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new SectionTree(SectionTree.Source.valueOf(sources.get(0)), rows));
+        return Optional.of(new SectionTree(SectionTree.Source.valueOf((String) head.get(0)[0]),
+                (Long) head.get(0)[1], (String) head.get(0)[2], rows));
+    }
+
+    /** The deepest section whose range holds the character; empty when the tree is not current or has none. */
+    public Optional<Section> sectionAt(BookId bookId, long charOffset) {
+        List<Section> found = jdbc.query(SELECT + " " + """
+                 WHERE book_id = ? AND char_start <= ? AND char_end > ?
+                   AND EXISTS (SELECT 1 FROM section_tree t JOIN book_text x
+                               ON x.book_id = t.book_id AND x.generation = t.text_generation
+                               WHERE t.book_id = section.book_id)
+                 ORDER BY level DESC, char_start DESC LIMIT 1""", (rs, n) -> row(rs), bookId.value(), charOffset,
+                charOffset);
+        return found.stream().findFirst();
+    }
+
+    private static final String SELECT = """
+            SELECT id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label, pdf_page_start,
+                   pdf_page_end, char_start, char_end, page_basis FROM section""";
+
+    private static Section row(java.sql.ResultSet rs) throws SQLException {
+        return new Section(rs.getObject("id", UUID.class), rs.getObject("parent_id", UUID.class),
+                rs.getInt("ordinal"), rs.getInt("level"), Kind.valueOf(rs.getString("kind")),
+                KindBasis.valueOf(rs.getString("kind_basis")), rs.getString("title"),
+                rs.getString("printed_page_label"), (Integer) rs.getObject("pdf_page_start"),
+                (Integer) rs.getObject("pdf_page_end"), (Long) rs.getObject("char_start"),
+                (Long) rs.getObject("char_end"), PageBasis.valueOf(rs.getString("page_basis")));
     }
 
     /** One section to store; {@code parent} is the position in the list of its parent, or -1. */
@@ -56,8 +84,15 @@ public class Sections {
     }
 
     /** Replaces the tree of the book, through the template of the caller's fenced transaction. */
-    static void replace(JdbcTemplate t, BookId bookId, SectionTree.Source source, List<Row> rows) {
+    static void replace(JdbcTemplate t, BookId bookId, SectionTree.Source source, long textGeneration,
+            String extractorVersion, List<Row> rows) {
         t.update("DELETE FROM section WHERE book_id = ?", bookId.value());
+        t.update("""
+                INSERT INTO section_tree (book_id, text_generation, extractor_version, source, built_at)
+                VALUES (?, ?, ?, ?, now())
+                ON CONFLICT (book_id) DO UPDATE SET text_generation = EXCLUDED.text_generation,
+                    extractor_version = EXCLUDED.extractor_version, source = EXCLUDED.source, built_at = now()""",
+                bookId.value(), textGeneration, extractorVersion, source.name());
         List<UUID> ids = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             ids.add(com.personallibrary.shared.UuidV7.generate());
