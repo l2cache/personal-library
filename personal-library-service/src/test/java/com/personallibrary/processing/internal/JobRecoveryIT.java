@@ -24,14 +24,16 @@ class JobRecoveryIT extends AbstractPipelineIT {
         UUID id = upload(TestBooks.numbered("recovery-" + System.nanoTime(), 8, 0));
         // a worker claimed EXTRACT_TEXT and died: RUNNING with a lease in the past
         jdbc.update("""
-                UPDATE processing_job SET status = 'RUNNING', attempts = 1, lease_owner = 'dead-worker',
+                UPDATE processing_job SET status = 'RUNNING', claims = 1, lease_owner = 'dead-worker',
                     lease_until = now() - interval '1 minute' WHERE book_id = ? AND stage = 'EXTRACT_TEXT'""", id);
 
         engine.runUntilIdle();
 
         assertThat(jobStatuses(id).values()).containsOnly("DONE");
-        assertThat(jdbc.queryForObject("SELECT attempts FROM processing_job WHERE book_id = ? AND stage = "
-                + "'EXTRACT_TEXT'", Integer.class, id)).isEqualTo(2);
+        // a crashed worker is not a failure of the stage: no attempt is consumed, the takeover is counted apart
+        assertThat(jdbc.queryForMap("SELECT attempts, claims, reclaims FROM processing_job WHERE book_id = ? "
+                + "AND stage = 'EXTRACT_TEXT'", id)).containsEntry("attempts", 0).containsEntry("claims", 2)
+                .containsEntry("reclaims", 1);
         assertThat(indexingStatus(id)).isEqualTo("READY");
     }
 
@@ -39,7 +41,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
     void aLeaseThatIsStillValidIsNotTaken() throws Exception {
         UUID id = upload(TestBooks.numbered("lease-" + System.nanoTime(), 8, 0));
         jdbc.update("""
-                UPDATE processing_job SET status = 'RUNNING', attempts = 1, lease_owner = 'other-worker',
+                UPDATE processing_job SET status = 'RUNNING', claims = 1, lease_owner = 'other-worker',
                     lease_until = now() + interval '10 minutes' WHERE book_id = ? AND stage = 'EXTRACT_TEXT'""", id);
         // park the other books' work so only this book is observed
         engine.runUntilIdle();
@@ -53,13 +55,15 @@ class JobRecoveryIT extends AbstractPipelineIT {
     void aJobThatKeepsDyingEndsFailedAndCanBeRetried() throws Exception {
         UUID id = upload(TestBooks.numbered("exhausted-" + System.nanoTime(), 8, 0));
         jdbc.update("""
-                UPDATE processing_job SET status = 'RUNNING', attempts = ?, lease_owner = 'dead-worker',
+                UPDATE processing_job SET status = 'RUNNING', claims = ?, reclaims = ?, lease_owner = 'dead-worker',
                     lease_until = now() - interval '1 minute' WHERE book_id = ? AND stage = 'EXTRACT_TEXT'""",
-                properties.maxAttempts(), id);
+                properties.maxReclaims(), properties.maxReclaims(), id);
 
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id)).containsEntry("EXTRACT_TEXT", "FAILED").containsEntry("PAGE_LABELS", "PENDING");
+        // the stage ends FAILED, the stages behind it are blocked (and no longer scanned by the claim query)
+        assertThat(jobStatuses(id)).containsEntry("EXTRACT_TEXT", "FAILED").containsEntry("PAGE_LABELS", "BLOCKED")
+                .containsEntry("TOC_LOCATE", "BLOCKED");
         assertThat(indexingStatus(id)).isEqualTo("FAILED");
 
         mvc.perform(post("/api/books/" + id + "/processing/retry")).andExpect(status().isOk())

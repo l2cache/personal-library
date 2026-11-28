@@ -74,7 +74,14 @@ authors and their provenance, and `tags` replaces the owner's tags only (model t
 name 200, a tag 64, at most 50 of each; the year between 1000 and next year; the ISBN a valid ISBN-10 or ISBN-13, stored
 without hyphens; the language a code such as `en` or `pt-BR`. Anything else is `400 BOOK_INVALID_METADATA`.
 
-The request may carry `If-Match` with the `ETag` of the book (its version, as `GET` returns it): a book that has changed
+**ETag and version.** The `ETag` of a book (`GET`, `POST`, `PATCH`, identification retry) is `"<version>-<digest>"`: the
+optimistic-locking `version` (also in the body) and 12 hex characters of the SHA-256 of the whole representation. The
+digest changes with anything in the answer, including values processing changes without a new version (the indexing
+status, the cover), so a conditional `GET` never gets a stale 304 and `GET` needs no `no-store`. Only the part before the
+dash is a concurrency token: `If-Match` compares the version, never the digest, so a status change between `GET` and
+`PATCH` is not a conflict. A bare version (`"3"`) is accepted too.
+
+The request may carry `If-Match` with the `ETag` of the book as `GET` returned it: a book whose version has changed
 since is `412 BOOK_VERSION_CONFLICT`, one that changes while the correction is applied is `409 BOOK_CONFLICT`; a malformed
 header is `400 IF_MATCH_INVALID`. Without the header there is no check. The answer is the new `BookDetail`.
 

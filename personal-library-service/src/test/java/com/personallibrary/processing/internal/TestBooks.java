@@ -24,6 +24,31 @@ final class TestBooks {
         }
     }
 
+    /** A text run at a position (PDF user space: origin bottom left, y up). */
+    record Placed(float x, float y, int size, String text) {
+    }
+
+    /** A PDF whose pages hold the given runs, drawn in the given order. */
+    static byte[] placedPdf(String marker, List<List<Placed>> pages) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            for (List<Placed> runs : pages) {
+                PDPage page = new PDPage();
+                document.addPage(page);
+                try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+                    for (Placed run : runs) {
+                        text(content, font, run.size(), run.x(), run.y(), run.text());
+                    }
+                }
+            }
+            document.getDocumentInformation().setSubject(marker);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Lines of ordinary prose, none of which ends in a number. */
     static String[] prose(int page) {
         return new String[] {"The quick brown fox number " + "x".repeat(1 + page % 3) + " jumps over the lazy dog",

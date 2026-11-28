@@ -1,10 +1,11 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
+import { queryKeys } from '../../shared/queryKeys'
 
 /** The catalog, one page at a time; `fetchNextPage` loads older books. */
 export function useBooks() {
   return useInfiniteQuery({
-    queryKey: ['books'],
+    queryKey: queryKeys.bookList,
     queryFn: ({ pageParam }) => api.books(pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,

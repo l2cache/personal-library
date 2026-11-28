@@ -89,6 +89,70 @@ class PrintedPageFitterTest {
     }
 
     @Test
+    void aPlateSectionBetweenTwoRunsWithTheSameOffsetIsBridged() {
+        // pages 9-29 are unnumbered plates; the numbering continues at 30 with the same offset on both sides
+        List<PageCandidates> pages = new ArrayList<>(arabic(1, 8, 0));
+        pages.addAll(arabic(30, 40, 0));
+
+        List<String> labels = PrintedPageFitter.fit(pages, 40);
+
+        assertThat(labels.get(8)).isEqualTo("9");
+        assertThat(labels.get(28)).isEqualTo("29");
+        assertThat(labels).doesNotContainNull();
+    }
+
+    @Test
+    void aGapWithAContradictingNumberIsNotBridged() {
+        List<PageCandidates> pages = new ArrayList<>(arabic(1, 8, 0));
+        pages.add(new PageCandidates(15, List.of("99"))); // a number that does not fit either side
+        pages.addAll(arabic(30, 40, 0));
+
+        List<String> labels = PrintedPageFitter.fit(pages, 40);
+
+        assertThat(labels.get(7)).isEqualTo("8");
+        assertThat(labels.subList(8, 29)).containsOnlyNulls();
+        assertThat(labels.get(29)).isEqualTo("30");
+    }
+
+    @Test
+    void aGapBetweenRunsWithDifferentOffsetsIsNeverBridged() {
+        List<PageCandidates> pages = new ArrayList<>(arabic(1, 8, 0));
+        pages.addAll(arabic(30, 40, 4)); // numbering restarted somewhere in the gap
+
+        List<String> labels = PrintedPageFitter.fit(pages, 40);
+
+        assertThat(labels.subList(8, 29)).containsOnlyNulls();
+    }
+
+    @Test
+    void footnoteNumbersNextToTheRealFooterDoNotPoisonTheLabels() {
+        List<PageCandidates> pages = new ArrayList<>();
+        for (int p = 1; p <= 20; p++) {
+            // the footer number, plus a footnote reference "p. <n>" and the footnote's own marker that vary per page
+            pages.add(new PageCandidates(p, List.of(Integer.toString(p + 10), Integer.toString(107 + p * 7),
+                    Integer.toString(1 + p % 3))));
+        }
+
+        List<String> labels = PrintedPageFitter.fit(pages, 20);
+
+        assertThat(labels.get(0)).isEqualTo("11");
+        assertThat(labels.get(19)).isEqualTo("30");
+        assertThat(labels).doesNotContainNull();
+    }
+
+    @Test
+    void twoPageSpreadsWithBothNumbersInTheMarginAreLeftUnlabelledNotMislabelled() {
+        List<PageCandidates> pages = new ArrayList<>();
+        for (int p = 1; p <= 12; p++) { // PDF page p holds printed pages 2p-1 and 2p
+            pages.add(new PageCandidates(p, List.of(Integer.toString(2 * p), Integer.toString(2 * p - 1))));
+        }
+
+        List<String> labels = PrintedPageFitter.fit(pages, 12);
+
+        assertThat(labels).containsOnlyNulls();
+    }
+
+    @Test
     void scatteredNoiseDoesNotProduceLabels() {
         List<PageCandidates> pages = new ArrayList<>();
         for (int p = 1; p <= 30; p++) {

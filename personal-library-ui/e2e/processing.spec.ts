@@ -59,7 +59,7 @@ test("the processing panel follows the stages to completion and the reader shows
     panel.getByTestId("stage-PAGE_LABELS").getByTestId("stage-detail"),
   ).toContainText("inferred");
   await expect(page.getByTestId("readiness-badge")).toHaveText(
-    "Catalogued · processed",
+    "Catalogued · text extracted",
   );
 
   // The reader's indicator uses the inferred labels: PDF page 5 is printed page 3.
@@ -75,7 +75,7 @@ test("the processing panel follows the stages to completion and the reader shows
   expect(labels.labels.slice(0, 3)).toEqual([null, null, "1"]);
 });
 
-test('the library badge leaves "indexing pending" once processing finished', async ({
+test('the library badge leaves "processing queued" once processing finished', async ({
   page,
 }) => {
   const bookId = await upload(
@@ -101,6 +101,6 @@ test('the library badge leaves "indexing pending" once processing finished', asy
     .getByTestId("book-card")
     .filter({ has: page.locator(`a[href="/books/${bookId}"]`) });
   await expect(card.getByTestId("readiness-badge")).toHaveText(
-    "Catalogued · processed",
+    "Catalogued · text extracted",
   );
 });

@@ -3,6 +3,10 @@ package com.personallibrary.catalog.web;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -80,7 +84,7 @@ class BookController {
                     metadata);
         }
         BookDetail detail = BookDetail.of(books.view(book.bookId()));
-        return ResponseEntity.created(URI.create("/api/books/" + detail.id())).eTag(etag(detail.version()))
+        return ResponseEntity.created(URI.create("/api/books/" + detail.id())).eTag(etag(detail))
                 .body(detail);
     }
 
@@ -94,9 +98,9 @@ class BookController {
     @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<BookDetail> get(@PathVariable UUID id) {
         BookDetail detail = BookDetail.of(books.view(new BookId(id)));
-        // The ETag is the version (the If-Match of a correction), which processing does not bump when it changes the
-        // indexing status; a browser that kept the answer would revalidate into a 304 and show a stale status.
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).eTag(etag(detail.version())).body(detail);
+        // Processing changes the indexing status and the cover without bumping the version, so the ETag is a validator
+        // of the whole representation; clients revalidate every time and get a 304 only while nothing changed.
+        return ResponseEntity.ok().cacheControl(CacheControl.noCache()).eTag(etag(detail)).body(detail);
     }
 
     @Operation(summary = "Runs the identification again for a book whose last attempt fell back",
@@ -105,7 +109,7 @@ class BookController {
     ResponseEntity<BookDetail> identify(@PathVariable UUID id) {
         identification.retry(new BookId(id));
         BookDetail detail = BookDetail.of(books.view(new BookId(id)));
-        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+        return ResponseEntity.ok().eTag(etag(detail)).body(detail);
     }
 
     @Operation(summary = "Corrects metadata; the fields that are set get the provenance USER",
@@ -116,7 +120,7 @@ class BookController {
     ResponseEntity<BookDetail> patch(@PathVariable UUID id, @RequestBody BookPatch patch,
             @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
         BookDetail detail = BookDetail.of(books.update(new BookId(id), patch, version(ifMatch)));
-        return ResponseEntity.ok().eTag(etag(detail.version())).body(detail);
+        return ResponseEntity.ok().eTag(etag(detail)).body(detail);
     }
 
     @Operation(summary = "The cover (page 1 fitted into 600 x 1200 px) or its thumbnail (200 x 400 px)",
@@ -196,17 +200,31 @@ class BookController {
         response.flushBuffer();
     }
 
-    private static String etag(long version) {
-        return "\"" + version + "\"";
+    /**
+     * The ETag of a book: {@code "<version>-<digest>"}. The version is the optimistic-locking token that
+     * {@code PATCH} reads from {@code If-Match}; the digest (12 hex characters of SHA-256 over the whole representation)
+     * changes with anything in the response, such as the indexing status or the cover, which processing changes without
+     * a new version. So the ETag validates the representation, and only its version prefix is a concurrency check.
+     */
+    static String etag(BookDetail detail) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(detail.toString().getBytes(StandardCharsets.UTF_8));
+            return "\"" + detail.version() + "-" + HexFormat.of().formatHex(hash, 0, 6) + "\"";
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    /** The version in an {@code If-Match} header such as {@code "3"}; null when absent. */
+    /**
+     * The version in an {@code If-Match} header: the ETag of a book ({@code "3-9f2c4a1b7d30"}, only the part before the
+     * dash counts) or a bare version ({@code "3"}); null when absent.
+     */
     private static Long version(String ifMatch) {
         if (ifMatch == null || ifMatch.isBlank() || ifMatch.strip().equals("*")) {
             return null;
         }
         try {
-            return Long.parseLong(ifMatch.strip().replaceFirst("^W/", "").replace("\"", ""));
+            return Long.parseLong(ifMatch.strip().replaceFirst("^W/", "").replace("\"", "").replaceFirst("-.*$", ""));
         } catch (NumberFormatException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "IF_MATCH_INVALID",
                     "If-Match must be the ETag of the book as returned by GET");

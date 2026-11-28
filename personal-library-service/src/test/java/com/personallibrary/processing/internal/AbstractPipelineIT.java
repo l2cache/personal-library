@@ -71,7 +71,7 @@ abstract class AbstractPipelineIT extends AbstractIntegrationTest {
     }
 
     List<String> labels(UUID book) {
-        return jdbc.query("SELECT printed_label FROM book_page WHERE book_id = ? ORDER BY page_no",
+        return jdbc.query("SELECT printed_label FROM book_page_active WHERE book_id = ? ORDER BY page_no",
                 (rs, n) -> rs.getString(1), book);
     }
 

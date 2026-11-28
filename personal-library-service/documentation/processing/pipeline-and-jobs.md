@@ -1,65 +1,138 @@
 # Processing pipeline and jobs
 
 The durable, per-book stage pipeline that runs after a book is catalogued: the job table, the engine that runs it, the
-stage contract, status aggregation, restart behaviour and how to add a stage. Module `processing`. The local stages are
-in [text-extraction.md](text-extraction.md), [printed-pages.md](printed-pages.md) and [toc-location.md](toc-location.md).
+lease fence, the stage contract, status aggregation, restart behaviour and how to add a stage. Module `processing`. The
+local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md](printed-pages.md) and
+[toc-location.md](toc-location.md).
 
 ## Code locations
 
-- Public API (package `processing`): `Stage`, `StageKey` (with the key constants), `StageContext`, `StageOutcome`,
-  `ProcessingService` (start, view, retry, `tocLocation`), `ProcessingView`, `TocLocation`.
-- `processing/internal/JobEngine` - claims and runs jobs, records outcomes, refreshes the book status;
+- Public API (package `processing`): `Stage`, `StageKey` (with the key constants), `StageContext` (the fence API),
+  `StageCancelledException`, `StageOutcome`, `ProcessingService` (start, view, retry, `tocLocation`), `ProcessingView`,
+  `TocLocation`.
+- `processing/internal/JobEngine` - claims and runs jobs, the heartbeat, records outcomes, refreshes the book status;
   `JobRepository` - all SQL of `processing_job`; `StageRegistry` - collects the stage beans and validates the graph;
-  `JobWorkers` - the polling threads; `ProcessingStarter` - queues jobs; `ProcessingProperties` - settings.
+  `JobWorkers` - the polling threads (one owner id each); `ProcessingStarter` - queues jobs; `ProcessingProperties` -
+  settings.
 - `processing/web/ProcessingController` - `GET /api/books/{id}/processing`, `POST /api/books/{id}/processing/retry`.
 - Table `processing_job` (migration `V060_1__processing.sql`).
-- Tests: `PipelineRunsLocalStagesIT`, `JobRecoveryIT`, `StageGraphTest`; `AbstractPipelineIT` is the base class.
+- Tests: `PipelineRunsLocalStagesIT`, `JobRecoveryIT`, `StageFencingIT` (competing workers, lease loss, heartbeat
+  failures, shutdown), `StageGraphTest`; `AbstractPipelineIT` is the base class.
 
 ## Flow
 
 1. `catalog` publishes `BookCatalogued` in the transaction that makes the book ready (see
    [../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)). `ProcessingStarter` handles it
    after commit and creates one `processing_job` row per registered stage (`PENDING`, unique per book and stage).
-2. Worker threads call `JobEngine.runOne()`: one `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)`
-   reserves the oldest job that is due and whose predecessor stages are all `DONE` or `SKIPPED`. A job is due when it is
-   `PENDING` and `run_after` has passed, or `RUNNING` with an expired lease. The claim sets `RUNNING`, the lease and
-   increments `attempts`.
-3. The stage runs with no engine transaction (it opens its own) and with the job's `trace_id` as the model trace. A
-   virtual-thread heartbeat extends the lease every third of the lease time while the stage runs.
-4. The result is written fenced by lease owner and attempt number: `DONE`/`SKIPPED` with a one-line `summary`, or on an
-   exception back to `PENDING` with exponential backoff (`retry-backoff`, doubling) until `max-attempts`, then `FAILED`
-   with `error`. A result from an execution whose lease was taken over matches no row and is discarded.
-5. After every state change `JobEngine.refresh` recomputes `book.indexing_status` (`JobEngine.aggregate`): `FAILED` if any
-   job failed, else `NO_TEXT_LAYER` if the extracted text has no text layer, else `PENDING` when nothing started,
-   `AWAITING_BATCH`, `READY` when every registered stage finished, otherwise `RUNNING`. `READY` means the stages that
-   exist have finished, not that the book is searchable. The refresh runs under a per-book advisory lock and writes
-   through `catalog.IndexingProgress`, which also publishes `BookMetadataChanged` so the grid card follows.
+2. Worker threads call `JobEngine.runOne(owner)`; every thread has its own owner id (`engine-<uuid>/worker-<n>`). One
+   `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)` reserves the oldest job that is due and whose
+   predecessor stages are all `DONE` or `SKIPPED`. A job is due when it is `PENDING` and `run_after` has passed, or
+   `RUNNING` with an expired lease (its worker is gone). The claim sets `RUNNING`, the owner and the lease and
+   increments `claims`; taking over an expired lease also increments `reclaims`.
+3. If the stage `requiresTextLayer()` and the book has no text layer, the job is marked `SKIPPED` with the summary
+   "Skipped: the PDF has no text layer" and nothing runs.
+4. Otherwise the stage runs with no engine transaction and with the job's `trace_id` as the model trace. A
+   virtual-thread heartbeat renews the lease every third of the lease time (see "The fence").
+5. Outcomes. The stage returns `DONE` or `SKIPPED` with a one-line `summary`; an exception from the stage is a failed
+   attempt: `attempts + 1`, back to `PENDING` with exponential backoff (`retry-backoff`, doubling) until `max-attempts`,
+   then `FAILED` with `error`, and the stages behind it become `BLOCKED`. A `StageCancelledException` is not a failure
+   (see "Attempts").
+6. After every state change `JobEngine.refresh` recomputes `book.indexing_status` (`JobEngine.aggregate`); see "Book
+   status".
+
+## The fence
+
+An execution is identified by `(lease_owner, claims)`. It may change the job row or write stage output only while the
+row still carries that identity.
+
+- Every state change of the job (`finish`, `fail`, `release`, `heartbeat`) is an `UPDATE` with `WHERE lease_owner = ? AND
+  claims = ?`; a stale execution matches no row.
+- Stage output goes through the `StageContext` the stage receives, never around it:
+  - `context.fenced(work)` runs `work` in one transaction that first locks the job row `FOR SHARE` under the fence
+    condition and throws `StageCancelledException(LEASE_LOST)` when the row is not ours. Use it for intermediate output
+    (a batch of pages). The share lock keeps the job from being taken over while the transaction is open.
+  - `context.complete(work)` does the same with `FOR UPDATE`, runs the final writes and marks the job `DONE`/`SKIPPED`
+    with the returned outcome, in the same transaction. Output and completion commit together or not at all.
+  - `context.checkActive()` is the cooperative cancellation point. A stage MUST call it at least once per page, batch or
+    model call; it throws `StageCancelledException` when the lease was lost or the application is shutting down.
+- The heartbeat renews the lease every `lease / 3`. A failed renewal (database hiccup) is retried every
+  `min(lease / 10, 1 s)` until the lease deadline of the last successful renewal. When it cannot renew in time, or the
+  renewal finds the job taken over, it flags the execution lost and the stage's next `checkActive()`/`fenced()` throws.
+  A stage that was cancelled writes nothing more and the engine does not touch the job (the new owner has it, or the
+  lease expires and the job is reclaimed).
+
+## Attempts: crashes and shutdowns are not failures
+
+- `attempts` counts failed executions (an exception from the stage). Only they lead to `FAILED`.
+- `reclaims` counts takeovers of an expired lease (a crashed or stalled worker). A job whose lease expired with
+  `reclaims >= max-reclaims` (default 5) is set `FAILED` by the next `runOne` (its workers keep disappearing, so the
+  stage probably kills the process), and the stages behind it become `BLOCKED`.
+- A graceful stop (`JobWorkers.stop`) tells running executions to stop; each calls `release`: the job goes back to
+  `PENDING`, due immediately, `attempts` unchanged. A restart continues at once instead of waiting for the lease.
+- A lost lease (`LEASE_LOST`) consumes nothing: the other owner's result stands.
+
+## Book status
+
+`JobEngine.aggregate(jobStatuses, noTextLayer)`, derived from the states of the job rows only:
+
+| Job states | Status |
+|---|---|
+| any `FAILED` | `FAILED` (the stages behind it are `BLOCKED` until a retry) |
+| none started (all `PENDING`) | `PENDING` |
+| some `DONE`/`SKIPPED`, some not finished, none awaiting a batch | `RUNNING` |
+| any `AWAITING_BATCH` (and none failed) | `AWAITING_BATCH` |
+| every job `DONE` or `SKIPPED`, the text has no text layer | `NO_TEXT_LAYER` |
+| every job `DONE` or `SKIPPED` | `READY` |
+
+`NO_TEXT_LAYER` and `READY` therefore appear only when every stage finished, so a client may stop polling on
+`READY`, `FAILED` and `NO_TEXT_LAYER`. `READY` means "every registered stage finished", which today is "text, printed
+page labels and contents location are stored". It does not mean that the book can be used in chat or discovery: no stage sets
+such a readiness, and the UI shows `READY` as "text extracted". The stage list in the processing resource says what
+each stage did. When a stage is added to the application, the existing books get its job at the next start and their
+status returns to `RUNNING` until it finishes; the stage list shows why.
+
+The refresh runs under a per-book advisory lock and writes through `catalog.IndexingProgress`, which also publishes
+`BookMetadataChanged` so the grid card follows.
+
+**Books without a text layer.** The rule is in the engine; no registered stage reads the text, so none is skipped
+(`StageFencingIT` exercises the rule with a test stage). `COVER`, `PAGE_LABELS` (the PDF's own labels still apply) and `TOC_LOCATE` (the owner's
+pages and the PDF outline still apply) run for every book. A stage that reads the text declares `requiresTextLayer()`;
+for a book without text layer the engine marks it `SKIPPED` with the reason above, so the aggregate settles at
+`NO_TEXT_LAYER` as soon as the other stages are done.
 
 ## Restart and recovery
 
 - Everything is in tables. A process that dies leaves `RUNNING` rows whose lease runs out (default 60 s); any worker then
-  retakes them. A job that expired after its last allowed attempt is set `FAILED` by the next `runOne`.
+  retakes them without counting a failed attempt.
 - After startup `ProcessingStarter.enqueueAll` visits every catalog-ready book and creates the jobs it lacks. This covers
   books catalogued before the pipeline existed, a crash between the upload commit and the delivery of the event, and
-  stages added to the application later (a new stage gets jobs for existing books; the book status returns to
-  `RUNNING` until they finish).
-- `POST /api/books/{id}/processing/retry` puts `FAILED` jobs back to `PENDING` with a fresh attempt budget. Nothing else
-  re-runs a finished stage.
+  stages added to the application.
+- `POST /api/books/{id}/processing/retry` puts `FAILED` and `BLOCKED` jobs back to `PENDING` with a fresh budget
+  (`attempts` and `reclaims` reset). Nothing else re-runs a finished stage.
+- `BLOCKED` is the state of a stage that waits behind a `FAILED` one. It is not in the claim index
+  (`processing_job_claim_idx` covers only `PENDING` and `RUNNING`), so failed books cost the claim query nothing.
 
 ## The stage contract
 
-A stage is a Spring bean implementing `Stage`: `key()`, `after()` (its predecessors, default none), `prepare`,
-`runOnline`, and for batch mode `supportsBatch`, `toBatchRequests`, `applyBatchResults`. The engine currently runs every
-stage through `prepare` + `runOnline`; a stage that does not support batch mode runs online in either indexing mode.
+A stage is a Spring bean implementing `Stage`: `key()`, `after()` (its predecessors, default none),
+`requiresTextLayer()` (default false), `prepare`, `runOnline`, and for batch mode `supportsBatch`, `toBatchRequests`,
+`applyBatchResults`. The engine runs every stage through `prepare` + `runOnline`; a stage that does not support batch
+mode runs online in either indexing mode. All methods receive the `StageContext`.
 
 ## Rules
 
-- A stage MUST be idempotent: replace its output (delete and rewrite in one transaction), never append. Reason: a crash,
-  a lost lease or a retry runs it again.
+- A stage MUST write its output only through `StageContext.fenced` / `complete`. Reason: only they verify that the
+  execution still owns the job; any other write can come from a stale execution.
+- A stage MUST call `checkActive()` per page, batch or model call and let `StageCancelledException` propagate. Reason:
+  prompt cancellation after a lost lease or on shutdown.
+- A stage MUST be idempotent: a crash, a lost lease or a retry runs it again. Output that readers see MUST be replaced
+  atomically in `complete` (for example by switching a generation, as `EXTRACT_TEXT` does), never appended.
 - A stage MUST keep memory bounded by a constant, not by the size of the book (stream pages, write in batches). Reason:
   books have up to 2,000 pages and 200 MB.
-- A stage MUST NOT hold a database transaction for longer than its own output requires and MUST NOT rely on the engine
-  for one. Reason: the engine runs it with no transaction open.
+- A stage MUST keep each `fenced` transaction short (one batch). Reason: the transaction holds a share lock on the job
+  row, which delays the heartbeat.
+- A stage MUST NOT swallow an I/O error as a result for the unit it was processing; it propagates it so the attempt
+  fails and is retried.
 - Stage keys MUST match `[A-Z][A-Z0-9_]*`; the claim query inlines them. `StageKey` enforces this.
 - Local stages MUST NOT call a model.
 - The engine MUST NOT be started in a test context that does not drive it: tests set
@@ -68,14 +141,16 @@ stage through `prepare` + `runOnline`; a stage that does not support batch mode 
 ## How to add a stage
 
 1. Add a `StageKey` constant (or build the key in your module) and a `@Component` implementing `Stage` with
-   `after()` naming its predecessors. No other file lists stages: `StageRegistry` collects the beans and fails the
-   startup on a duplicate key, an unknown predecessor or a cycle.
-2. Write its output in its own transaction, deleting the previous output of that book first.
-3. Return `StageOutcome.done(summary)` (shown in the book page) or `StageOutcome.skipped(reason)`.
-4. Add the display name to the UI's `features/processing/stages.ts`.
-5. Existing books get the new job at the next start.
+   `after()` naming its predecessors and `requiresTextLayer()` if it reads the text. No other file lists stages:
+   `StageRegistry` collects the beans and fails the startup on a duplicate key, an unknown predecessor or a cycle.
+2. Do the work with `checkActive()` at every unit; write intermediate output with `context.fenced`; finish with
+   `return context.complete(jdbc -> { ...final writes...; return StageOutcome.done(summary); })`. A stage without
+   output of its own (it calls another service) may just return the outcome.
+3. Add the display name to the UI's `features/processing/stages.ts`.
+4. Existing books get the new job at the next start.
 
 ## Settings
 
 `personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `workers` (2), `poll-interval` (1 s),
-`lease` (60 s), `max-attempts` (3), `retry-backoff` (5 s).
+`lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
+(5 s).

@@ -26,7 +26,7 @@ The first transaction (`TransactionTemplate` in `UploadService`):
 
 Any rejection throws before the commit, so the large object disappears with the rollback and the cached copy is
 discarded. A failure of the model does not reject the upload (the book is catalog-ready with `FALLBACK`). The response is
-`201` with `BookDetail`, an `ETag` (the book version) and a `Location` header. The multipart parser spools the part to a
+`201` with `BookDetail`, an `ETag` (`"<version>-<digest>"`) and a `Location` header. The multipart parser spools the part to a
 temporary file (threshold 64 KB), so the request itself is not held in memory either.
 
 ## Eligibility
@@ -59,7 +59,7 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 | Endpoint | Behaviour |
 |---|---|
 | `GET /api/books?cursor=&limit=` | Catalog-ready books as grid lines, newest first, one page of `limit` (default 48, at most 200) as `{items, nextCursor}`; `nextCursor` (opaque, null on the last page) goes back as `cursor`; `400 CURSOR_INVALID`, `400 LIMIT_INVALID` |
-| `GET /api/books/{id}` | One book (`BookDetail`) with `ETag` = its version and `Cache-Control: no-store` (the indexing status changes without a new version, so a kept copy would be stale); `404 BOOK_NOT_FOUND` |
+| `GET /api/books/{id}` | One book (`BookDetail`) with `Cache-Control: no-cache` and an `ETag` that validates the whole representation, so `If-None-Match` gives 304 only while nothing in the answer changed (the indexing status and the cover change without a new version); the ETag is `"<version>-<digest>"`, see [book-aggregate.md](book-aggregate.md); `404 BOOK_NOT_FOUND` |
 | `PATCH /api/books/{id}` | Metadata correction, see [book-aggregate.md](book-aggregate.md); optional `If-Match` with the `ETag` of the book |
 | `POST /api/books/{id}/identification` | Runs the identification again for a `FALLBACK` or `PENDING` book, see [catalog-ready-processing.md](catalog-ready-processing.md); `409 BOOK_IDENTIFICATION_NOT_RETRYABLE` |
 | `GET /api/books/{id}/cover?size=full\|thumb` | The PNG cover (fitted into 600 x 1200 px, default `full`) or thumbnail (200 x 400 px), read from PostgreSQL; `400 COVER_SIZE_INVALID`, `404 COVER_NOT_FOUND` (no cover could be rendered). Covers never change: the `ETag` is the id of the stored image, `If-None-Match` gives 304, `Cache-Control: public, max-age=31536000, immutable` |

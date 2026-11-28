@@ -32,20 +32,23 @@ public class TocLocations {
         Object[] row = rows.get(0);
         List<Candidate> candidates = jdbc.query("""
                 SELECT (e.value ->> 'fromPage')::int AS from_page, (e.value ->> 'toPage')::int AS to_page,
-                       (e.value ->> 'score')::float8 AS score
+                       (e.value ->> 'score')::float8 AS score,
+                       (e.value ->> 'entries')::int AS entries, (e.value ->> 'depth')::int AS depth
                 FROM toc_location t, jsonb_array_elements(t.candidates) WITH ORDINALITY AS e(value, ord)
                 WHERE t.book_id = ? ORDER BY e.ord""",
-                (rs, n) -> new Candidate(rs.getInt("from_page"), rs.getInt("to_page"), rs.getDouble("score")),
+                (rs, n) -> new Candidate(rs.getInt("from_page"), rs.getInt("to_page"), rs.getDouble("score"),
+                        rs.getInt("entries"), rs.getInt("depth")),
                 bookId.value());
         return Optional.of(new TocLocation(TocLocation.Source.valueOf((String) row[0]),
                 PageRange.parse((String) row[1]), (Boolean) row[2], candidates));
     }
 
-    /** Replaces the location of the book. */
-    void save(BookId bookId, TocLocation.Source source, List<PageRange> ranges, boolean ambiguous,
+    /** Replaces the location of the book, through the template of the caller's fenced transaction. */
+    static void save(JdbcTemplate jdbc, BookId bookId, TocLocation.Source source, List<PageRange> ranges, boolean ambiguous,
             List<Candidate> candidates) {
         String json = candidates.stream().map(c -> String.format(Locale.ROOT,
-                "{\"fromPage\":%d,\"toPage\":%d,\"score\":%s}", c.fromPage(), c.toPage(), c.score()))
+                "{\"fromPage\":%d,\"toPage\":%d,\"score\":%s,\"entries\":%d,\"depth\":%d}", c.fromPage(), c.toPage(), c.score(),
+                c.entries(), c.depth()))
                 .collect(java.util.stream.Collectors.joining(",", "[", "]"));
         Double best = candidates.isEmpty() ? null : candidates.get(0).score();
         jdbc.update("""

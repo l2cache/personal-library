@@ -34,7 +34,7 @@ class InferredPageLabels implements PageLabelProvider {
             return Optional.empty();
         }
         List<String> labels = new ArrayList<>(jdbc.query(
-                "SELECT printed_label FROM book_page WHERE book_id = ? ORDER BY page_no",
+                "SELECT printed_label FROM book_page_active WHERE book_id = ? ORDER BY page_no",
                 (rs, n) -> rs.getString(1), bookId.value()));
         if (labels.size() != pageCount) {
             return Optional.empty();

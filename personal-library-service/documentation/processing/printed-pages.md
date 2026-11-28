@@ -18,24 +18,33 @@ and footers, and how `GET /api/books/{id}/pages` serves them. Modules `processin
 2. Otherwise numbers read from the page margins: source `HEADER_FOOTER`.
 3. Otherwise none: source `NONE`, every label null.
 
-The result is stored per page (`book_page.printed_label`, `label_source`) and per book (`book_text.label_source`, set only
-when the stage finished).
+The result is stored in one transaction with the job's completion, on the pages of the active generation
+(`book_page.printed_label`, `label_source`) and per book (`book_text.label_source`, set only when the stage finished).
+A new extraction (a new generation) starts without labels and runs the stage again only through a retry.
 
 ## Inference (`PrintedPageFitter`)
 
-Input: per page the candidates found in the top and bottom 8 % of the page (an arabic number of up to 4 digits or a
-roman numeral in one case, as the first or last word of a line, edge punctuation such as `- 12 -` ignored). Candidates are
-grouped by kind (arabic, lower roman, upper roman) and offset (`value - pdfPage`). Pages of one group form a run while
+Input: per page every candidate found in the top and bottom 8 % of the page (`book_page.header_tokens` and
+`footer_tokens`: an arabic number of up to 4 digits or a roman numeral in one case, as the first or last word of any line
+there, edge punctuation such as `- 12 -` ignored). A footnote line ("... p. 107") adds candidates beside the real footer
+number; they vote for different offsets and never reach the 5 supporting pages, so the consistent sequence wins.
+Candidates are grouped by kind (arabic, lower roman, upper roman) and offset (`value - pdfPage`). Pages of one group form a run while
 consecutive supporting pages are at most 3 apart (so an unnumbered chapter opening does not split a run). A run needs at
 least 5 supporting pages. Pages inside an accepted run, including the unnumbered ones, get the label the run implies;
 a run overlapping a stronger run is dropped; pages outside every run stay null. A label is never guessed outside a run,
 because it would become a wrong citation.
 
+Two refinements, both conservative. **Bridging:** two accepted runs of the same kind and offset are joined, and the
+pages between them labelled, when no page in the gap carries a candidate of any other group (a plate section without
+numbers inside a continuing numbering); a contradicting number in the gap, or different offsets, keeps the gap null.
+**Spreads:** a margin with two numbers ("24 25", one PDF page showing two printed pages) yields two candidates per page
+whose offsets change with every page, so no run forms and the pages stay null; the stage never guesses one number.
+
 ## Serving labels
 
 `GET /api/books/{id}/pages` asks every `PageLabelProvider` and falls back to reading the PDF. `InferredPageLabels` answers
 once `PAGE_LABELS` finished for the book; before that, and for a book that was never processed, the answer is the PDF's
-own labels (or `NONE`), so a reader opened early sees the PDF labels and later the inferred ones. The response shape and
+own labels (or `NONE`), so a reader opened before the stage finished sees the PDF's labels, and one opened after sees the stored ones. The response shape and
 the damaged-tree handling are in [../catalog/file-streaming.md](../catalog/file-streaming.md).
 
 ## Rules

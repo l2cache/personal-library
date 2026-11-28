@@ -8,9 +8,10 @@ The "Processing" panel of the book page and the readiness badge that follows pro
 - `bookPageSection.tsx` - contributes the panel to the book page (area `body`, registered in
   `features/book/bookPageSections.ts`, see [book-page.md](book-page.md)).
 - `ProcessingPanel.tsx` - the stage table; `useProcessing.ts` - `useProcessing` (query
-  `['books', bookId, 'processing']`, `GET /api/books/{id}/processing`) and `useRetryProcessing`
+  `queryKeys.bookProcessing(bookId)`, `GET /api/books/{id}/processing`) and `useRetryProcessing`
   (`POST .../processing/retry`); `stages.ts` - display names, status text and colours, durations.
-- `shared/ReadinessBadge.tsx` - one text per `indexingStatus`.
+- `shared/ReadinessBadge.tsx` - one text per `indexingStatus`; `shared/queryKeys.ts` - the query keys of server data and
+  `isBookListKey`, used wherever one feature refreshes another's data.
 - Tests: `ProcessingPanel.test.tsx`; Playwright `e2e/processing.spec.ts`.
 
 ## Behaviour
@@ -18,12 +19,14 @@ The "Processing" panel of the book page and the readiness badge that follows pro
 - The panel lists the stages in pipeline order with a status badge (Waiting, Running with a spinner, Done, Failed,
   Skipped), what the stage found (its summary, or the error of a failed attempt) and how long it took. The header shows
   "n of m stages finished".
-- It polls every 2 seconds until the book's status is `READY`, `FAILED` or `NO_TEXT_LAYER`. Whenever the status changes it
-  refreshes the cached book, the library list and the page labels, so the badge on the page and in the grid and the
-  reader's printed page numbers follow without a reload.
+- It polls every 2 seconds until the book's status is `READY`, `FAILED` or `NO_TEXT_LAYER` (the service reports these only
+  when every stage finished or failed), and every 30 seconds while the status is `AWAITING_BATCH`. Whenever the status
+  changes it refreshes the cached book (`queryKeys.book`), every library list (`isBookListKey`) and the page labels, so
+  the badge on the page and in the grid and the reader's printed page numbers follow without a reload.
 - `NO_TEXT_LAYER` shows an orange explanation (the PDF is a scan). A failed stage shows "Retry failed stages".
-- The badge texts: "Catalogued · indexing pending" (`PENDING`), "· processing" (`RUNNING`), "· awaiting batch",
-  "· processed" (`READY`), "· processing failed", "· no text layer". The library list refreshes every 3 seconds while a
+- The badge texts say what is true: "Catalogued · processing queued" (`PENDING`), "· processing" (`RUNNING`), "· waiting
+  for model batch", "· text extracted" (`READY`: every stage finished; it does not claim that the book can be used in chat),
+  "· processing failed", "· no text layer". A stage behind a failed one shows "Waiting for a failed stage". The library list refreshes every 3 seconds while a
   listed book is `PENDING` or `RUNNING` (`features/library/useBooks.ts`).
 
 ## Rules

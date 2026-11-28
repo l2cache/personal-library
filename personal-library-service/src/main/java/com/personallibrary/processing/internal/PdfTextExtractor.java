@@ -1,9 +1,16 @@
 package com.personallibrary.processing.internal;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.channels.ClosedChannelException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.apache.pdfbox.Loader;
@@ -12,6 +19,7 @@ import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
+import org.apache.pdfbox.text.TextPositionComparator;
 import org.apache.pdfbox.util.Version;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,25 +29,39 @@ import org.springframework.stereotype.Component;
  * Extracts the text of a PDF page by page with fixed PDFBox settings, so the same file always yields the same text.
  * Only one page is held at a time; the caller receives each page through a sink and decides what to keep.
  *
- * <p>Besides the text, each page yields the page-number candidates found in its top and bottom margin
- * (see {@link PageNumberTokens}).
+ * <p><b>Reading order.</b> {@link PageLayout} splits each page into columns, sidebars, bands and the header and footer
+ * margins and orders them; PDFBox then lays out each region. <b>Hyphenation.</b> {@link #dehyphenate} joins words
+ * broken at line ends. The stored text is the result of both; see {@code documentation/processing/text-extraction.md}
+ * for how it maps back to the page.
+ *
+ * <p><b>Failures.</b> A page that cannot be parsed is a page-level failure (empty text, counted in the result). An I/O
+ * error of the file itself (closed channel, missing file, interruption), an {@link Error} or an interruption of the
+ * thread is not a property of the page: it propagates and fails the execution.
  */
 @Component
 public class PdfTextExtractor {
 
     /**
-     * Identifies the extraction algorithm. It changes when PDFBox or the settings or the normalisation change, which
-     * is the signal that stored text may differ from a fresh extraction.
+     * Identifies the extraction algorithm. It changes when PDFBox or the settings or the layout or the normalisation
+     * change, which is the signal that stored text may differ from a fresh extraction.
      */
-    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/1";
+    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/2";
 
     /** Fraction of the page height, from the top and from the bottom, that counts as header and footer. */
     static final double MARGIN_BAND = 0.08;
 
     private static final Logger log = LoggerFactory.getLogger(PdfTextExtractor.class);
 
-    /** The extracted page. {@code failed} is true when PDFBox could not read it (the text is then empty). */
-    public record PageText(int pageNo, String text, String headerToken, String footerToken, boolean failed) {
+    /**
+     * The extracted page. {@code failed} is true when PDFBox could not parse it (the text is then empty). The tokens are
+     * every page-number candidate found in the top and bottom margin.
+     */
+    public record PageText(int pageNo, String text, List<String> headerTokens, List<String> footerTokens,
+            boolean failed) {
+    }
+
+    /** What the extraction found besides the pages: how many could not be parsed, and the first reasons. */
+    public record Summary(int pages, int failedPages, List<String> failureSamples) {
     }
 
     /** Receives the pages in order. */
@@ -48,30 +70,73 @@ public class PdfTextExtractor {
         void accept(PageText page) throws IOException;
     }
 
-    /** Opens the PDF and passes every page to the sink. Returns the number of pages. */
-    public int extract(Path pdf, PageSink sink) throws IOException {
+    /** Called before every page; throws to stop the extraction (cancellation). */
+    @FunctionalInterface
+    public interface Checkpoint {
+        void check();
+    }
+
+    /** Opens the PDF and passes every page to the sink. */
+    public Summary extract(Path pdf, Checkpoint checkpoint, PageSink sink) throws IOException {
         try (PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(pdf.toFile()), "", null, null,
                 IOUtils.createTempFileOnlyStreamCache())) {
             int pages = document.getNumberOfPages();
             MarginStripper stripper = new MarginStripper();
+            int failed = 0;
+            List<String> samples = new ArrayList<>();
             for (int page = 1; page <= pages; page++) {
-                sink.accept(stripper.page(document, page));
+                checkpoint.check();
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Extraction interrupted at page " + page);
+                }
+                PageText text = stripper.page(document, page);
+                if (text.failed()) {
+                    failed++;
+                    if (samples.size() < 3) {
+                        samples.add("page " + page + ": " + stripper.lastFailure);
+                    }
+                }
+                sink.accept(text);
             }
-            return pages;
+            if (failed > 0) {
+                log.warn("{} of {} pages of {} could not be parsed; first: {}", failed, pages, pdf.getFileName(),
+                        samples);
+            }
+            return new Summary(pages, failed, List.copyOf(samples));
         }
     }
 
-    /** PDFBox stripper with fixed settings that also records the lines in the top and bottom margin. */
+    /**
+     * Whether an I/O failure comes from the file or the thread (closed or vanished file, disk error, interruption)
+     * rather than from the content of one page.
+     */
+    static boolean isSystemFailure(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof ClosedChannelException || t instanceof InterruptedIOException
+                    || t instanceof FileSystemException || t instanceof InterruptedException) {
+                return true;
+            }
+            String message = t.getMessage();
+            if (t instanceof IOException && message != null && (message.contains("No space left")
+                    || message.contains("Input/output error"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** PDFBox stripper with fixed settings: orders regions through {@link PageLayout}, records margin lines. */
     private static final class MarginStripper extends PDFTextStripper {
 
         private final List<Line> top = new ArrayList<>();
         private final List<Line> bottom = new ArrayList<>();
+        String lastFailure;
 
         private record Line(float y, String text) {
         }
 
         MarginStripper() {
-            setSortByPosition(true);
+            setSortByPosition(false); // writePage orders the regions itself
             setSuppressDuplicateOverlappingText(true);
             setLineSeparator("\n");
             setWordSeparator(" ");
@@ -85,18 +150,69 @@ public class PdfTextExtractor {
             setShouldSeparateByBeads(false);
         }
 
-        PageText page(PDDocument document, int pageNo) {
+        PageText page(PDDocument document, int pageNo) throws IOException {
             top.clear();
             bottom.clear();
             try {
                 setStartPage(pageNo);
                 setEndPage(pageNo);
-                String text = normalise(getText(document));
-                return new PageText(pageNo, text, token(top), token(bottom), false);
-            } catch (IOException | RuntimeException e) {
-                log.warn("Page {} could not be extracted: {}", pageNo, e.toString());
-                return new PageText(pageNo, "", null, null, true);
+                String text = dehyphenate(normalise(getText(document)));
+                return new PageText(pageNo, text, tokens(top, false), tokens(bottom, true), false);
+            } catch (IOException e) {
+                if (isSystemFailure(e)) {
+                    throw e;
+                }
+                return failed(pageNo, e);
+            } catch (RuntimeException e) {
+                if (isSystemFailure(e)) {
+                    throw new IOException("Extraction failed at page " + pageNo, e);
+                }
+                return failed(pageNo, e);
             }
+        }
+
+        private PageText failed(int pageNo, Exception e) {
+            lastFailure = e.toString();
+            return new PageText(pageNo, "", List.of(), List.of(), true);
+        }
+
+        /** Replaces the page's glyph groups by the layout's regions, in reading order. */
+        @Override
+        protected void writePage() throws IOException {
+            List<List<TextPosition>> articles = getCharactersByArticle();
+            List<TextPosition> glyphs = new ArrayList<>();
+            articles.forEach(glyphs::addAll);
+            if (!glyphs.isEmpty()) {
+                List<PageLayout.Box> boxes = new ArrayList<>(glyphs.size());
+                boolean[] blank = new boolean[glyphs.size()];
+                for (int i = 0; i < glyphs.size(); i++) {
+                    TextPosition g = glyphs.get(i);
+                    float y = g.getYDirAdj();
+                    float x = g.getXDirAdj();
+                    boxes.add(new PageLayout.Box(x, x + g.getWidthDirAdj(), y - g.getHeightDir(), y));
+                    String unicode = g.getUnicode();
+                    blank[i] = unicode == null || unicode.isBlank();
+                }
+                float pageHeight = glyphs.get(0).getPageHeight();
+                List<List<TextPosition>> ordered = new ArrayList<>();
+                for (PageLayout.Region region : PageLayout.order(boxes, blank, pageHeight, MARGIN_BAND)) {
+                    List<Integer> members = new ArrayList<>(region.members());
+                    members.sort(Comparator.naturalOrder()); // the order the PDF drew them
+                    List<TextPosition> inRegion = new ArrayList<>(members.size());
+                    members.forEach(i -> inRegion.add(glyphs.get(i)));
+                    if (!region.streamOrder()) {
+                        try {
+                            inRegion.sort(new TextPositionComparator());
+                        } catch (IllegalArgumentException inconsistentComparator) {
+                            // overlapping glyphs can make the geometric order inconsistent; keep the drawing order
+                        }
+                    }
+                    ordered.add(inRegion);
+                }
+                articles.clear();
+                articles.addAll(ordered);
+            }
+            super.writePage();
         }
 
         @Override
@@ -115,10 +231,13 @@ public class PdfTextExtractor {
             }
         }
 
-        /** The page-number candidate of the line nearest the page edge that has one. */
-        private static String token(List<Line> lines) {
-            return lines.stream().sorted(java.util.Comparator.comparingDouble(Line::y)).map(l -> PageNumberTokens
-                    .candidate(l.text())).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        /** Every page-number candidate of the band's lines, nearest the page edge first, without duplicates. */
+        private static List<String> tokens(List<Line> lines, boolean fromBottom) {
+            Set<String> result = new LinkedHashSet<>();
+            Comparator<Line> byDistanceToEdge = Comparator.comparingDouble(Line::y);
+            lines.stream().sorted(fromBottom ? byDistanceToEdge.reversed() : byDistanceToEdge)
+                    .forEach(l -> result.addAll(PageNumberTokens.candidates(l.text())));
+            return List.copyOf(result);
         }
     }
 
@@ -155,6 +274,45 @@ public class PdfTextExtractor {
         return out.substring(0, end);
     }
 
+    private static boolean isHyphen(char c) {
+        return c == '-' || c == '‐';
+    }
+
+    /**
+     * Joins words broken across lines. A line that ends in a hyphen (U+002D or U+2010) after a letter, and whose next
+     * line starts with a lower-case letter, loses the hyphen and the line break: {@code inter-\nnational} becomes
+     * {@code international}. A hyphen that belongs to a compound ({@code well-\nknown}) is lost too; a following
+     * capital, digit or symbol keeps both hyphen and break. Soft hyphens (U+00AD) are removed wherever they occur. The
+     * rule works on the finished lines of a page, so a word broken across pages stays broken.
+     */
+    static String dehyphenate(String text) {
+        String clean = text.replace("­", "");
+        if (clean.indexOf('-') < 0 && clean.indexOf('‐') < 0) {
+            return clean;
+        }
+        String[] lines = clean.split("\n", -1);
+        StringBuilder out = new StringBuilder(clean.length());
+        StringBuilder current = new StringBuilder(lines[0]);
+        for (int i = 1; i < lines.length; i++) {
+            String next = lines[i];
+            int end = current.length();
+            while (end > 0 && (current.charAt(end - 1) == ' ' || current.charAt(end - 1) == '\t')) {
+                end--;
+            }
+            boolean joins = end >= 2 && isHyphen(current.charAt(end - 1))
+                    && Character.isLetter(current.charAt(end - 2)) && !next.isEmpty()
+                    && Character.isLowerCase(next.codePointAt(0));
+            if (joins) {
+                current.setLength(end - 1);
+                current.append(next);
+            } else {
+                out.append(current).append('\n');
+                current = new StringBuilder(next);
+            }
+        }
+        return out.append(current).toString();
+    }
+
     /** Recognises a printed page number in a header or footer line. */
     static final class PageNumberTokens {
 
@@ -167,10 +325,12 @@ public class PdfTextExtractor {
         }
 
         /**
-         * The first or last word of the line when it is an arabic number (up to 4 digits) or a roman numeral written
-         * in one case; null when there is none. The number is returned as written.
+         * The first and the last word of the line when they are an arabic number (up to 4 digits) or a roman numeral
+         * written in one case; empty when there is none. Both are candidates because a footer may carry the number at
+         * either end ({@code 12 | Title}, {@code Title | 12}); a spread's {@code 24 25} yields both numbers and the
+         * fitter finds that neither forms a one-page-per-number sequence.
          */
-        static String candidate(String line) {
+        static List<String> candidates(String line) {
             List<String> words = new ArrayList<>();
             for (String word : line.strip().split("\\s+")) {
                 String trimmed = trim(word);
@@ -178,24 +338,28 @@ public class PdfTextExtractor {
                     words.add(trimmed);
                 }
             }
+            List<String> result = new ArrayList<>(2);
             if (words.isEmpty()) {
-                return null;
+                return result;
             }
             String first = words.get(0);
             String last = words.get(words.size() - 1);
             if (isNumber(last)) {
-                return last;
+                result.add(last);
             }
-            return isNumber(first) ? first : null;
+            if (isNumber(first) && !first.equals(last) || (isNumber(first) && words.size() > 1 && result.isEmpty())) {
+                result.add(first);
+            }
+            return result;
         }
 
         static boolean isNumber(String word) {
             if (ARABIC.matcher(word).matches()) {
                 return true;
             }
-            boolean lower = word.equals(word.toLowerCase(java.util.Locale.ROOT));
-            boolean upper = word.equals(word.toUpperCase(java.util.Locale.ROOT));
-            return (lower || upper) && word.length() <= 8 && ROMAN.matcher(word.toUpperCase(java.util.Locale.ROOT)).matches();
+            boolean lower = word.equals(word.toLowerCase(Locale.ROOT));
+            boolean upper = word.equals(word.toUpperCase(Locale.ROOT));
+            return (lower || upper) && word.length() <= 8 && ROMAN.matcher(word.toUpperCase(Locale.ROOT)).matches();
         }
 
         private static String trim(String word) {

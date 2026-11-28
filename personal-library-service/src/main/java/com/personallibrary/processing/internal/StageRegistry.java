@@ -51,6 +51,23 @@ public class StageRegistry {
         return order;
     }
 
+    /** The stages that run after {@code key}, directly or through other stages. */
+    public Set<StageKey> dependents(StageKey key) {
+        Set<StageKey> result = new LinkedHashSet<>();
+        boolean grew = true;
+        while (grew) {
+            grew = false;
+            for (Stage stage : stages.values()) {
+                if (!result.contains(stage.key())
+                        && (stage.after().contains(key) || stage.after().stream().anyMatch(result::contains))) {
+                    result.add(stage.key());
+                    grew = true;
+                }
+            }
+        }
+        return result;
+    }
+
     Map<StageKey, Set<StageKey>> predecessors() {
         Map<StageKey, Set<StageKey>> result = new LinkedHashMap<>();
         stages.forEach((key, stage) -> result.put(key, stage.after()));

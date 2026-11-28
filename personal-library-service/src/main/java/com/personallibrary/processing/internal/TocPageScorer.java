@@ -35,11 +35,26 @@ final class TocPageScorer {
     private static final int HEADING_LINES = 6;
     private static final int MIN_LINES = 5;
 
+    /**
+     * Headings of a contents page, one entry per language. English accepts the qualified forms ("Brief Contents",
+     * "Detailed Contents", "Contents in Brief", ...); the others are plain titles. Matching is case-insensitive and
+     * the heading must be alone on its line.
+     */
+    static final List<String> HEADING_TITLES = List.of(
+            "(?:(?:brief|detailed|short|full|analytical|abridged|expanded|summary)\\s+)?(?:table\\s+of\\s+)?contents",
+            "contents\\s+in\\s+(?:brief|detail|outline|summary)",
+            "inhalt(?:sverzeichnis|s[uü]bersicht)?", "table\\s+des\\s+mati[eè]res", "sommaire",
+            "[ií]ndice(?:\\s+general)?", "indice(?:\\s+generale)?", "sum[aá]rio", "tabla\\s+de\\s+contenidos?",
+            "contenido", "inhoud(?:sopgave)?", "spis\\s+tre[sś]ci", "obsah", "inneh[aå]ll", "innhold", "sisällys",
+            "оглавление", "содержание", "зміст", "зміст\\s+книги", "目次", "目录", "內容", "목차");
+
     private static final Pattern HEADING = Pattern.compile(
-            "^\\W*(table\\s+of\\s+contents|contents|inhalt(sverzeichnis)?|sommaire|table\\s+des\\s+mati[eè]res|"
-                    + "[ií]ndice|indice|sum[aá]rio|tabla\\s+de\\s+contenido|contenido|inhoud(sopgave)?|"
-                    + "spis\\s+tre[sś]ci|obsah|innehåll|innhold|sisällys|оглавление|содержание|目次|目录|內容|목차)\\W*$",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            "^\\W*(?:" + String.join("|", HEADING_TITLES) + ")\\W*$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    /** Leading section number of an entry: {@code 1}, {@code 1.2}, {@code 2.3.1}. */
+    private static final Pattern NUMBERING = Pattern.compile("^(?:chapter\\s+|part\\s+)?(\\d+(?:\\.\\d+)*)\\.?\\s");
+    /** A page without a heading seeds a run when this share of its lines are entries (and there are enough). */
+    static final double HEADINGLESS_SHARE = 0.6;
+    static final int HEADINGLESS_MIN_ENTRIES = 8;
     /** A title, then (leaders or whitespace), then a page reference: arabic up to 4 digits or a roman numeral. A number
      * after a comma is an index entry, not a contents entry. */
     private static final Pattern ENTRY = Pattern.compile(
@@ -67,48 +82,83 @@ final class TocPageScorer {
      * @param pages      the pages to look at, ascending by number; pages that are not consecutive never join a run
      */
     static Result score(List<Page> pages) {
-        List<Double> scores = new ArrayList<>();
-        List<Double> shares = new ArrayList<>();
+        List<PageScore> scores = new ArrayList<>();
         for (Page page : pages) {
-            double[] s = pageScore(page.text());
-            scores.add(s[0]);
-            shares.add(s[1]);
+            scores.add(pageScore(page.text()));
         }
         List<Candidate> runs = new ArrayList<>();
         boolean[] used = new boolean[pages.size()];
         for (int seed = 0; seed < pages.size(); seed++) {
-            if (used[seed] || scores.get(seed) < SEED_SCORE) {
+            if (used[seed] || !seeds(scores.get(seed))) {
                 continue;
             }
             int from = seed;
             int to = seed;
-            while (from > 0 && !used[from - 1] && adjacent(pages, from - 1, from) && shares.get(from - 1) >= CONTINUATION_SCORE
-                    && to - from + 1 < MAX_RUN_PAGES) {
+            while (from > 0 && !used[from - 1] && adjacent(pages, from - 1, from)
+                    && scores.get(from - 1).lineShare() >= CONTINUATION_SCORE && to - from + 1 < MAX_RUN_PAGES) {
                 from--;
             }
-            while (to + 1 < pages.size() && adjacent(pages, to, to + 1) && shares.get(to + 1) >= CONTINUATION_SCORE
-                    && to - from + 1 < MAX_RUN_PAGES) {
+            while (to + 1 < pages.size() && adjacent(pages, to, to + 1)
+                    && scores.get(to + 1).lineShare() >= CONTINUATION_SCORE && to - from + 1 < MAX_RUN_PAGES) {
                 to++;
             }
             double best = 0;
+            int entries = 0;
+            int depth = 1;
             for (int i = from; i <= to; i++) {
                 used[i] = true;
-                best = Math.max(best, scores.get(i));
+                best = Math.max(best, scores.get(i).score());
+                entries += scores.get(i).entries();
+                depth = Math.max(depth, scores.get(i).depth());
             }
-            runs.add(new Candidate(pages.get(from).pageNo(), pages.get(to).pageNo(), round(best)));
+            runs.add(new Candidate(pages.get(from).pageNo(), pages.get(to).pageNo(), round(best), entries, depth));
         }
         runs.sort(Comparator.comparingDouble(Candidate::score).reversed().thenComparingInt(Candidate::fromPage));
         boolean ambiguous = !runs.isEmpty() && (runs.get(0).score() < DECISIVE_SCORE
                 || (runs.size() > 1 && runs.get(0).score() - runs.get(1).score() < MARGIN));
+        // A brief contents and a detailed one: the detailed one lists more entries or goes deeper. Among the runs that
+        // are contents pages at all, prefer the one that is more detailed than every other, and call the choice
+        // clear-cut only when it lists at least twice as many entries as each of them.
+        List<Candidate> qualified = runs.stream().filter(c -> c.score() >= DECISIVE_SCORE - MARGIN).toList();
+        if (qualified.size() > 1) {
+            Candidate detailed = qualified.stream().max(Comparator.comparingInt(Candidate::entries)
+                    .thenComparingDouble(Candidate::score)).orElseThrow();
+            List<Candidate> others = qualified.stream().filter(c -> c != detailed).toList();
+            if (others.stream().allMatch(o -> moreDetailed(detailed, o))) {
+                runs.remove(detailed);
+                runs.add(0, detailed);
+                boolean clear = detailed.score() >= DECISIVE_SCORE
+                        && others.stream().allMatch(o -> detailed.entries() >= 2 * o.entries()
+                                && detailed.depth() >= o.depth());
+                ambiguous = !clear;
+            }
+        }
         return new Result(List.copyOf(runs), ambiguous);
+    }
+
+    private static boolean moreDetailed(Candidate detailed, Candidate other) {
+        return detailed.entries() * 2 > other.entries() * 3 && detailed.depth() >= other.depth()
+                || detailed.depth() > other.depth() && detailed.entries() >= other.entries();
+    }
+
+    private static boolean seeds(PageScore page) {
+        return page.score() >= SEED_SCORE
+                || (page.entries() >= HEADINGLESS_MIN_ENTRIES && page.entryShare() >= HEADINGLESS_SHARE);
     }
 
     private static boolean adjacent(List<Page> pages, int a, int b) {
         return pages.get(b).pageNo() - pages.get(a).pageNo() == 1;
     }
 
-    /** {score, line share} of a page. */
-    static double[] pageScore(String text) {
+    /**
+     * What one page contributes: {@code score} (0..1), {@code lineShare} (the part of the score that does not come from
+     * the heading), {@code entryShare} (share of non-empty lines that are entries), the number of entry lines and the
+     * deepest numbering level among them.
+     */
+    record PageScore(double score, double lineShare, double entryShare, int entries, int depth) {
+    }
+
+    static PageScore pageScore(String text) {
         List<String> lines = new ArrayList<>();
         for (String line : text.split("\n")) {
             String stripped = line.strip();
@@ -117,20 +167,32 @@ final class TocPageScorer {
             }
         }
         if (lines.size() < MIN_LINES) {
-            boolean heading = hasHeading(lines);
-            return new double[] {heading ? 0.2 : 0, 0};
+            return new PageScore(hasHeading(lines) ? 0.2 : 0, 0, 0, 0, 1);
         }
-        long entries = lines.stream().filter(l -> ENTRY.matcher(l).matches()).count();
-        long leaders = lines.stream().filter(l -> LEADERS.matcher(l).find()).count();
+        int entries = 0;
+        int depth = 1;
+        int leaders = 0;
+        for (String line : lines) {
+            if (ENTRY.matcher(line).matches()) {
+                entries++;
+                var numbering = NUMBERING.matcher(line);
+                if (numbering.find()) {
+                    depth = Math.max(depth, numbering.group(1).split("\\.").length);
+                }
+            }
+            if (LEADERS.matcher(line).find()) {
+                leaders++;
+            }
+        }
         double share = entries / (double) lines.size();
         double leaderShare = leaders / (double) lines.size();
-        double score = 0.45 * (hasHeading(lines) ? 1 : 0) + 0.45 * share + 0.10 * Math.min(1.0, leaderShare);
-        return new double[] {score, 0.45 * share + 0.10 * Math.min(1.0, leaderShare)};
+        double lineShare = 0.45 * share + 0.10 * Math.min(1.0, leaderShare);
+        return new PageScore(0.45 * (hasHeading(lines) ? 1 : 0) + lineShare, lineShare, share, entries, depth);
     }
 
     private static boolean hasHeading(List<String> lines) {
         for (int i = 0; i < Math.min(HEADING_LINES, lines.size()); i++) {
-            if (HEADING.matcher(lines.get(i).toLowerCase(Locale.ROOT)).matches()) {
+            if (HEADING.matcher(lines.get(i)).matches()) {
                 return true;
             }
         }

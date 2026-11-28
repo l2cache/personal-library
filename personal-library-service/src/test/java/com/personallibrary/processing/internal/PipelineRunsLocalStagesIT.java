@@ -21,9 +21,9 @@ class PipelineRunsLocalStagesIT extends AbstractPipelineIT {
         assertThat(jobStatuses(id)).containsEntry("COVER", "DONE").containsEntry("EXTRACT_TEXT", "DONE")
                 .containsEntry("PAGE_LABELS", "DONE").containsEntry("TOC_LOCATE", "DONE");
         assertThat(indexingStatus(id)).isEqualTo("READY");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM book_page WHERE book_id = ?", Integer.class, id))
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM book_page_active WHERE book_id = ?", Integer.class, id))
                 .isEqualTo(14);
-        assertThat(jdbc.queryForObject("SELECT text FROM book_page WHERE book_id = ? AND page_no = 3", String.class,
+        assertThat(jdbc.queryForObject("SELECT text FROM book_page_active WHERE book_id = ? AND page_no = 3", String.class,
                 id)).contains("Marker 3 ends here");
         assertThat(jdbc.queryForObject("SELECT extractor_version FROM book_text WHERE book_id = ?", String.class, id))
                 .isEqualTo(PdfTextExtractor.EXTRACTOR_VERSION);
@@ -37,15 +37,51 @@ class PipelineRunsLocalStagesIT extends AbstractPipelineIT {
         UUID id = upload(TestBooks.numbered("offsets-" + System.nanoTime(), 6, 0));
         engine.runUntilIdle();
 
-        var rows = jdbc.queryForList("SELECT page_no, text, char_start, char_end FROM book_page WHERE book_id = ? "
+        var rows = jdbc.queryForList("SELECT page_no, text, char_start, char_end FROM book_page_active WHERE book_id = ? "
                 + "ORDER BY page_no", id);
         long expectedStart = 0;
         for (var row : rows) {
             String text = (String) row.get("text");
             assertThat(((Number) row.get("char_start")).longValue()).isEqualTo(expectedStart);
-            assertThat(((Number) row.get("char_end")).longValue()).isEqualTo(expectedStart + text.length());
-            expectedStart += text.length() + 1;
+            long length = text.codePointCount(0, text.length());
+            assertThat(((Number) row.get("char_end")).longValue()).isEqualTo(expectedStart + length);
+            expectedStart += length + 1;
         }
+    }
+
+    /**
+     * Offsets count code points, like PostgreSQL's substr/char_length: slicing the joined text in SQL and in Java at the
+     * stored offsets gives the page, also when a page holds characters outside the BMP.
+     */
+    @Test
+    void offsetsSliceTheJoinedTextInSqlAndInJavaAlikeForAstralCharacters() throws Exception {
+        String astral = "x" + new String(Character.toChars(0x1F600)) + new String(Character.toChars(0x1D538)) + "y";
+        UUID id = upload(TestBooks.numbered("astral-" + System.nanoTime(), 3, 0));
+        engine.runUntilIdle();
+        // the generated PDF has no astral glyph, so store one the way an extracted page would hold it
+        long generation = jdbc.queryForObject("SELECT generation FROM book_text WHERE book_id = ?", Long.class, id);
+        jdbc.update("UPDATE book_page SET text = ? WHERE book_id = ? AND generation = ? AND page_no = 2", astral, id,
+                generation);
+        jdbc.update("""
+                UPDATE book_page p SET char_start = s.start, char_end = s.start + char_length(p.text)
+                FROM (SELECT page_no, sum(char_length(text) + 1) OVER (ORDER BY page_no) - char_length(text) - 1 AS start
+                      FROM book_page WHERE book_id = ? AND generation = ?) s
+                WHERE p.book_id = ? AND p.generation = ? AND p.page_no = s.page_no""", id, generation, id, generation);
+
+        var rows = jdbc.queryForList("SELECT text, char_start, char_end FROM book_page_active WHERE book_id = ? "
+                + "ORDER BY page_no", id);
+        String joined = String.join("\n", rows.stream().map(r -> (String) r.get("text")).toList());
+        for (var row : rows) {
+            int start = joined.offsetByCodePoints(0, ((Number) row.get("char_start")).intValue());
+            int end = joined.offsetByCodePoints(0, ((Number) row.get("char_end")).intValue());
+            assertThat(joined.substring(start, end)).isEqualTo(row.get("text"));
+        }
+        long start = ((Number) rows.get(1).get("char_start")).longValue();
+        long length = ((Number) rows.get(1).get("char_end")).longValue() - start;
+        assertThat(jdbc.queryForObject("SELECT substr(?::text, ?::int, ?::int)", String.class, joined, start + 1, length))
+                .isEqualTo(astral);
+        assertThat(astral.length()).isEqualTo(6);
+        assertThat(length).isEqualTo(4);
     }
 
     @Test

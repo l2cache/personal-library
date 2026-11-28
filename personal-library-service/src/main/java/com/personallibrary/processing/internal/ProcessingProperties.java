@@ -12,7 +12,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param workers        number of worker threads
  * @param pollInterval   pause of an idle worker
  * @param lease          how long a claimed job stays reserved without a heartbeat before another worker may retake it
- * @param maxAttempts    executions of one job before it is {@code FAILED}
+ * @param maxAttempts    failed executions of one job before it is {@code FAILED} (a crash or a shutdown is not one)
+ * @param maxReclaims    takeovers of an expired lease (crashed workers) before a job is {@code FAILED}
  * @param retryBackoff   base of the exponential delay between attempts (base, 2 x base, 4 x base, ...)
  */
 @ConfigurationProperties("personal-library.processing")
@@ -22,5 +23,6 @@ public record ProcessingProperties(
         @DefaultValue("1s") Duration pollInterval,
         @DefaultValue("60s") Duration lease,
         @DefaultValue("3") int maxAttempts,
+        @DefaultValue("5") int maxReclaims,
         @DefaultValue("5s") Duration retryBackoff) {
 }

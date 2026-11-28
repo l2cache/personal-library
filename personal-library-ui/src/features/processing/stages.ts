@@ -19,6 +19,7 @@ const STATUS_TEXT: Record<string, string> = {
   DONE: 'Done',
   FAILED: 'Failed',
   SKIPPED: 'Skipped',
+  BLOCKED: 'Waiting for a failed stage',
 }
 
 export function statusText(stage: ProcessingStage): string {
@@ -36,6 +37,7 @@ export function statusColor(status: string): string {
     case 'FAILED':
       return 'red'
     case 'SKIPPED':
+    case 'BLOCKED':
       return 'gray'
     default:
       return 'yellow'

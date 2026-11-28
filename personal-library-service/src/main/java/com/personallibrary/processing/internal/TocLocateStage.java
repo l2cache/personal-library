@@ -46,13 +46,11 @@ class TocLocateStage implements Stage {
     private final BookService books;
     private final CacheDirectory cache;
     private final JdbcTemplate jdbc;
-    private final TocLocations locations;
 
-    TocLocateStage(BookService books, CacheDirectory cache, JdbcTemplate jdbc, TocLocations locations) {
+    TocLocateStage(BookService books, CacheDirectory cache, JdbcTemplate jdbc) {
         this.books = books;
         this.cache = cache;
         this.jdbc = jdbc;
-        this.locations = locations;
     }
 
     @Override
@@ -70,25 +68,33 @@ class TocLocateStage implements Stage {
         Book book = books.get(context.bookId()).book();
         List<PageRange> user = PageRange.parse(book.tocPages());
         if (!user.isEmpty()) {
-            locations.save(book.bookId(), TocLocation.Source.USER, user, false, List.of());
-            return StageOutcome.done("Contents on the pages you gave: " + book.tocPages());
+            return context.complete(jdbc -> {
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.USER, user, false, List.of());
+                return StageOutcome.done("Contents on the pages you gave: " + book.tocPages());
+            });
         }
         int outline = outlineEntries(book);
         if (outline >= MIN_OUTLINE_ENTRIES) {
-            locations.save(book.bookId(), TocLocation.Source.OUTLINE, List.of(), false, List.of());
-            return StageOutcome.done(outline + " entries in the PDF outline");
+            return context.complete(jdbc -> {
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.OUTLINE, List.of(), false, List.of());
+                return StageOutcome.done(outline + " entries in the PDF outline");
+            });
         }
-        var result = TocPageScorer.score(pagesToScan(book));
+        var result = TocPageScorer.score(pagesToScan(book, context));
         if (result.ranked().isEmpty()) {
-            locations.save(book.bookId(), TocLocation.Source.NONE, List.of(), false, List.of());
-            return StageOutcome.done("No contents pages found");
+            return context.complete(jdbc -> {
+                TocLocations.save(jdbc, book.bookId(), TocLocation.Source.NONE, List.of(), false, List.of());
+                return StageOutcome.done("No contents pages found");
+            });
         }
         Candidate best = result.best();
-        locations.save(book.bookId(), TocLocation.Source.SCORED, List.of(new PageRange(best.fromPage(), best.toPage())),
-                result.ambiguous(), result.ranked());
-        return StageOutcome.done(String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)",
-                best.fromPage() == best.toPage() ? best.fromPage() : best.fromPage() + "-" + best.toPage(),
-                best.score(), result.ambiguous() ? ", not decisive" : ""));
+        return context.complete(jdbc -> {
+            TocLocations.save(jdbc, book.bookId(), TocLocation.Source.SCORED,
+                    List.of(new PageRange(best.fromPage(), best.toPage())), result.ambiguous(), result.ranked());
+            return StageOutcome.done(String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)",
+                    best.fromPage() == best.toPage() ? best.fromPage() : best.fromPage() + "-" + best.toPage(),
+                    best.score(), result.ambiguous() ? ", not decisive" : ""));
+        });
     }
 
     /** Top-level entries of the PDF outline; 0 when there is none or it cannot be read. */
@@ -112,12 +118,13 @@ class TocLocateStage implements Stage {
     }
 
     /** The stored text of the first and last pages of the book (all pages of a short book). */
-    private List<Page> pagesToScan(Book book) {
+    private List<Page> pagesToScan(Book book, StageContext context) {
+        context.checkActive();
         int window = TocPageScorer.WINDOW;
         int pages = book.pageCount();
         List<Page> result = new ArrayList<>();
         jdbc.query("""
-                SELECT page_no, text FROM book_page WHERE book_id = ? AND (page_no <= ? OR page_no > ?)
+                SELECT page_no, text FROM book_page_active WHERE book_id = ? AND (page_no <= ? OR page_no > ?)
                 ORDER BY page_no""", rs -> {
                     result.add(new Page(rs.getInt(1), rs.getString(2)));
                 }, book.id(), window, pages - window);

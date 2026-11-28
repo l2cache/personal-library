@@ -36,6 +36,14 @@ class StageGraphTest {
     }
 
     @Test
+    void dependentsAreEveryStageBehindAStageDirectlyOrNot() {
+        var registry = new StageRegistry(List.of(stage("A"), stage("B", "A"), stage("C", "B"), stage("D")));
+
+        assertThat(registry.dependents(new StageKey("A"))).extracting(StageKey::value).containsExactlyInAnyOrder("B", "C");
+        assertThat(registry.dependents(new StageKey("D"))).isEmpty();
+    }
+
+    @Test
     void ordersPredecessorsFirst() {
         var registry = new StageRegistry(List.of(stage("C", "B"), stage("B", "A"), stage("A")));
 
@@ -75,7 +83,24 @@ class StageGraphTest {
         assertThat(JobEngine.aggregate(List.of("DONE", "AWAITING_BATCH"), false))
                 .isEqualTo(IndexingStatus.AWAITING_BATCH);
         assertThat(JobEngine.aggregate(List.of("DONE", "FAILED", "PENDING"), false)).isEqualTo(IndexingStatus.FAILED);
-        assertThat(JobEngine.aggregate(List.of("DONE", "PENDING"), true)).isEqualTo(IndexingStatus.NO_TEXT_LAYER);
         assertThat(JobEngine.aggregate(List.of("FAILED"), true)).isEqualTo(IndexingStatus.FAILED);
+        assertThat(JobEngine.aggregate(List.of("DONE", "FAILED", "BLOCKED"), false)).isEqualTo(IndexingStatus.FAILED);
+    }
+
+    @Test
+    void aBookWithoutATextLayerIsNotSettledWhileStagesArePending() {
+        assertThat(JobEngine.aggregate(List.of("DONE", "PENDING"), true)).isEqualTo(IndexingStatus.RUNNING);
+        assertThat(JobEngine.aggregate(List.of("DONE", "RUNNING", "PENDING"), true)).isEqualTo(IndexingStatus.RUNNING);
+        assertThat(JobEngine.aggregate(List.of("DONE", "AWAITING_BATCH"), true))
+                .isEqualTo(IndexingStatus.AWAITING_BATCH);
+        assertThat(JobEngine.aggregate(List.of("DONE", "DONE"), true)).isEqualTo(IndexingStatus.NO_TEXT_LAYER);
+        assertThat(JobEngine.aggregate(List.of("DONE", "SKIPPED", "DONE"), true))
+                .isEqualTo(IndexingStatus.NO_TEXT_LAYER);
+    }
+
+    @Test
+    void aNewStageOfAFinishedBookReopensTheStatusUntilItFinishes() {
+        assertThat(JobEngine.aggregate(List.of("DONE", "DONE"), false)).isEqualTo(IndexingStatus.READY);
+        assertThat(JobEngine.aggregate(List.of("DONE", "DONE", "PENDING"), false)).isEqualTo(IndexingStatus.RUNNING);
     }
 }

@@ -30,18 +30,21 @@ class JobWorkers implements SmartLifecycle {
             return;
         }
         running = true;
+        engine.resume();
         for (int i = 1; i <= properties.workers(); i++) {
-            Thread thread = Thread.ofPlatform().name("processing-worker-" + i).daemon().unstarted(this::loop);
+            String owner = engine.newOwner("worker-" + i);
+            Thread thread = Thread.ofPlatform().name("processing-worker-" + i).daemon()
+                    .unstarted(() -> loop(owner));
             threads.add(thread);
             thread.start();
         }
         log.info("Started {} processing worker(s)", properties.workers());
     }
 
-    private void loop() {
+    private void loop(String owner) {
         while (running) {
             try {
-                if (!engine.runOne()) {
+                if (!engine.runOne(owner)) {
                     Thread.sleep(properties.pollInterval());
                 }
             } catch (InterruptedException e) {
@@ -60,6 +63,7 @@ class JobWorkers implements SmartLifecycle {
     @Override
     public synchronized void stop() {
         running = false;
+        engine.beginShutdown(); // running stages give their job back instead of failing
         threads.forEach(Thread::interrupt);
         for (Thread thread : threads) {
             try {

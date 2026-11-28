@@ -10,7 +10,8 @@ import com.personallibrary.model.BatchGateway.BatchItemResult;
  * One step of the per-book pipeline. A stage is a Spring bean that declares its own predecessors; the engine collects
  * all beans, validates that the graph has no unknown predecessor and no cycle, and runs a stage for a book once every
  * predecessor is {@code DONE} or {@code SKIPPED}. A stage MUST be idempotent: the engine may run it again after a
- * crash or a retry, so its output is replaced (delete and rewrite in one transaction), never appended.
+ * crash or a retry, so its output is replaced (delete and rewrite in one transaction), never appended. A stage writes
+ * only through the {@link StageContext} it is given, which verifies that its execution still owns the job.
  */
 public interface Stage {
 
@@ -19,6 +20,15 @@ public interface Stage {
     /** The stages that must have finished before this one starts. */
     default Set<StageKey> after() {
         return Set.of();
+    }
+
+    /**
+     * Whether the stage reads the extracted text. For a book whose PDF has no usable text layer the engine marks such
+     * a stage {@code SKIPPED} (with the reason) instead of running it; stages that do not read the text (cover, PDF
+     * page labels, contents from the outline or the owner) keep running. Default: false.
+     */
+    default boolean requiresTextLayer() {
+        return false;
     }
 
     /** Called before {@link #runOnline} and {@link #toBatchRequests}; gathers inputs. Default: nothing. */

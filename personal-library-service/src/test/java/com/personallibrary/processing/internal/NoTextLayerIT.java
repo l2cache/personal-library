@@ -33,7 +33,27 @@ class NoTextLayerIT extends AbstractPipelineIT {
     }
 
     @Test
-    void theRuleNeedsTextOnAtLeastFivePercentOfThePages() {
+    void aScanWithTypesetFrontAndBackMatterIsStillFlagged() {
+        int pages = 200;
+        int bodyPages = 0;
+        int bodyTextPages = 0;
+        for (int page = 1; page <= pages; page++) {
+            boolean hasText = page <= ExtractTextStage.MATTER_PAGES || page > pages - ExtractTextStage.MATTER_PAGES;
+            if (ExtractTextStage.isBody(page, pages)) {
+                bodyPages++;
+                bodyTextPages += hasText ? 1 : 0;
+            }
+        }
+
+        assertThat(bodyPages).isEqualTo(pages - 2 * ExtractTextStage.MATTER_PAGES);
+        assertThat(bodyTextPages).isZero();
+        assertThat(ExtractTextStage.hasTextLayer(bodyTextPages, bodyPages)).isFalse();
+        // a short book has no separate matter: every page counts
+        assertThat(ExtractTextStage.isBody(1, ExtractTextStage.MIN_BODY_BOOK_PAGES)).isTrue();
+    }
+
+    @Test
+    void theRuleNeedsTextOnAtLeastFivePercentOfTheBodyPages() {
         assertThat(ExtractTextStage.hasTextLayer(0, 100)).isFalse();
         assertThat(ExtractTextStage.hasTextLayer(4, 100)).isFalse();
         assertThat(ExtractTextStage.hasTextLayer(5, 100)).isTrue();

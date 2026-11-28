@@ -72,6 +72,40 @@ describe('ProcessingPanel', () => {
     expect(calls).toBe(settledCalls)
   })
 
+  it('polls slowly while a model batch is awaited instead of every two seconds', async () => {
+    let calls = 0
+    server.use(
+      http.get('/api/books/:id/processing', () => {
+        calls += 1
+        return HttpResponse.json({ ...running, indexingStatus: 'AWAITING_BATCH' })
+      }),
+    )
+    renderPanel()
+
+    expect(await screen.findByTestId('processing-progress')).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 4500))
+    expect(calls).toBe(1)
+  })
+
+  it('shows the stages behind a failed one as waiting for it', async () => {
+    const failed: ProcessingState = {
+      ...sampleProcessing,
+      indexingStatus: 'FAILED',
+      stages: sampleProcessing.stages.map((s) =>
+        s.stage === 'EXTRACT_TEXT'
+          ? { ...s, status: 'FAILED', error: 'IOException: broken PDF' }
+          : s.stage === 'PAGE_LABELS'
+            ? { ...s, status: 'BLOCKED', summary: null }
+            : s,
+      ),
+    }
+    server.use(processingHandler(failed))
+    renderPanel()
+
+    const labels = await screen.findByTestId('stage-PAGE_LABELS')
+    expect(within(labels).getByTestId('stage-status')).toHaveTextContent('Waiting for a failed stage')
+  })
+
   it('offers a retry for failed stages and shows the error', async () => {
     const failed: ProcessingState = {
       ...sampleProcessing,

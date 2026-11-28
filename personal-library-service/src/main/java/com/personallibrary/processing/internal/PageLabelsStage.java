@@ -1,6 +1,7 @@
 package com.personallibrary.processing.internal;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -17,8 +18,6 @@ import com.personallibrary.shared.BookId;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Decides the printed page labels of a book and stores them in {@code book_page}: the PDF's own {@code /PageLabels}
@@ -30,12 +29,10 @@ class PageLabelsStage implements Stage {
 
     private final PageLabelService pdfLabels;
     private final JdbcTemplate jdbc;
-    private final TransactionTemplate transaction;
 
-    PageLabelsStage(PageLabelService pdfLabels, JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+    PageLabelsStage(PageLabelService pdfLabels, JdbcTemplate jdbc) {
         this.pdfLabels = pdfLabels;
         this.jdbc = jdbc;
-        this.transaction = new TransactionTemplate(transactionManager);
     }
 
     @Override
@@ -58,15 +55,15 @@ class PageLabelsStage implements Stage {
             labels = fromPdf.labels();
             source = PageLabelSource.PDF_PAGE_LABELS;
         } else {
+            context.checkActive();
             List<PageCandidates> candidates = jdbc.query("""
-                    SELECT page_no, header_token, footer_token FROM book_page
-                    WHERE book_id = ? AND (header_token IS NOT NULL OR footer_token IS NOT NULL) ORDER BY page_no""",
+                    SELECT page_no, header_tokens, footer_tokens FROM book_page_active
+                    WHERE book_id = ? AND (cardinality(header_tokens) > 0 OR cardinality(footer_tokens) > 0)
+                    ORDER BY page_no""",
                     (rs, n) -> {
-                        List<String> tokens = new ArrayList<>(2);
-                        for (String column : new String[] {"header_token", "footer_token"}) {
-                            if (rs.getString(column) != null) {
-                                tokens.add(rs.getString(column));
-                            }
+                        List<String> tokens = new ArrayList<>();
+                        for (String column : new String[] {"header_tokens", "footer_tokens"}) {
+                            tokens.addAll(Arrays.asList((String[]) rs.getArray(column).getArray()));
                         }
                         return new PageCandidates(rs.getInt("page_no"), tokens);
                     }, id.value());
@@ -76,29 +73,37 @@ class PageLabelsStage implements Stage {
         List<String> finalLabels = labels;
         PageLabelSource finalSource = source;
         long labelled = labels.stream().filter(l -> l != null).count();
-        transaction.executeWithoutResult(tx -> store(id, finalLabels, finalSource));
-        return StageOutcome.done(switch (source) {
+        StageOutcome outcome = StageOutcome.done(switch (source) {
             case PDF_PAGE_LABELS -> String.format(Locale.ROOT, "%d labels from the PDF page labels", labelled);
             case HEADER_FOOTER -> String.format(Locale.ROOT, "%d labels inferred from page headers and footers",
                     labelled);
             case NONE -> "No printed page numbers found";
         });
+        return context.complete(t -> {
+            store(t, id, finalLabels, finalSource);
+            return outcome;
+        });
     }
 
-    private void store(BookId id, List<String> labels, PageLabelSource source) {
-        int updated = jdbc.update("UPDATE book_text SET label_source = ? WHERE book_id = ?", source.name(),
-                id.value());
-        if (updated == 0) {
+    private static void store(JdbcTemplate jdbc, BookId id, List<String> labels, PageLabelSource source) {
+        Long generation = jdbc.query("SELECT generation FROM book_text WHERE book_id = ? FOR UPDATE",
+                rs -> rs.next() ? rs.getLong(1) : null, id.value());
+        if (generation == null) {
             throw new IllegalStateException("The text of book " + id + " was not extracted");
         }
-        jdbc.update("UPDATE book_page SET printed_label = NULL, label_source = 'NONE' WHERE book_id = ?", id.value());
+        jdbc.update("UPDATE book_text SET label_source = ? WHERE book_id = ?", source.name(), id.value());
+        jdbc.update("""
+                UPDATE book_page SET printed_label = NULL, label_source = 'NONE'
+                WHERE book_id = ? AND generation = ?""", id.value(), generation);
         List<Object[]> batch = new ArrayList<>();
         for (int i = 0; i < labels.size(); i++) {
             if (labels.get(i) != null) {
-                batch.add(new Object[] {labels.get(i), source.name(), id.value(), i + 1});
+                batch.add(new Object[] {labels.get(i), source.name(), id.value(), generation, i + 1});
             }
         }
-        jdbc.batchUpdate("UPDATE book_page SET printed_label = ?, label_source = ? WHERE book_id = ? AND page_no = ?",
+        jdbc.batchUpdate("""
+                UPDATE book_page SET printed_label = ?, label_source = ?
+                WHERE book_id = ? AND generation = ? AND page_no = ?""",
                 batch);
     }
 }

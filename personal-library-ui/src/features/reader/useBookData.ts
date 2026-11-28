@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../api/client'
+import { queryKeys } from '../../shared/queryKeys'
 
 export function useBook(bookId: string) {
-  return useQuery({ queryKey: ['books', bookId], queryFn: () => api.book(bookId) })
+  return useQuery({ queryKey: queryKeys.book(bookId), queryFn: () => api.book(bookId) })
 }
 
 /**
@@ -11,7 +12,7 @@ export function useBook(bookId: string) {
  */
 export function usePageLabels(bookId: string) {
   return useQuery({
-    queryKey: ['books', bookId, 'pages'],
+    queryKey: queryKeys.bookPages(bookId),
     queryFn: () => api.pageLabels(bookId),
     staleTime: 30_000,
   })

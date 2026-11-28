@@ -9,8 +9,8 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
   `{items, nextCursor}`).
 - `shared/BookCover.tsx` - the cover image from `/api/books/{id}/cover?size=` (`thumb` in the grid, `full` on the
   book page; covers never change, so the browser caches them) or, when the service has no cover (`hasCover=false`), a placeholder showing the title.
-- `shared/ReadinessBadge.tsx` - one text and colour per indexing status ("Catalogued · indexing pending", "· processing",
-  "· processed", ..., see [book-processing.md](book-processing.md)), "Processing" when the book is not catalog-ready,
+- `shared/ReadinessBadge.tsx` - one text and colour per indexing status ("Catalogued · processing queued", "· processing",
+  "· text extracted", ..., see [book-processing.md](book-processing.md)), "Processing" when the book is not catalog-ready,
   plus "Not identified" (orange) when the model could not identify the book (`identificationState` `FALLBACK`). The list
   refreshes every 3 seconds while a listed book is `PENDING` or `RUNNING`.
 - Tests: `LibraryGrid.test.tsx`, `LibraryPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.

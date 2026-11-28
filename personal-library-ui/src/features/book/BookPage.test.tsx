@@ -35,7 +35,7 @@ describe('BookPage', () => {
       'src',
       `/api/books/${sampleBook.id}/cover?size=full`,
     )
-    expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Catalogued · indexing pending')
+    expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Catalogued · processing queued')
     expect(screen.getByLabelText(/^Title/)).toHaveValue('Domain-Driven Design')
     expect(screen.getByLabelText('Publisher')).toHaveValue('Addison-Wesley')
     expect(screen.getAllByText('Identified by the model').length).toBeGreaterThan(0)
