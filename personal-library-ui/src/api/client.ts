@@ -5,6 +5,7 @@ export type BookDetail = components['schemas']['BookDetail']
 export type BookCard = components['schemas']['BookCardResponse']
 export type BookCardPage = components['schemas']['BookCardPageResponse']
 export type IdentificationState = BookDetail['identificationState']
+export type IdentificationResult = components['schemas']['IdentificationResultResponse']
 export type BookPatch = components['schemas']['BookPatch']
 export type FieldSource = BookDetail['sources'][string]
 export type ReadingStatus = components['schemas']['ReadingStateResponse']['readingStatus']
@@ -280,8 +281,9 @@ export const api = {
       patch,
       version === undefined ? {} : { 'If-Match': `"${version}"` },
     ),
-  /** Runs the identification again for a book whose last attempt fell back. */
-  retryIdentification: (id: string) => sendJson<BookDetail>('POST', `/api/books/${id}/identification`, {}),
+  /** Identifies the book again, in any state; the answer holds the book and what the run did. */
+  identifyAgain: (id: string) =>
+    sendJson<IdentificationResult>('POST', `/api/books/${id}/identification`, {}),
   readingState: (bookId: string) => getJson<ReadingState>(`/api/books/${bookId}/reading-state`),
   /** Sets the favourite flag and/or the reading status; what is left out stays. */
   setReadingState: (bookId: string, patch: { favorite?: boolean; readingStatus?: ReadingStatus }) =>

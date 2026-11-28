@@ -74,7 +74,7 @@ authors and their provenance. Tags are not part of the patch (`PUT /api/books/{i
 name 200, at most 50 authors; the year between 1000 and next year; the ISBN a valid ISBN-10 or ISBN-13, stored
 without hyphens; the language a code such as `en` or `pt-BR`. Anything else is `400 BOOK_INVALID_METADATA`.
 
-**ETag and version.** The `ETag` of a book (`GET`, `POST`, `PATCH`, identification retry) is `"<version>-<digest>"`: the
+**ETag and version.** The `ETag` of a book (`GET`, `POST`, `PATCH`, identification again, in the `book` of its answer) is `"<version>-<digest>"`: the
 optimistic-locking `version` (also in the body) and 12 hex characters of the SHA-256 of the whole representation. The
 digest changes with anything in the answer, including values processing changes without a new version (the indexing
 status, the cover), so a conditional `GET` never gets a stale 304 and `GET` needs no `no-store`. Only the part before the

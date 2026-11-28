@@ -6,13 +6,13 @@ import { formatBytes, formatInstant } from '../../shared/format'
 import { ReadinessBadge } from '../../shared/ReadinessBadge'
 import { bookPageSections } from './bookPageSections'
 import { MetadataForm } from './MetadataForm'
-import { useBookDetail, useRetryIdentification } from './useBookDetail'
+import { useBookDetail, useIdentifyAgain } from './useBookDetail'
 
 /** `/books/:bookId`: the cover, the editable identification, readiness, tags and the actions features contribute. */
 export function BookPage() {
   const { bookId = '' } = useParams()
   const query = useBookDetail(bookId)
-  const retry = useRetryIdentification(bookId)
+  const identifyAgain = useIdentifyAgain(bookId)
 
   if (query.isPending) {
     return (
@@ -72,24 +72,43 @@ export function BookPage() {
                       {book.identificationFailure}
                     </Text>
                   )}
-                  {retry.isError && (
-                    <Text size="sm" c="red" data-testid="identification-retry-error">
-                      {retry.error.message}
-                    </Text>
+                  {book.identificationCallId && (
+                    <Anchor component={Link} to={`/system/llm-calls/${book.identificationCallId}`} size="xs">
+                      Failed call
+                    </Anchor>
                   )}
-                  <Group>
-                    <Button size="xs" variant="default" onClick={() => retry.mutate()} loading={retry.isPending}>
-                      Retry identification
-                    </Button>
-                    {book.identificationCallId && (
-                      <Anchor component={Link} to={`/system/llm-calls/${book.identificationCallId}`} size="xs">
-                        Failed call
-                      </Anchor>
-                    )}
-                  </Group>
                 </Stack>
               </Alert>
             )}
+            <Group gap="sm" align="center">
+              <Button
+                size="xs"
+                variant="default"
+                onClick={() => identifyAgain.mutate()}
+                loading={identifyAgain.isPending}
+                data-testid="identify-again"
+              >
+                Identify again
+              </Button>
+              {identifyAgain.isError && (
+                <Text size="sm" c="red" data-testid="identification-retry-error">
+                  {identifyAgain.error.message}
+                </Text>
+              )}
+              {identifyAgain.data && (
+                <Text
+                  size="sm"
+                  c={identifyAgain.data.outcome === 'IDENTIFIED' ? 'green' : 'orange'}
+                  data-testid="identification-outcome"
+                >
+                  {identifyAgain.data.outcome === 'IDENTIFIED'
+                    ? 'Identified again.'
+                    : identifyAgain.data.outcome === 'KEPT'
+                      ? `The earlier identification was kept: ${identifyAgain.data.message ?? 'the model gave no usable answer'}.`
+                      : `Not identified: ${identifyAgain.data.message ?? 'the model returned no title'}.`}
+                </Text>
+              )}
+            </Group>
             <Group>
               {actions.map(({ id, component: Section }) => (
                 <Section key={id} book={book} />

@@ -22,13 +22,13 @@ export function useUpdateBook(bookId: string, version: number) {
   })
 }
 
-/** Runs the identification again for a book the model could not identify; the answer replaces the cached book. */
-export function useRetryIdentification(bookId: string) {
+/** Identifies the book again, in any state; the book of the answer replaces the cached one. */
+export function useIdentifyAgain(bookId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => api.retryIdentification(bookId),
-    onSuccess: async (book) => {
-      queryClient.setQueryData(queryKeys.book(bookId), book)
+    mutationFn: () => api.identifyAgain(bookId),
+    onSuccess: async (result) => {
+      queryClient.setQueryData(queryKeys.book(bookId), result.book)
       await queryClient.invalidateQueries({ queryKey: queryKeys.bookLists })
     },
   })

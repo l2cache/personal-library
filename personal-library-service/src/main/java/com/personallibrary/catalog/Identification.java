@@ -33,6 +33,26 @@ public record Identification(
     }
 
     /** Every field, including those without a value. */
+    /**
+     * True when the title is the owner's or the model's. This is the minimum of an identified book: a title that is
+     * only the PDF property or the file name is what the book had before any identification.
+     */
+    public boolean hasIdentifiedTitle() {
+        return titleSource == FieldSource.USER || titleSource == FieldSource.MODEL;
+    }
+
+    /** The values that carry the given provenance, as a candidate (authors are not part of the identification). */
+    public IdentificationCandidate with(FieldSource source, java.util.List<String> authors) {
+        Map<IdentField, Sourced> fields = toMap();
+        java.util.function.Function<IdentField, Object> pick = f ->
+                fields.get(f).source() == source ? fields.get(f).value() : null;
+        return new IdentificationCandidate((String) pick.apply(IdentField.TITLE), authors,
+                (String) pick.apply(IdentField.SUBTITLE), (String) pick.apply(IdentField.EDITION),
+                (String) pick.apply(IdentField.PUBLISHER), (Integer) pick.apply(IdentField.YEAR),
+                (String) pick.apply(IdentField.ISBN), (String) pick.apply(IdentField.LANGUAGE),
+                (String) pick.apply(IdentField.DESCRIPTION));
+    }
+
     public Map<IdentField, Sourced> toMap() {
         Map<IdentField, Sourced> map = new EnumMap<>(IdentField.class);
         map.put(IdentField.TITLE, new Sourced(title, titleSource));
