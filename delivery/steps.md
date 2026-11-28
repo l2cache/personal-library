@@ -125,6 +125,12 @@ could run in W2–W4; since 09 is off the critical path now, it is not planned.
   **real database is migrated only from `master`**: a migration applied there is permanent; one that later disappears,
   moves or changes checksum makes Flyway validation fail and the service refuse to start until the history is repaired
   by hand. Hence the script guard below. Testcontainers and e2e databases are throwaway, so branches never harm them.
+- **Flyway numbering after an out-of-step-order merge (in force).** Step 10 was merged before Steps 07–09, so
+  `master`'s highest applied version is above their reserved ranges. Rule from now on, for every branch: at hand-off,
+  after merging `master`, compare your unmerged migration versions with the highest version on `master`
+  (`ls src/main/resources/db/migration` plus Java migrations under `db/migration`). If any of yours is lower, rename
+  yours to `V<code>_<seq>__…` with `code` = the highest code on `master` + 1 (keeping your own sequence numbers), and
+  re-run the full verification. Never rename a migration that is already on `master`.
 - **`schema.ts` is generated, never hand-merged.** On a conflict take `master`'s version, then run
   `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` and `npm run api:generate` and commit the result. After every
   merge the lead's DoD run includes `npm run api:check`, which fails if the committed file is stale.
