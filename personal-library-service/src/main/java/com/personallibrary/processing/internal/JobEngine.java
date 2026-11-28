@@ -1,0 +1,408 @@
+package com.personallibrary.processing.internal;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Function;
+
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.catalog.IndexingMode;
+import com.personallibrary.catalog.IndexingProgress;
+import com.personallibrary.catalog.IndexingStatus;
+import com.personallibrary.model.TraceContext;
+import com.personallibrary.processing.ProcessingView;
+import com.personallibrary.processing.ProcessingView.StageView;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageCancelledException;
+import com.personallibrary.processing.StageCancelledException.Reason;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.processing.internal.JobRepository.ClaimedJob;
+import com.personallibrary.shared.BookId;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Runs the stage jobs: claims the next due job whose predecessors finished, executes its stage with a lease that a
+ * heartbeat keeps alive, records the outcome and keeps {@code Book.indexingStatus} in step with the job states.
+ *
+ * <p><b>Fencing.</b> An execution is identified by {@code (owner, claims)}. Every state change of the job and every
+ * output transaction of the stage (through {@link StageContext#fenced} and {@link StageContext#complete}) verifies that
+ * identity under a row lock, so an execution whose lease was taken over can neither write output nor change the job.
+ * It is also cancelled: the heartbeat that notices the loss (or cannot renew the lease before it expires) flags the
+ * run, and the stage's next {@link StageContext#checkActive()} throws.
+ *
+ * <p><b>Attempts.</b> Only an exception from the stage counts as a failed attempt. A takeover of an expired lease and a
+ * shutdown do not; a job that keeps losing its worker ends {@code FAILED} after {@code max-reclaims} takeovers.
+ */
+@Component
+public class JobEngine {
+
+    private static final Logger log = LoggerFactory.getLogger(JobEngine.class);
+
+    private final JobRepository jobs;
+    private final StageRegistry registry;
+    private final ProcessingProperties properties;
+    private final BookService books;
+    private final IndexingProgress progress;
+    private final JdbcClient jdbc;
+    private final JdbcTemplate template;
+    private final TransactionTemplate transaction;
+    private final String defaultOwner = "engine-" + UUID.randomUUID();
+    private volatile boolean stopping;
+
+    JobEngine(JobRepository jobs, StageRegistry registry, ProcessingProperties properties, BookService books,
+            IndexingProgress progress, JdbcClient jdbc, JdbcTemplate template,
+            PlatformTransactionManager transactionManager) {
+        this.jobs = jobs;
+        this.registry = registry;
+        this.properties = properties;
+        this.books = books;
+        this.progress = progress;
+        this.jdbc = jdbc;
+        this.template = template;
+        this.transaction = new TransactionTemplate(transactionManager);
+    }
+
+    /** The owner id of a new worker thread; every thread has its own, so no two executions share a fence. */
+    String newOwner(String name) {
+        return defaultOwner + "/" + name;
+    }
+
+    /** Creates the jobs of every registered stage the book lacks and refreshes its status. Idempotent. */
+    public void enqueue(BookId bookId, IndexingMode mode) {
+        if (jobs.ensureJobs(bookId, mode, registry.order()) > 0) {
+            log.info("Queued {} processing stage(s) for book {}", registry.order().size(), bookId);
+        }
+        refresh(bookId);
+    }
+
+    /** Puts the failed stages of a book (and the ones blocked behind them) back in the queue. Returns how many. */
+    public int retryFailed(BookId bookId) {
+        int count = jobs.retryFailed(bookId);
+        refresh(bookId);
+        return count;
+    }
+
+    public ProcessingView view(BookId bookId) {
+        var book = books.get(bookId).book();
+        List<StageView> stages = jobs.rows(bookId).stream()
+                .filter(row -> registry.contains(row.stage()))
+                .sorted(Comparator.comparingInt(row -> registry.order().indexOf(row.stage())))
+                .map(row -> new StageView(row.stage(), registry.get(row.stage()).after(), row.status(), row.attempts(),
+                        row.startedAt(), row.finishedAt(), row.summary(), row.error()))
+                .toList();
+        return new ProcessingView(book.indexingStatus(), book.indexingMode(), stages);
+    }
+
+    /** Tells running executions that the application is stopping; they give their job back at their next check. */
+    void beginShutdown() {
+        stopping = true;
+    }
+
+    /** Lets executions run again after {@link #beginShutdown()} (the workers were started again). */
+    void resume() {
+        stopping = false;
+    }
+
+    /** Claims and runs one job as the default owner. Returns false when no job was due. */
+    public boolean runOne() {
+        return runOne(defaultOwner);
+    }
+
+    /** Claims and runs one job as {@code owner}. Returns false when no job was due. */
+    boolean runOne(String owner) {
+        return runOne(owner, null);
+    }
+
+    /** Claims and runs one job of {@code onlyBook} (any book when null) as {@code owner}. */
+    boolean runOne(String owner, BookId onlyBook) {
+        for (var abandoned : jobs.failAbandoned(properties.maxReclaims())) {
+            log.warn("Stage {} of book {} is FAILED: its workers kept stopping without finishing", abandoned.stage(),
+                    abandoned.bookId());
+            jobs.block(abandoned.bookId(), registry.dependents(abandoned.stage()));
+            refresh(abandoned.bookId());
+        }
+        var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), onlyBook);
+        if (claimed.isEmpty()) {
+            return false;
+        }
+        ClaimedJob job = claimed.get();
+        refresh(job.bookId());
+        execute(job);
+        refresh(job.bookId());
+        return true;
+    }
+
+    /** Runs the jobs of one book until none is due. Returns how many ran. */
+    int runUntilIdle(BookId onlyBook) {
+        int ran = 0;
+        while (runOne(defaultOwner, onlyBook)) {
+            ran++;
+        }
+        return ran;
+    }
+
+    /** Runs jobs until none is due (jobs waiting for a retry delay are not due). Returns how many ran. */
+    public int runUntilIdle() {
+        int ran = 0;
+        while (runOne()) {
+            ran++;
+        }
+        return ran;
+    }
+
+    private void execute(ClaimedJob job) {
+        Stage stage = registry.get(job.stage());
+        RunContext context = new RunContext(job);
+        if (stage.requiresTextLayer() && !hasTextLayer(job.bookId())) {
+            if (jobs.finish(job, "SKIPPED", "Skipped: the PDF has no text layer")) {
+                log.info("Stage {} of book {} skipped: no text layer", job.stage(), job.bookId());
+            }
+            return;
+        }
+        Thread heartbeat = Thread.ofVirtual().name("job-heartbeat").start(context::heartbeatLoop);
+        try {
+            StageOutcome outcome = TraceContext.run(job.traceId(), () -> {
+                try {
+                    stage.prepare(context);
+                    return stage.runOnline(context);
+                } catch (RuntimeException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new StageFailure(e);
+                }
+            });
+            heartbeat.interrupt();
+            if (context.completed == null) {
+                String status = outcome.kind() == StageOutcome.Kind.SKIPPED ? "SKIPPED" : "DONE";
+                if (!jobs.finish(job, status, outcome.summary())) {
+                    log.warn("Stage {} of book {} finished after its lease was taken over; the result is discarded",
+                            job.stage(), job.bookId());
+                }
+            }
+        } catch (Throwable e) {
+            heartbeat.interrupt();
+            Throwable cause = e instanceof StageFailure && e.getCause() != null ? e.getCause() : e;
+            Reason cancelled = cancellation(cause, context);
+            if (cancelled == Reason.SHUTDOWN) {
+                Thread.interrupted(); // the worker is being stopped; the job goes back without a failure
+                jobs.release(job);
+                log.info("Stage {} of book {} was interrupted by shutdown and goes back to the queue", job.stage(),
+                        job.bookId());
+            } else if (cancelled == Reason.LEASE_LOST) {
+                log.warn("Stage {} of book {} lost its lease to another worker; its output was not committed",
+                        job.stage(), job.bookId());
+            } else {
+                fail(job, cause);
+            }
+        }
+    }
+
+    private boolean hasTextLayer(BookId bookId) {
+        return jdbc.sql("SELECT NOT EXISTS (SELECT 1 FROM book_text WHERE book_id = :id AND NOT has_text_layer)")
+                .param("id", bookId.value()).query(Boolean.class).single();
+    }
+
+    private void fail(ClaimedJob job, Throwable cause) {
+        boolean last = job.attempt() >= properties.maxAttempts();
+        Instant retryAt = last ? null
+                : Instant.now().plus(properties.retryBackoff().multipliedBy(1L << (job.attempt() - 1)));
+        log.warn("Stage {} of book {} failed (attempt {} of {}){}: {}", job.stage(), job.bookId(), job.attempt(),
+                properties.maxAttempts(), last ? "" : ", retrying", cause.toString());
+        if (jobs.fail(job, describe(cause), retryAt) && last) {
+            int blocked = jobs.block(job.bookId(), registry.dependents(job.stage()));
+            log.warn("Stage {} of book {} is FAILED; {} stage(s) behind it are blocked", job.stage(), job.bookId(),
+                    blocked);
+        }
+    }
+
+    /** Why the execution stopped without failing, or null when the stage genuinely failed. */
+    private Reason cancellation(Throwable cause, RunContext context) {
+        if (cause instanceof StageCancelledException cancelled) {
+            return cancelled.reason();
+        }
+        if (context.cancelled != null) {
+            return context.cancelled; // an I/O error caused by the cancellation itself
+        }
+        if (stopping || Thread.currentThread().isInterrupted()) {
+            return Reason.SHUTDOWN;
+        }
+        return null;
+    }
+
+    private static String describe(Throwable cause) {
+        String message = cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage());
+        return message.length() > 2000 ? message.substring(0, 2000) : message;
+    }
+
+    /** The execution of one claimed job, as seen by its stage. */
+    private final class RunContext implements StageContext {
+
+        private final ClaimedJob job;
+        private volatile Instant leaseDeadline;
+        volatile Reason cancelled;
+        volatile StageOutcome completed;
+
+        RunContext(ClaimedJob job) {
+            this.job = job;
+            this.leaseDeadline = Instant.now().plus(properties.lease());
+        }
+
+        @Override
+        public BookId bookId() {
+            return job.bookId();
+        }
+
+        @Override
+        public IndexingMode mode() {
+            return job.mode();
+        }
+
+        @Override
+        public int attempt() {
+            return job.attempt();
+        }
+
+        @Override
+        public UUID traceId() {
+            return job.traceId();
+        }
+
+        @Override
+        public void checkActive() {
+            if (cancelled != null) {
+                throw new StageCancelledException(cancelled);
+            }
+            if (stopping || Thread.currentThread().isInterrupted()) {
+                throw new StageCancelledException(Reason.SHUTDOWN);
+            }
+        }
+
+        @Override
+        public <T> T fenced(Function<JdbcTemplate, T> work) {
+            checkActive();
+            return transaction.execute(tx -> {
+                lock("FOR SHARE");
+                return work.apply(template);
+            });
+        }
+
+        @Override
+        public StageOutcome complete(Function<JdbcTemplate, StageOutcome> work) {
+            checkActive();
+            StageOutcome outcome = transaction.execute(tx -> {
+                lock("FOR UPDATE");
+                StageOutcome result = work.apply(template);
+                String status = result.kind() == StageOutcome.Kind.SKIPPED ? "SKIPPED" : "DONE";
+                if (!jobs.finish(job, status, result.summary())) {
+                    throw new StageCancelledException(Reason.LEASE_LOST);
+                }
+                return result;
+            });
+            completed = outcome;
+            return outcome;
+        }
+
+        /** Verifies under a row lock that this execution still owns the job. */
+        private void lock(String mode) {
+            List<Integer> rows = template.queryForList("""
+                    SELECT 1 FROM processing_job
+                    WHERE id = ? AND status = 'RUNNING' AND lease_owner = ? AND claims = ? %s""".formatted(mode),
+                    Integer.class, job.id(), job.owner(), job.claims());
+            if (rows.isEmpty()) {
+                cancelled = Reason.LEASE_LOST;
+                throw new StageCancelledException(Reason.LEASE_LOST);
+            }
+        }
+
+        /**
+         * Renews the lease every third of its length. A failed renewal is retried until the lease would expire; when
+         * it cannot be renewed in time, or the job is no longer ours, the run is flagged as lost.
+         */
+        void heartbeatLoop() {
+            Duration interval = properties.lease().dividedBy(3);
+            Duration pause = properties.lease().dividedBy(10).compareTo(Duration.ofSeconds(1)) < 0
+                    ? properties.lease().dividedBy(10) : Duration.ofSeconds(1);
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    Thread.sleep(interval);
+                    boolean renewed = false;
+                    while (!renewed && Instant.now().isBefore(leaseDeadline)) {
+                        try {
+                            if (!jobs.heartbeat(job, properties.lease())) {
+                                cancelled = Reason.LEASE_LOST;
+                                return;
+                            }
+                            leaseDeadline = Instant.now().plus(properties.lease());
+                            renewed = true;
+                        } catch (RuntimeException e) {
+                            log.warn("Heartbeat of job {} failed, retrying: {}", job.id(), e.toString());
+                            Thread.sleep(pause);
+                        }
+                    }
+                    if (!renewed) {
+                        cancelled = Reason.LEASE_LOST;
+                        return;
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Recomputes {@code Book.indexingStatus} from the job rows. Serialised per book by an advisory lock, so two
+     * workers finishing jobs of one book at the same time cannot write an outdated status last.
+     */
+    void refresh(BookId bookId) {
+        transaction.executeWithoutResult(tx -> {
+            jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:id, 0))").param("id", bookId.value().toString())
+                    .query().singleRow();
+            List<String> statuses = jobs.rows(bookId).stream().filter(row -> registry.contains(row.stage()))
+                    .map(JobRepository.JobRow::status).toList();
+            boolean noTextLayer = jdbc.sql(
+                    "SELECT EXISTS (SELECT 1 FROM book_text WHERE book_id = :id AND NOT has_text_layer)")
+                    .param("id", bookId.value()).query(Boolean.class).single();
+            progress.setStatus(bookId, aggregate(statuses, noTextLayer));
+        });
+    }
+
+    /**
+     * The status of a book from the states of its jobs, so that it is terminal exactly when its jobs are:
+     * {@code FAILED} when a job failed (the stages behind it are blocked), otherwise {@code AWAITING_BATCH},
+     * {@code RUNNING} (some work started or finished) or {@code PENDING} (nothing started) while any job is
+     * unfinished, and once every job is {@code DONE} or {@code SKIPPED}: {@code NO_TEXT_LAYER} when the PDF has no
+     * usable text, else {@code READY}. {@code READY} says that the registered stages finished; it says nothing about
+     * chat or discovery availability.
+     */
+    public static IndexingStatus aggregate(List<String> jobStatuses, boolean noTextLayer) {
+        if (jobStatuses.contains("FAILED")) {
+            return IndexingStatus.FAILED;
+        }
+        if (jobStatuses.isEmpty() || jobStatuses.stream().allMatch("PENDING"::equals)) {
+            return IndexingStatus.PENDING;
+        }
+        if (jobStatuses.stream().allMatch(s -> s.equals("DONE") || s.equals("SKIPPED"))) {
+            return noTextLayer ? IndexingStatus.NO_TEXT_LAYER : IndexingStatus.READY;
+        }
+        return jobStatuses.contains("AWAITING_BATCH") ? IndexingStatus.AWAITING_BATCH : IndexingStatus.RUNNING;
+    }
+
+    /** Carries a checked exception of a stage out of the trace scope. */
+    private static final class StageFailure extends RuntimeException {
+        StageFailure(Exception cause) {
+            super(cause);
+        }
+    }
+}

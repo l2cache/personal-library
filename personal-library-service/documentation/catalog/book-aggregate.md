@@ -24,6 +24,10 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
   `Identification` and `IdentificationStatus`, the author list (`BookAuthor`, ordered by the `ordinal` column, with a
   `role`, always `AUTHOR`), the indexing plan (`indexingMode`, `tocPages` stored in
   `toc_page_ranges` as text such as `5-8,12`, parsed by `PageRange`) and `catalogReadyAt`.
+- `indexingStatus` (`IndexingStatus`) is derived from the processing jobs and is read-only in the aggregate
+  (`@ReadOnlyProperty`): saving a book never writes it. `IndexingProgress.setStatus` changes it with a plain statement
+  (no version bump, so it cannot conflict with a metadata correction) and publishes `BookMetadataChanged`; see
+  [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md).
 - **Identification** is title, subtitle, edition, publisher, publication year (column `published_year`), ISBN, language
   and description. Every field has a provenance column (`title_source`, ...) of `FieldSource`: `USER`, `MODEL`,
   `PDF_METADATA`, or `FILENAME` (last resort for the title only). A field without a value has no source. The author list
@@ -70,7 +74,14 @@ authors and their provenance. Tags are not part of the patch (`PUT /api/books/{i
 name 200, at most 50 authors; the year between 1000 and next year; the ISBN a valid ISBN-10 or ISBN-13, stored
 without hyphens; the language a code such as `en` or `pt-BR`. Anything else is `400 BOOK_INVALID_METADATA`.
 
-The request may carry `If-Match` with the `ETag` of the book (its version, as `GET` returns it): a book that has changed
+**ETag and version.** The `ETag` of a book (`GET`, `POST`, `PATCH`, identification retry) is `"<version>-<digest>"`: the
+optimistic-locking `version` (also in the body) and 12 hex characters of the SHA-256 of the whole representation. The
+digest changes with anything in the answer, including values processing changes without a new version (the indexing
+status, the cover), so a conditional `GET` never gets a stale 304 and `GET` needs no `no-store`. Only the part before the
+dash is a concurrency token: `If-Match` compares the version, never the digest, so a status change between `GET` and
+`PATCH` is not a conflict. A bare version (`"3"`) is accepted too.
+
+The request may carry `If-Match` with the `ETag` of the book as `GET` returned it: a book whose version has changed
 since is `412 BOOK_VERSION_CONFLICT`, one that changes while the correction is applied is `409 BOOK_CONFLICT`; a malformed
 header is `400 IF_MATCH_INVALID`. Without the header there is no check. The answer is the new `BookDetail`.
 

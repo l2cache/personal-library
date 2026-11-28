@@ -44,6 +44,9 @@ public abstract class AbstractIntegrationTest {
     @DynamicPropertySource
     static void cacheDirectory(DynamicPropertyRegistry registry) {
         registry.add("personal-library.cache.directory", CACHE_DIR::toString);
+        // The job engine is driven by the tests that need it (JobEngine.runUntilIdle); no polling threads in the
+        // many cached application contexts that share the database.
+        registry.add("personal-library.processing.workers-enabled", () -> "false");
         // Many differently configured contexts stay cached in one JVM; a smaller pool keeps them under max_connections.
         registry.add("spring.datasource.hikari.maximum-pool-size", () -> "8");
         registry.add("spring.datasource.hikari.minimum-idle", () -> "0");

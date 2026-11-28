@@ -21,6 +21,7 @@ abstract class AbstractDecisionContractTest extends AbstractIntegrationTest {
 
     static final MockVendorServer TYPESAFE = new MockVendorServer();
     static final MockVendorServer OPENAI = new MockVendorServer();
+    static final MockVendorServer ANTHROPIC = new MockVendorServer();
     static final Path PROMPTS = temporaryPrompts();
 
     private static Path temporaryPrompts() {
@@ -37,7 +38,8 @@ abstract class AbstractDecisionContractTest extends AbstractIntegrationTest {
         registry.add("personal-library.vendors.typesafe.base-url", TYPESAFE::baseUrl);
         registry.add("personal-library.vendors.openai.api-key", () -> "test-openai-key");
         registry.add("personal-library.vendors.openai.base-url", () -> OPENAI.baseUrl() + "/v1");
-        registry.add("personal-library.vendors.anthropic.api-key", () -> "");
+        registry.add("personal-library.vendors.anthropic.api-key", () -> "test-anthropic-key");
+        registry.add("personal-library.vendors.anthropic.base-url", ANTHROPIC::baseUrl);
         registry.add("personal-library.prompts.directory", PROMPTS::toString);
     }
 }

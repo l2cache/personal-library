@@ -30,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class CardFacetProjector {
 
+    private static final int REBUILD_BATCH = 500;
+
     private final JdbcClient jdbc;
     private final BookCardFacets cards;
     private final OrganizationLock lock;
@@ -95,8 +97,18 @@ public class CardFacetProjector {
      */
     @Transactional
     public int rebuildAll() {
-        List<UUID> ids = jdbc.sql("SELECT book_id FROM book_card ORDER BY book_id").query(UUID.class).list();
-        ids.forEach(this::rebuild);
-        return ids.size();
+        // keyset batches: memory stays flat however many books the library has
+        int rebuilt = 0;
+        UUID last = new UUID(0, 0);
+        while (true) {
+            List<UUID> ids = jdbc.sql("SELECT book_id FROM book_card WHERE book_id > :last ORDER BY book_id LIMIT :n")
+                    .param("last", last).param("n", REBUILD_BATCH).query(UUID.class).list();
+            if (ids.isEmpty()) {
+                return rebuilt;
+            }
+            ids.forEach(this::rebuild);
+            rebuilt += ids.size();
+            last = ids.get(ids.size() - 1);
+        }
     }
 }

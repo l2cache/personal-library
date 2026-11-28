@@ -23,4 +23,4 @@ ENV PL_CACHE_DIR=/var/cache/personal-library
 EXPOSE 8081
 HEALTHCHECK --interval=10s --timeout=5s --start-period=40s --retries=5 \
     CMD curl --fail --silent http://localhost:8081/actuator/health/readiness || exit 1
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

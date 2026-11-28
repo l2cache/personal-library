@@ -1,7 +1,5 @@
 package com.personallibrary.model.internal;
 
-import java.io.IOException;
-
 import org.springframework.ai.decision.DecisionModel;
 import org.springframework.ai.decision.DecisionOptions;
 import org.springframework.ai.openai.OpenAiDecisionModel;
@@ -10,8 +8,6 @@ import org.springframework.ai.openai.OpenAiDecisionOptions;
 import com.personallibrary.model.DecisionPriority;
 import com.personallibrary.model.DecisionProperties;
 
-import okhttp3.Interceptor;
-import okhttp3.ResponseBody;
 
 /**
  * The OpenAI Decisions API through Spring AI's {@link OpenAiDecisionModel}, built from the configured key only. The
@@ -42,28 +38,8 @@ final class OpenAiDecisionVendor extends SpringAiDecisionVendor {
             options.baseUrl(baseUrl);
         }
         return OpenAiDecisionModel.builder().options(options.build())
-                .httpClientBuilderCustomizer(http -> http.interceptor(CAPTURE)).build();
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
     }
-
-    /** Records status and body of every attempt of the request on this thread; headers are never read. */
-    private static final Interceptor CAPTURE = chain -> {
-        RawExchange exchange = RawExchange.CURRENT.isBound() ? RawExchange.CURRENT.get() : null;
-        okhttp3.Response response;
-        try {
-            response = chain.proceed(chain.request());
-        } catch (IOException e) {
-            if (exchange != null) {
-                exchange.recordFailure(e.getClass().getSimpleName() + ": " + e.getMessage());
-            }
-            throw e;
-        }
-        if (exchange == null || response.body() == null) {
-            return response;
-        }
-        byte[] bytes = response.body().bytes();
-        exchange.record(response.code(), bytes);
-        return response.newBuilder().body(ResponseBody.create(response.body().contentType(), bytes)).build();
-    };
 
     @Override
     public String key() {

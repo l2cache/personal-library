@@ -1,5 +1,6 @@
 import { Alert, Anchor, Button, FileInput, Group, Loader, Modal, NativeSelect, Progress, Stack, TagsInput, Text, TextInput } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { queryKeys } from '../../shared/queryKeys'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api, type UploadMetadata } from '../../api/client'
@@ -36,8 +37,8 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
     },
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['books'] }),
-        queryClient.invalidateQueries({ queryKey: ['collections'] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.books }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
       ])
     },
     onSettled: () => setIdentifying(false),

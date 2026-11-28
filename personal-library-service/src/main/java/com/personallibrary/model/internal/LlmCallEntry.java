@@ -18,6 +18,9 @@ import com.personallibrary.shared.UuidV7;
  */
 final class LlmCallEntry {
 
+    /** Key under which a vendor adapter hands over the request bodies it sent; moved into {@code request}. */
+    static final String VENDOR_REQUESTS = "vendorRequests";
+
     final UUID id = UuidV7.generate();
     CallContext context;
     ModelRole role;
@@ -64,9 +67,25 @@ final class LlmCallEntry {
         return this;
     }
 
+    /** Stores the response and moves the vendor request bodies it carries next to the logical request. */
+    LlmCallEntry rawResponse(Object response) {
+        if (response instanceof Map<?, ?> map && map.containsKey(VENDOR_REQUESTS)) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((k, v) -> copy.put(String.valueOf(k), v));
+            Object bodies = copy.remove(VENDOR_REQUESTS);
+            if (bodies instanceof java.util.Collection<?> c && !c.isEmpty()) {
+                request.put(VENDOR_REQUESTS, bodies);
+            }
+            this.response = copy;
+        } else {
+            this.response = response;
+        }
+        return this;
+    }
+
     LlmCallEntry succeeded(Object response, Object result, String responseText, TokenUsage usage,
             String answeringModel) {
-        this.response = response;
+        rawResponse(response);
         this.result = result;
         this.responseText = responseText;
         this.usage = usage == null ? TokenUsage.NONE : usage;
@@ -96,7 +115,7 @@ final class LlmCallEntry {
 
     /** What is known of a response that did not complete. */
     LlmCallEntry partial(Object response, String responseText, TokenUsage usage, String answeringModel) {
-        this.response = response;
+        rawResponse(response);
         this.responseText = responseText;
         this.usage = usage == null ? TokenUsage.NONE : usage;
         this.answeringModel = answeringModel;

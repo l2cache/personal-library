@@ -332,3 +332,58 @@ export function collectionHandlers() {
     http.get('/api/books/:id/collections', () => HttpResponse.json({ items: [] })),
   ]
 }
+
+export type ProcessingState = components['schemas']['ProcessingResponse']
+
+/** A book whose local stages all finished. */
+export const sampleProcessing: ProcessingState = {
+  indexingStatus: 'READY',
+  indexingMode: 'SYNC',
+  stages: [
+    {
+      stage: 'COVER',
+      after: [],
+      status: 'DONE',
+      attempts: 1,
+      startedAt: '2026-11-28T10:00:03Z',
+      finishedAt: '2026-11-28T10:00:03.200Z',
+      summary: 'Cover already present',
+      error: null,
+    },
+    {
+      stage: 'EXTRACT_TEXT',
+      after: [],
+      status: 'DONE',
+      attempts: 1,
+      startedAt: '2026-11-28T10:00:03Z',
+      finishedAt: '2026-11-28T10:00:08Z',
+      summary: '560 pages, 1,203,455 characters',
+      error: null,
+    },
+    {
+      stage: 'PAGE_LABELS',
+      after: ['EXTRACT_TEXT'],
+      status: 'DONE',
+      attempts: 1,
+      startedAt: '2026-11-28T10:00:08Z',
+      finishedAt: '2026-11-28T10:00:09Z',
+      summary: '540 labels inferred from page headers and footers',
+      error: null,
+    },
+    {
+      stage: 'TOC_LOCATE',
+      after: ['EXTRACT_TEXT'],
+      status: 'DONE',
+      attempts: 1,
+      startedAt: '2026-11-28T10:00:08Z',
+      finishedAt: '2026-11-28T10:00:09Z',
+      summary: 'Contents on PDF pages 5-8 (score 0.88)',
+      error: null,
+    },
+  ],
+}
+
+/** Answers `GET /api/books/{id}/processing`. */
+export function processingHandler(state: ProcessingState = sampleProcessing) {
+  return http.get('/api/books/:id/processing', () => HttpResponse.json(state))
+}

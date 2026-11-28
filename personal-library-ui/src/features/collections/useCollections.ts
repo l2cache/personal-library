@@ -1,13 +1,14 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { queryKeys } from '../../shared/queryKeys'
 import { api, type Collection, type CollectionKind, type CriteriaBody } from '../../api/client'
 
 /** Collection counts, lists and the books of smart collections can all change; everything under `collections`. */
 function refresh(queryClient: QueryClient, bookId?: string) {
   return Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['collections'] }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
     bookId
       ? queryClient.invalidateQueries({
-          queryKey: ['books', bookId, 'collections'],
+          queryKey: queryKeys.bookCollections(bookId),
         })
       : undefined,
   ])
@@ -16,7 +17,7 @@ function refresh(queryClient: QueryClient, bookId?: string) {
 /** The collections by name with their current book counts; `kind` narrows the list. */
 export function useCollections(kind?: CollectionKind) {
   return useQuery({
-    queryKey: ['collections', 'list', kind ?? 'all'],
+    queryKey: queryKeys.collectionList(kind ?? 'all'),
     queryFn: () => api.collections(kind),
     select: (data) => data.items,
   })
@@ -24,7 +25,7 @@ export function useCollections(kind?: CollectionKind) {
 
 export function useCollection(id: string) {
   return useQuery({
-    queryKey: ['collections', 'one', id],
+    queryKey: queryKeys.collection(id),
     queryFn: () => api.collection(id),
   })
 }
@@ -32,7 +33,7 @@ export function useCollection(id: string) {
 /** The books of a collection, page by page, in the collection's own order. */
 export function useCollectionBooks(id: string) {
   return useInfiniteQuery({
-    queryKey: ['collections', 'books', id],
+    queryKey: queryKeys.collectionBooks(id),
     queryFn: ({ pageParam }) => api.collectionBooks(id, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
@@ -42,7 +43,7 @@ export function useCollectionBooks(id: string) {
 /** The manual collections that hold a book. */
 export function useBookCollections(bookId: string, enabled = true) {
   return useQuery({
-    queryKey: ['books', bookId, 'collections'],
+    queryKey: queryKeys.bookCollections(bookId),
     queryFn: () => api.bookCollections(bookId),
     select: (data) => data.items,
     enabled,

@@ -65,7 +65,8 @@ class ToolRoundsTest {
         }
 
         @Override
-        protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream) {
+        protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream,
+                Map<String, String> captureHeaders) {
             return ToolCallingChatOptions.builder().toolCallbacks(tools).build();
         }
 
@@ -95,9 +96,9 @@ class ToolRoundsTest {
         assertThat(response.text()).isEqualTo("final answer");
         assertThat(handled).hasValue(2);                      // rounds 1 and 2 ran the handler, round 3 was refused
         assertThat(vendor.model.prompts).hasSize(4);          // initial request + one per tool round
-        assertThat(response.raw().get("requests")).isEqualTo(4);
+        assertThat(mapped(response).get("requests")).isEqualTo(4);
         assertThat(response.usage()).isEqualTo(TokenUsage.of(40, 8));
-        assertThat(response.raw().get("toolInvocations").toString()).contains("refused=true");
+        assertThat(mapped(response).get("toolInvocations").toString()).contains("refused=true");
     }
 
     @Test
@@ -112,7 +113,7 @@ class ToolRoundsTest {
 
         assertThat(response.text()).isEqualTo("final answer");
         assertThat(response.usage()).isEqualTo(TokenUsage.of(30, 6));
-        String invocations = response.raw().get("toolInvocations").toString();
+        String invocations = mapped(response).get("toolInvocations").toString();
         assertThat(invocations).contains("index offline").contains("The tool failed");
         // the model was shown the failure as the tool result
         assertThat(vendor.model.prompts.get(1).getInstructions().toString()).contains("The tool failed");
@@ -126,7 +127,7 @@ class ToolRoundsTest {
         GenerationVendor.Response response = vendor.call(new GenerationVendor.Request("p", Map.of(), "m", "", "go",
                 100, null, null, null, List.of(tool), 1));
 
-        List<?> responses = (List<?>) response.raw().get("responses");
+        List<?> responses = (List<?>) mapped(response).get("responses");
         assertThat(responses).hasSize(3);
         Map<?, ?> first = (Map<?, ?>) responses.get(0);
         assertThat(first.get("model")).isEqualTo("scripted");
@@ -141,5 +142,11 @@ class ToolRoundsTest {
         TokenUsage sum = new TokenUsage(5, null, null, 2, null).plus(new TokenUsage(7, 3, null, null, null));
 
         assertThat(sum).isEqualTo(new TokenUsage(12, 3, null, 2, null));
+    }
+
+    /** The application's typed view of the call; the vendor's HTTP exchanges sit next to it under "exchanges". */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> mapped(GenerationVendor.Response response) {
+        return (Map<String, Object>) response.raw().get("mapped");
     }
 }

@@ -32,6 +32,13 @@ spring:
 server:
   port: 8081
 
+logging:
+  level:
+    # PDFBox warns "Using fallback font" for every page that uses a font the PDF does not embed: thousands of lines for
+    # one book. The extractor reports what matters (pages it could not read) once per book.
+    org.apache.pdfbox.pdmodel.font: ERROR
+    org.apache.fontbox: ERROR
+
 management:
   endpoints:
     web:
