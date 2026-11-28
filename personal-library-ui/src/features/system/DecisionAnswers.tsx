@@ -32,9 +32,21 @@ function Answer({ answer, question }: { answer: Json; question: Json | undefined
       </Text>
     )
   }
+  if (answer.failed === true) {
+    return (
+      <Text size="sm" c="red">
+        Failed ({String(answer.code ?? '')}): {String(answer.reason ?? '')}
+      </Text>
+    )
+  }
   const type = answer.type
   if (type === 'yes-no') {
-    return <Text size="sm">probability of yes {percent(number(answer.probability))}</Text>
+    return (
+      <Text size="sm">
+        probability of yes {percent(number(answer.probability))}
+        {answer.confidentNo === true ? ' - confident no' : ''}
+      </Text>
+    )
   }
   if (type === 'choice' && isRecord(answer.probabilities)) {
     const options = Object.keys(answer.probabilities)
@@ -43,6 +55,7 @@ function Answer({ answer, question }: { answer: Json; question: Json | undefined
         <Text size="sm">
           <b>{String(answer.option)}</b> (confidence {percent(number(answer.confidence))})
           {answer.abstained === true && ' - the abstain option'}
+          {answer.local === true && ' - decided locally, not by the model'}
         </Text>
         <Probabilities labels={options} values={options.map((o) => number((answer.probabilities as Json)[o]) ?? 0)} />
       </Stack>
@@ -117,6 +130,7 @@ export function DecisionAnswers({ call }: { call: LlmCallDetail }) {
                 <Table.Td>
                   <Text size="sm">
                     accept at {percent(number(threshold.acceptAt))}
+                    {number(threshold.rejectAt) != null ? `, reject at ${percent(number(threshold.rejectAt))}` : ''}
                     {number(threshold.minLevel) != null ? `, min level ${String(threshold.minLevel)}` : ''}
                     {typeof threshold.abstain === 'string' ? `, abstain ${threshold.abstain}` : ''}
                   </Text>

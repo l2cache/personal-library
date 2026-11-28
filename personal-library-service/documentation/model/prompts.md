@@ -2,6 +2,11 @@
 
 Prompts are Markdown files with YAML frontmatter, read from disk on every use.
 
+The frontmatter is read as **YAML 1.2** (snakeyaml-engine, JSON-style scalars) for every role: only `true`, `false`,
+`null`, integers and decimals are non-text, so `yes`, `no`, `on`, `off`, `007`, `1_0`, `1:30`, `~` and dates stay the
+text that was written. Duplicate keys in a mapping are an error, and every mapping key must be text (a key that reads as
+`true`, `null` or a number is refused with "put it in quotes").
+
 ## Code locations
 
 - `src/main/resources/prompts/<area>/<name>.md` - the files; the id is the path without extension (`system/ping`).

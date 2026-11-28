@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
   Removes the containers (the database on the host is kept) and starts the stack again.

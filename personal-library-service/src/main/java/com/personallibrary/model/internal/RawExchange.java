@@ -24,9 +24,13 @@ final class RawExchange {
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
 
     private final List<Map<String, Object>> attempts = new CopyOnWriteArrayList<>();
+    private volatile byte[] lastBody;
+    private volatile int lastStatus;
 
     /** One attempt that got an HTTP response. */
     void record(int status, byte[] body) {
+        lastBody = body;
+        lastStatus = status;
         Map<String, Object> attempt = new LinkedHashMap<>();
         attempt.put("attempt", attempts.size() + 1);
         attempt.put("status", status);
@@ -40,6 +44,12 @@ final class RawExchange {
         attempt.put("attempt", attempts.size() + 1);
         attempt.put("error", error);
         attempts.add(attempt);
+    }
+
+    /** The body of the last attempt when it got an HTTP 200, otherwise null. */
+    byte[] successBody() {
+        return lastStatus == 200 && !attempts.isEmpty() && attempts.get(attempts.size() - 1).containsKey("status")
+                ? lastBody : null;
     }
 
     boolean isEmpty() {

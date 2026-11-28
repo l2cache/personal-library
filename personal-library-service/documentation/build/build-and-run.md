@@ -15,7 +15,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 
 - Gradle wrapper, Kotlin DSL, Java toolchain 25. Run `.\gradlew.bat` from the service directory.
 - Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
-- Spring AI 2.1 is used through `spring-ai-anthropic` and `spring-ai-openai` only (no starters; auto-configuration is disabled with `spring.ai.model.*: none`). JMustache renders prompts, SnakeYAML parses their frontmatter and networknt json-schema-validator checks structured answers.
+- Spring AI 2.1 is used through `spring-ai-anthropic` and `spring-ai-openai` only (no starters; auto-configuration is disabled with `spring.ai.model.*: none`). JMustache renders prompts, snakeyaml-engine (YAML 1.2) parses their frontmatter and networknt json-schema-validator checks structured answers.
 - Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
 - Persistence is Spring Data JDBC for aggregates and `JdbcClient` for read models and other hand-written SQL; there is
   no JPA. Aggregate conventions: [../architecture/aggregates.md](../architecture/aggregates.md).
@@ -49,7 +49,8 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 | `personal-library.prompts.directory` (`PL_PROMPTS_DIR`) | empty (classpath only) | Directory read before the classpath prompts, see [../model/prompts.md](../model/prompts.md) |
 | `personal-library.vendors.anthropic.api-key`, `.openai.api-key`, `.typesafe.api-key` (`PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_TYPESAFE_API_KEY`) | empty | Vendor keys; absent means unavailable, never a startup failure |
 | `personal-library.vendors.typesafe.base-url` | `https://api.typesafe.ai` | TypeSafe endpoint; tests point it at a local mock server (`personal-library.vendors.openai.base-url` does the same for OpenAI and must include `/v1`) |
-| `personal-library.vendors.<vendor>.max-concurrency` | `4` | Decision requests of one vendor in flight at the same time |
+| `personal-library.vendors.<vendor>.max-concurrency` | `4` | Background decision requests of one vendor in flight at the same time |
+| `personal-library.decision.*` | see `application.yml` | Decision retry profiles (`background`, `interactive`: retries, attempt timeout, total deadline, backoff), `interactive-slots` and the per-vendor request budgets; see [../model/classification.md](../model/classification.md) |
 | `personal-library.models.*` | see `application.yml` | Catalog, role switches, substitutions, `strict-vendors`, stub batch latency; see [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md) |
 | `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
 
@@ -74,6 +75,10 @@ database user must be allowed to create these extensions (the compose Postgres u
   through `@ServiceConnection`; it activates the `stub` profile. Reason: one container keeps the suite fast and every
   test sees the real extensions.
 - MUST NOT need an API key. Reason: tests run offline.
+- Every differently configured test class adds a cached Spring context to the JVM, each with its own connection pool.
+  The container runs with `max_connections=500` and the pool is capped at 8 connections per context; prefer sharing a
+  base class and its properties (as `AbstractDecisionContractTest` does for the vendor mocks) over new property
+  combinations. Wire-contract tests of the decision vendors run against `MockVendorServer` (a local HTTP server).
 - Tests use `TestPdfFactory` for PDFs (never committed binaries); `AbstractIntegrationTest.CACHE_DIR` is the temporary
   cache directory of the context.
 - A test that streams files at the size limits MUST be tagged `@Tag("large")` (see below). Reason: `test` excludes the

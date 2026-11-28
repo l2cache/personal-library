@@ -32,6 +32,19 @@ final class DecisionLiveSupport {
         assertThat(row).containsEntry("mode", "DECISION").containsEntry("status", "SUCCEEDED")
                 .containsEntry("vendor", vendor);
         assertThat(row.get("prompt_revision_id")).isNotNull();
+        // The stored response is the vendor's own HTTP response, not our mapping of it.
+        var stored = DecisionWire.JSON.readTree(String.valueOf(row.get("response")));
+        assertThat(stored.get("status").asInt()).isEqualTo(200);
+        assertThat(stored.get("attemptCount").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(stored.get("body").get("model").asString()).isEqualTo(outcome.model());
+        assertThat(stored.get("body").get("answers")).isNotEmpty();
+        assertThat(stored.get("body").get("usage")).isNotNull();
+        assertThat(String.valueOf(row.get("response"))).doesNotContainIgnoringCase("authorization")
+                .doesNotContain("Bearer");
+        System.out.println("LIVE stored response structure " + vendor + ": status=" + stored.get("status")
+                + " attempts=" + stored.get("attemptCount") + " body fields="
+                + stored.get("body").propertyNames() + " answers type="
+                + (stored.get("body").get("answers").isArray() ? "array" : "object"));
         System.out.println("LIVE decision " + vendor + ": requested=" + outcome.resolved().vendorRequested() + "/"
                 + outcome.resolved().modelRequested() + " answered=" + outcome.model() + " tokens="
                 + outcome.usage() + " latencyMs=" + outcome.latencyMs() + " billing=" + billing + " tone="

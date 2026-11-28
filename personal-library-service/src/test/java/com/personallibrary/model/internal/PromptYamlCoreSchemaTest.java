@@ -93,12 +93,16 @@ class PromptYamlCoreSchemaTest {
 
     @Test
     void shippedPromptFilesLoadWithTheirOriginalValues() throws Exception {
-        for (String name : List.of("system/ping", "system/ping-decision")) {
+        for (String name : List.of("system/ping", "system/ping-decision", "catalog/identify-book")) {
             String text = new String(getClass().getResourceAsStream("/prompts/" + name + ".md").readAllBytes(),
                     java.nio.charset.StandardCharsets.UTF_8);
             var fm = PromptFileParser.parse(text).frontmatter();
-            assertThat(fm.get("version")).isEqualTo(1);
+            assertThat(fm.get("version")).isInstanceOf(Integer.class);
+            assertThat(fm.get("variables")).isInstanceOf(java.util.List.class);
             assertThat(fm.get("role")).isIn("generation", "classification");
+            if (fm.get("output-schema") != null) {
+                assertThat(getClass().getResource("/prompts/" + fm.get("output-schema"))).isNotNull();
+            }
         }
     }
 }

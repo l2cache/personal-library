@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
   Builds and starts the Personal Library stack and waits until every service is healthy.

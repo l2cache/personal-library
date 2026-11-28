@@ -9,25 +9,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import com.personallibrary.AbstractIntegrationTest;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.ClassificationGateway;
 import com.personallibrary.model.DecisionAnswer;
 import com.personallibrary.model.DecisionCall;
 import com.personallibrary.model.DecisionOutcome;
 import com.personallibrary.model.ModelException;
+import com.personallibrary.model.ModelOverride;
 import com.personallibrary.model.decision.MockVendorServer.Recorded;
 import com.personallibrary.model.decision.MockVendorServer.Reply;
 
@@ -36,33 +32,9 @@ import com.personallibrary.model.decision.MockVendorServer.Reply;
  * The decision file requests TypeSafe; the role switch (and the substitution when TypeSafe has no key) sends the same
  * file to OpenAI.
  */
-@ActiveProfiles(profiles = {}, inheritProfiles = false)
-class OpenAiDecisionContractTest extends AbstractIntegrationTest {
+class OpenAiDecisionContractTest extends AbstractDecisionContractTest {
 
-    private static final MockVendorServer SERVER = new MockVendorServer();
-    private static final java.nio.file.Path PROMPTS = temporaryPrompts();
-
-    private static java.nio.file.Path temporaryPrompts() {
-        try {
-            return java.nio.file.Files.createTempDirectory("pl-openai-contract-prompts");
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        }
-    }
-
-    @DynamicPropertySource
-    static void vendors(DynamicPropertyRegistry registry) {
-        registry.add("personal-library.vendors.openai.api-key", () -> "test-openai-key");
-        registry.add("personal-library.vendors.openai.base-url", () -> SERVER.baseUrl() + "/v1");
-        registry.add("personal-library.prompts.directory", () -> PROMPTS.toString());
-        registry.add("personal-library.vendors.typesafe.api-key", () -> "");
-        registry.add("personal-library.vendors.anthropic.api-key", () -> "");
-    }
-
-    @AfterAll
-    static void stop() {
-        SERVER.close();
-    }
+    private static final MockVendorServer SERVER = OPENAI;
 
     @Autowired
     ClassificationGateway gateway;
@@ -75,10 +47,10 @@ class OpenAiDecisionContractTest extends AbstractIntegrationTest {
         SERVER.respondWith(DecisionWire::openAiAnswers);
     }
 
-    /** TypeSafe has no key here, so the substitution default sends the decision to openai/gpt-6-luna. */
+    /** The decision file requests TypeSafe; the override sends it to openai/gpt-6-luna. */
     private DecisionOutcome decide(String purpose) {
         return gateway.decide(DecisionCall.of("system/ping-decision", Map.of("message", DecisionWire.MESSAGE),
-                CallContext.of(purpose)));
+                CallContext.of(purpose)).withOverrides(ModelOverride.model("openai", "gpt-6-luna")));
     }
 
     private static final String GOLDEN_REQUEST = """
@@ -125,7 +97,6 @@ class OpenAiDecisionContractTest extends AbstractIntegrationTest {
         assertThat(request.path()).isEqualTo("/v1/decisions");
         assertThat(request.header("Authorization")).isEqualTo("Bearer test-openai-key");
         assertThat(DecisionWire.body(request)).isEqualTo(DecisionWire.JSON.readTree(GOLDEN_REQUEST));
-        assertThat(outcome.resolved().substituted()).isTrue();
         assertThat(outcome.resolved().vendor()).isEqualTo("openai");
     }
 
@@ -191,13 +162,12 @@ class OpenAiDecisionContractTest extends AbstractIntegrationTest {
         DecisionOutcome outcome = decide("contract.openai.log");
 
         var row = jdbc.sql("SELECT * FROM llm_call WHERE id = :id").param("id", outcome.callId()).query().singleRow();
-        assertThat(row).containsEntry("mode", "DECISION").containsEntry("vendor_requested", "typesafe")
-                .containsEntry("model_requested", "jev-1.14.0").containsEntry("vendor", "openai")
+        assertThat(row).containsEntry("mode", "DECISION").containsEntry("vendor_requested", "openai")
+                .containsEntry("model_requested", "gpt-6-luna").containsEntry("vendor", "openai")
                 .containsEntry("model", "gpt-6-luna").containsEntry("input_tokens", 88)
                 .containsEntry("output_tokens", 0).containsEntry("cache_read_tokens", 64)
                 .containsEntry("status", "SUCCEEDED");
         assertThat(String.valueOf(row.get("result"))).contains("\"refused\": true");
-        assertThat(String.valueOf(row.get("parameters"))).contains("substitution");
         assertThat(String.valueOf(row.get("request")) + row.get("parameters") + row.get("response"))
                 .doesNotContain("test-openai-key");
     }
@@ -233,7 +203,7 @@ class OpenAiDecisionContractTest extends AbstractIntegrationTest {
 
         assertThatThrownBy(() -> gateway.decide(DecisionCall.of("system/ping-decision",
                 Map.of("message", DecisionWire.MESSAGE), CallContext.of("contract.openai.503"))
-                .withPriority(com.personallibrary.model.DecisionPriority.INTERACTIVE)))
+                .withOverrides(ModelOverride.model("openai", "gpt-6-luna")).withPriority(com.personallibrary.model.DecisionPriority.INTERACTIVE)))
                 .isInstanceOf(ModelException.class);
 
         assertThat(SERVER.requests()).as("one attempt and two retries").hasSize(3);

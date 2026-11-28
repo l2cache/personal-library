@@ -22,12 +22,13 @@ The screens that show what the model layer did and how it is configured.
 - A call with mode `DECISION` shows a "Decision" section above the parameters (`DecisionAnswers`): one row per
   question with its type and instructions, the answer (yes probability; chosen option with all option probabilities;
   level, fractional score and level probabilities; or the refusal), the threshold the gateway applied (accept-at, min
-  level, abstain option) and an accepted / not accepted badge, plus the requested model next to the one that answered
+  level, abstain option, reject-at) and an accepted / not accepted badge; a refused answer, a failed one (with its code),
+  a "confident no" and a choice decided locally by the gateway are written out in the answer column, plus the requested model next to the one that answered
   and, for a split decision, which request of the decision this row is. The section reads `result.answers`,
   `request.questions` and `parameters.thresholds` of the call.
 - `/settings` - "Models": vendors with key present / absent and availability per role, a "Test model" button per
   generation vendor (runs the ping prompt, shows the answer, tokens, latency and a link to the logged call) and a "Test
-  decisions" button per classification vendor (runs `system/ping-decision`, the answer shows the three typed answers),
+  decisions" button per classification vendor (runs `system/ping-decision`, the answer lists the three questions, a refused or failed one as such),
   a "Classification decisions" line with the vendor and pinned model the decision files request, who answers and
   whether that is a substitution or a role switch (or why nobody can), the substitutions with whether they are in effect, and the catalog. "Prompts": every prompt file with version, source and
   validity; an invalid edit shows its error and that the previous version stays in use, a version that went backwards shows its warning, and "Revisions" lists the stored revisions by last activation with the one in use marked.

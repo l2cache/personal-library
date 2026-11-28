@@ -122,4 +122,66 @@ class DecisionRenderingTest {
         assertThat(rendered.itemKeys().get("q")).containsExactly("alpha", "beta");
         assertThat(rendered.questions().get(1).instructions()).isEqualTo("Is it beta?");
     }
+
+    private static String choiceFile(String options) {
+        return DecisionFiles.file("questions:\n  q:\n    type: choice\n    options-from: tags\n"
+                + "    option-name: \"{{key}}\"\n" + options, "## State\nx\n\n## Question q\nq?\n");
+    }
+
+    @Test
+    void anEmptyOptionSourceWithAnEscapeOptionIsDecidedLocallyNotRejected() {
+        var rendered = DecisionRenderer.render(DecisionFiles.spec(choiceFile(
+                "    options: { NEW: none of them }\n    abstain: NEW\n")), Map.of("tags", List.of()));
+
+        var q = rendered.questions().get(0);
+        assertThat(q.options()).containsOnlyKeys("NEW");
+        assertThat(q.decidedLocally()).isTrue();
+    }
+
+    @Test
+    void noOptionsAtAllIsAlsoDecidedLocally() {
+        var rendered = DecisionRenderer.render(DecisionFiles.spec(choiceFile("")), Map.of("tags", List.of()));
+
+        assertThat(rendered.questions().get(0).decidedLocally()).isTrue();
+        assertThat(DecisionAcceptance.local(rendered.questions().get(0)))
+                .isInstanceOf(com.personallibrary.model.DecisionAnswer.Failed.class);
+    }
+
+    @Test
+    void twoOptionsAreSentToTheVendor() {
+        var rendered = DecisionRenderer.render(DecisionFiles.spec(choiceFile(
+                "    options: { NEW: none of them }\n")), Map.of("tags", List.of(Map.of("key", "t1"))));
+
+        assertThat(rendered.questions().get(0).decidedLocally()).isFalse();
+    }
+
+    @Test
+    void specialCharactersInOptionNamesSurviveUnchanged() {
+        var rendered = DecisionRenderer.render(DecisionFiles.spec(choiceFile("")), Map.of("tags",
+                List.of(Map.of("key", "C++ / \"STL\": a\u00e9"), Map.of("key", "x,y {z} [w]"))));
+
+        assertThat(rendered.questions().get(0).options().keySet())
+                .containsExactly("C++ / \"STL\": a\u00e9", "x,y {z} [w]");
+    }
+
+    @Test
+    void optionNamesThatDifferOnlyByWhitespaceOrUnicodeFormAreDuplicates() {
+        var spec = DecisionFiles.spec(choiceFile(""));
+
+        assertThatThrownBy(() -> DecisionRenderer.render(spec,
+                Map.of("tags", List.of(Map.of("key", "Tag"), Map.of("key", " Tag ")))))
+                .isInstanceOf(ModelException.class).hasMessageContaining("two options named");
+        assertThatThrownBy(() -> DecisionRenderer.render(spec,
+                Map.of("tags", List.of(Map.of("key", "caf\u00e9"), Map.of("key", "cafe\u0301")))))
+                .isInstanceOf(ModelException.class).hasMessageContaining("two options named");
+    }
+
+    @Test
+    void anOptionWithABlankNameIsRejected() {
+        var spec = DecisionFiles.spec(choiceFile(""));
+
+        assertThatThrownBy(() -> DecisionRenderer.render(spec, Map.of("tags",
+                List.of(Map.of("key", "ok"), Map.of("key", "   ")))))
+                .isInstanceOf(ModelException.class).hasMessageContaining("empty name");
+    }
 }

@@ -25,6 +25,9 @@ const decision: LlmCallDetail = {
       tone: { acceptAt: 0.5, abstain: 'NONE' },
       urgency: { acceptAt: 0.5, minLevel: 1 },
       'applies#t-17': { acceptAt: 0.7 },
+      'applies#t-18': { acceptAt: 0.7, rejectAt: 0.3 },
+      'same#p1': { acceptAt: 0.6 },
+      'kind#e1': { acceptAt: 0.6 },
     },
   },
   request: {
@@ -56,6 +59,17 @@ const decision: LlmCallDetail = {
         accepted: true,
       },
       'applies#t-17': { type: 'yes-no', refused: true, reason: 'policy', accepted: false },
+      'applies#t-18': { type: 'yes-no', probability: 0.1, confidentNo: true, accepted: false },
+      'same#p1': {
+        type: 'choice',
+        option: 'NEW',
+        confidence: 1,
+        probabilities: { NEW: 1 },
+        abstained: true,
+        local: true,
+        accepted: false,
+      },
+      'kind#e1': { type: 'choice', failed: true, code: 'MODEL_OUTPUT_INVALID', reason: 'not an option', accepted: false },
     },
   },
 }
@@ -92,6 +106,13 @@ describe('LlmCallDetail of a decision', () => {
     const refused = within(screen.getByTestId('decision-answer-applies#t-17'))
     expect(refused.getByText('Refused: policy')).toBeInTheDocument()
     expect(refused.getByText('not accepted')).toBeInTheDocument()
+
+    const no = within(screen.getByTestId('decision-answer-applies#t-18'))
+    expect(no.getByText(/confident no/)).toBeInTheDocument()
+    expect(no.getByText(/reject at 30 %/)).toBeInTheDocument()
+    expect(within(screen.getByTestId('decision-answer-same#p1')).getByText(/decided locally/)).toBeInTheDocument()
+    expect(within(screen.getByTestId('decision-answer-kind#e1')).getByText(/Failed \(MODEL_OUTPUT_INVALID\)/))
+      .toBeInTheDocument()
 
     expect(within(answers).getByTestId('decision-models')).toHaveTextContent(
       'requested typesafe / jev-latest, answered by typesafe / jev-1.14.0, request 2/3',

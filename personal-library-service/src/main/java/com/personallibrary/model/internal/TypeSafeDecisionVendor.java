@@ -127,6 +127,11 @@ final class TypeSafeDecisionVendor extends SpringAiDecisionVendor {
     }
 
     @Override
+    protected Response parseLenient(Request request, tools.jackson.databind.JsonNode body) {
+        return LenientDecisionParser.typeSafe(request, body);
+    }
+
+    @Override
     protected DecisionOptions options(Request request) {
         return SystemOneDecisionOptions.builder().model(request.model()).build();
     }

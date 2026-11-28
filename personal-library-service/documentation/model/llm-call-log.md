@@ -34,6 +34,9 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   kind), so the exact image can be found again and compared by hash. `response` is the vendor response as returned: one entry per vendor request under
   `responses` (content blocks including thinking and tool use, ids, model, usage with the native usage object), the
   tool invocations with their results, the stop reason. Payloads are never capped or truncated.
+- For `DECISION` rows `response` is the vendor's HTTP response as received (status and body per attempt, never
+  headers), see [classification.md](classification.md). For generation rows it is built from Spring AI's response
+  objects (ids, content blocks, usage), not from the HTTP body.
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.

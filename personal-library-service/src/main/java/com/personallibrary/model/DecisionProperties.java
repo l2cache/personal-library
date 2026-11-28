@@ -9,9 +9,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * Behaviour of classification decisions towards the vendors ({@code personal-library.decision}).
  *
  * <p>Two retry profiles: {@code background} (indexing and other work nobody is waiting for) retries patiently,
- * {@code interactive} (a user is waiting) gives up fast. For both, {@code totalDeadline} is a hard limit on one vendor
- * request: it covers waiting for a request slot, every attempt and every backoff between attempts; when it passes the
- * request fails with {@code MODEL_CALL_TIMEOUT} (or {@code VENDOR_RATE_LIMITED} when no slot became free).
+ * {@code interactive} (a user is waiting) gives up fast. For both, {@code totalDeadline} is a hard limit twice over:
+ * a request that gets no slot within it fails with {@code VENDOR_RATE_LIMITED}, and once it has a slot all attempts and
+ * the backoff between them must end within it or the request fails with {@code MODEL_CALL_TIMEOUT}.
  *
  * @param background       defaults: 6 retries, 60 s per attempt, 5 min in total, backoff 1 s up to 60 s
  * @param interactive      defaults: 2 retries, 5 s per attempt, 10 s in total, backoff 0.5 s up to 2 s

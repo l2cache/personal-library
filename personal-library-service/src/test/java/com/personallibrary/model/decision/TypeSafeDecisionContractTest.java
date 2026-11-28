@@ -8,19 +8,14 @@ import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
-import com.personallibrary.AbstractIntegrationTest;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.ClassificationGateway;
 import com.personallibrary.model.DecisionAnswer;
@@ -37,23 +32,9 @@ import tools.jackson.databind.JsonNode;
  * The real {@code SystemOneDecisionModel} driven through our gateway against a local mock of {@code POST /v1/systemone}:
  * the request body for {@code system/ping-decision}, the documented response shapes, and the error handling.
  */
-@ActiveProfiles(profiles = {}, inheritProfiles = false)
-class TypeSafeDecisionContractTest extends AbstractIntegrationTest {
+class TypeSafeDecisionContractTest extends AbstractDecisionContractTest {
 
-    private static final MockVendorServer SERVER = new MockVendorServer();
-
-    @DynamicPropertySource
-    static void vendors(DynamicPropertyRegistry registry) {
-        registry.add("personal-library.vendors.typesafe.api-key", () -> "test-typesafe-key");
-        registry.add("personal-library.vendors.typesafe.base-url", SERVER::baseUrl);
-        registry.add("personal-library.vendors.openai.api-key", () -> "");
-        registry.add("personal-library.vendors.anthropic.api-key", () -> "");
-    }
-
-    @AfterAll
-    static void stop() {
-        SERVER.close();
-    }
+    private static final MockVendorServer SERVER = TYPESAFE;
 
     @Autowired
     ClassificationGateway gateway;

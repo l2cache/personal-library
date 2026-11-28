@@ -81,6 +81,11 @@ final class OpenAiDecisionVendor extends SpringAiDecisionVendor {
     }
 
     @Override
+    protected Response parseLenient(Request request, tools.jackson.databind.JsonNode body) {
+        return LenientDecisionParser.openAi(request, body);
+    }
+
+    @Override
     protected DecisionOptions options(Request request) {
         return OpenAiDecisionOptions.builder().model(request.model()).build();
     }

@@ -79,9 +79,10 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
         DecisionPrompt prompt = DecisionPrompt.builder().text(request.state()).questions(questions)
                 .options(options(request)).build();
         DecisionProperties.Profile profile = profile(request.priority());
-        long deadline = System.nanoTime() + profile.totalDeadline().toNanos();
         Semaphore slots = request.priority() == DecisionPriority.INTERACTIVE ? interactive : background;
-        acquire(slots, deadline, request.priority());
+        acquire(slots, System.nanoTime() + profile.totalDeadline().toNanos(), request.priority());
+        // The deadline of the request itself starts once it has a slot: attempts and backoff get the full budget.
+        long deadline = System.nanoTime() + profile.totalDeadline().toNanos();
         RawExchange exchange = new RawExchange();
         DecisionResponse response;
         try {
@@ -97,6 +98,10 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
                         exchange.asResponse());
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
+                Response lenient = lenient(request, exchange, cause);
+                if (lenient != null) {
+                    return lenient;
+                }
                 throw new DecisionVendorFailure(cause instanceof RuntimeException r ? r
                         : new IllegalStateException(cause), exchange.asResponse());
             } catch (InterruptedException e) {
@@ -133,6 +138,31 @@ abstract class SpringAiDecisionVendor implements DecisionVendor {
             responseBody = exchange.asResponse();
         }
         return new Response(answers, metadata.getModel(), tokens(usage), responseBody);
+    }
+
+    /**
+     * Spring AI refuses a whole response when one answer is invalid. The response body was captured, so the valid
+     * answers are recovered from it and the invalid ones are marked per question; null when this is not that case.
+     */
+    private Response lenient(Request request, RawExchange exchange, Throwable cause) {
+        if (!(cause instanceof IllegalStateException) || cause.getMessage() == null
+                || !(cause.getMessage().startsWith("the answer to question")
+                        || cause.getMessage().startsWith("missing answer for question"))) {
+            return null;
+        }
+        byte[] bytes = exchange.successBody();
+        var body = bytes == null ? null : LenientDecisionParser.parse(bytes);
+        if (body == null) {
+            return null;
+        }
+        Response parsed = parseLenient(request, body);
+        return parsed == null ? null : new Response(parsed.answers(), parsed.answeringModel(), parsed.usage(),
+                exchange.asResponse());
+    }
+
+    /** The vendor's wire format, read leniently; null when the vendor has no such reader. */
+    protected Response parseLenient(Request request, tools.jackson.databind.JsonNode body) {
+        return null;
     }
 
     private void acquire(Semaphore slots, long deadline, DecisionPriority priority) {
