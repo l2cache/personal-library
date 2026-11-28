@@ -32,7 +32,6 @@ public record Identification(
                 text(fields, IdentField.DESCRIPTION), source(fields, IdentField.DESCRIPTION));
     }
 
-    /** Every field, including those without a value. */
     /**
      * True when the title is the owner's or the model's. This is the minimum of an identified book: a title that is
      * only the PDF property or the file name is what the book had before any identification.
@@ -53,6 +52,7 @@ public record Identification(
                 (String) pick.apply(IdentField.DESCRIPTION));
     }
 
+    /** Every field, including those without a value. */
     public Map<IdentField, Sourced> toMap() {
         Map<IdentField, Sourced> map = new EnumMap<>(IdentField.class);
         map.put(IdentField.TITLE, new Sourced(title, titleSource));

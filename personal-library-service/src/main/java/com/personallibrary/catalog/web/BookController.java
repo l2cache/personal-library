@@ -139,7 +139,7 @@ class BookController {
     @PostMapping(path = "/{id}/identification", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<IdentificationResultResponse> identify(@PathVariable UUID id) {
         IdentificationOutcome outcome = identification.reidentify(new BookId(id));
-        BookDetail detail = BookDetail.of(books.view(new BookId(id)));
+        BookDetail detail = BookDetail.of(books.view(outcome.book()));
         return ResponseEntity.ok().eTag(etag(detail)).body(new IdentificationResultResponse(detail,
                 outcome.result(), outcome.message(), outcome.callId()));
     }

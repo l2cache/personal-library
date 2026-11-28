@@ -78,8 +78,12 @@ answered nothing and the book was `IDENTIFIED` with a title of the owner or the 
 says why) or `FALLBACK`. Merge per field: `USER`, then the new model answer, then the model's earlier values (a worse or empty
 answer never erases them; a non-empty author list of the new answer replaces the old one), then the PDF properties, then the
 file name. `USER` fields are never overwritten. While an identification of the book runs in this process the endpoint
-answers `409 BOOK_IDENTIFICATION_IN_PROGRESS` (the background recovery just skips such a book). Migration `V101_1` put books
-that an empty model answer had left `IDENTIFIED` (no `MODEL` field, title from the file name or PDF) back to `FALLBACK`.
+answers `409 BOOK_IDENTIFICATION_IN_PROGRESS` (the background recovery just skips such a book). Migrations `V101_1` and `V101_2` put
+every book that was `IDENTIFIED` with a title from the file name or the PDF back to `FALLBACK` (`V101_1`: no `MODEL` field at
+all; `V101_2`: the rest, whose other model values stay). When the owner's title and authors keep a book `SUPPLIED`, or an
+earlier result is kept, an empty answer is reported neutrally ("The model returned nothing: ..."); the book's call link then
+points at the newest call. The save of the second transaction is repeated (at most twice more, never the model call) when
+the book was changed concurrently, so an owner correction made meanwhile wins and never turns into a 500.
 
 ## Crash recovery
 
