@@ -4,8 +4,9 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
 
 ## Code locations
 
-- `features/library/LibraryPage.tsx` - "Add book" button, loading/error/empty states ("No books yet"), the grid;
-  `LibraryGrid.tsx` - the cards; `useBooks.ts` - infinite query `['books']` (`GET /api/books?cursor=&limit=48`, pages of
+- `features/library/LibraryPage.tsx` - "Add book" button, search bar and filters ([search.md](search.md)), the results;
+  `BookResults.tsx` - loading/error/empty states ("No books yet") and the grid; `LibraryGrid.tsx` - the cards;
+  `useBooks.ts` - infinite query `['books', 'list', <criteria>]` (`GET /api/books?cursor=&limit=48&...`, pages of
   `{items, nextCursor}`).
 - `shared/BookCover.tsx` - the cover image from `/api/books/{id}/cover?size=` (`thumb` in the grid, `full` on the
   book page; covers never change, so the browser caches them) or, when the service has no cover (`hasCover=false`), a placeholder showing the title.
@@ -21,9 +22,9 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
   `nextCursor`; the pages are flattened into one grid.
 - A card (`data-testid="book-card"`, grid `data-testid="book-grid"`) has the cover and the title (both link to
   `/books/:id`, the book page), the authors (`data-testid="book-authors"`, "Author unknown" when none), the readiness
-  badge and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"
+  badge, the favourite star and the reading-status select ([organization.md](organization.md)) and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"
   (`/api/books/{id}/file?download=true`). The links carry `aria-label`s `Read <title>` / `Download <title>`.
-- After an upload the dialog invalidates `['books']`, so the new card appears without a reload.
+- After an upload the dialog invalidates `['books']` (all cached lists), so the new card appears without a reload.
 
 ## Rules
 

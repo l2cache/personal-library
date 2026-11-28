@@ -3,18 +3,24 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { booksHandler, sampleBook, sampleCard, type BookCard, uploadHandler } from '../../test/handlers'
 import { server } from '../../test/server'
 import { LibraryPage } from './LibraryPage'
 
-function renderPage() {
+function Location() {
+  const location = useLocation()
+  return <span data-testid="location">{location.search}</span>
+}
+
+function renderPage(path = '/') {
   render(
     <MantineProvider>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <LibraryPage />
+          <Location />
         </MemoryRouter>
       </QueryClientProvider>
     </MantineProvider>,
@@ -75,5 +81,59 @@ describe('LibraryPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'No books yet' })).toBeInTheDocument()
     expect(screen.queryByTestId('book-grid')).not.toBeInTheDocument()
+  })
+
+  it('searches while typing and puts the search in the address bar', async () => {
+    const requests: URL[] = []
+    server.use(booksHandler([sampleCard], 10, (url) => requests.push(url)))
+    renderPage('/?tag=t1&favorite=true')
+    const user = userEvent.setup()
+
+    await screen.findByText('Domain-Driven Design')
+    expect(requests[0]!.searchParams.getAll('tag')).toEqual(['t1'])
+    expect(requests[0]!.searchParams.get('favorite')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Filters (2)' })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Search books'), 'domain')
+    await waitFor(() => expect(requests.at(-1)!.searchParams.get('q')).toBe('domain'))
+    expect(requests.at(-1)!.searchParams.getAll('tag')).toEqual(['t1'])
+    expect(screen.getByTestId('location')).toHaveTextContent('q=domain')
+  })
+
+  it('says nothing matches when a search finds no book, and Clear brings the library back', async () => {
+    server.use(
+      http.get('/api/books', ({ request }) =>
+        HttpResponse.json({
+          items: new URL(request.url).searchParams.has('q') ? [] : [sampleCard],
+          nextCursor: null,
+        }),
+      ),
+    )
+    renderPage('/?q=zzz')
+    const user = userEvent.setup()
+
+    expect(await screen.findByRole('heading', { name: 'No books match' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('Domain-Driven Design')).toBeInTheDocument()
+    expect(screen.getByLabelText('Search books')).toHaveValue('')
+  })
+
+  it('marks a favorite and sets the reading status from the card', async () => {
+    const sent: unknown[] = []
+    server.use(
+      booksHandler([sampleCard]),
+      http.put(`/api/books/${sampleCard.id}/reading-state`, async ({ request }) => {
+        const body = await request.json()
+        sent.push(body)
+        return HttpResponse.json({ favorite: true, readingStatus: 'READING' })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Add Domain-Driven Design to favorites' }))
+    await user.selectOptions(screen.getByLabelText('Reading status of Domain-Driven Design'), 'READING')
+
+    await waitFor(() => expect(sent).toEqual([{ favorite: true }, { readingStatus: 'READING' }]))
   })
 })

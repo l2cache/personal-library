@@ -1,14 +1,38 @@
-import { Alert, Button, Center, Group, Loader, Stack, Text, Title } from '@mantine/core'
-import { useState } from 'react'
+import { Button, Drawer, Group, Stack, TextInput, Title } from '@mantine/core'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
+import { useDebouncedValue } from '../../shared/useDebouncedValue'
 import { UploadDialog } from '../upload/UploadDialog'
-import { LibraryGrid } from './LibraryGrid'
-import { useBooks } from './useBooks'
+import { BookResults } from './BookResults'
+import { CriteriaEditor } from './CriteriaEditor'
+import { criteriaFromParams, criteriaParams, emptyCriteria, filterCount, isEmptyCriteria, type Criteria } from './criteria'
 
+/**
+ * `/`: the library. The search bar and the filter drawer edit the criteria, which live in the address bar
+ * (`?q=…&tag=…`), so a search can be bookmarked and the back button undoes it.
+ */
 export function LibraryPage() {
-  const query = useBooks()
-  const books = query.data?.pages.flatMap((page) => page.items) ?? []
+  const [params, setParams] = useSearchParams()
+  const criteria = useMemo(() => criteriaFromParams(params), [params])
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [text, setText] = useState(criteria.text)
+  const typed = useDebouncedValue(text, 300)
 
+  const update = (next: Criteria) => setParams(criteriaParams(next), { replace: true })
+
+  // The typed text reaches the address bar after a pause; a text that changed there (back button, clear) is shown.
+  useEffect(() => {
+    if (typed.trim() !== criteria.text) update({ ...criteria, text: typed })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed])
+  const [seenText, setSeenText] = useState(criteria.text)
+  if (criteria.text !== seenText) {
+    setSeenText(criteria.text)
+    if (text.trim() !== criteria.text) setText(criteria.text)
+  }
+
+  const filters = filterCount(criteria)
   return (
     <Stack>
       <Group justify="space-between">
@@ -16,29 +40,36 @@ export function LibraryPage() {
         <Button onClick={() => setUploadOpen(true)}>Add book</Button>
       </Group>
 
-      {query.isPending && (
-        <Center mih={240}>
-          <Loader />
-        </Center>
-      )}
-      {query.isError && <Alert color="red">The library could not be loaded.</Alert>}
-      {query.isSuccess && books.length === 0 && (
-        <Center mih={240}>
-          <Stack align="center" gap={4}>
-            <Title order={3}>No books yet</Title>
-            <Text c="dimmed">Your library is empty.</Text>
-          </Stack>
-        </Center>
-      )}
-      {query.isSuccess && books.length > 0 && <LibraryGrid books={books} />}
-      {query.hasNextPage && (
-        <Center>
-          <Button variant="default" onClick={() => query.fetchNextPage()} loading={query.isFetchingNextPage}>
-            Load more
+      <Group align="flex-end" gap="xs">
+        <TextInput
+          style={{ flex: 1 }}
+          label="Search books"
+          placeholder="Title, subtitle or author"
+          type="search"
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+        <Button variant="default" onClick={() => setFiltersOpen(true)}>
+          {filters > 0 ? `Filters (${filters})` : 'Filters'}
+        </Button>
+        {!isEmptyCriteria(criteria) && (
+          <Button
+            variant="subtle"
+            onClick={() => {
+              setText('')
+              update(emptyCriteria)
+            }}
+          >
+            Clear
           </Button>
-        </Center>
-      )}
+        )}
+      </Group>
 
+      <BookResults criteria={criteria} />
+
+      <Drawer opened={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" position="right" size="md">
+        <CriteriaEditor value={criteria} onChange={update} />
+      </Drawer>
       <UploadDialog opened={uploadOpen} onClose={() => setUploadOpen(false)} />
     </Stack>
   )

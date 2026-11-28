@@ -6,9 +6,7 @@ import java.io.PushbackInputStream;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import com.personallibrary.catalog.LocalExtraction.Image;
 import com.personallibrary.catalog.UploadRejectedException.Reason;
@@ -32,7 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ol>
  *   <li>The first transaction streams the PDF into a large object, inspects it from a local copy, extracts the
  *       properties, text and cover locally and writes the book (state {@code PENDING}, holding the best local
- *       identification), its authors, tags and cover images. Any rejection or failure rolls everything back,
+ *       identification), its authors and cover images, and announces the owner's tags with {@link BookStored}. Any rejection or failure rolls everything back,
  *       including the large object.</li>
  *   <li>{@link IdentificationService} then asks the model with no transaction open and applies the answer in a
  *       second, short transaction that also publishes {@link BookCatalogued}. When the owner supplied title and
@@ -50,13 +48,12 @@ public class UploadService {
     private final PdfExtractor extractor;
     private final IdentificationService identification;
     private final AuthorDirectory authors;
-    private final TagDirectory tags;
     private final JdbcClient jdbc;
     private final ApplicationEventPublisher events;
     private final TransactionTemplate transaction;
 
     UploadService(EligibilityPolicy policy, PdfBlobStore blobStore, CacheDirectory cache, BookRepository books,
-            PdfExtractor extractor, IdentificationService identification, AuthorDirectory authors, TagDirectory tags,
+            PdfExtractor extractor, IdentificationService identification, AuthorDirectory authors,
             JdbcClient jdbc, ApplicationEventPublisher events, PlatformTransactionManager transactionManager) {
         this.policy = policy;
         this.blobStore = blobStore;
@@ -65,7 +62,6 @@ public class UploadService {
         this.extractor = extractor;
         this.identification = identification;
         this.authors = authors;
-        this.tags = tags;
         this.jdbc = jdbc;
         this.events = events;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -135,10 +131,8 @@ public class UploadService {
             IdentificationMerge.Result localBest = IdentificationMerge.merge(supplied, IdentificationCandidate.NONE,
                     IdentificationService.pdfCandidate(local), stem(display));
 
-            Set<BookTag> userTags = tags.resolve(metadata.tags(), TagSource.USER).stream().map(BookTag::byUser)
-                    .collect(Collectors.toSet());
             Book book = Book.create(bookId, blob.id(), display, pages, localBest.identification(),
-                    localBest.authorsSource(), authors.resolve(localBest.authors()), userTags, metadata.indexingMode(),
+                    localBest.authorsSource(), authors.resolve(localBest.authors()), metadata.indexingMode(),
                     PageRange.format(toc));
             boolean skipModel = !IdentificationMerge.needsModel(supplied);
             if (skipModel) {
@@ -148,6 +142,8 @@ public class UploadService {
             book = books.save(book);
             saveImage(book.id(), "COVER", local.cover());
             saveImage(book.id(), "THUMB", local.thumbnail());
+            // in this transaction and before the card exists, so the card is built with the tags
+            events.publishEvent(new BookStored(book.bookId(), metadata.tags()));
             if (skipModel) {
                 events.publishEvent(new BookMetadataChanged(book.bookId()));
                 events.publishEvent(new BookCatalogued(book.bookId(), book.indexingMode()));

@@ -2,7 +2,7 @@ package com.personallibrary.catalog.web;
 
 import java.util.List;
 
-import com.personallibrary.catalog.BookService.BookCardPage;
+import com.personallibrary.catalog.CatalogSearch.BookCardPage;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

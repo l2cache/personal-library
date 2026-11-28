@@ -41,7 +41,7 @@ class BookPatchIT extends AbstractIntegrationTest {
 
         patchBook(id, """
                 {"title": "Corrected Title", "authors": ["Real Author", "Second Author"],
-                 "publicationYear": 2003, "isbn": "9780321125217", "tags": ["Architecture", "DDD"]}""")
+                 "publicationYear": 2003, "isbn": "9780321125217"}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Corrected Title"))
                 .andExpect(jsonPath("$.sources.TITLE").value("USER"))
@@ -52,18 +52,16 @@ class BookPatchIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.sources.YEAR").value("USER"))
                 .andExpect(jsonPath("$.isbn").value("9780321125217"))
                 .andExpect(jsonPath("$.publisher").value("Stub Press"))
-                .andExpect(jsonPath("$.sources.PUBLISHER").value("MODEL"))
-                .andExpect(jsonPath("$.tags.length()").value(2));
+                .andExpect(jsonPath("$.sources.PUBLISHER").value("MODEL"));
 
-        // Clearing: empty text clears an optional field, year 0 clears the year, empty tags clear the user tags.
+        // Clearing: empty text clears an optional field, year 0 clears the year.
         patchBook(id, """
-                {"publisher": "", "publicationYear": 0, "tags": []}""")
+                {"publisher": "", "publicationYear": 0}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.publisher").doesNotExist())
                 .andExpect(jsonPath("$.sources.PUBLISHER").doesNotExist())
                 .andExpect(jsonPath("$.publicationYear").doesNotExist())
-                .andExpect(jsonPath("$.title").value("Corrected Title"))
-                .andExpect(jsonPath("$.tags.length()").value(0));
+                .andExpect(jsonPath("$.title").value("Corrected Title"));
     }
 
     @Test

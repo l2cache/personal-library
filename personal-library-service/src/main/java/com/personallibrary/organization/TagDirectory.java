@@ -1,4 +1,4 @@
-package com.personallibrary.catalog;
+package com.personallibrary.organization;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -8,7 +8,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
-import com.personallibrary.catalog.internal.TagRepository;
+import com.personallibrary.organization.internal.TagRepository;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;

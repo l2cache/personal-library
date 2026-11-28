@@ -37,7 +37,6 @@ export const sampleBook: BookDetail = {
   language: 'en',
   description: null,
   sources: { TITLE: 'MODEL', SUBTITLE: 'MODEL', AUTHORS: 'MODEL', PUBLISHER: 'MODEL', YEAR: 'MODEL', LANGUAGE: 'MODEL' },
-  tags: [{ id: '0196a000-0000-7000-8000-0000000000b1', name: 'architecture', source: 'USER' }],
   indexingMode: 'SYNC',
   tocPages: [],
   hasCover: true,
@@ -59,6 +58,8 @@ export function cardOf(book: BookDetail): BookCard {
     identificationState: book.identificationState,
     catalogReadyAt: book.catalogReadyAt ?? book.createdAt,
     hasCover: book.hasCover,
+    favorite: false,
+    readingStatus: 'UNREAD',
   }
 }
 
@@ -222,4 +223,44 @@ export function promptsHandler(prompts: PromptInfo[] = samplePrompts) {
 
 export function modelTestHandler(result: ModelTestResult) {
   return http.post('/api/models/test', () => HttpResponse.json(result))
+}
+
+export type CategoryNode = components['schemas']['CategoryResponse']
+export type BookTag = components['schemas']['BookTagResponse']
+export type TagInfo = components['schemas']['TagResponse']
+export type AuthorInfo = components['schemas']['AuthorResponse']
+
+export const sampleTag: BookTag = {
+  id: '0196a000-0000-7000-8000-0000000000b1',
+  name: 'architecture',
+  source: 'USER',
+  confidence: null,
+}
+
+/** Empty organization state of the app: no tags, categories or authors; tests override what they need. */
+export function organizationHandlers() {
+  return [
+    http.get('/api/tags', () => HttpResponse.json({ items: [] })),
+    http.get('/api/categories', () => HttpResponse.json({ items: [] })),
+    http.get('/api/authors', () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get('/api/books/:id/reading-state', () => HttpResponse.json({ favorite: false, readingStatus: 'UNREAD' })),
+    http.get('/api/books/:id/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('/api/books/:id/categories', () => HttpResponse.json({ categories: [] })),
+  ]
+}
+
+/** Answers the organization calls of one book page: reading state, tags and categories (all empty by default). */
+export function bookOrganizationHandlers(
+  bookId: string,
+  state: { favorite: boolean; readingStatus: components['schemas']['ReadingStateResponse']['readingStatus'] } = {
+    favorite: false,
+    readingStatus: 'UNREAD',
+  },
+  tags: BookTag[] = [],
+) {
+  return [
+    http.get(`/api/books/${bookId}/reading-state`, () => HttpResponse.json(state)),
+    http.get(`/api/books/${bookId}/tags`, () => HttpResponse.json({ tags })),
+    http.get(`/api/books/${bookId}/categories`, () => HttpResponse.json({ categories: [] })),
+  ]
 }

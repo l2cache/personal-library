@@ -1,4 +1,5 @@
 import { MantineProvider } from '@mantine/core'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
@@ -8,9 +9,11 @@ import { LibraryGrid } from './LibraryGrid'
 function renderGrid(books: BookCard[]) {
   render(
     <MantineProvider>
-      <MemoryRouter>
-        <LibraryGrid books={books} />
-      </MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <LibraryGrid books={books} />
+        </MemoryRouter>
+      </QueryClientProvider>
     </MantineProvider>,
   )
 }

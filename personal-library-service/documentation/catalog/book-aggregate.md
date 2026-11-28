@@ -1,4 +1,4 @@
-# Book, Author and Tag aggregates
+# Book and Author aggregates
 
 The catalog's persistent model and its read side. Module `catalog`; conventions shared by every aggregate are in
 [../architecture/aggregates.md](../architecture/aggregates.md).
@@ -6,21 +6,23 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
 ## Code locations
 
 - `catalog/Book` (aggregate root, table `book`), `Identification` (embedded value object), `IdentificationStatus`
-  (embedded, the outcome of identification), `BookAuthor`, `BookTag` (child rows), `IndexingMode`, `IndexingStatus`,
+  (embedded, the outcome of identification), `BookAuthor`, `IndexingMode`, `IndexingStatus`,
   `FieldSource`, `IdentificationState`.
-- `catalog/Author` (table `author`), `catalog/Tag` (table `tag`), created through `AuthorDirectory` and `TagDirectory`;
-  repositories in `catalog/internal`.
-- `catalog/BookService` - reads (`cards`, `view`, `get`, `cover`) and metadata correction (`update`, `BookPatch`).
-- `catalog/BookCardProjector` - maintains the `book_card` table.
-- Migrations `V3__book.sql`, `V4__book_version.sql`, `V040_1__catalog_ready.sql` (identification, authors, tags,
-  `book_image`, the `book_card` table, the Modulith event publication table).
+- `catalog/Author` (table `author`), created through `AuthorDirectory`; repositories in `catalog/internal`. Tags are not
+  part of the book: they belong to `organization` ([../organization/tags-categories.md](../organization/tags-categories.md)).
+- `catalog/BookService` - reads (`view`, `get`, `cover`, `requireExists`) and metadata correction (`update`, `BookPatch`).
+- `catalog/BookCardProjector` - maintains the `book_card` table; `CatalogSearch` reads it
+  ([catalog-search.md](catalog-search.md)).
+- Migrations `V3__book.sql`, `V4__book_version.sql`, `V040_1__catalog_ready.sql` (identification, authors, the tag
+  tables, `book_image`, the `book_card` table, the Modulith event publication table), `V100_1__...` (search columns of
+  `book_card`, organization tables).
 - `catalog/web/BookController`, `BookDetail` (full book), `BookCardResponse` and `BookCardPageResponse` (grid).
 
 ## Model
 
 - **Book** holds the PDF reference (`pdfBlobId`), `originalFilename`, `pageCount`, `indexingStatus`, the embedded
   `Identification` and `IdentificationStatus`, the author list (`BookAuthor`, ordered by the `ordinal` column, with a
-  `role`, always `AUTHOR`), user and model tags (`BookTag`), the indexing plan (`indexingMode`, `tocPages` stored in
+  `role`, always `AUTHOR`), the indexing plan (`indexingMode`, `tocPages` stored in
   `toc_page_ranges` as text such as `5-8,12`, parsed by `PageRange`) and `catalogReadyAt`.
 - **Identification** is title, subtitle, edition, publisher, publication year (column `published_year`), ISBN, language
   and description. Every field has a provenance column (`title_source`, ...) of `FieldSource`: `USER`, `MODEL`,
@@ -35,17 +37,14 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
   combining marks of other scripts are kept; spaces and periods ignored, so "J.R.R. Tolkien" and "J. R. R. Tolkien" are
   one author); `display_name` is what is shown and `sort_name` is "Surname, Given". Two books by the same author share one
   row.
-- **Tag** is a flat label identified by its lower-cased name. `BookTag` carries `source` (`USER` or `MODEL`),
-  `confidence`, `rejectedByUser` and the `llm_call` of a model tag, so owner tags and model tags coexist. Only user tags
-  are written.
 - **Cover images** are not part of the aggregate: table `book_image(id, book_id, kind COVER|THUMB, media_type, width,
   height, bytes)`, written at upload and never changed. They are durable data in PostgreSQL; the cache directory is not
   involved. The `id` is the strong ETag of the image.
-- **`book_card`** is a denormalised table, one row per catalog-ready book, for the grid: title, author display names,
-  file name, page count, indexing status, identification state, whether a cover exists, `catalog_ready_at`,
-  `created_at`. `BookCardProjector` upserts the row on `BookMetadataChanged`, which is published in the transaction that
-  changes the book. `BookService.cards(cursor, limit)` reads it with `JdbcClient`, keyset-paged on
-  `(created_at, book_id)`.
+- **`book_card`** is a denormalised table, one row per catalog-ready book, for the grid and the search: title,
+  author display names, file name, page count, indexing status, identification state, whether a cover exists,
+  `catalog_ready_at`, `created_at`, plus the search columns and the facets of other modules (columns and queries:
+  [catalog-search.md](catalog-search.md)). `BookCardProjector` upserts the row on `BookMetadataChanged`, which is
+  published in the transaction that changes the book.
 
 ## Rules
 
@@ -56,18 +55,19 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
 - A field with provenance `USER` MUST NOT be overwritten by processing; only `BookService.update` changes it, and
   everything it changes becomes `USER`. `IdentificationMerge` implements the precedence.
 - The author list and its provenance move together: an empty list has no provenance (`Book.withAuthors`).
-- Authors and tags MUST be created through `AuthorDirectory` / `TagDirectory` (one atomic upsert on the normalised name,
+- Authors MUST be created through `AuthorDirectory` (one atomic upsert on the normalised name,
   issued in the order of the names). Reason: concurrent uploads of books by the same author must not race on the unique
   name, and two uploads that share authors in opposite order must take the row locks in the same order.
-- Another module refers to a book, author or tag by id only.
+- Another module refers to a book or author by id only.
 
 ## PATCH /api/books/{id}
 
 Body `BookPatch`; a missing or null component means unchanged, an empty string clears an optional field (the title
 cannot be empty: `400 BOOK_INVALID_METADATA`), a year of 0 or less clears the year, an empty author list clears the
-authors and their provenance, and `tags` replaces the owner's tags only (model tags stay). Values are validated
+authors and their provenance. Tags are not part of the patch (`PUT /api/books/{id}/tags`, see
+[../organization/tags-categories.md](../organization/tags-categories.md)). Values are validated
 (`IdentificationRules`): title and subtitle up to 500 characters, edition and publisher 200, description 5,000, an author
-name 200, a tag 64, at most 50 of each; the year between 1000 and next year; the ISBN a valid ISBN-10 or ISBN-13, stored
+name 200, at most 50 authors; the year between 1000 and next year; the ISBN a valid ISBN-10 or ISBN-13, stored
 without hyphens; the language a code such as `en` or `pt-BR`. Anything else is `400 BOOK_INVALID_METADATA`.
 
 The request may carry `If-Match` with the `ETag` of the book (its version, as `GET` returns it): a book that has changed
@@ -76,7 +76,7 @@ header is `400 IF_MATCH_INVALID`. Without the header there is no check. The answ
 
 ## Pitfalls
 
-- Child collections (`authors`, `tags`) are rewritten on every save of the aggregate.
+- The child collection `authors` is rewritten on every save of the aggregate.
 - The `Identification` record has 16 components; to change one field use `toMap()` / `Identification.of(...)` instead
   of the constructor.
 - `Book` has no `title` accessor: use `book.identification().title()`.

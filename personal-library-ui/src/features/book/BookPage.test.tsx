@@ -6,7 +6,7 @@ import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import type { BookDetail, BookPatch } from '../../api/client'
-import { sampleBook } from '../../test/handlers'
+import { bookOrganizationHandlers, sampleBook, sampleTag } from '../../test/handlers'
 import { server } from '../../test/server'
 import { BookPage } from './BookPage'
 
@@ -26,7 +26,10 @@ function renderPage(id = sampleBook.id) {
 
 describe('BookPage', () => {
   it('shows cover, identification with provenance, tags, readiness, Read and Download', async () => {
-    server.use(http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(sampleBook)))
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(sampleBook)),
+      ...bookOrganizationHandlers(sampleBook.id, undefined, [sampleTag]),
+    )
     renderPage()
 
     expect(await screen.findByTestId('book-page-title')).toHaveTextContent('Domain-Driven Design')
@@ -39,7 +42,7 @@ describe('BookPage', () => {
     expect(screen.getByLabelText(/^Title/)).toHaveValue('Domain-Driven Design')
     expect(screen.getByLabelText('Publisher')).toHaveValue('Addison-Wesley')
     expect(screen.getAllByText('Identified by the model').length).toBeGreaterThan(0)
-    expect(screen.getByText('architecture')).toBeInTheDocument()
+    expect(await screen.findByText('architecture · you')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Read' })).toHaveAttribute('href', `/books/${sampleBook.id}/read`)
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
       'href',

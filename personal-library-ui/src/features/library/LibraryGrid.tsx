@@ -3,8 +3,9 @@ import { Link } from 'react-router'
 import { bookFileUrl, type BookCard } from '../../api/client'
 import { BookCover } from '../../shared/BookCover'
 import { ReadinessBadge } from '../../shared/ReadinessBadge'
+import { FavoriteToggle, ReadingStatusMenu } from '../organization/ReadingControls'
 
-/** The catalog as a grid of covers; each card links to the book page and offers Read and Download. */
+/** The catalog as a grid of covers; each card links to the book page and offers the favourite star, the reading status, Read and Download. */
 export function LibraryGrid({ books }: { books: BookCard[] }) {
   return (
     <SimpleGrid cols={{ base: 2, sm: 3, md: 4, xl: 6 }} spacing="md" data-testid="book-grid">
@@ -25,6 +26,10 @@ export function LibraryGrid({ books }: { books: BookCard[] }) {
               indexingStatus={book.indexingStatus}
               identificationState={book.identificationState}
             />
+            <Group gap="xs" wrap="nowrap" justify="space-between">
+              <FavoriteToggle bookId={book.id} title={book.title} favorite={book.favorite} />
+              <ReadingStatusMenu bookId={book.id} title={book.title} status={book.readingStatus} />
+            </Group>
             <Group gap="md" mt="auto" wrap="nowrap">
               <Anchor component={Link} to={`/books/${book.id}/read`} size="sm" aria-label={`Read ${book.title}`}>
                 Read

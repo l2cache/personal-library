@@ -14,7 +14,6 @@ interface Draft {
   isbn: string
   language: string
   description: string
-  tags: string[]
 }
 
 function draftOf(book: BookDetail): Draft {
@@ -28,7 +27,6 @@ function draftOf(book: BookDetail): Draft {
     isbn: book.isbn ?? '',
     language: book.language ?? '',
     description: book.description ?? '',
-    tags: book.tags.filter((t) => t.source === 'USER').map((t) => t.name),
   }
 }
 
@@ -42,7 +40,6 @@ export function patchOf(book: BookDetail, draft: Draft): BookPatch {
     if (draft[key].trim() !== before[key]) patch[key] = draft[key].trim()
   }
   if (!sameList(draft.authors, before.authors)) patch.authors = draft.authors
-  if (!sameList(draft.tags, before.tags)) patch.tags = draft.tags
   if (draft.publicationYear !== before.publicationYear) patch.publicationYear = draft.publicationYear || 0
   return patch
 }
@@ -132,14 +129,6 @@ export function MetadataForm({ book }: { book: BookDetail }) {
         onChange={(e) => set('description', e.currentTarget.value)}
         description={provenanceLabel(book.sources.DESCRIPTION)}
         rows={3}
-      />
-      <TagsInput
-        label="Tags"
-        value={draft.tags}
-        onChange={(value) => set('tags', value)}
-        description="Your own labels for this book"
-        placeholder="Type a tag and press Enter"
-        splitChars={[]}
       />
       {update.isError && (
         <Alert color="red" title="The changes were not saved" data-testid="metadata-error">

@@ -16,7 +16,7 @@ export function useUpdateBook(bookId: string, version: number) {
     mutationFn: (patch: BookPatch) => api.updateBook(bookId, patch, version),
     onSuccess: async (book) => {
       queryClient.setQueryData(['books', bookId], book)
-      await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })
+      await queryClient.invalidateQueries({ queryKey: ['books', 'list'] })
     },
   })
 }
@@ -28,7 +28,7 @@ export function useRetryIdentification(bookId: string) {
     mutationFn: () => api.retryIdentification(bookId),
     onSuccess: async (book) => {
       queryClient.setQueryData(['books', bookId], book)
-      await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })
+      await queryClient.invalidateQueries({ queryKey: ['books', 'list'] })
     },
   })
 }

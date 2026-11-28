@@ -58,8 +58,6 @@ class UserSuppliedMetadataSkipsModelIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.tocPages[0].to").value(5))
                 .andExpect(jsonPath("$.tocPages[1].from").value(9))
                 .andExpect(jsonPath("$.tocPages[1].to").value(9))
-                .andExpect(jsonPath("$.tags.length()").value(2))
-                .andExpect(jsonPath("$.tags[0].source").value("USER"))
                 .andReturn().getResponse().getContentAsString();
         UUID id = UUID.fromString(json.readTree(body).get("id").asText());
 

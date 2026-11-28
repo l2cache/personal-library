@@ -1,4 +1,4 @@
-package com.personallibrary.catalog;
+package com.personallibrary.organization;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -25,6 +25,15 @@ public record Tag(
     public static Tag create(String name, TagSource origin) {
         String display = displayName(name);
         return new Tag(UuidV7.generate(), null, display, normalize(display), null, origin, null, null);
+    }
+
+    public Tag renamed(String name) {
+        String display = displayName(name);
+        return new Tag(id, version, display, normalize(display), description, origin, createdAt, updatedAt);
+    }
+
+    public Tag withDescription(String description) {
+        return new Tag(id, version, name, normalizedName, description, origin, createdAt, updatedAt);
     }
 
     public static String displayName(String name) {

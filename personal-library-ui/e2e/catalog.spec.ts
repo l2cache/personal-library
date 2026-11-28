@@ -53,7 +53,7 @@ test('a book uploaded with title, author and details appears in the grid with it
   await expect(page.getByTestId('metadata-form').getByText('Entered by you').first()).toBeVisible()
   await expect(page.getByTestId('book-indexing-plan')).toContainText('batch')
   await expect(page.getByTestId('book-indexing-plan')).toContainText('PDF pages 2-3')
-  await expect(page.getByTestId('metadata-form').getByText('e2e-tag')).toBeVisible()
+  await expect(page.getByTestId('tag-editor').getByText('e2e-tag · you')).toBeVisible()
   await expect(page.getByRole('img', { name: `Cover of ${title}` })).toBeVisible()
 
   // Correct the title; the grid follows.

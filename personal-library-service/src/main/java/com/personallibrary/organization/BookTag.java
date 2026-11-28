@@ -1,4 +1,4 @@
-package com.personallibrary.catalog;
+package com.personallibrary.organization;
 
 import java.util.UUID;
 

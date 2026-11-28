@@ -27,7 +27,8 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
 - The library page (`features/library`, see [features/library-grid.md](features/library-grid.md)) has an "Add book"
   button (`features/upload`, see [features/upload.md](features/upload.md)), the empty state "No books yet" and a grid of
   covers. `/books/:bookId` is the book page (`features/book`, see [features/book-page.md](features/book-page.md)).
-- The sidebar links to Library (nav items with `placement: 'sidebar'`); Conversations, Discovery and Collections are
+- The sidebar links to Library, Authors and Categories (nav items with `placement: 'sidebar'`; see
+  [features/search.md](features/search.md), [features/organization.md](features/organization.md)); Conversations, Discovery and Collections are
   disabled entries without a destination.
 - The footer also links the `placement: 'footer'` items (Model calls, Settings). `features/system/SystemFooter.tsx`
   shows application name and version, PostgreSQL and pgvector versions
