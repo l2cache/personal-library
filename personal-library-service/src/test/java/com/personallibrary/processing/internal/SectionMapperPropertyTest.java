@@ -220,4 +220,86 @@ class SectionMapperPropertyTest {
         }
         assertThat(shared).as("the generator produces sections that share a page").isGreaterThan(500);
     }
+
+    /**
+     * Chapter openers as the real books lay them out - the number on a line of its own, a title wrapped over several
+     * lines with blank lines between, a "CHAPTER n" label - against outline titles with the numbering written in
+     * ("Chapter n: Title", "n. Title", "Title"), outline destinations that name only a page, and bookmarks listed out of
+     * page order. Every opener is found at its first line and the invariants of a tree hold.
+     */
+    @Test
+    void chapterOpenersAreFoundWhateverTheirLayout() {
+        String[] words = {"Forecasting", "Anomalies", "Natural", "Language", "Explore", "Data", "Cognitive", "Services",
+                "Integrating", "Question", "Answering", "Power", "Vision", "Responsible", "Training", "Model"};
+        for (long seed = 0; seed < 1500; seed++) {
+            Random random = new Random(seed);
+            int chapters = 3 + random.nextInt(12);
+            int pageCount = chapters * 3 + 4;
+            Map<Integer, String> texts = new HashMap<>();
+            Map<Integer, Integer> openerPage = new HashMap<>();
+            Map<Integer, Integer> expectedOffset = new HashMap<>();
+            List<Entry> entries = new ArrayList<>();
+            List<Entry> inOrder = new ArrayList<>();
+            for (int p = 1; p <= pageCount; p++) {
+                texts.put(p, "body of page " + p + " " + "x".repeat(40));
+            }
+            for (int c = 1; c <= chapters; c++) {
+                int page = 2 + (c - 1) * 3;
+                List<String> title = new ArrayList<>();
+                int wordCount = 1 + random.nextInt(6);
+                for (int w = 0; w < wordCount; w++) {
+                    title.add(words[random.nextInt(words.length)] + (w == 0 ? c : ""));
+                }
+                String flat = String.join(" ", title);
+                StringBuilder opener = new StringBuilder();
+                int layout = random.nextInt(3);
+                if (layout == 0) {
+                    opener.append(c).append("\n\n");
+                } else if (layout == 1) {
+                    opener.append("CHAPTER ").append(c).append('\n');
+                }
+                int perLine = 1 + random.nextInt(2);
+                for (int w = 0; w < title.size(); w += perLine) {
+                    opener.append(String.join(" ", title.subList(w, Math.min(title.size(), w + perLine))))
+                            .append(random.nextBoolean() ? "\n\n" : "\n");
+                }
+                texts.put(page, opener + "first line of the chapter " + "x".repeat(30));
+                openerPage.put(c, page);
+                String listed = switch (random.nextInt(3)) {
+                    case 0 -> "Chapter " + c + ": " + flat;
+                    case 1 -> c + ". " + flat;
+                    default -> flat;
+                };
+                // a bare chapter number line belongs to the heading only when the outline names the number
+                int numberLine = Integer.toString(c).length() + 2;
+                expectedOffset.put(c, layout == 0 && listed.equals(flat) ? numberLine : 0);
+                Entry entry = new Entry(listed, 1, null, page);
+                entries.add(entry);
+                inOrder.add(entry);
+            }
+            if (random.nextInt(3) == 0 && entries.size() > 3) {
+                Entry moved = entries.remove(random.nextInt(entries.size() - 1));
+                entries.add(moved);
+            }
+            List<PageFacts> facts = new ArrayList<>();
+            long offset = 0;
+            for (int p = 1; p <= pageCount; p++) {
+                String page = texts.get(p);
+                long end = offset + page.codePointCount(0, page.length());
+                facts.add(new PageFacts(p, offset, end, null, SectionMapper.topOf(page)));
+                offset = end + 1;
+            }
+            var result = SectionMapper.map(entries, facts, false, texts::get, List.of(), PageBasis.OUTLINE);
+            check("seed " + seed, result, facts.get(pageCount - 1).charEnd());
+            var listed = result.nodes().stream().filter(n -> n.kind() == null).toList();
+            assertThat(listed).as("seed " + seed).extracting(n -> n.entry().title())
+                    .containsExactlyElementsOf(inOrder.stream().map(Entry::title).toList());
+            for (int c = 1; c <= chapters; c++) {
+                Node node = listed.get(c - 1);
+                String where = "seed " + seed + " chapter " + c + " " + node.entry().title();
+                assertThat(node.startBasis()).as(where).isEqualTo(StartBasis.HEADING);
+                assertThat(node.charStart()).as(where).isEqualTo(facts.get(openerPage.get(c) - 1).charStart() + expectedOffset.get(c));
+            }
+        }
+    }
 }

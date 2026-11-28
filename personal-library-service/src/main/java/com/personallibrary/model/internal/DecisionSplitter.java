@@ -21,16 +21,26 @@ final class DecisionSplitter {
         return text == null ? 0 : (text.length() + 2) / 3;
     }
 
+    /**
+     * The tokens of one question as the vendor counts them: its texts plus the structure around them in the request
+     * (the question's keys and the quotes, colons and commas around every option). On the real books the vendor
+     * reported about 314 tokens for a question of ten options where the texts alone estimate to about 280, so the
+     * texts alone let a 213-question request through that the vendor then rejected as too large.
+     */
     static int tokens(DecisionRenderer.RenderedQuestion q) {
-        int total = estimateTokens(q.instructions()) + estimateTokens(q.whenYes()) + estimateTokens(q.whenNo()) + 8;
+        int total = estimateTokens(q.instructions()) + estimateTokens(q.whenYes()) + estimateTokens(q.whenNo())
+                + QUESTION_OVERHEAD;
         for (var e : q.options().entrySet()) {
-            total += estimateTokens(e.getKey()) + estimateTokens(e.getValue()) + 2;
+            total += estimateTokens(e.getKey()) + estimateTokens(e.getValue()) + ITEM_OVERHEAD;
         }
         for (var l : q.levels()) {
-            total += estimateTokens(l.label()) + estimateTokens(l.description()) + 2;
+            total += estimateTokens(l.label()) + estimateTokens(l.description()) + ITEM_OVERHEAD;
         }
         return total;
     }
+
+    private static final int QUESTION_OVERHEAD = 40;
+    private static final int ITEM_OVERHEAD = 6;
 
     /**
      * @throws ModelException {@code DECISION_TOO_LARGE} when one question alone exceeds a limit

@@ -108,4 +108,83 @@ class OutlineLayoutIT extends AbstractSectionIT {
         assertThat(beta.charEnd()).isEqualTo(beta.charStart());
         assertCoversTheText(id, tree);
     }
+
+    /**
+     * Chapter openers of a publisher's layout: the chapter number in a large font on a line of its own, the title
+     * wrapped over lines below it, the outline titled "Chapter n: Title" with destinations that name only a page, and
+     * one bookmark listed out of page order.
+     */
+    @Test
+    void chapterOpenersWithTheNumberOnItsOwnLineAreFoundAtTheirNumber() throws Exception {
+        List<List<TocBooks.Line>> pages = new ArrayList<>();
+        List<TocBooks.Bookmark> outline = new ArrayList<>();
+        pages.add(TocBooks.prose(1));
+        pages.add(List.of(TocBooks.Line.body("Copyright and credits"), TocBooks.Line.body("All rights reserved")));
+        int[] chapterPages = new int[4];
+        for (int c = 1; c <= 4; c++) {
+            for (int i = 0; i < 3; i++) {
+                pages.add(TocBooks.prose(pages.size() + 1));
+            }
+            chapterPages[c - 1] = pages.size() + 1;
+            List<TocBooks.Line> opener = new ArrayList<>();
+            opener.add(TocBooks.Line.heading(Integer.toString(c), 40));
+            opener.add(TocBooks.Line.spaced("Test Automation", 30, 20));
+            opener.add(TocBooks.Line.heading("for Performance " + c, 30));
+            for (int b = 0; b < 6; b++) {
+                opener.add(TocBooks.Line.body("Opening text " + b + " of chapter " + c));
+            }
+            pages.add(opener);
+            outline.add(new TocBooks.Bookmark("Chapter " + c + ": Test Automation for Performance " + c, 1,
+                    chapterPages[c - 1]));
+        }
+        outline.add(0, new TocBooks.Bookmark("Front", 1, 1));
+        // bookmarked after the first chapter, but on page 2
+        outline.add(2, new TocBooks.Bookmark("Copyright", 1, 2));
+        UUID id = upload(TocBooks.build("openers-" + System.nanoTime(), pages, outline, List.of()));
+        engine.runUntilIdle();
+
+        SectionTree tree = tree(id);
+        assertThat(tree.sections()).noneMatch(s -> s.pageBasis() == PageBasis.UNRESOLVED);
+        for (int c = 1; c <= 4; c++) {
+            Section chapter = section(tree, "Chapter " + c + ": Test Automation for Performance " + c);
+            assertThat(chapter.startBasis()).isEqualTo(StartBasis.HEADING);
+            assertThat(chapter.pdfPageStart()).isEqualTo(chapterPages[c - 1]);
+        }
+        Section copyright = section(tree, "Copyright");
+        assertThat(copyright.pdfPageStart()).isEqualTo(2);
+        assertThat(copyright.charStart()).isLessThan(section(tree, "Chapter 1: Test Automation for Performance 1")
+                .charStart());
+        assertCoversTheText(id, tree);
+    }
+
+    private int claims(UUID book, String stage) {
+        return jdbc.queryForObject("SELECT claims FROM processing_job WHERE book_id = ? AND stage = ?", Integer.class,
+                book, stage);
+    }
+
+    /**
+     * A book extracted by an older output of the extractor (its job ran at an older stage version) is extracted again
+     * on the next start, and the sections are built again from the new text: the text of the real books was extracted
+     * before headings were kept on lines of their own, and nothing re-extracted them.
+     */
+    @Test
+    void aBookExtractedWithAnOlderExtractorOutputIsExtractedAgain() throws Exception {
+        Layout layout = book("stale-" + System.nanoTime(), PAGES, false, false);
+        UUID id = upload(layout.pdf());
+        engine.runUntilIdle();
+        long generation = jdbc.queryForObject("SELECT generation FROM book_text WHERE book_id = ?", Long.class, id);
+        int mapClaims = claims(id, "SECTION_MAP");
+        assertThat(jdbc.queryForObject("SELECT stage_version FROM processing_job WHERE book_id = ? "
+                + "AND stage = 'EXTRACT_TEXT'", Integer.class, id)).isEqualTo(PdfTextExtractor.OUTPUT_VERSION);
+
+        jdbc.update("UPDATE processing_job SET stage_version = 1 WHERE book_id = ? AND stage = 'EXTRACT_TEXT'", id);
+        engine.enqueue(bookId(id), com.personallibrary.catalog.IndexingMode.SYNC);
+        engine.runUntilIdle();
+
+        assertThat(jdbc.queryForObject("SELECT generation FROM book_text WHERE book_id = ?", Long.class, id))
+                .isGreaterThan(generation);
+        assertThat(claims(id, "SECTION_MAP")).isGreaterThan(mapClaims);
+        assertThat(stageStatus(id, "SECTION_MAP")).isEqualTo("DONE");
+        assertCoversTheText(id, tree(id));
+    }
 }

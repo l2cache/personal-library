@@ -33,7 +33,7 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   then by position. When the layout cannot decide, the drawing order stands. Every region ends its last line
   (`setArticleEnd` is a line break): without it the last line of one region ran on into the first line of the next, and
   a heading that is a region of its own (a larger font above a gap) was glued to the body line below it, which the
-  section mapper cannot find as a heading. `EXTRACTOR_VERSION` ends in `/3` since that fix, so text is extracted again.
+  section mapper cannot find as a heading. `PdfTextExtractor.OUTPUT_VERSION` was raised with that fix.
 - **De-hyphenation.** A line that ends in a hyphen (U+002D, U+2010) after a letter, followed by a line that starts in a
   lower-case letter, loses the hyphen and the line break (`inter-` + `national` is `international`); a following
   capital, digit or symbol keeps both. Soft hyphens (U+00AD) are removed. The rule works on the lines of one page, so a
@@ -83,8 +83,10 @@ them after an upgrade.
 ## Rules
 
 - The extraction MUST NOT call a model.
-- A change to the PDFBox settings, the layout, the de-hyphenation or `normalise` MUST change `EXTRACTOR_VERSION`. Reason:
-  stored text and offsets must be attributable to the algorithm that produced them.
+- A change to the PDFBox settings, the layout, the de-hyphenation or `normalise` MUST raise
+  `PdfTextExtractor.OUTPUT_VERSION`. Reason: it is part of `EXTRACTOR_VERSION` (stored text and offsets are attributable
+  to the algorithm that produced them) and it is the stage version of `EXTRACT_TEXT`, which makes books extracted
+  earlier get the new text, and the stages behind it run again, on the next start.
 - Offsets MUST be counted in code points. Reason: SQL and Java must slice the same characters.
 - Readers of page text MUST read `book_page_active`, never `book_page` directly. Reason: other generations are staging
   or garbage.

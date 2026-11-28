@@ -68,6 +68,10 @@ final class SectionKindHeuristic {
                 return Kind.FRONT_MATTER;
             }
         }
+        if (level > 1 && BIBLIOGRAPHY.contains(plain)) {
+            // "Further reading" at the end of a chapter: the chapter's own list of references
+            return Kind.BIBLIOGRAPHY;
+        }
         return level <= 1 ? Kind.CHAPTER : Kind.SECTION;
     }
 

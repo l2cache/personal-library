@@ -42,10 +42,17 @@ import org.springframework.stereotype.Component;
 public class PdfTextExtractor {
 
     /**
+     * The version of what the extraction produces: raise it with every change of the settings, the layout, the
+     * de-hyphenation or the normalisation. It is the {@code EXTRACT_TEXT} stage's version too, so books extracted
+     * with an older output are extracted again (and the stages behind it run again) on the next start.
+     */
+    static final int OUTPUT_VERSION = 3;
+
+    /**
      * Identifies the extraction algorithm. It changes when PDFBox or the settings or the layout or the normalisation
      * change, which is the signal that stored text may differ from a fresh extraction.
      */
-    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/3";
+    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/" + OUTPUT_VERSION;
 
     /** Fraction of the page height, from the top and from the bottom, that counts as header and footer. */
     static final double MARGIN_BAND = 0.08;

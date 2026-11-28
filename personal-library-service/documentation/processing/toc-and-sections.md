@@ -101,7 +101,11 @@ call; a coarse one is kept next to the printed contents.
   when the scorer says `ambiguous` and the owner gave no pages. Unusable or below the threshold: the scorer's best run
   stays.
 - `processing/section-kind`: per listed entry one `choice` among the kinds below. Used by `SECTION_MAP` for every tree
-  except the synthetic one. Unusable or below the threshold: `SectionKindHeuristic`, recorded as `kindBasis HEURISTIC`.
+  except the synthetic one. Unusable or below the threshold: `SectionKindHeuristic`, recorded as `kindBasis HEURISTIC` (on the three real books
+  every such entry was an answer below the threshold of 0.6, none a missing answer; the heuristic reads a nested
+  "Further reading" or "References" as a bibliography). The vendor returns the probability of every option for every
+  entry, which is most of its output (about 100 tokens per entry; TypeSafe does not bill output tokens); the option
+  descriptions of the file are the only part of the input that the file controls, and they are kept short.
 
 - A decision that the model answered and that is not usable (below the threshold, refused, invalid) is final: the
   keyword rule decides for that entry (`kindBasis HEURISTIC`). A decision that could not be asked (vendor unavailable,
@@ -138,7 +142,10 @@ Per entry, first that applies:
 4. the title found at the top of a page between the pages of the entries around it: `HEADING`;
 5. otherwise `UNRESOLVED`.
 
-Placed pages must not go backwards: the longest non-decreasing run is kept and every other entry becomes unresolved
+Before placing, entries that carry their own page (an outline) are put in page order among the siblings of one
+parent (`SectionMapper.orderByPage`, a stable sort; a subtree moves with its entry): an outline that lists "Copyright"
+after "Preface" while the copyright page is page 3 would otherwise lose it as a page that goes backwards. Placed pages
+must not go backwards: the longest non-decreasing run is kept and every other entry becomes unresolved
 (one misread number must not displace the rest). An unresolved section is stored with no page and no character range:
 the gap is explicit and nothing is guessed. The page is the one question; where on the page a section starts is a
 second one, and an entry whose page is known is never unresolved because its heading could not be located.
@@ -150,7 +157,11 @@ second one, and an entry whose page is known is never unresolved because its hea
    digits (a heading run into its text). A line that begins with the longer title of another entry on the same page is
    not the heading of the shorter one ("Memory" is not "Memory systems"). An entry looks for its heading after the
    heading of the entry before it on the same page, so two sections never claim one line. A short "Chapter 3" line
-   right above the heading belongs to it. For printed pages the neighbouring pages are tried too, but never past the
+   right above the heading belongs to it. A heading may be wrapped over `SectionMapper.MAX_HEADING_LINES` text lines,
+   blank lines between them do not count. A title that starts with a chapter word and number, or a section number
+   ("Chapter 3: Data Preparation", "3. Data Preparation") is looked for first as written and then without that
+   prefix; found without it, a line above the heading that is the bare chapter number the title names (not another
+   number) belongs to the heading too, as the "3" that publishers set in large type above the title. For printed pages the neighbouring pages are tried too, but never past the
    pages of the entries around it;
 2. `POSITION`: the first text line at or below the destination the PDF outline gives for the entry (`PdfStructure`
    reads the top edge of an XYZ or FitH destination and the text lines of the page with their positions;
@@ -205,9 +216,12 @@ reused when the text they were given is unchanged, so an unchanged text costs no
 `Stage.version()` is the version of a stage's output. `processing_job.stage_version` records the version a job last
 ran with (set when it is claimed, and when it is created); when the code's version is higher, the next queueing of the
 book's jobs (startup, upload) runs the stage and the stages behind it again. A stage that failed or was blocked at the
-current version is not queued again by that; the retry endpoint does that. `TOC_LOCATE`, `TOC_PARSE` and `SECTION_MAP`
-are at version 2: books processed before the tie-break, batching and coverage existed get them on the next start.
-Raise a version when a stage's output changes.
+current version is not queued again by that; the retry endpoint does that. `TOC_LOCATE` and `TOC_PARSE` are at
+version 2, `SECTION_MAP` at version 3: books processed before the tie-break, batching, coverage and the heading rules
+above existed get them on the next start. `EXTRACT_TEXT` takes its version from the extractor's output version
+(`PdfTextExtractor.OUTPUT_VERSION`, see [text-extraction.md](text-extraction.md)), so a book whose text was
+extracted by an older layout is extracted again together with every stage behind it. Raise a version when a stage's
+output changes.
 
 ## Degraded stages
 

@@ -90,4 +90,31 @@ class DecisionSplittingTest {
         assertThatThrownBy(() -> DecisionSplitter.halve(questions(1, "x"))).isInstanceOf(ModelException.class)
                 .extracting("code").isEqualTo("DECISION_TOO_LARGE");
     }
+
+    /**
+     * The section-kind decision of a real 213-entry outline: the vendor counted about 70,000 tokens for it and rejected
+     * a single request, so it is split before the first request is sent.
+     */
+    @Test
+    void theKindDecisionOfALongOutlineIsSplitBeforeTheFirstRequest() throws Exception {
+        String file = new String(getClass().getResourceAsStream("/prompts/processing/section-kind.md").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        List<Map<String, Object>> items = new ArrayList<>();
+        StringBuilder outline = new StringBuilder();
+        for (int i = 0; i < 213; i++) {
+            items.add(Map.of("key", Integer.toString(i), "number", i + 1, "title", "Entry number " + i + " of the book",
+                    "level", 2));
+            outline.append(i + 1).append(".   Entry number ").append(i).append(" of the book (p. ").append(i)
+                    .append(")").append((char) 10);
+        }
+        var rendered = DecisionRenderer.render(DecisionFiles.spec(file),
+                Map.of("boundary", "data-0", "title", "A book", "outline", outline.toString(), "entries", items));
+
+        var requests = DecisionSplitter.split(rendered.state(), rendered.questions(),
+                new DecisionVendor.Limits(1000, 64_000, 32_000));
+
+        assertThat(requests.size()).isGreaterThanOrEqualTo(2);
+        assertThat(requests).extracting(List::size).containsOnly(requests.get(0).size(), requests.get(requests.size() - 1).size())
+                .doesNotContain(213);
+    }
 }

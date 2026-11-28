@@ -81,6 +81,11 @@ class ExtractTextStage implements Stage {
         return StageKey.EXTRACT_TEXT;
     }
 
+    @Override
+    public int version() {
+        return PdfTextExtractor.OUTPUT_VERSION;
+    }
+
     private record Row(PageText page, long start, long end) {
     }
 

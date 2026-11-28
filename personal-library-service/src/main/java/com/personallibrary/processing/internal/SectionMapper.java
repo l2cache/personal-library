@@ -126,6 +126,10 @@ final class SectionMapper {
             "(?i)^(chapter|part|section|appendix|book|kapitel|teil|chapitre|partie|cap[ií]tulo|capitolo|rozdzia[lł])\\s+[\\divxlcdm]{1,7}\\.?$");
     /** A title shorter than this is not looked for as the beginning of a line of body text. */
     private static final int MIN_PREFIX_TITLE = 8;
+    /** A title with its number taken off must keep this many letters and digits to be looked for on its own. */
+    private static final int MIN_BARE_TITLE = 4;
+    /** A heading wrapped over at most this many text lines. */
+    static final int MAX_HEADING_LINES = 6;
     private static final Pattern NUMBER = Pattern.compile("\\d{1,5}");
     /** What may follow a title on its line at the top of a page: the running page number, arabic or roman. */
     private static final Pattern RUNNING_NUMBER = Pattern.compile("\\d{1,5}|[ivxlcdm]{1,6}");
@@ -192,27 +196,69 @@ final class SectionMapper {
             return OptionalInt.empty();
         }
         Lines parts = Lines.of(pageText);
+        OptionalInt found = findLines(parts, wanted, null, topOnly, from, rivals);
+        if (found.isPresent()) {
+            return found;
+        }
+        // "Chapter 3: Data Preparation" in the contents, "3" and "Data Preparation" on the page.
+        Numbering numbering = Numbering.of(title);
+        if (numbering != null && normalise(numbering.rest()).length() >= MIN_BARE_TITLE) {
+            return findLines(parts, normalise(numbering.rest()), numbering.number(), topOnly, from, rivals);
+        }
+        return OptionalInt.empty();
+    }
+
+    /** A title that starts with a chapter word and number, or a section number; {@code number} is null for the latter. */
+    record Numbering(String rest, String number) {
+        private static final Pattern WORDED = Pattern.compile("(?i)^(?:chapter|part|section|appendix|book|kapitel|teil|"
+                + "chapitre|partie|cap[ií]tulo|capitolo|rozdzia[lł])\\s+([\\divxlc]{1,7}|[a-z])\\s*[:.\\-–—)]?\\s+(.+)$",
+                Pattern.DOTALL);
+        private static final Pattern NUMBERED = Pattern.compile("^(\\d{1,3}(?:\\.\\d{1,3}){0,3})[.)]?\\s+(.+)$",
+                Pattern.DOTALL);
+
+        static Numbering of(String title) {
+            String flat = title == null ? "" : title.strip();
+            var worded = WORDED.matcher(flat);
+            if (worded.matches()) {
+                return new Numbering(worded.group(2), worded.group(1).toLowerCase(Locale.ROOT));
+            }
+            var numbered = NUMBERED.matcher(flat);
+            if (numbered.matches()) {
+                String number = numbered.group(1);
+                return new Numbering(numbered.group(2), number.contains(".") ? null : number);
+            }
+            return null;
+        }
+    }
+
+    /**
+     * One to {@value #MAX_HEADING_LINES} text lines (blank lines between them do not count) whose letters and digits
+     * equal {@code wanted}; see {@link #findHeading}. With {@code number} (the chapter number the contents names) a
+     * line above the heading that is that bare number, or a "Chapter 3" line, belongs to the heading.
+     */
+    private static OptionalInt findLines(Lines parts, String wanted, String number, boolean topOnly, int from,
+            List<String> rivals) {
         List<String> lines = parts.text();
         List<Integer> starts = parts.starts();
         int limit = topOnly ? Math.min(lines.size(), TOP_LINES) : lines.size();
         for (int i = 0; i < limit; i++) {
-            if (starts.get(i) < from) {
+            if (starts.get(i) < from || lines.get(i).isBlank()) {
                 continue;
             }
             StringBuilder accumulated = new StringBuilder();
-            for (int j = i; j < Math.min(lines.size(), i + 4); j++) {
+            int used = 0;
+            for (int j = i; j < lines.size() && used < MAX_HEADING_LINES; j++) {
+                if (lines.get(j).isBlank()) {
+                    continue;
+                }
+                used++;
                 accumulated.append(normalise(lines.get(j)));
                 String text = accumulated.toString();
                 boolean exact = text.equals(wanted);
                 boolean trailing = i < 5 && text.startsWith(wanted)
                         && RUNNING_NUMBER.matcher(text.substring(wanted.length())).matches();
                 if (exact || trailing) {
-                    int start = starts.get(i);
-                    if (i > 0 && CHAPTER_LABEL.matcher(lines.get(i - 1).strip()).matches()
-                            && starts.get(i - 1) >= from) {
-                        start = starts.get(i - 1);
-                    }
-                    return OptionalInt.of(start);
+                    return OptionalInt.of(withLabel(lines, starts, i, number, from));
                 }
                 if (text.length() > wanted.length() + 8) {
                     break;
@@ -227,11 +273,29 @@ final class SectionMapper {
                 String line = normalise(lines.get(i));
                 if (line.startsWith(wanted) && rivals.stream().noneMatch(
                         r -> r.length() > wanted.length() && r.startsWith(wanted) && line.startsWith(r))) {
-                    return OptionalInt.of(starts.get(i));
+                    return OptionalInt.of(withLabel(lines, starts, i, number, from));
                 }
             }
         }
         return OptionalInt.empty();
+    }
+
+    /**
+     * The start of a heading whose first line is {@code i}: the line above it when that is a short "Chapter 3" label
+     * or (when the contents name the number) the bare chapter number, with blank lines between.
+     */
+    private static int withLabel(List<String> lines, List<Integer> starts, int i, String number, int from) {
+        int k = i - 1;
+        while (k >= 0 && i - k <= 3 && lines.get(k).isBlank()) {
+            k--;
+        }
+        if (k < 0 || starts.get(k) < from) {
+            return starts.get(i);
+        }
+        String above = lines.get(k).strip();
+        boolean label = CHAPTER_LABEL.matcher(above).matches()
+                || number != null && above.equalsIgnoreCase(number);
+        return label ? starts.get(k) : starts.get(i);
     }
 
     /**
@@ -275,6 +339,7 @@ final class SectionMapper {
      */
     static Result map(List<Entry> entries, List<PageFacts> pages, boolean labelsUsable, PageText text,
             List<Run> contents, PageBasis directBasis, Set<Integer> otherContents) {
+        entries = orderByPage(entries);
         int n = entries.size();
         int pageCount = pages.size();
         Set<Integer> tocPages = new java.util.HashSet<>(otherContents);
@@ -468,6 +533,88 @@ final class SectionMapper {
         List<String> notes = new ArrayList<>();
         addCreatedSections(items, pages, text, contents, tocPages, bookEnd, notes);
         return new Result(nodes(items, pages, bookEnd), offset, notes);
+    }
+
+    /**
+     * Puts entries that carry their own PDF page (an outline) in the order of their pages: among the children of one
+     * parent, a bookmark whose page lies before the page of the bookmark above it moves up (with its own subtree) to its
+     * place, so that it is not dropped as a page that goes backwards ("Copyright" listed after the preface, found on
+     * page 3). The sort is stable, an entry without a page keeps the position it has between its neighbours, and
+     * a list that is in order is returned as it is.
+     */
+    static List<Entry> orderByPage(List<Entry> entries) {
+        int n = entries.size();
+        if (n < 2 || entries.stream().allMatch(e -> e.pdfPage() == null)) {
+            return entries;
+        }
+        int[] parent = new int[n];
+        int[] stack = new int[n];
+        int top = 0;
+        for (int i = 0; i < n; i++) {
+            while (top > 0 && entries.get(stack[top - 1]).level() >= entries.get(i).level()) {
+                top--;
+            }
+            parent[i] = top == 0 ? -1 : stack[top - 1];
+            stack[top++] = i;
+        }
+        int[] end = new int[n]; // exclusive end of the subtree of i
+        for (int i = n - 1; i >= 0; i--) {
+            end[i] = i + 1;
+            while (end[i] < n && isInside(parent, end[i], i)) {
+                end[i] = end[end[i]];
+            }
+        }
+        boolean[] changed = {false};
+        List<Integer> order = new ArrayList<>(n);
+        sortChildren(entries, parent, end, -1, 0, n, order, changed);
+        if (!changed[0]) {
+            return entries;
+        }
+        List<Entry> sorted = new ArrayList<>(n);
+        order.forEach(i -> sorted.add(entries.get(i)));
+        return sorted;
+    }
+
+    private static boolean isInside(int[] parent, int child, int ancestor) {
+        for (int p = child; p >= 0; p = parent[p]) {
+            if (p == ancestor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void sortChildren(List<Entry> entries, int[] parent, int[] end, int owner, int from, int to,
+            List<Integer> order, boolean[] changed) {
+        List<int[]> blocks = new ArrayList<>(); // {first index, key page}
+        int previousKey = 0;
+        for (int i = from; i < to; i = end[i]) {
+            Integer key = null;
+            for (int k = i; k < end[i] && key == null; k++) {
+                key = entries.get(k).pdfPage();
+            }
+            previousKey = key != null ? key : previousKey;
+            blocks.add(new int[] {i, previousKey});
+        }
+        List<int[]> sorted = new ArrayList<>(blocks);
+        sorted.sort((a, b) -> Integer.compare(a[1], b[1]));
+        if (!sameOrder(sorted, blocks)) {
+            changed[0] = true;
+        }
+        for (int[] block : sorted) {
+            int i = block[0];
+            order.add(i);
+            sortChildren(entries, parent, end, i, i + 1, end[i], order, changed);
+        }
+    }
+
+    private static boolean sameOrder(List<int[]> a, List<int[]> b) {
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i)[0] != b.get(i)[0]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The first resolved item outside the subtree of item {@code i}, or -1. */

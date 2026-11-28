@@ -398,4 +398,75 @@ class SectionMapperTest {
         assertThat(SectionMapper.findHeading("Memory 45\nbody", "Memory", true)).hasValue(0);
         assertThat(SectionMapper.findHeading("Memory iv\nbody", "Memory", true)).hasValue(0);
     }
+
+    // ---- Layouts of real books (Packt-style chapter openers, outlines whose destinations carry no position) ----
+
+    @Test
+    void aChapterNumberOnItsOwnLineAboveAHeadingWrappedOverBlankLinesIsTheHeadingOfThatChapter() {
+        String text = "8\n\nTest Automation\n\nfor Performance\nPerformance testing ensures the speed";
+
+        // "Chapter 8: Test Automation \nfor Performance" in the outline
+        assertThat(SectionMapper.findHeading(text, "Chapter 8: Test Automation \nfor Performance", false)).hasValue(0);
+        assertThat(SectionMapper.findHeading("running header\n" + text, "Chapter 8: Test Automation for Performance",
+                false)).hasValue("running header\n".length());
+    }
+
+    @Test
+    void aChapterNumberLineThatIsAnotherNumberIsNotPartOfTheHeading() {
+        String text = "7\nTest Automation for Performance\nbody";
+
+        assertThat(SectionMapper.findHeading(text, "Chapter 8: Test Automation for Performance", false)).hasValue(2);
+    }
+
+    @Test
+    void aNumberedOutlineTitleIsFoundAsTheTitleBelowItsChapterLabel() {
+        String text = "CHAPTER 1\nIntroduction\n\nBoth in life and programming, it is not just what we say";
+
+        assertThat(SectionMapper.findHeading(text, "1. Introduction", false)).hasValue(0);
+        assertThat(SectionMapper.findHeading("x\n2\nExploit Fluency\nbody", "2. Exploit Fluency", false)).hasValue(2);
+        // a section number names no chapter line above it
+        assertThat(SectionMapper.findHeading("7\nUse invoke\nbody", "2.3 Use invoke", false)).hasValue(2);
+    }
+
+    @Test
+    void aTitleWithItsNumberTakenOffMustStillBeLongEnoughToLookFor() {
+        assertThat(SectionMapper.findHeading("Me\nbody", "1. Me", false)).isEmpty();
+    }
+
+    @Test
+    void aHeadingWrappedOverSixLinesIsFoundButNotOneThatNeverEnds() {
+        String wrapped = "Integrating\nan\nInteractive\nQuestion\nand Answering\nApp\nbody text";
+
+        assertThat(SectionMapper.findHeading(wrapped, "Integrating an Interactive Question and Answering App", false))
+                .hasValue(0);
+        assertThat(SectionMapper.findHeading("Integrating\nan\nInteractive\nbody\nmore body",
+                "Integrating an Interactive Question and Answering App", false)).isEmpty();
+    }
+
+    @Test
+    void anOutlineThatListsAnEntryOutOfPageOrderPlacesIt() {
+        // "Copyright" is bookmarked after "Preface" but is on page 3, before "Contributors" on page 4
+        Book book = new Book(30, Map.of(2, "Title Page", 4, "Contributors", 12, "Preface"), p -> null);
+
+        var result = book.map(List.of(new Entry("Title Page", 1, null, 2), new Entry("Contributors", 1, null, 4),
+                new Entry("Preface", 1, null, 12), new Entry("Copyright", 1, null, 3),
+                new Entry("Part 1", 1, null, 18), new Entry("Chapter 1", 2, null, 20)), false, List.of());
+
+        List<Node> nodes = entries(result);
+        assertThat(nodes).extracting(n -> n.entry().title()).containsExactly("Title Page", "Copyright",
+                "Contributors", "Preface", "Part 1", "Chapter 1");
+        assertThat(nodes).extracting(Node::pdfStart).containsExactly(2, 3, 4, 12, 18, 20);
+    }
+
+    @Test
+    void orderingByPageMovesTheSubtreeAndKeepsEntriesWithoutAPage() {
+        var entries = List.of(new Entry("B", 1, null, 10), new Entry("B.1", 2, null, 11),
+                new Entry("B.2", 2, null, null), new Entry("A", 1, null, 4), new Entry("A.1", 2, null, 5),
+                new Entry("C", 1, null, 20));
+
+        assertThat(SectionMapper.orderByPage(entries)).extracting(Entry::title).containsExactly("A", "A.1", "B",
+                "B.1", "B.2", "C");
+        var inOrder = List.of(new Entry("A", 1, null, 4), new Entry("B", 1, null, 10), new Entry("C", 1, null, null));
+        assertThat(SectionMapper.orderByPage(inOrder)).isSameAs(inOrder);
+    }
 }

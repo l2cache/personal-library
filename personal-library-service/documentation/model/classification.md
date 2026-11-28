@@ -80,7 +80,9 @@ questions are not sent, are listed under `decidedLocally` in the request of the 
 
 ## Splitting
 
-`DecisionSplitter` estimates tokens as characters / 3 and cuts the questions into requests within the application's
+`DecisionSplitter` estimates tokens as characters / 3 plus a fixed overhead for the structure around every question and
+option (`DecisionSplitter.tokens`; the vendor counts that structure, and without it a 213-question request that the
+estimate put under the limit was rejected as too large) and cuts the questions into requests within the application's
 budget for the vendor (`personal-library.decision.<vendor>.max-request-tokens`, `.max-question-tokens`,
 `.max-questions`; defaults in `application.yml`). These are our budgets, chosen inside what the vendor documents, not
 numbers the vendor reports; the only hard vendor limit modelled is the number of questions per OpenAI request. The

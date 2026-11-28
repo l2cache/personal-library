@@ -1,6 +1,6 @@
 ---
 id: processing/section-kind
-version: 2
+version: 3
 role: classification
 vendor: typesafe
 model: jev-1.14.0
@@ -10,16 +10,16 @@ questions:
     type: choice
     for-each: entries
     options:
-      CHAPTER: A chapter of the main text of the book
+      CHAPTER: A chapter of the main text
       SECTION: A section or subsection inside a chapter
-      PART: A group of chapters, such as "Part II" or a numbered book of the work
-      FRONT_MATTER: Material before the main text, such as a preface, foreword, acknowledgements, dedication or an introduction to the book
-      CONTENTS: The table of contents itself or a list of figures or tables
+      PART: A group of chapters, such as "Part II"
+      FRONT_MATTER: Before the main text - preface, foreword, acknowledgements, dedication, introduction to the book
+      CONTENTS: The table of contents or a list of figures or tables
       APPENDIX: An appendix or an annex
-      BIBLIOGRAPHY: A bibliography, a list of references, works cited or further reading
+      BIBLIOGRAPHY: Bibliography, references, works cited, further reading
       INDEX: An index of terms, names or subjects
       GLOSSARY: A glossary of terms
-      BACK_MATTER: Other material after the main text, such as notes, endnotes, an afterword, about the author or a colophon
+      BACK_MATTER: Other material after the main text - notes, afterword, about the author, colophon
     accept-at: 0.6
     accept-at-by-vendor: { openai: 0.6 }
 ---
