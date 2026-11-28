@@ -15,8 +15,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * {@code V101_1}: books recorded as IDENTIFIED although nothing came from the model (title still the file name or the
- * PDF property, no model-sourced field) go back to FALLBACK; books with any model-sourced value are left alone.
+ * {@code V101_1} and {@code V101_2}: books recorded as IDENTIFIED without a title from the owner or the model (title still
+ * the file name or the PDF property) go back to FALLBACK, whatever else the model gave; the others are left alone.
  */
 class IdentificationRepairMigrationIT {
 
@@ -44,7 +44,7 @@ class IdentificationRepairMigrationIT {
 
                 assertThat(state(jdbc, emptyAnswer)).isEqualTo("FALLBACK");
                 assertThat(state(jdbc, pdfTitle)).isEqualTo("FALLBACK");
-                assertThat(state(jdbc, partlyModel)).isEqualTo("IDENTIFIED");
+                assertThat(state(jdbc, partlyModel)).as("V101_2: no model or owner title").isEqualTo("FALLBACK");
                 assertThat(state(jdbc, modelTitle)).isEqualTo("IDENTIFIED");
                 assertThat(state(jdbc, ownerTitle)).isEqualTo("IDENTIFIED");
                 assertThat(state(jdbc, alreadyFallback)).isEqualTo("FALLBACK");

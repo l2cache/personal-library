@@ -40,9 +40,11 @@ class IdentificationRecovery {
         int completed = 0;
         for (UUID id : pending) {
             try {
-                identification.complete(id, null).ifPresent(b -> log.info("Book {} is catalog-ready ({})", b.id(),
-                        b.identificationStatus().state()));
-                completed++;
+                Book done = identification.complete(id, null).filter(Book::catalogReady).orElse(null);
+                if (done != null) {
+                    log.info("Book {} is catalog-ready ({})", done.id(), done.identificationStatus().state());
+                    completed++;
+                }
             } catch (RuntimeException e) {
                 log.warn("The identification of book {} could not be completed, it stays pending: {}", id,
                         e.toString());
