@@ -11,7 +11,7 @@ import { useLlmCall, usePromptRevision, usePromptRevisions } from './useLlmCalls
 
 function Json({ value, label }: { value: unknown; label: string }) {
   if (value == null) return null
-  return <LargeText title={label} text={JSON.stringify(value, null, 2)} testId={`json-${label.toLowerCase()}`} />
+  return <LargeText title={label} text={JSON.stringify(value, null, 2)} testId={`json-${label.toLowerCase().replaceAll(' ', '-')}`} />
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -100,6 +100,46 @@ function PromptRevision({ call }: { call: LlmCallDetail }) {
   )
 }
 
+type Dict = Record<string, unknown>
+const isDict = (v: unknown): v is Dict => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The logical request, and the JSON bodies the vendor was sent (media replaced by descriptors) when logged. */
+function RequestSection({ request }: { request: unknown }) {
+  if (!isDict(request) || request.vendorRequests == null) return <Json label="Request" value={request} />
+  const { vendorRequests, ...logical } = request
+  return (
+    <>
+      <Json label="Request" value={logical} />
+      <Json label="Vendor request" value={vendorRequests} />
+    </>
+  )
+}
+
+/** The vendor's HTTP answers as received (a stream as its event text) and the mapped view beside them. */
+function ResponseSection({ response }: { response: unknown }) {
+  if (!isDict(response) || !Array.isArray(response.exchanges)) return <Json label="Response" value={response} />
+  return (
+    <>
+      {response.exchanges.map((exchange, index) => {
+        const e = isDict(exchange) ? exchange : {}
+        const { body, ...meta } = e
+        const label = `Vendor response ${index + 1}`
+        return (
+          <Stack key={index} gap="xs">
+            <Json label={`${label} status`} value={meta} />
+            {typeof body === 'string' ? (
+              <LargeText title={`${label} body`} text={body} testId={`json-vendor-response-${index + 1}-body`} />
+            ) : (
+              <Json label={`${label} body`} value={body} />
+            )}
+          </Stack>
+        )
+      })}
+      <Json label="Mapped response" value={response.mapped} />
+    </>
+  )
+}
+
 /** One logged model call: request, response, tokens, trace, prompt revision and requested vs. effective model. */
 export function LlmCallDetailPage() {
   const { id = '' } = useParams()
@@ -169,9 +209,9 @@ export function LlmCallDetailPage() {
       </Table>
       {c.mode === 'DECISION' && <DecisionAnswers call={c} />}
       <Json label="Parameters" value={c.parameters} />
-      <Json label="Request" value={c.request} />
+      <RequestSection request={c.request} />
       {c.responseText != null && <LargeText title="Answer" text={c.responseText} testId="response-text" />}
-      <Json label="Response" value={c.response} />
+      <ResponseSection response={c.response} />
       <Json label="Result" value={c.result} />
     </Stack>
   )

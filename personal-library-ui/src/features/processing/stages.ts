@@ -1,0 +1,55 @@
+import type { ProcessingStage } from '../../api/client'
+
+/** Owner-facing names of the pipeline stages; an unknown stage shows its key. */
+const LABELS: Record<string, string> = {
+  COVER: 'Cover',
+  EXTRACT_TEXT: 'Extract text',
+  PAGE_LABELS: 'Printed page numbers',
+  TOC_LOCATE: 'Locate table of contents',
+}
+
+export function stageLabel(stage: string): string {
+  return LABELS[stage] ?? stage
+}
+
+const STATUS_TEXT: Record<string, string> = {
+  PENDING: 'Waiting',
+  RUNNING: 'Running',
+  AWAITING_BATCH: 'Awaiting batch',
+  DONE: 'Done',
+  FAILED: 'Failed',
+  SKIPPED: 'Skipped',
+  BLOCKED: 'Waiting for a failed stage',
+}
+
+export function statusText(stage: ProcessingStage): string {
+  const text = STATUS_TEXT[stage.status] ?? stage.status
+  return stage.status === 'PENDING' && stage.attempts > 0 ? `${text} (retry ${stage.attempts})` : text
+}
+
+export function statusColor(status: string): string {
+  switch (status) {
+    case 'DONE':
+      return 'green'
+    case 'RUNNING':
+    case 'AWAITING_BATCH':
+      return 'blue'
+    case 'FAILED':
+      return 'red'
+    case 'SKIPPED':
+    case 'BLOCKED':
+      return 'gray'
+    default:
+      return 'yellow'
+  }
+}
+
+/** How long a finished stage took, "0.4 s" or "2 min 5 s"; empty while it has not finished. */
+export function duration(stage: ProcessingStage): string {
+  if (!stage.startedAt || !stage.finishedAt) return ''
+  const ms = new Date(stage.finishedAt).getTime() - new Date(stage.startedAt).getTime()
+  if (!(ms >= 0)) return ''
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
+  const seconds = Math.round(ms / 1000)
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}

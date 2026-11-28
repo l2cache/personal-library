@@ -62,23 +62,24 @@ final class TypeSafeDecisionVendor extends SpringAiDecisionVendor {
     /** Records status and body of every attempt of the request on this thread; headers are never read. */
     private static final ClientHttpRequestInterceptor CAPTURE = (request, body, execution) -> {
         RawExchange exchange = RawExchange.CURRENT.isBound() ? RawExchange.CURRENT.get() : null;
+        RawExchange.Attempt attempt = exchange == null ? null : exchange.begin(body);
         ClientHttpResponse response;
         try {
             response = execution.execute(request, body);
         } catch (IOException e) {
-            if (exchange != null) {
-                exchange.recordFailure(e.getClass().getSimpleName() + ": " + e.getMessage());
+            if (attempt != null) {
+                attempt.failure(e.getClass().getSimpleName() + ": " + e.getMessage());
             }
             throw e;
         }
-        if (exchange == null) {
+        if (attempt == null) {
             return response;
         }
         byte[] bytes;
         try (InputStream in = response.getBody()) {
             bytes = in.readAllBytes();
         }
-        exchange.record(response.getStatusCode().value(), bytes);
+        attempt.response(response.getStatusCode().value(), bytes);
         return new Buffered(response, bytes);
     };
 

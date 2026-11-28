@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { BookDetail } from '../../api/client'
 import { organizationBookPageSection } from '../organization/bookPageSection'
+import { processingBookPageSection } from '../processing/bookPageSection'
 import { readerBookPageSection } from '../reader/bookPageSection'
 
 /** A piece of the book page contributed by a feature. */
@@ -15,4 +16,8 @@ export interface BookPageSection {
  * The sections of the book page in display order, one line per contributing feature. A feature exports its section
  * from `features/<name>/bookPageSection.tsx`; nothing else in `features/book` needs to change.
  */
-export const bookPageSections: BookPageSection[] = [readerBookPageSection, organizationBookPageSection]
+export const bookPageSections: BookPageSection[] = [
+  readerBookPageSection,
+  organizationBookPageSection,
+  processingBookPageSection,
+]

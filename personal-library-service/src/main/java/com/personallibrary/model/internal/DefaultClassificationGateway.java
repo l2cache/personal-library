@@ -183,7 +183,7 @@ class DefaultClassificationGateway implements ClassificationGateway {
                         batch, call.priority()));
             } catch (RuntimeException e) {
                 ModelException failure = DecisionErrors.translate(e);
-                if (e instanceof DecisionVendorFailure f && !f.raw().isEmpty()) {
+                if (e instanceof VendorFailure f && !f.raw().isEmpty()) {
                     entry.response = f.raw();
                 }
                 entry.timing(requestStarted, Instant.now()).failed(LlmCallEntry.describe(failure));

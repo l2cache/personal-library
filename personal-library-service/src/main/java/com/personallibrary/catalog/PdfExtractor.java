@@ -63,18 +63,32 @@ class PdfExtractor {
             int lastStart = Math.max(firstEnd + 1, pages - LAST_PAGES + 1);
             String last = lastStart <= pages ? text(document, lastStart, pages) : "";
 
-            Image cover = null;
-            Image thumbnail = null;
-            try {
-                BufferedImage page = render(document);
-                cover = encode(page);
-                thumbnail = encode(fit(page, THUMBNAIL_WIDTH, THUMBNAIL_MAX_HEIGHT));
-            } catch (IOException | RuntimeException | OutOfMemoryError | LinkageError e) {
-                // A page that cannot be rendered (no fonts, pathological size, broken content) only costs the cover.
-                log.warn("The first page of {} could not be rendered, the book gets no cover: {}", pdf.getFileName(),
-                        e.toString());
-            }
-            return new LocalExtraction(properties, labels, outline, first, last, cover, thumbnail);
+            Covers covers = covers(document, pdf);
+            return new LocalExtraction(properties, labels, outline, first, last, covers.cover(), covers.thumbnail());
+        }
+    }
+
+    /** The cover and thumbnail of a PDF, null parts when page 1 could not be rendered. */
+    record Covers(Image cover, Image thumbnail) {
+    }
+
+    /** Renders only the cover and thumbnail (the backfill for books catalogued without one). */
+    Covers renderCovers(Path pdf) throws IOException {
+        try (PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(pdf.toFile()), "", null, null,
+                IOUtils.createTempFileOnlyStreamCache())) {
+            return covers(document, pdf);
+        }
+    }
+
+    private static Covers covers(PDDocument document, Path pdf) {
+        try {
+            BufferedImage page = render(document);
+            return new Covers(encode(page), encode(fit(page, THUMBNAIL_WIDTH, THUMBNAIL_MAX_HEIGHT)));
+        } catch (IOException | RuntimeException | OutOfMemoryError | LinkageError e) {
+            // A page that cannot be rendered (no fonts, pathological size, broken content) only costs the cover.
+            log.warn("The first page of {} could not be rendered, the book gets no cover: {}", pdf.getFileName(),
+                    e.toString());
+            return new Covers(null, null);
         }
     }
 

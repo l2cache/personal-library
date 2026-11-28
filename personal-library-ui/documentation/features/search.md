@@ -28,7 +28,8 @@ Searching and filtering the catalog, and browsing by author. Code in `src/featur
 - When the service reports `dangling` ids (deleted tags, authors or categories), the results show a notice with
   "Remove from search".
 - The drawer edits tags (a book needs all), categories (any; a category includes its subcategories), authors, reading
-  status, favourites, languages, publication years and indexing. "Clear filters" keeps the text; the button next to the
+  status, favourites, languages, publication years and processing (options: Processing queued, Processing, Waiting for model
+  batch, Text extracted, Processing failed, No text layer; `INDEXING_STATUS_LABELS`). "Clear filters" keeps the text; the button next to the
   filters clears everything. The button label counts the active filters.
 - `/authors` lists authors by surname with their book counts and a "Load more" button; an author links to
   `/authors/:authorId`, which shows the author's books with the grid component of the library.

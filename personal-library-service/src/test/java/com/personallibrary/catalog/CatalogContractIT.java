@@ -165,8 +165,9 @@ class CatalogContractIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value("BOOK_VERSION_CONFLICT"));
         patchBook(id, "{\"title\": \"Second edit\"}", next).andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Second edit"));
-        mvc.perform(get("/api/books/" + id)).andExpect(header().string(HttpHeaders.ETAG, "\"" + (Long.parseLong(
-                next.replace("\"", "")) + 1) + "\""));
+        long nextVersion = Long.parseLong(next.replace("\"", "").replaceFirst("-.*$", ""));
+        String current = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader(HttpHeaders.ETAG);
+        assertThat(current).startsWith("\"" + (nextVersion + 1) + "-");
         patchBook(id, "{\"title\": \"x\"}", "banana").andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("IF_MATCH_INVALID"));
     }

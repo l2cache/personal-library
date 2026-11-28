@@ -14,6 +14,7 @@ import com.personallibrary.model.ModelException;
 import com.personallibrary.model.ModelResolver;
 import com.personallibrary.model.DecisionProperties;
 import com.personallibrary.model.ModelRole;
+import com.personallibrary.model.RawCaptureProperties;
 import com.personallibrary.model.VendorProperties;
 
 /**
@@ -36,7 +37,8 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
     private final Map<String, Boolean> keyPresent = new LinkedHashMap<>();
 
     VendorRegistry(VendorProperties properties, DecisionProperties decision, StubVendor stub,
-            StubDecisionVendor stubDecisions) {
+            StubDecisionVendor stubDecisions, RawCaptureProperties rawCapture) {
+        RawExchange.configure(rawCapture.maxBody().toBytes());
         VendorProperties.Vendor anthropic = properties.anthropic();
         VendorProperties.Vendor openai = properties.openai();
         VendorProperties.Vendor typesafe = properties.typesafe();

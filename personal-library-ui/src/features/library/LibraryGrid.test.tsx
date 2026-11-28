@@ -32,7 +32,7 @@ describe('LibraryGrid', () => {
       `/books/${sampleCard.id}`,
     )
     expect(within(card).getByTestId('book-authors')).toHaveTextContent('Eric Evans')
-    expect(within(card).getByTestId('readiness-badge')).toHaveTextContent('Catalogued · indexing pending')
+    expect(within(card).getByTestId('readiness-badge')).toHaveTextContent('Catalogued · processing queued')
     expect(within(card).getByRole('link', { name: 'Read Domain-Driven Design' })).toHaveAttribute(
       'href',
       `/books/${sampleCard.id}/read`,

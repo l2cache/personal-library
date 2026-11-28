@@ -79,7 +79,7 @@ Callers therefore never need to know vendor quirks.
 - `ClassificationGateway.decide` - see [classification.md](classification.md).
 - `GenerationGateway.complete` / `stream` / `withTools` - render a prompt, resolve the model, call, log one row. A
   `withTools` exchange (the model asks for tools, the handler runs, the model continues) is **one** row; the number of
-  vendor requests and the tool invocations are in `response.requests` and `response.toolInvocations`, and token usage
+  vendor requests and the tool invocations are in `response.mapped.requests` and `response.mapped.toolInvocations`, and token usage
   is summed. A tool handler that throws does not abort the call: the model receives the failure as the tool result,
   the loop stays bounded by `maxRounds`, and the tokens of earlier rounds are kept. After `maxRounds` the tool result tells the model the budget is exhausted; a model that keeps asking
   fails with `MODEL_TOOL_LOOP`.

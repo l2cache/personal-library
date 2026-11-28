@@ -60,8 +60,13 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
 
     protected abstract ChatModel chatModel();
 
-    /** Chat options of this vendor for the request; {@code tools} are the callbacks to offer, possibly empty. */
-    protected abstract ChatOptions options(Request request, List<ToolCallback> tools, boolean stream);
+    /**
+     * Chat options of this vendor for the request; {@code tools} are the callbacks to offer, possibly empty.
+     * {@code captureHeaders} must be sent as request headers: they tie the HTTP request to the call log exchange (the
+     * HTTP interceptor removes them before the request leaves).
+     */
+    protected abstract ChatOptions options(Request request, List<ToolCallback> tools, boolean stream,
+            Map<String, String> captureHeaders);
 
     /** The vendor's native usage object as plain data for the call log. */
     protected abstract Object nativeUsageAsData(Object nativeUsage);
@@ -71,8 +76,23 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
 
     @Override
     public Response call(Request request) {
+        RawExchange exchange = new RawExchange().withMedia(request.attachments()).open();
+        try {
+            return ScopedValue.where(RawExchange.CURRENT, exchange).call(() -> doCall(request, exchange));
+        } catch (RuntimeException e) {
+            if (exchange.isEmpty()) {
+                throw e;
+            }
+            throw new VendorFailure(e, exchange.asCallResponse(null));
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private Response doCall(Request request, RawExchange exchange) {
         ToolRounds rounds = new ToolRounds(request.maxToolRounds());
-        Prompt prompt = new Prompt(messages(request), options(request, callbacks(request, rounds), false));
+        Prompt prompt = new Prompt(messages(request), options(request, callbacks(request, rounds), false,
+                Map.of(RawExchange.HEADER, exchange.id())));
         ChatResponse chat = chatModel().call(prompt);
         TokenUsage total = usageOf(chat.getMetadata().getUsage());
         int requests = 1;
@@ -95,13 +115,24 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
         response.raw().put("requests", requests);
         // Every vendor response as returned, in order: content blocks (text, thinking, tool use), ids, usage.
         response.raw().put("responses", responses);
+        // response.raw is the application's typed view; what the vendor sent and answered goes next to it.
         return new Response(response.text(), total, response.answeringModel(), response.finishReason(),
-                response.raw());
+                exchange.asCallResponse(response.raw()));
     }
 
     @Override
     public Response stream(Request request, Consumer<String> sink) {
-        Prompt prompt = new Prompt(messages(request), options(request, List.of(), true));
+        RawExchange exchange = new RawExchange().withMedia(request.attachments()).open();
+        try {
+            return ScopedValue.where(RawExchange.CURRENT, exchange).call(() -> doStream(request, sink, exchange));
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private Response doStream(Request request, Consumer<String> sink, RawExchange exchange) {
+        Prompt prompt = new Prompt(messages(request), options(request, List.of(), true,
+                Map.of(RawExchange.HEADER, exchange.id())));
         StringBuilder text = new StringBuilder();
         AtomicReference<ChatResponse> last = new AtomicReference<>();
         AtomicReference<Usage> usage = new AtomicReference<>();
@@ -134,7 +165,8 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
                     seen == null || seen.getMetadata() == null ? null : seen.getMetadata().getId(), List.of());
             partial.raw().put("interrupted", e.toString());
             partial.raw().put("blocks", blocks);
-            throw new StreamInterruptedException(e, partial.usage(), seenModel, partial.raw());
+            throw new StreamInterruptedException(e, partial.usage(), seenModel,
+                    exchange.asCallResponse(partial.raw()));
         }
         ChatResponse tail = last.get();
         String model = tail == null || tail.getMetadata() == null ? null : tail.getMetadata().getModel();
@@ -143,7 +175,8 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
         if (!blocks.isEmpty()) {
             done.raw().put("blocks", blocks);
         }
-        return done;
+        return new Response(done.text(), done.usage(), done.answeringModel(), done.finishReason(),
+                exchange.asCallResponse(done.raw()));
     }
 
     /** One vendor response as plain data: id, model, usage and every generation with its text and tool calls. */

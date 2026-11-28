@@ -42,7 +42,7 @@ test('a book uploaded with title, author and details appears in the grid with it
   const card = cardOf(page, title)
   await expect(card).toHaveCount(1)
   await expect(card.getByTestId('book-authors')).toHaveText(author)
-  await expect(card.getByTestId('readiness-badge')).toHaveText('Catalogued · indexing pending')
+  await expect(card.getByTestId('readiness-badge')).toHaveText(/^Catalogued · /)
   const cover = card.getByRole('img', { name: `Cover of ${title}` })
   await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(200)
 

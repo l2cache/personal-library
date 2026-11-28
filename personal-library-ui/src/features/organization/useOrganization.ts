@@ -15,6 +15,7 @@ import {
   type ReadingState,
   type ReadingStatus,
 } from '../../api/client'
+import { queryKeys } from '../../shared/queryKeys'
 
 /**
  * A change of tags or categories alters which books the filtered lists contain, but not what a card shows. The cached
@@ -22,7 +23,7 @@ import {
  */
 function markListsStale(queryClient: QueryClient) {
   return queryClient.invalidateQueries({
-    queryKey: ['books', 'list'],
+    queryKey: queryKeys.bookLists,
     refetchType: 'none',
   })
 }
@@ -30,7 +31,7 @@ function markListsStale(queryClient: QueryClient) {
 /** The first page of the tag vocabulary, optionally narrowed by a typed text; used for suggestions. */
 export function useTagVocabulary(text = '') {
   return useQuery({
-    queryKey: ['tags', 'suggest', text],
+    queryKey: queryKeys.tagSuggestions(text),
     queryFn: () => api.tags(text, null, 20),
     select: (d) => d.items,
   })
@@ -39,7 +40,7 @@ export function useTagVocabulary(text = '') {
 /** The tag vocabulary matching `text`, page by page: the options of the tag filter. */
 export function useTagSearch(text: string) {
   return useInfiniteQuery({
-    queryKey: ['tags', 'search', text],
+    queryKey: queryKeys.tagSearch(text),
     queryFn: ({ pageParam }) => api.tags(text, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
@@ -49,7 +50,7 @@ export function useTagSearch(text: string) {
 /** The tags with these ids (those that exist), to show the names of the ids in the address bar. */
 export function useTagsByIds(ids: string[]) {
   return useQuery({
-    queryKey: ['tags', 'ids', ids],
+    queryKey: queryKeys.tagsByIds(ids),
     queryFn: () => api.tagsByIds(ids),
     enabled: ids.length > 0,
     select: (d) => d.items,
@@ -59,7 +60,7 @@ export function useTagsByIds(ids: string[]) {
 /** The authors with these ids (those that exist), to show the names of the ids in the address bar. */
 export function useAuthorsByIds(ids: string[]) {
   return useQuery({
-    queryKey: ['authors', 'ids', ids],
+    queryKey: queryKeys.authorsByIds(ids),
     queryFn: () => api.authorsByIds(ids),
     enabled: ids.length > 0,
     select: (d) => d.items,
@@ -69,7 +70,7 @@ export function useAuthorsByIds(ids: string[]) {
 /** The two-level taxonomy with book counts. */
 export function useCategories() {
   return useQuery({
-    queryKey: ['categories'],
+    queryKey: queryKeys.categories,
     queryFn: () => api.categories(),
     select: (data) => data.items,
   })
@@ -87,7 +88,7 @@ export function categoryPath(tree: CategoryNode[], id: string): string {
 
 export function useBookTags(bookId: string) {
   return useQuery({
-    queryKey: ['books', bookId, 'tags'],
+    queryKey: queryKeys.bookTags(bookId),
     queryFn: () => api.bookTags(bookId),
   })
 }
@@ -99,8 +100,8 @@ export function useBookTags(bookId: string) {
 export function useBookTagActions(bookId: string) {
   const queryClient = useQueryClient()
   const saved = async (state: BookTags) => {
-    queryClient.setQueryData(['books', bookId, 'tags'], state)
-    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: ['tags'] })])
+    queryClient.setQueryData(queryKeys.bookTags(bookId), state)
+    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: queryKeys.tags })])
   }
   return {
     add: useMutation({
@@ -120,7 +121,7 @@ export function useBookTagActions(bookId: string) {
 
 export function useBookCategories(bookId: string) {
   return useQuery({
-    queryKey: ['books', bookId, 'categories'],
+    queryKey: queryKeys.bookCategories(bookId),
     queryFn: () => api.bookCategories(bookId),
   })
 }
@@ -129,8 +130,8 @@ export function useBookCategories(bookId: string) {
 export function useBookCategoryActions(bookId: string) {
   const queryClient = useQueryClient()
   const saved = async (state: BookCategories) => {
-    queryClient.setQueryData(['books', bookId, 'categories'], state)
-    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: ['categories'] })])
+    queryClient.setQueryData(queryKeys.bookCategories(bookId), state)
+    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: queryKeys.categories })])
   }
   return {
     assign: useMutation({
@@ -150,14 +151,14 @@ export function useBookCategoryActions(bookId: string) {
 
 export function useReadingState(bookId: string) {
   return useQuery({
-    queryKey: ['books', bookId, 'reading-state'],
+    queryKey: queryKeys.bookReadingState(bookId),
     queryFn: () => api.readingState(bookId),
   })
 }
 
 /** Writes the new reading state into the card of the book in every cached page of the grid, and nothing else. */
 function updateCachedCard(queryClient: QueryClient, bookId: string, state: ReadingState) {
-  queryClient.setQueriesData<InfiniteData<BookCardPage>>({ queryKey: ['books', 'list'] }, (data) => {
+  queryClient.setQueriesData<InfiniteData<BookCardPage>>({ queryKey: queryKeys.bookLists }, (data) => {
     if (!data) return data
     return {
       ...data,
@@ -187,7 +188,7 @@ export function useSetReadingState(bookId: string) {
   return useMutation({
     mutationFn: (patch: { favorite?: boolean; readingStatus?: ReadingStatus }) => api.setReadingState(bookId, patch),
     onSuccess: async (saved) => {
-      queryClient.setQueryData(['books', bookId, 'reading-state'], saved)
+      queryClient.setQueryData(queryKeys.bookReadingState(bookId), saved)
       updateCachedCard(queryClient, bookId, saved)
       await markListsStale(queryClient)
     },
@@ -199,8 +200,8 @@ export function useCategoryActions() {
   const queryClient = useQueryClient()
   const done = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['categories'] }),
-      queryClient.invalidateQueries({ queryKey: ['books'] }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.books }),
     ])
   }
   return {
@@ -218,7 +219,7 @@ export function useCategoryActions() {
     }),
     shift: useMutation({
       mutationFn: (v: { id: string; direction: 'UP' | 'DOWN' }) => api.shiftCategory(v.id, v.direction),
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ['categories'] }),
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.categories }),
     }),
     remove: useMutation({
       mutationFn: (id: string) => api.deleteCategory(id),
@@ -230,7 +231,7 @@ export function useCategoryActions() {
 /** The authors of the library matching `text` with their book counts, by sort name, page by page. */
 export function useAuthors(text = '') {
   return useInfiniteQuery({
-    queryKey: ['authors', 'list', text],
+    queryKey: queryKeys.authorList(text),
     queryFn: ({ pageParam }) => api.authors(text, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
@@ -239,7 +240,7 @@ export function useAuthors(text = '') {
 
 export function useAuthor(id: string) {
   return useQuery({
-    queryKey: ['authors', 'one', id],
+    queryKey: queryKeys.author(id),
     queryFn: () => api.author(id),
   })
 }

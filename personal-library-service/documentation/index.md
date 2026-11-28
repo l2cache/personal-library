@@ -17,6 +17,10 @@ repository `CLAUDE.md`.
 | [organization/reading-state.md](organization/reading-state.md) | Changing favourites or reading status |
 | [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
+| [processing/pipeline-and-jobs.md](processing/pipeline-and-jobs.md) | Changing the job engine, leases, retries or the book's indexing status; adding a pipeline stage; the processing endpoints |
+| [processing/text-extraction.md](processing/text-extraction.md) | Changing how page text is extracted or stored, the no-text-layer rule, character offsets, the cover backfill |
+| [processing/printed-pages.md](processing/printed-pages.md) | Changing how printed page labels are decided or inferred from headers and footers; `GET /api/books/{id}/pages` sources |
+| [processing/toc-location.md](processing/toc-location.md) | Changing how the table-of-contents pages are located (user pages, outline, scoring) |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

@@ -10,6 +10,7 @@ import com.personallibrary.shared.UuidV7;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.LastModifiedDate;
+import org.springframework.data.annotation.ReadOnlyProperty;
 import org.springframework.data.annotation.Version;
 import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Embedded;
@@ -35,7 +36,7 @@ public record Book(
         UUID pdfBlobId,
         String originalFilename,
         int pageCount,
-        IndexingStatus indexingStatus,
+        @ReadOnlyProperty IndexingStatus indexingStatus,
         @Embedded.Nullable Identification identification,
         FieldSource authorsSource,
         @MappedCollection(idColumn = "book_id", keyColumn = "ordinal") List<BookAuthor> authors,

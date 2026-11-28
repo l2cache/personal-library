@@ -31,6 +31,9 @@ services:
     build:
       context: ../personal-library-service
     restart: unless-stopped
+    # The JVM sizes its heap from this limit (-XX:MaxRAMPercentage in the image), so a runaway extraction fails inside
+    # the container instead of exhausting the host.
+    mem_limit: ${PL_SERVICE_MEMORY:-1g}
     depends_on:
       postgres:
         condition: service_healthy

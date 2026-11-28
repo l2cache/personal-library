@@ -1,0 +1,208 @@
+package com.personallibrary.processing.internal;
+
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import com.personallibrary.catalog.IndexingMode;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.shared.BookId;
+import com.personallibrary.shared.UuidV7;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * SQL of the {@code processing_job} table: enqueueing, claiming with leases, state transitions.
+ *
+ * <p>Every transition made by a running execution is fenced by {@code (lease_owner, claims)}: {@code claims} grows with
+ * every reservation, so an execution whose job was taken over by another worker (or by the same worker again) matches
+ * no row.
+ */
+@Repository
+class JobRepository {
+
+    /**
+     * A job a worker reserved. {@code claims} and {@code owner} fence the execution; {@code failures} is the number
+     * of earlier failed executions (the next one is attempt {@code failures + 1}).
+     */
+    record ClaimedJob(UUID id, BookId bookId, StageKey stage, IndexingMode mode, int claims, int failures, UUID traceId,
+            String owner) {
+        int attempt() {
+            return failures + 1;
+        }
+    }
+
+    /** A job that was failed because its workers kept disappearing. */
+    record Abandoned(BookId bookId, StageKey stage) {
+    }
+
+    /** A job row as shown to clients. */
+    record JobRow(StageKey stage, String status, int attempts, Instant startedAt, Instant finishedAt, String summary,
+            String error) {
+    }
+
+    private final JdbcClient jdbc;
+
+    JobRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** Creates a PENDING job for every stage the book does not have one for yet. Returns how many were created. */
+    int ensureJobs(BookId bookId, IndexingMode mode, Collection<StageKey> stages) {
+        int created = 0;
+        for (StageKey stage : stages) {
+            created += jdbc.sql("""
+                    INSERT INTO processing_job (id, book_id, stage, mode, status, trace_id)
+                    VALUES (:id, :book, :stage, :mode, 'PENDING', :trace)
+                    ON CONFLICT (book_id, stage) DO NOTHING""")
+                    .param("id", UuidV7.generate()).param("book", bookId.value()).param("stage", stage.value())
+                    .param("mode", mode.name()).param("trace", UuidV7.generate()).update();
+        }
+        return created;
+    }
+
+    /**
+     * Reserves the oldest job that is due and whose predecessors are finished: a PENDING job whose {@code run_after}
+     * passed, or a RUNNING one whose lease expired (its worker is gone; that is a reclaim, not a failure). Concurrent
+     * workers skip locked rows.
+     *
+     * @param predecessors every registered stage with its predecessors; jobs of other stages are ignored
+     * @param onlyBook     restricts the claim to one book (tests); null: any book
+     */
+    Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
+            BookId onlyBook) {
+        // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
+        String deps = predecessors.entrySet().stream()
+                .map(e -> "('" + e.getKey().value() + "', ARRAY[" + e.getValue().stream()
+                        .map(k -> "'" + k.value() + "'").collect(Collectors.joining(",")) + "]::text[])")
+                .collect(Collectors.joining(", "));
+        if (deps.isEmpty()) {
+            return Optional.empty();
+        }
+        return jdbc.sql("""
+                WITH deps(stage, after) AS (VALUES %s)
+                UPDATE processing_job j
+                SET reclaims = j.reclaims + CASE WHEN j.status = 'RUNNING' THEN 1 ELSE 0 END,
+                    status = 'RUNNING', claims = j.claims + 1, lease_owner = :owner,
+                    lease_until = now() + make_interval(secs => :lease), started_at = now(), finished_at = NULL,
+                    updated_at = now()
+                WHERE j.id = (
+                    SELECT c.id FROM processing_job c JOIN deps d ON d.stage = c.stage
+                    WHERE (CAST(:onlyBook AS uuid) IS NULL OR c.book_id = CAST(:onlyBook AS uuid))
+                      AND ((c.status = 'PENDING' AND c.run_after <= now())
+                           OR (c.status = 'RUNNING' AND c.lease_until < now()))
+                      AND NOT EXISTS (SELECT 1 FROM processing_job p
+                                      WHERE p.book_id = c.book_id AND p.stage = ANY (d.after)
+                                        AND p.status NOT IN ('DONE', 'SKIPPED'))
+                    ORDER BY c.created_at, c.id
+                    FOR UPDATE OF c SKIP LOCKED
+                    LIMIT 1)
+                RETURNING j.id, j.book_id, j.stage, j.mode, j.claims, j.attempts, j.trace_id""".formatted(deps))
+                .param("owner", owner).param("lease", lease.toMillis() / 1000.0)
+                .param("onlyBook", onlyBook == null ? null : onlyBook.value(), java.sql.Types.OTHER)
+                .query((rs, n) -> new ClaimedJob(rs.getObject("id", UUID.class),
+                        new BookId(rs.getObject("book_id", UUID.class)), new StageKey(rs.getString("stage")),
+                        IndexingMode.valueOf(rs.getString("mode")), rs.getInt("claims"), rs.getInt("attempts"),
+                        rs.getObject("trace_id", UUID.class), owner))
+                .optional();
+    }
+
+    /** Extends the lease while the job is still ours. Returns false when it was taken over. */
+    boolean heartbeat(ClaimedJob job, Duration lease) {
+        return jdbc.sql("""
+                UPDATE processing_job SET lease_until = now() + make_interval(secs => :lease), updated_at = now()
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("lease", lease.toMillis() / 1000.0).param("id", job.id()).param("owner", job.owner())
+                .param("claims", job.claims()).update() > 0;
+    }
+
+    /**
+     * Marks the job DONE or SKIPPED if this execution still owns it. Stages that complete through
+     * {@code StageContext.complete} have done this in their output transaction already.
+     */
+    boolean finish(ClaimedJob job, String status, String summary) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = :status, summary = :summary, error = NULL, finished_at = now(), updated_at = now(),
+                    lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("status", status).param("summary", summary).param("id", job.id()).param("owner", job.owner())
+                .param("claims", job.claims()).update() > 0;
+    }
+
+    /** Records a failed execution: attempts + 1, back to PENDING after {@code retryAfter}, or FAILED when it is null. */
+    boolean fail(ClaimedJob job, String error, Instant retryAfter) {
+        Timestamp retry = retryAfter == null ? null : Timestamp.from(retryAfter);
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = CASE WHEN :final THEN 'FAILED' ELSE 'PENDING' END, error = :error,
+                    attempts = attempts + 1, run_after = coalesce(:retry, run_after), updated_at = now(),
+                    finished_at = CASE WHEN :final THEN now() END, lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("final", retryAfter == null).param("error", error).param("retry", retry, java.sql.Types.TIMESTAMP)
+                .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
+    }
+
+    /** Gives the job back without counting a failure (shutdown): PENDING and due at once. */
+    boolean release(ClaimedJob job) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = 'PENDING', run_after = now(), updated_at = now(), lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
+    }
+
+    /** Fails jobs whose lease expired after the last allowed takeover; returns the affected books. */
+    List<Abandoned> failAbandoned(int maxReclaims) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = 'FAILED', error = 'The worker stopped without finishing, ' || reclaims || ' times',
+                    finished_at = now(), updated_at = now(), lease_owner = NULL, lease_until = NULL
+                WHERE status = 'RUNNING' AND lease_until < now() AND reclaims >= :max
+                RETURNING book_id, stage""")
+                .param("max", maxReclaims).query((rs, n) -> new Abandoned(new BookId(rs.getObject("book_id", UUID.class)),
+                        new StageKey(rs.getString("stage")))).list();
+    }
+
+    /** Marks the still-waiting stages behind a failed one BLOCKED, so the claim query stops looking at them. */
+    int block(BookId bookId, Collection<StageKey> stages) {
+        if (stages.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'BLOCKED', updated_at = now()
+                WHERE book_id = :book AND status = 'PENDING' AND stage = ANY (:stages)""")
+                .param("book", bookId.value()).param("stages", stages.stream().map(StageKey::value).toArray(String[]::new))
+                .update();
+    }
+
+    /** Puts the FAILED and BLOCKED jobs of a book back to PENDING with a fresh budget. Returns how many. */
+    int retryFailed(BookId bookId) {
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
+                    run_after = now(), finished_at = NULL, updated_at = now()
+                WHERE book_id = :book AND status IN ('FAILED', 'BLOCKED')""").param("book", bookId.value()).update();
+    }
+
+    List<JobRow> rows(BookId bookId) {
+        return jdbc.sql("""
+                SELECT stage, status, attempts, started_at, finished_at, summary, error
+                FROM processing_job WHERE book_id = :book""").param("book", bookId.value())
+                .query((rs, n) -> new JobRow(new StageKey(rs.getString("stage")), rs.getString("status"),
+                        rs.getInt("attempts"), instant(rs.getTimestamp("started_at")),
+                        instant(rs.getTimestamp("finished_at")), rs.getString("summary"), rs.getString("error")))
+                .list();
+    }
+
+    private static Instant instant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+}

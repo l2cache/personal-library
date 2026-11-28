@@ -35,6 +35,56 @@ describe('LlmCallDetail', () => {
     expect(screen.getByTestId('response-text')).toHaveTextContent('pong')
   })
 
+  it('shows the vendor request and response as exchanged, with the mapped view beside them', async () => {
+    server.use(
+      llmCallHandler({
+        ...sampleDetail,
+        request: { user: 'hi', vendorRequests: [{ model: 'claude-haiku-5-5', messages: ['sent-body'] }] },
+        response: {
+          exchanges: [{ attemptCount: 1, status: 200, stream: true, body: 'event: message_start' + String.fromCharCode(10) + 'data: {}' }],
+          mapped: { finishReason: 'end_turn' },
+        },
+      }),
+    )
+    renderDetail()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.getByTestId('json-request')).not.toHaveTextContent('sent-body')
+    expect(screen.getByTestId('json-vendor-request')).toHaveTextContent('sent-body')
+    expect(screen.getByTestId('json-vendor-response-1-status')).toHaveTextContent('"status": 200')
+    expect(screen.getByTestId('json-vendor-response-1-body')).toHaveTextContent('event: message_start')
+    expect(screen.getByTestId('json-mapped-response')).toHaveTextContent('end_turn')
+  })
+
+  it('shows a row written before the raw capture (no exchanges) as one response', async () => {
+    server.use(
+      llmCallHandler({
+        ...sampleDetail,
+        request: { user: 'hi' },
+        response: { id: 'msg_old', requests: 1, responses: [{ model: 'claude-haiku-5-5' }], toolInvocations: [] },
+      }),
+    )
+    renderDetail()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.getByTestId('json-response')).toHaveTextContent('msg_old')
+    expect(screen.queryByTestId('json-vendor-request')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('json-mapped-response')).not.toBeInTheDocument()
+  })
+
+  it('shows the truncation marker of a cut vendor response', async () => {
+    server.use(
+      llmCallHandler({
+        ...sampleDetail,
+        response: { exchanges: [{ status: 200, truncated: true, originalBytes: 99, storedBytes: 10, body: 'abc' }] },
+      }),
+    )
+    renderDetail()
+
+    await screen.findByTestId('llm-call-summary')
+    expect(screen.getByTestId('json-vendor-response-1-status')).toHaveTextContent('"truncated": true')
+  })
+
   it('shows requested versus effective vendor and model when another vendor answered', async () => {
     server.use(llmCallHandler({ ...sampleDetail, vendor: 'openai', model: 'gpt-5.5-2026-04-23', substituted: true }))
     renderDetail()

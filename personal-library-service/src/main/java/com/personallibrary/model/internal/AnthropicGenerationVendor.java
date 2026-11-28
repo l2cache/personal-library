@@ -2,6 +2,7 @@ package com.personallibrary.model.internal;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.ai.anthropic.AnthropicChatModel;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
@@ -26,7 +27,8 @@ final class AnthropicGenerationVendor extends SpringAiGenerationVendor {
         if (baseUrl != null && !baseUrl.isBlank()) {
             defaults.baseUrl(baseUrl);
         }
-        this.chatModel = AnthropicChatModel.builder().options(defaults.build()).build();
+        this.chatModel = AnthropicChatModel.builder().options(defaults.build())
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
     }
 
     @Override
@@ -40,8 +42,10 @@ final class AnthropicGenerationVendor extends SpringAiGenerationVendor {
     }
 
     @Override
-    protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream) {
-        AnthropicChatOptions.Builder builder = AnthropicChatOptions.builder().model(request.model());
+    protected ChatOptions options(Request request, List<ToolCallback> tools, boolean stream,
+            Map<String, String> captureHeaders) {
+        AnthropicChatOptions.Builder builder = AnthropicChatOptions.builder().model(request.model())
+                .httpHeaders(captureHeaders);
         if (request.maxTokens() != null) {
             builder.maxTokens(request.maxTokens());
         }

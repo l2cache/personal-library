@@ -35,14 +35,37 @@ public class PageLabelService {
 
     private final BookService books;
     private final CacheDirectory cache;
+    private final List<PageLabelProvider> providers;
 
-    PageLabelService(BookService books, CacheDirectory cache) {
+    PageLabelService(BookService books, CacheDirectory cache, List<PageLabelProvider> providers) {
         this.books = books;
         this.cache = cache;
+        this.providers = providers;
     }
 
-    /** @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404) */
+    /**
+     * The labels of the book: from the first {@link PageLabelProvider} that knows them (the processing pipeline's
+     * stored, possibly inferred labels), otherwise the PDF's own.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
+     */
     public PageLabels get(BookId id) {
+        int pageCount = books.get(id).book().pageCount();
+        for (PageLabelProvider provider : providers) {
+            var labels = provider.find(id, pageCount);
+            if (labels.isPresent()) {
+                return labels.get();
+            }
+        }
+        return pdfLabels(id);
+    }
+
+    /**
+     * The labels the PDF declares itself, read from the file (no inference).
+     *
+     * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    public PageLabels pdfLabels(BookId id) {
         var entry = books.get(id);
         try (PdfLocalCopy copy = cache.openPdf(entry.book().pdfBlobId());
                 PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(copy.path().toFile()), "",

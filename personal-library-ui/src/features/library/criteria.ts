@@ -72,9 +72,7 @@ export function criteriaFromParams(params: URLSearchParams): Criteria {
 /** How many filters (everything except the search text) are set; shown on the Filters button. */
 export function filterCount(criteria: Criteria): number {
   const lists = LIST_PARAMS.filter(([field]) => criteria[field].length > 0).length
-  return (
-    lists + (criteria.favorite !== null ? 1 : 0) + (criteria.yearFrom !== null || criteria.yearTo !== null ? 1 : 0)
-  )
+  return lists + (criteria.favorite !== null ? 1 : 0) + (criteria.yearFrom !== null || criteria.yearTo !== null ? 1 : 0)
 }
 
 export function isEmptyCriteria(criteria: Criteria): boolean {
@@ -82,5 +80,10 @@ export function isEmptyCriteria(criteria: Criteria): boolean {
 }
 
 export const INDEXING_STATUS_LABELS: Record<IndexingStatus, string> = {
-  PENDING: 'Indexing pending',
+  PENDING: 'Processing queued',
+  RUNNING: 'Processing',
+  AWAITING_BATCH: 'Waiting for model batch',
+  READY: 'Text extracted',
+  FAILED: 'Processing failed',
+  NO_TEXT_LAYER: 'No text layer',
 }

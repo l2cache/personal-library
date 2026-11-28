@@ -18,7 +18,7 @@ public interface GenerationGateway {
     /**
      * Lets the model call {@code tools}; after {@code maxRounds} rounds of tool calls the model gets no further tool
      * results and has to answer. The whole exchange is one call-log row; each tool invocation is listed in its
-     * {@code response.toolInvocations}.
+     * {@code response.mapped.toolInvocations}.
      */
     GenerationResult withTools(PromptCall call, List<GenerationTool> tools, int maxRounds);
 }
