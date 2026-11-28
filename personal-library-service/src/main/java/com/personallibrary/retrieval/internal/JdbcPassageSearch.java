@@ -47,8 +47,13 @@ class JdbcPassageSearch implements PassageSearch {
     private final EmbeddingGateway embeddings;
     private final TransactionTemplate transaction;
 
+    private final long exactLimit;
+
     JdbcPassageSearch(JdbcClient jdbc, EmbeddingSpaces spaces, EmbeddingGateway embeddings,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            @org.springframework.beans.factory.annotation.Value("${personal-library.retrieval.exact-scan-limit:10000}")
+            long exactLimit) {
+        this.exactLimit = exactLimit;
         this.jdbc = jdbc;
         this.spaces = spaces;
         this.embeddings = embeddings;
@@ -125,7 +130,7 @@ class JdbcPassageSearch implements PassageSearch {
     // ----- legs
 
     /** Scopes with at most this many chunks are searched exactly (every vector compared); larger ones use HNSW. */
-    static final long EXACT_LIMIT = 60_000;
+    static final long DEFAULT_EXACT_LIMIT = 10_000;
 
     /** The books a scope holds that are ready in the space, how many chunks they have and what else restricts. */
     private record Resolved(List<UUID> books, long chunks, String extra, Map<String, Object> params) {
@@ -184,38 +189,13 @@ class JdbcPassageSearch implements PassageSearch {
         if (resolved.books().isEmpty()) {
             return List.of();
         }
-        String column = "(ce.embedding::vector(" + space.dimensions() + "))";
-        String distance = column + " <=> CAST(:q_vector AS vector(" + space.dimensions() + "))";
-        String sql;
-        if (resolved.chunks() <= EXACT_LIMIT || scope instanceof PassageScope.Span) {
-            // Small scope: compare every vector of it. "+ 0" keeps the planner from using the HNSW index here,
-            // whose scan would not see the scope condition of the join and would return too few rows.
-            sql = "SELECT " + COLUMNS + ", " + distance + " AS distance FROM chunk c JOIN chunk_embedding ce"
-                    + " ON ce.chunk_id = c.id AND ce.space_id = " + space.id() + " WHERE c.book_id IN (:q_books)"
-                    + " AND c.section_kind IN (:q_kinds) AND " + resolved.extra() + " ORDER BY (" + distance
-                    + ") + 0 LIMIT " + limit;
-        } else {
-            // Large scope: HNSW with the scope as a condition on the index scan itself (ce.book_id), which the
-            // iterative scan can follow; kinds are checked on the candidates, which are over-fetched for that.
-            sql = "SELECT " + COLUMNS + ", k.distance FROM (SELECT ce.chunk_id, " + distance
-                    + " AS distance FROM chunk_embedding ce WHERE ce.space_id = " + space.id()
-                    + " AND ce.book_id IN (:q_books) ORDER BY " + distance + " LIMIT " + (limit * 3 + 20) + ") k"
-                    + " JOIN chunk c ON c.id = k.chunk_id WHERE c.section_kind IN (:q_kinds) ORDER BY k.distance"
-                    + " LIMIT " + limit;
+        List<Object[]> rows = null;
+        if (resolved.chunks() > exactLimit && !(scope instanceof PassageScope.Span)) {
+            rows = approximate(resolved, space, vector, limit, options);
         }
-        List<Object[]> rows = transaction.execute(tx -> {
-            jdbc.sql("""
-                    SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true),
-                           set_config('hnsw.ef_search', '100', true),
-                           set_config('hnsw.max_scan_tuples', '40000', true)""").query((rs, n) -> 0).list();
-            var statement = jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", resolved.books())
-                    .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
-            if (scope instanceof PassageScope.Span) {
-                statement = statement.param("scope_start", resolved.params().get("scope_start"))
-                        .param("scope_end", resolved.params().get("scope_end"));
-            }
-            return statement.query((rs, n) -> new Object[] {passage(rs, 0), rs.getDouble("distance")}).list();
-        });
+        if (rows == null) {
+            rows = exact(scope, resolved, space, vector, limit, options);
+        }
         List<Object[]> sorted = new ArrayList<>(rows);
         sorted.sort(Comparator.comparingDouble(r -> (Double) r[1]));
         List<Passage> result = new ArrayList<>();
@@ -225,38 +205,199 @@ class JdbcPassageSearch implements PassageSearch {
         return result;
     }
 
-    /** Most matches that are ranked when the query had to fall back to "any word": ranking all would be slow. */
+    private static String distance(EmbeddingSpace space) {
+        return "(ce.embedding::vector(" + space.dimensions() + ")) <=> CAST(:q_vector AS vector(" + space.dimensions()
+                + "))";
+    }
+
+    /**
+     * Every vector of the scope compared. {@code + 0} keeps the planner from using the HNSW index here: its scan would
+     * not see the scope condition of the join and could return too few rows.
+     */
+    private List<Object[]> exact(PassageScope scope, Resolved resolved, EmbeddingSpace space, float[] vector,
+            int limit, SearchOptions options) {
+        String distance = distance(space);
+        String sql = "SELECT " + COLUMNS + ", " + distance + " AS distance FROM chunk c JOIN chunk_embedding ce"
+                + " ON ce.chunk_id = c.id AND ce.space_id = " + space.id() + " WHERE c.book_id IN (:q_books)"
+                + " AND c.section_kind IN (:q_kinds) AND " + resolved.extra() + " ORDER BY (" + distance
+                + ") + 0 LIMIT " + limit;
+        return transaction.execute(tx -> {
+            var statement = jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", resolved.books())
+                    .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
+            if (scope instanceof PassageScope.Span) {
+                statement = statement.param("scope_start", resolved.params().get("scope_start"))
+                        .param("scope_end", resolved.params().get("scope_end"));
+            }
+            return statement.query((rs, n) -> new Object[] {passage(rs, 0), rs.getDouble("distance")}).list();
+        });
+    }
+
+    /**
+     * The space's HNSW index with the scope as a condition of the index scan ({@code ce.book_id}, which the iterative
+     * scan follows until it has enough rows). The kind filter is applied to the candidates, so the number of candidates
+     * grows (x4, up to {@link #APPROXIMATE_CAP}) until {@code limit} of them pass it or the index has no more. A search
+     * that still has fewer than {@code limit} rows then returns null and the caller scans exactly: a search returns
+     * {@code limit} rows whenever that many matching rows exist.
+     */
+    private List<Object[]> approximate(Resolved resolved, EmbeddingSpace space, float[] vector, int limit,
+            SearchOptions options) {
+        String distance = distance(space);
+        int fetch = limit * 3 + 20;
+        while (true) {
+            int candidates = fetch;
+            String sql = "WITH k AS MATERIALIZED (SELECT ce.chunk_id, " + distance + " AS distance FROM chunk_embedding ce"
+                    + " WHERE ce.space_id = " + space.id() + " AND ce.book_id IN (:q_books) ORDER BY " + distance
+                    + " LIMIT " + candidates + ") SELECT kn.n, x.* FROM (SELECT count(*) AS n FROM k) kn"
+                    + " LEFT JOIN LATERAL (SELECT " + COLUMNS + ", k.distance FROM k JOIN chunk c ON c.id = k.chunk_id"
+                    + " WHERE c.section_kind IN (:q_kinds) ORDER BY k.distance LIMIT " + limit + ") x ON TRUE";
+            record Answer(int candidates, List<Object[]> rows) {
+            }
+            Answer answer = transaction.execute(tx -> {
+                jdbc.sql("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true),"
+                        + " set_config('hnsw.ef_search', '" + Math.min(1000, Math.max(200, candidates * 4)) + "', true),"
+                        + " set_config('hnsw.max_scan_tuples', '" + MAX_SCAN_TUPLES + "', true)")
+                        .query((rs, n) -> 0).list();
+                int[] seen = {0};
+                List<Object[]> rows = new ArrayList<>();
+                jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", resolved.books())
+                        .param("q_kinds", options.kinds().stream().map(Kind::name).toList()).query((rs, n) -> {
+                            seen[0] = rs.getInt("n");
+                            if (rs.getObject("id") != null) {
+                                rows.add(new Object[] {passage(rs, 0), rs.getDouble("distance")});
+                            }
+                            return 0;
+                        }).list();
+                return new Answer(seen[0], rows);
+            });
+            if (answer.rows().size() >= limit) {
+                return answer.rows();
+            }
+            if (candidates >= APPROXIMATE_CAP || answer.candidates() < candidates) {
+                // The scan ended early: either the scope really has fewer matching rows than asked for, or the
+                // iterative scan gave up (it does, with a selective condition on a partial index); only an exact
+                // scan tells which.
+                return null;
+            }
+            fetch = Math.min(APPROXIMATE_CAP, candidates * 4);
+        }
+    }
+
+    /** Candidates the approximate search may ask the index for before the exact scan takes over. */
+    static final int APPROXIMATE_CAP = 20_000;
+    /** pgvector stops an iterative scan after this many tuples (default 20,000); a selective scope needs more. */
+    static final int MAX_SCAN_TUPLES = 200_000;
+
+    /** Most terms of a question that are used; a longer question is cut (the vector leg carries the rest). */
+    static final int MAX_TERMS = 32;
+    /** The matches of the chosen terms of an any-word search stay below this, whatever the order of the rows. */
     static final int ANY_WORD_CANDIDATES = 5000;
+
+    /** The distinct words of a text (letters and digits, lower case), at most {@link #MAX_TERMS} of up to 64 characters. */
+    static List<String> terms(String text) {
+        List<String> words = new ArrayList<>();
+        if (text == null) {
+            return words;
+        }
+        for (String word : text.split("[^\\p{L}\\p{N}]+")) {
+            String lower = word.toLowerCase(java.util.Locale.ROOT);
+            if (lower.isEmpty() || lower.length() > 64 || words.contains(lower)) {
+                continue;
+            }
+            words.add(lower);
+            if (words.size() >= MAX_TERMS) {
+                break;
+            }
+        }
+        return words;
+    }
 
     private List<Passage> textLeg(PassageScope scope, EmbeddingSpace space, String queryText, int limit,
             SearchOptions options) {
-        if (queryText == null || queryText.isBlank()) {
+        List<String> terms = terms(queryText);
+        if (terms.isEmpty()) {
             return List.of();
         }
         Resolved resolved = resolve(scope, space);
         if (resolved.books().isEmpty()) {
             return List.of();
         }
-        List<Passage> hits = textQuery(resolved, options, "websearch_to_tsquery('simple', chunk_unaccent(:q_text))",
-                queryText, limit, Integer.MAX_VALUE);
-        if (hits.isEmpty()) {
-            // websearch_to_tsquery wants every word; a question rarely has them all in one chunk: any word then
-            String anyWord = anyWord(queryText);
-            if (!anyWord.isEmpty()) {
-                hits = textQuery(resolved, options, "to_tsquery('simple', chunk_unaccent(:q_text))", anyWord, limit,
-                        ANY_WORD_CANDIDATES);
+        int[] counts = matchCounts(resolved, options, terms);
+        boolean everyTermMatches = java.util.Arrays.stream(counts).allMatch(c -> c > 0);
+        List<Passage> hits = List.of();
+        if (everyTermMatches) {
+            hits = textQuery(resolved, options, "websearch_to_tsquery('simple', chunk_unaccent(:q_text))",
+                    String.join(" ", terms), limit, java.util.Arrays.stream(counts).min().orElse(0) > TERM_COUNT_CAP
+                            ? 20_000 : Integer.MAX_VALUE);
+        }
+        if (!hits.isEmpty()) {
+            return hits;
+        }
+        // Not every word in one chunk: any word, the rarest first, until the matches would be too many to rank.
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < terms.size(); i++) {
+            if (counts[i] > 0 && terms.get(i).codePointCount(0, terms.get(i).length()) >= 3) {
+                order.add(i);
             }
         }
-        return hits;
+        order.sort(Comparator.comparingInt(i -> counts[i]));
+        List<String> chosen = new ArrayList<>();
+        long total = 0;
+        for (int i : order) {
+            if (!chosen.isEmpty() && total + counts[i] > ANY_WORD_CANDIDATES) {
+                break;
+            }
+            chosen.add(terms.get(i));
+            total += counts[i];
+        }
+        if (chosen.isEmpty()) {
+            return List.of();
+        }
+        return textQuery(resolved, options, "to_tsquery('simple', chunk_unaccent(:q_text))",
+                String.join(" | ", chosen), limit, Integer.MAX_VALUE);
     }
 
+    /** Matches counted per term up to this many (inside the scope); more is "many". */
+    static final int TERM_COUNT_CAP = 2000;
+
+    /** How many chunks of the scope contain each term, counted up to {@link #TERM_COUNT_CAP} + 1. */
+    private int[] matchCounts(Resolved resolved, SearchOptions options, List<String> terms) {
+        StringBuilder sql = new StringBuilder();
+        for (int i = 0; i < terms.size(); i++) {
+            if (i > 0) {
+                sql.append(" UNION ALL ");
+            }
+            sql.append("SELECT ").append(i).append(" AS i, count(*) AS n FROM (SELECT 1 FROM chunk c WHERE c.tsv @@"
+                    + " to_tsquery('simple', chunk_unaccent(:t").append(i).append(")) AND c.book_id IN (:q_books)"
+                    + " AND c.section_kind IN (:q_kinds) AND ").append(resolved.extra()).append(" LIMIT ")
+                    .append(TERM_COUNT_CAP + 1).append(") m").append(i);
+        }
+        return transaction.execute(tx -> {
+            var statement = jdbc.sql(sql.toString()).param("q_books", resolved.books())
+                    .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
+            for (int i = 0; i < terms.size(); i++) {
+                statement = statement.param("t" + i, terms.get(i));
+            }
+            if (resolved.params().containsKey("scope_start")) {
+                statement = statement.param("scope_start", resolved.params().get("scope_start"))
+                        .param("scope_end", resolved.params().get("scope_end"));
+            }
+            int[] counts = new int[terms.size()];
+            statement.query((rs, n) -> {
+                counts[rs.getInt("i")] = rs.getInt("n");
+                return 0;
+            }).list();
+            return counts;
+        });
+    }
+
+    /** Ranks the matches of a tsquery inside the scope; {@code candidates} bounds how many rows are ranked. */
     private List<Passage> textQuery(Resolved resolved, SearchOptions options, String tsquery, String text, int limit,
             int candidates) {
         String sql = "SELECT * FROM (SELECT " + COLUMNS + ", ts_rank_cd(c.tsv, q.query, 32) AS rank FROM"
                 + " (SELECT " + tsquery + " AS query) q CROSS JOIN LATERAL (SELECT * FROM chunk c0"
-                + " WHERE c0.tsv @@ q.query AND c0.book_id IN (:q_books) AND c0.section_kind IN (:q_kinds) LIMIT "
-                + candidates + ") c WHERE " + resolved.extra() + ") ranked ORDER BY rank DESC, book_id, ordinal LIMIT "
-                + limit;
+                + " WHERE c0.tsv @@ q.query AND c0.book_id IN (:q_books) AND c0.section_kind IN (:q_kinds) AND "
+                + resolved.extra().replace("c.", "c0.") + " LIMIT " + candidates + ") c) ranked"
+                + " ORDER BY rank DESC, book_id, ordinal LIMIT " + limit;
         return transaction.execute(tx -> {
             var statement = jdbc.sql(sql).param("q_text", text).param("q_books", resolved.books())
                     .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
@@ -271,18 +412,6 @@ class JdbcPassageSearch implements PassageSearch {
             }
             return ranked;
         });
-    }
-
-    /** The words of a text joined with OR for {@code to_tsquery}: letters and digits only, at least three of them. */
-    static String anyWord(String text) {
-        List<String> words = new ArrayList<>();
-        for (String word : text.split("[^\\p{L}\\p{N}]+")) {
-            String lower = word.toLowerCase(java.util.Locale.ROOT);
-            if (lower.codePointCount(0, lower.length()) >= 3 && !words.contains(lower)) {
-                words.add(lower);
-            }
-        }
-        return String.join(" | ", words);
     }
 
     // ----- space, mapping

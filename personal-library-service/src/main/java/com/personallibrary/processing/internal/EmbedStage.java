@@ -14,6 +14,8 @@ import com.personallibrary.processing.EmbeddingSpace;
 import com.personallibrary.processing.EmbeddingSpaces;
 import com.personallibrary.processing.Stage;
 import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageFatalException;
+import com.personallibrary.processing.StageWaitingException;
 import com.personallibrary.processing.StageKey;
 import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.shared.BookId;
@@ -104,7 +106,7 @@ class EmbedStage implements Stage {
         for (List<EmbeddingPlanner.ChunkRef> batch : batches) {
             context.checkActive();
             List<VectorProvider.Item> items = load(batch);
-            VectorProvider.Vectors vectors = provider.obtain(context, space, items);
+            VectorProvider.Vectors vectors = obtain(context, space, items);
             context.checkActive();
             int stored = context.fenced(t -> store(t, bookId, space, items, vectors.vectors()));
             requests++;
@@ -135,6 +137,31 @@ class EmbedStage implements Stage {
                     + "%,d tokens", finalEmbedded, total, where, finalRequests, finalRequests == 1 ? "" : "s",
                     finalTokens));
         });
+    }
+
+    /**
+     * Asks the provider for the vectors and sorts a vendor failure into the three things it can mean: the key or the
+     * model is wrong (fails at once, the owner must act), the service is down or limiting (the stage waits and tries
+     * again over hours, without failing the book), or anything else (an ordinary failed attempt).
+     */
+    private VectorProvider.Vectors obtain(StageContext context, EmbeddingSpace space, List<VectorProvider.Item> items) {
+        try {
+            return provider.obtain(context, space, items);
+        } catch (com.personallibrary.model.ModelException e) {
+            String vendor = space.vendor();
+            switch (e.code()) {
+                case "VENDOR_AUTH_FAILED" -> throw new StageFatalException("The embedding service " + vendor
+                        + " rejected the API key. Fix the key (PL_" + vendor.toUpperCase(java.util.Locale.ROOT)
+                        + "_API_KEY) and press Retry.", e);
+                case "MODEL_NOT_IN_CATALOG", "MODEL_VENDOR_UNKNOWN", "MODEL_ROLE_UNSUPPORTED" ->
+                        throw new StageFatalException("The embedding model " + space.key()
+                                + " cannot be used: " + e.getMessage(), e);
+                case "VENDOR_RATE_LIMITED", "MODEL_VENDOR_UNAVAILABLE", "MODEL_CALL_FAILED", "MODEL_CALL_TIMEOUT" ->
+                        throw new StageWaitingException("the embedding service " + vendor + " is not answering ("
+                                + e.getMessage() + ")", e);
+                default -> throw e;
+            }
+        }
     }
 
     private static long missing(JdbcTemplate t, BookId bookId, EmbeddingSpace space) {

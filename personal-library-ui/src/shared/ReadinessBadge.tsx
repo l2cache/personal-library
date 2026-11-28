@@ -9,7 +9,7 @@ interface ReadinessBadgeProps {
   /** How identification ended; a book the model could not identify is flagged. */
   identificationState?: IdentificationState
   /** Set when every passage of the book is embedded in the space that questions are answered from. */
-  questions?: { space: string; readyAt: string } | null
+  questions?: { space: string; readyAt: string; empty?: boolean } | null
   /** Also say, below the badge, in which embedding space and since when the book is ready for questions. */
   detail?: boolean
 }
@@ -38,10 +38,14 @@ export function ReadinessBadge({
       </Badge>
     )
   }
-  const ready = indexingStatus === 'READY' && questions != null
-  const { color, text } = ready
-    ? { color: 'green', text: 'Ready for questions' }
-    : INDEXING[indexingStatus]
+  const finished = indexingStatus === 'READY' && questions != null
+  const nothing = finished && questions.empty === true
+  const ready = finished && !nothing
+  const { color, text } = nothing
+    ? { color: 'gray', text: 'Catalogued · nothing to index' }
+    : ready
+      ? { color: 'green', text: 'Ready for questions' }
+      : INDEXING[indexingStatus]
   return (
     <Stack gap={2}>
       <Group gap={4}>

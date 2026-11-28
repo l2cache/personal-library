@@ -3,6 +3,7 @@ package com.personallibrary.processing.internal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -38,7 +39,7 @@ import com.personallibrary.processing.SectionTree.Section;
 final class SectionBoundedChunker {
 
     /** Raise when the cutting rules change: it is part of the fingerprint that decides whether chunks are rebuilt. */
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     private static final String SEPARATOR = " › ";
     private static final int MAX_TITLE = 120;
@@ -71,6 +72,7 @@ final class SectionBoundedChunker {
         tree.sections().forEach(s -> byId.put(s.id(), s));
         Map<String, Integer> skipped = new java.util.TreeMap<>();
         List<PlannedChunk> chunks = new ArrayList<>();
+        PageFurniture furniture = new PageFurniture(source, pages);
         for (Section section : tree.sections()) {
             if (!section.resolved()) {
                 continue;
@@ -87,7 +89,7 @@ final class SectionBoundedChunker {
             }
             String path = headingPath(section, byId);
             for (CharRange range : ranges) {
-                cut(section, path, range, source, pages, config, chunks);
+                cut(section, path, range, source, pages, furniture, config, chunks);
             }
         }
         chunks.sort(Comparator.comparingLong(PlannedChunk::coreStart));
@@ -111,7 +113,7 @@ final class SectionBoundedChunker {
     }
 
     private static void cut(Section section, String path, CharRange range, TextSource source, PageSpans pages,
-            IndexingProperties config, List<PlannedChunk> into) {
+            PageFurniture furniture, IndexingProperties config, List<PlannedChunk> into) {
         String text = source.slice(range.start(), range.end());
         int[] cps = text.codePoints().toArray();
         if (blank(cps, 0, cps.length)) {
@@ -166,8 +168,9 @@ final class SectionBoundedChunker {
                     textStart = units.get(u).start();
                 }
             }
-            String chunkText = new String(cps, textStart, coreEnd - textStart);
-            if (blank(cps, coreStart, coreEnd)) {
+            String chunkText = furniture.strip(range.start() + textStart,
+                    new String(cps, textStart, coreEnd - textStart));
+            if (blank(cps, coreStart, coreEnd) || chunkText.isBlank()) {
                 continue;
             }
             int lastContent = coreEnd - 1;
@@ -206,11 +209,23 @@ final class SectionBoundedChunker {
      * bracket comes next. A unit longer than the maximum is cut at whitespace into pieces of about the target size.
      */
     private static List<Unit> units(int[] cps, IndexingProperties config) {
-        List<int[]> bounds = new ArrayList<>(); // {offset, paragraph ? 1 : 0}
-        bounds.add(new int[] {0, 1});
+        java.util.TreeMap<Integer, Integer> bounds = new java.util.TreeMap<>(); // offset -> paragraph ? 1 : 0
+        bounds.put(0, 1);
         int n = cps.length;
         int i = 0;
         while (i < n) {
+            if (isFullStop(cps[i])) {
+                // a sentence of a script that writes no space after it ends here
+                int j = i + 1;
+                while (j < n && isCloser(cps[j])) {
+                    j++;
+                }
+                if (j < n && !Character.isWhitespace(cps[j])) {
+                    bounds.putIfAbsent(j, 0);
+                }
+                i = j;
+                continue;
+            }
             if (!Character.isWhitespace(cps[i])) {
                 i++;
                 continue;
@@ -227,23 +242,44 @@ final class SectionBoundedChunker {
                 continue;
             }
             if (newlines >= 2) {
-                bounds.add(new int[] {i, 1});
-            } else if (endsSentence(cps, runStart) && startsSentence(cps[i])) {
-                bounds.add(new int[] {i, 0});
+                bounds.put(i, 1);
+            } else if (endsSentence(cps, runStart) && (startsSentence(cps[i]) || endsFullStop(cps, runStart))) {
+                bounds.putIfAbsent(i, 0);
             }
         }
+        List<int[]> list = new ArrayList<>();
+        bounds.forEach((k, v) -> list.add(new int[] {k, v}));
         List<Unit> units = new ArrayList<>();
-        for (int b = 0; b < bounds.size(); b++) {
-            int start = bounds.get(b)[0];
-            int end = b + 1 < bounds.size() ? bounds.get(b + 1)[0] : n;
+        for (int b = 0; b < list.size(); b++) {
+            int start = list.get(b)[0];
+            int end = b + 1 < list.size() ? list.get(b + 1)[0] : n;
             int tokens = TokenEstimator.estimate(new String(cps, start, end - start));
             if (tokens <= config.chunkMaxTokens()) {
-                units.add(new Unit(start, end, tokens, bounds.get(b)[1] == 1));
+                units.add(new Unit(start, end, tokens, list.get(b)[1] == 1));
             } else {
-                splitAtWords(cps, start, end, config, units, bounds.get(b)[1] == 1);
+                splitAtWords(cps, start, end, config, units, list.get(b)[1] == 1);
             }
         }
         return units;
+    }
+
+    /** Sentence-final marks of scripts that put no space after a sentence (CJK, Devanagari danda, Arabic). */
+    private static boolean isFullStop(int cp) {
+        return cp == '。' || cp == '！' || cp == '？' || cp == '｡' || cp == '।'
+                || cp == '॥' || cp == '۔' || cp == '؟' || cp == '።' || cp == '။';
+    }
+
+    private static boolean isCloser(int cp) {
+        return cp == '」' || cp == '』' || cp == '）' || cp == '】' || cp == '"' || cp == '\''
+                || cp == ')' || cp == ']' || cp == '”' || cp == '’';
+    }
+
+    private static boolean endsFullStop(int[] cps, int runStart) {
+        int i = runStart - 1;
+        while (i >= 0 && isCloser(cps[i])) {
+            i--;
+        }
+        return i >= 0 && isFullStop(cps[i]);
     }
 
     private static boolean endsSentence(int[] cps, int runStart) {
@@ -252,7 +288,7 @@ final class SectionBoundedChunker {
                 || cps[i] == '’')) {
             i--;
         }
-        return i >= 0 && (cps[i] == '.' || cps[i] == '!' || cps[i] == '?' || cps[i] == '…');
+        return i >= 0 && (cps[i] == '.' || cps[i] == '!' || cps[i] == '?' || cps[i] == '…' || isFullStop(cps[i]));
     }
 
     private static boolean startsSentence(int cp) {
@@ -260,40 +296,68 @@ final class SectionBoundedChunker {
                 || cp == '\'' || cp == '[';
     }
 
-    /** Cuts an over-long unit at whitespace into pieces of about the target size; a word-less text is cut anywhere. */
+    /**
+     * Cuts an over-long unit into pieces of about the target size at word boundaries ({@link BreakIterator}, which
+     * also knows the words of scripts written without spaces); a "word" that alone is longer than the target (a dot
+     * leader, a symbol run, a Chinese sentence the iterator keeps whole) is cut by estimated tokens. Every piece is
+     * therefore within the maximum, whatever the script.
+     */
     private static void splitAtWords(int[] cps, int start, int end, IndexingProperties config, List<Unit> units,
             boolean paragraphStart) {
-        int pieceStart = start;
+        String text = new String(cps, start, end - start);
+        BreakIterator words = BreakIterator.getWordInstance(java.util.Locale.ROOT);
+        words.setText(text);
+        List<Integer> cuts = new ArrayList<>(); // code point offsets (relative to start) of segment ends
+        int prevIndex = 0;
+        int prevCp = 0;
+        for (int b = words.next(); b != BreakIterator.DONE; b = words.next()) {
+            int from = prevCp;
+            int to = prevCp + text.codePointCount(prevIndex, b);
+            prevIndex = b;
+            prevCp = to;
+            int at = from;
+            while (at < to) {
+                int stop = hardEnd(cps, start + at, start + to, config.chunkTargetTokens()) - start;
+                cuts.add(stop);
+                at = stop;
+            }
+        }
         int tokens = 0;
-        int i = start;
+        int pieceFrom = start;
         boolean first = true;
-        while (i < end) {
-            int wordEnd = i;
-            while (wordEnd < end && !Character.isWhitespace(cps[wordEnd])) {
-                wordEnd++;
-            }
-            while (wordEnd < end && Character.isWhitespace(cps[wordEnd])) {
-                wordEnd++;
-            }
-            int wordTokens = TokenEstimator.estimate(new String(cps, i, wordEnd - i));
-            if (wordTokens > config.chunkMaxTokens()) {
-                // a single "word" beyond the maximum: cut it by size
-                int step = Math.max(1, config.chunkTargetTokens() * 3);
-                wordEnd = Math.min(end, i + step);
-                wordTokens = TokenEstimator.estimate(new String(cps, i, wordEnd - i));
-            }
-            if (tokens > 0 && tokens + wordTokens > config.chunkTargetTokens()) {
-                units.add(new Unit(pieceStart, i, tokens, first && paragraphStart));
+        for (int c = 0; c < cuts.size(); c++) {
+            int segStart = c == 0 ? start : start + cuts.get(c - 1);
+            int segEnd = start + cuts.get(c);
+            int segTokens = TokenEstimator.estimate(new String(cps, segStart, segEnd - segStart));
+            if (tokens > 0 && tokens + segTokens > config.chunkTargetTokens()) {
+                units.add(new Unit(pieceFrom, segStart, tokens, first && paragraphStart));
                 first = false;
-                pieceStart = i;
+                pieceFrom = segStart;
                 tokens = 0;
             }
-            tokens += wordTokens;
-            i = wordEnd;
+            tokens += segTokens;
         }
-        if (pieceStart < end) {
-            units.add(new Unit(pieceStart, end, tokens, first && paragraphStart));
+        if (pieceFrom < end) {
+            units.add(new Unit(pieceFrom, end, tokens, first && paragraphStart));
         }
+    }
+
+    /** The largest end in (from, end] whose text is within {@code limit} estimated tokens; at least one code point. */
+    private static int hardEnd(int[] cps, int from, int end, int limit) {
+        if (TokenEstimator.estimate(new String(cps, from, end - from)) <= limit) {
+            return end;
+        }
+        int low = from + 1;
+        int high = end;
+        while (low < high) {
+            int middle = (low + high + 1) >>> 1;
+            if (TokenEstimator.estimate(new String(cps, from, middle - from)) <= limit) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        return low;
     }
 
     static String hash(String text) {

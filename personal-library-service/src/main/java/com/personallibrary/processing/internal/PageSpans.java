@@ -32,6 +32,17 @@ final class PageSpans {
         return pages.isEmpty() ? 1 : pages.get(found).pageNo();
     }
 
+    /** The pages whose text overlaps the range {@code [start, end)}. */
+    List<Page> overlapping(long start, long end) {
+        List<Page> found = new java.util.ArrayList<>();
+        for (Page page : pages) {
+            if (page.charEnd() >= start && page.charStart() < end) {
+                found.add(page);
+            }
+        }
+        return found;
+    }
+
     String labelOf(int pageNo) {
         for (Page page : pages) {
             if (page.pageNo() == pageNo) {

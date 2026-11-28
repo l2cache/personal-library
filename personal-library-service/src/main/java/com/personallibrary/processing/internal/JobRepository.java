@@ -156,7 +156,8 @@ class JobRepository {
                     run_after = CASE WHEN s.stale THEN now() ELSE j.run_after END,
                     degraded_reason = CASE WHEN s.stale THEN NULL ELSE :degraded END,
                     finished_at = CASE WHEN s.stale THEN NULL ELSE now() END, updated_at = now(),
-                    lease_owner = NULL, lease_until = NULL, stage_version = :version
+                    lease_owner = NULL, lease_until = NULL, stage_version = :version,
+                    waiting_since = NULL
                 FROM (SELECT x.id, EXISTS (SELECT 1 FROM processing_job p
                                            WHERE p.book_id = x.book_id AND p.stage = ANY (:soft)
                                              AND p.status IN ('DONE', 'SKIPPED') AND p.finished_at > x.started_at)
@@ -187,6 +188,28 @@ class JobRepository {
 
     private static String[] keys(Collection<StageKey> stages) {
         return stages.stream().map(StageKey::value).toArray(String[]::new);
+    }
+
+    /** When the job began waiting for an outside service; null when it is not waiting. */
+    Instant waitingSince(ClaimedJob job) {
+        return jdbc.sql("SELECT waiting_since FROM processing_job WHERE id = :id").param("id", job.id())
+                .query((rs, n) -> rs.getTimestamp(1) == null ? null : rs.getTimestamp(1).toInstant()).optional()
+                .orElse(null);
+    }
+
+    /**
+     * The execution waits for an outside service: PENDING again after {@code retryAfter} without a failure counted, the
+     * summary says what it waits for, {@code waiting_since} keeps the first moment.
+     */
+    boolean waiting(ClaimedJob job, String summary, Instant retryAfter) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = 'PENDING', summary = :summary, error = NULL, run_after = :retry,
+                    waiting_since = coalesce(waiting_since, now()), updated_at = now(), lease_owner = NULL,
+                    lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("summary", summary).param("retry", Timestamp.from(retryAfter), java.sql.Types.TIMESTAMP)
+                .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
     }
 
     /** Records a failed execution: attempts + 1, back to PENDING after {@code retryAfter}, or FAILED when it is null. */
@@ -243,7 +266,7 @@ class JobRepository {
      */
     int retryFailed(BookId bookId) {
         return jdbc.sql("""
-                UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
+                UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL, waiting_since = NULL,
                     degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
                 WHERE book_id = :book AND (status IN ('FAILED', 'BLOCKED')
                                            OR (status = 'DONE' AND degraded_reason IS NOT NULL))""")
@@ -276,7 +299,7 @@ class JobRepository {
     }
 
     private static final String REQUEUE = """
-            UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
+            UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL, waiting_since = NULL,
                 degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
             WHERE book_id = :book AND stage = ANY (:stages) AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""";
 

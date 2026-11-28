@@ -213,7 +213,7 @@ prompts, usable by later steps; tests use the stub. The classification role is d
 - UI: `/system/llm-calls` list + detail (request, response, tokens, trace, prompt id + version, link to revision,
   substitution badge), `/settings` "Models" panel (vendor availability per role, substitutions, test button), prompt
   registry list with validation errors. Feature routes/nav are registered per feature (`features/<f>/routes.tsx`
-  aggregated in `app/routes.tsx`) — the convention parallel steps rely on.
+  aggregated in `app/routes.tsx`) — the convention later feature steps follow.
 - Compose: bind-mount `personal-library-service/src/main/resources/prompts` to `/app/prompts` (read-only),
   `PL_PROMPTS_DIR=/app/prompts`; `PL_MODEL_PROFILE=stub` supported.
 - **Rename the Jev placeholders from Step 01** (they assumed an OpenAI-compatible API that does not exist): replace
@@ -226,7 +226,7 @@ prompts, usable by later steps; tests use the stub. The classification role is d
   - repo `CLAUDE.md` ("API keys" paragraph: `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`,
     `PL_TYPESAFE_API_KEY`)
   This changes Step 01 artefacts but not Step 01's behaviour (the variables were placeholders, never read).
-- **Parallel-execution tooling** (see "Parallel execution"): `e2e.ps1 -Instance <name>` (project `pl-e2e-<name>`,
+- **Isolated e2e instances** (see "Delivery process"): `e2e.ps1 -Instance <name>` (project `pl-e2e-<name>`,
   ports `18100 + code` / `55500 + code`, data dir `<data root>\e2e-instances\<name>\e2e` resolved from the main
   checkout via `git rev-parse --git-common-dir`; defaults to the branch name on `step-*` branches; unchanged
   behaviour on `master`); `up.ps1` and `recreate.ps1` refuse to run off `master` unless `-AllowNonMaster`. Flyway file naming
@@ -259,7 +259,7 @@ generation), R12.3, R12.4, R12.5, R12.6, R12.7.
 prompt), `model/llm-call-log.md`, `model/stub-vendor.md`; UI `features/system-llm-calls.md`; application
 `compose/configuration.md` (keys incl. `PL_TYPESAFE_API_KEY`, model profile, prompts mount),
 `compose/topology.md` (env table), `testing/parallel-e2e.md` (instances, ports, data dirs, script guards); repo
-`CLAUDE.md` (keys, `-Instance`, worktree rule).
+`CLAUDE.md` (keys, `-Instance`, delivery process).
 
 **Depends on:** 01
 

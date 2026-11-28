@@ -1,8 +1,8 @@
 # Passage search
 
 The retrieval port that finds the passages (chunks) of the library that match a query, inside a scope and one embedding
-space. Module `retrieval` (depends on `shared`, `processing`, `organization`, `model`). Step 09 and later steps (scope
-resolution, hybrid answer retrieval) build on it.
+space. Module `retrieval` (depends on `shared`, `processing`, `organization`, `model`). Whatever answers a question from the
+library builds on it.
 
 ## Code locations
 
@@ -38,17 +38,27 @@ Results are in descending score. Scores are cosine similarity (vector), `ts_rank
 
 1. The scope is resolved to the **books** it holds that are ready in the space, with their chunk counts (one query on
    `chunk_set`, once per book, not per chunk).
-2. Vector leg. A small scope (up to 60,000 chunks) is searched **exactly**: every vector of the scope is compared
-   (`ORDER BY distance + 0` keeps the planner away from the HNSW index, whose scan cannot see the join's scope condition
-   and would return too few rows). A large scope uses the space's HNSW index with the books as a condition of the index
-   scan (`chunk_embedding.book_id`), `hnsw.iterative_scan = relaxed_order`, and over-fetches candidates for the kind filter.
-3. Full-text leg: `websearch_to_tsquery` (every word); when nothing matches, any word of the query (`to_tsquery` with OR),
-   ranking at most 5,000 matches so that a query of common words stays fast.
+2. Vector leg. A small scope (up to `personal-library.retrieval.exact-scan-limit`, 10,000 chunks) and every `Span` scope
+   are searched **exactly**: every vector of the scope is compared (`ORDER BY distance + 0` keeps the planner away from the
+   HNSW index). A larger scope uses the space's HNSW index with the books as a condition of the index scan
+   (`chunk_embedding.book_id`), `hnsw.iterative_scan = relaxed_order`, `hnsw.max_scan_tuples = 200,000` and
+   `hnsw.ef_search = min(1000, max(200, candidates x 4))` set per statement, and asks the index for up to 20,000 candidates
+   before the kind filter (`kinds`) is applied. **A search returns `limit` rows whenever that many matching rows exist:**
+   when the approximate pass returns fewer (a selective `book_id` list or kind makes the iterative scan stop early) the exact
+   scan runs instead. `PassageSearchRecallIT` asserts this for a rare kind, a selective scope and a Span, and agreement of
+   at least 8 of 10 with the exact result.
+3. Full-text leg: the question is cut to at most 32 distinct words first (a 20,000-word question never reaches the parser;
+   user text can not cause an SQL error). `websearch_to_tsquery` (every word) when every word occurs in the scope; otherwise
+   any word (`to_tsquery` with OR) over the **rarest** words (by match count in the scope, capped at 2,000 counted), with the
+   scope filters (books, kinds, Span `core_start`) applied **before** the candidate cap of 5,000, so the pool is not biased
+   to early books; a query of only common words uses up to 20,000 candidates.
 4. Fusion in memory of the two ranked lists.
 
 A query vector whose size is not the space's is refused (`IllegalArgumentException`).
 
 ## Timing
+
+The current figures are in "Timing with 1,024 dimensions" below; the 64-dimension figures that follow were measured earlier.
 
 `PassageSearchTimingIT`: 300 books x 1,500 chunks = 450,000 chunks in a 64-dimensional space (the real spaces have 1,024
 or 1,536 dimensions, so the index and the exact scans are smaller and faster here than in life), one HNSW index, Testcontainers
@@ -58,3 +68,22 @@ common words that need the any-word fallback 35 ms; hybrid over the whole librar
 (median hybrid under two seconds); the unscoped vector query is also checked with `EXPLAIN` to use the space's HNSW index.
 Before the scope was resolved to books first, a scoped vector search returned **no rows** (the index scan could not see the
 join condition) and the any-word fallback took 1.6 s; both are covered by the tests now.
+
+## Timing with 1,024 dimensions
+
+`PassageSearchScaleIT` (opt-in: `PL_PERF=1 .\gradlew.bat test --tests "*PassageSearchScaleIT" -i`): 60 books x 1,500 chunks =
+90,000 chunks in a 1,024-dimension space, HNSW built in 174 s, Testcontainers PostgreSQL 18 with pgvector 0.8.7 on the
+development machine, top 10. "First" is the first query after the index build, "warm" the median of the following ones.
+A truly cold start (after a restart of the database, vectors read from disk) cannot be reproduced inside the test; a
+cold exact scan of 60,000 chunks was measured at 5.7 s once, so the exact path is kept for small scopes only.
+
+| Scope | Exact first / warm | Approximate first / warm |
+|---|---|---|
+| 1 book (1,500 chunks) | 65 ms / 29 ms | 20 ms / 17 ms |
+| 10 books (15,000) | 202 ms / 224 ms | 157 ms / 138 ms |
+| 45 books (67,500) | 279 ms / 307 ms | 47 ms / 15 ms |
+| whole library (90,000) | 372 ms / 431 ms | 55 ms / 19 ms |
+
+Full text with two common words over the library: 103 ms / 93 ms. Exact cost grows with the scope; the approximate path
+is faster from about 10 books on, so the exact threshold is 10,000 chunks (it was 60,000), and the exact scan remains the
+fallback when the index under-fills.

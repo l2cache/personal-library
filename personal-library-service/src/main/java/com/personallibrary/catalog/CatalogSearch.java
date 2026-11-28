@@ -76,7 +76,7 @@ public class CatalogSearch {
 
     private static final String COLUMNS = "c.book_id, c.title, c.authors, c.original_filename, c.page_count, c.status,"
             + " c.identification_state, c.catalog_ready_at, c.has_cover, c.favorite, c.reading_status, c.created_at,"
-            + " c.title_search, c.questions_ready_at, c.questions_space";
+            + " c.title_search, c.questions_ready_at, c.questions_space, c.questions_empty";
 
     private final JdbcClient jdbc;
     private final CriteriaReferences references;
@@ -283,7 +283,7 @@ public class CatalogSearch {
                 rs.getObject("catalog_ready_at", OffsetDateTime.class).toInstant(), rs.getBoolean("has_cover"),
                 rs.getBoolean("favorite"), ReadingStatus.valueOf(rs.getString("reading_status")),
                 QuestionReadiness.of(rs.getString("questions_space"),
-                        rs.getObject("questions_ready_at", OffsetDateTime.class)));
+                        rs.getObject("questions_ready_at", OffsetDateTime.class), rs.getBoolean("questions_empty")));
     }
 
     /** A decoded cursor: the sort key (text form) and the book id. It carries the sort and the criteria digest. */

@@ -14,27 +14,47 @@ final class TokenEstimator {
     static int estimate(String text) {
         int tokens = 0;
         int run = 0;
+        int divisor = 4;
         for (int i = 0; i < text.length(); ) {
             int cp = text.codePointAt(i);
             i += Character.charCount(cp);
             if (isCjk(cp)) {
-                tokens += endRun(run) + 1;
+                tokens += endRun(run, divisor) + 1;
                 run = 0;
             } else if (Character.isLetterOrDigit(cp)) {
+                int d = divisorOf(cp);
+                if (run > 0 && d != divisor) {
+                    tokens += endRun(run, divisor);
+                    run = 0;
+                }
+                divisor = d;
                 run++;
             } else {
-                tokens += endRun(run);
+                tokens += endRun(run, divisor);
                 run = 0;
                 if (!Character.isWhitespace(cp) && !Character.isISOControl(cp)) {
                     tokens++;
                 }
             }
         }
-        return tokens + endRun(run);
+        return tokens + endRun(run, divisor);
     }
 
-    private static int endRun(int run) {
-        return run == 0 ? 0 : (run + 3) / 4;
+    /** Characters per token of a letter: Latin and digits 4, other alphabets 2, scripts of one token a character 1. */
+    private static int divisorOf(int cp) {
+        if (cp < 0x250) {
+            return 4;
+        }
+        Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+        return switch (script) {
+            case LATIN -> 4;
+            case THAI, LAO, KHMER, MYANMAR, TIBETAN -> 1;
+            default -> Character.isDigit(cp) ? 4 : 2;
+        };
+    }
+
+    private static int endRun(int run, int divisor) {
+        return run == 0 ? 0 : (run + divisor - 1) / divisor;
     }
 
     private static boolean isCjk(int cp) {

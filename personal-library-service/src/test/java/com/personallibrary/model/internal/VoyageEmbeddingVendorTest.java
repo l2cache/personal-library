@@ -128,4 +128,44 @@ class VoyageEmbeddingVendorTest {
         assertThat(vendor.backoff(0, Duration.ofSeconds(30))).isEqualTo(Duration.ofSeconds(30));
         assertThat(vendor.backoff(20, null)).isEqualTo(Duration.ofSeconds(60));
     }
+
+    @Test
+    void aSuccessWithABodyThatIsNotJsonIsAModelExceptionNotACrash() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            byte[] bytes = "<html>gateway</html>".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        VoyageEmbeddingVendor vendor = vendor("http://127.0.0.1:" + server.getAddress().getPort(), new ArrayList<>(), 1);
+        assertThatThrownBy(() -> vendor.embed("voyage-4", null, List.of("a"), Purpose.DOCUMENT))
+                .isInstanceOf(RuntimeException.class).hasStackTraceContaining("not JSON");
+    }
+
+    @Test
+    void retryAfterIsReadAsSecondsOrAsAnHttpDate() {
+        java.time.Instant now = java.time.Instant.parse("2026-11-28T10:00:00Z");
+        assertThat(VoyageEmbeddingVendor.retryAfter("7", now)).isEqualTo(Duration.ofSeconds(7));
+        assertThat(VoyageEmbeddingVendor.retryAfter("Sat, 28 Nov 2026 10:00:45 GMT", now))
+                .isEqualTo(Duration.ofSeconds(45));
+        assertThat(VoyageEmbeddingVendor.retryAfter("Sat, 28 Nov 2026 09:00:00 GMT", now)).isEqualTo(Duration.ZERO);
+        assertThat(VoyageEmbeddingVendor.retryAfter("soon", now)).isNull();
+    }
+
+    @Test
+    void requestsAreSpacedToStayUnderTheConfiguredTokensPerMinute() throws Exception {
+        List<Duration> slept = new ArrayList<>();
+        String url = serve(200);
+        VoyageEmbeddingVendor paced = new VoyageEmbeddingVendor("k", url, Duration.ofSeconds(5), 1,
+                Duration.ofSeconds(1), d -> { slept.add(d); throw new InterruptedException(); }, 10);
+        paced.embed("voyage-4", null, List.of("x".repeat(15), "y".repeat(15)), Purpose.DOCUMENT); // ~12 tokens > 10: alone
+        assertThat(slept).isEmpty();
+        // the window is full: the second request waits (the test sleeper interrupts the wait)
+        assertThatThrownBy(() -> paced.embed("voyage-4", null, List.of("a", "b"), Purpose.DOCUMENT))
+                .hasMessageContaining("interrupted");
+        assertThat(slept).hasSize(1).allSatisfy(d -> assertThat(d).isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60)));
+        Thread.interrupted();
+    }
 }

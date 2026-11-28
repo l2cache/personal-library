@@ -21,6 +21,8 @@ import com.personallibrary.processing.ProcessingView.StageView;
 import com.personallibrary.processing.Stage;
 import com.personallibrary.processing.StageCancelledException;
 import com.personallibrary.processing.StageCancelledException.Reason;
+import com.personallibrary.processing.StageFatalException;
+import com.personallibrary.processing.StageWaitingException;
 import com.personallibrary.processing.StageContext;
 import com.personallibrary.processing.StageKey;
 import com.personallibrary.processing.StageOutcome;
@@ -258,6 +260,15 @@ public class JobEngine {
             } else if (cancelled == Reason.LEASE_LOST) {
                 log.warn("Stage {} of book {} lost its lease to another worker; its output was not committed",
                         job.stage(), job.bookId());
+            } else if (cause instanceof StageWaitingException waiting) {
+                waitForService(job, waiting);
+            } else if (cause instanceof StageFatalException fatal) {
+                log.warn("Stage {} of book {} failed for good: {}", job.stage(), job.bookId(), fatal.getMessage());
+                if (jobs.fail(job, fatal.getMessage(), null)) {
+                    int blocked = jobs.block(job.bookId(), registry.dependents(job.stage()));
+                    log.warn("Stage {} of book {} is FAILED; {} stage(s) behind it are blocked", job.stage(),
+                            job.bookId(), blocked);
+                }
             } else {
                 fail(job, cause);
             }
@@ -296,6 +307,35 @@ public class JobEngine {
     private boolean hasTextLayer(BookId bookId) {
         return jdbc.sql("SELECT NOT EXISTS (SELECT 1 FROM book_text WHERE book_id = :id AND NOT has_text_layer)")
                 .param("id", bookId.value()).query(Boolean.class).single();
+    }
+
+    /**
+     * A stage waits for an outside service: the job goes back to the queue after a pause that grows to half of the
+     * time waited (between the minimum and maximum delay) without using an attempt; after the horizon it fails.
+     */
+    private void waitForService(ClaimedJob job, StageWaitingException waiting) {
+        Instant since = jobs.waitingSince(job);
+        Duration waited = since == null ? Duration.ZERO : Duration.between(since, Instant.now());
+        if (waited.compareTo(properties.waitingHorizon()) > 0) {
+            String message = waiting.getMessage() + " (gave up after waiting " + waited.toMinutes() + " minutes)";
+            log.warn("Stage {} of book {} gave up waiting: {}", job.stage(), job.bookId(), message);
+            if (jobs.fail(job, message, null)) {
+                int blocked = jobs.block(job.bookId(), registry.dependents(job.stage()));
+                log.warn("Stage {} of book {} is FAILED; {} stage(s) behind it are blocked", job.stage(), job.bookId(),
+                        blocked);
+            }
+            return;
+        }
+        Duration pause = waited.dividedBy(2);
+        if (pause.compareTo(properties.waitingMinDelay()) < 0) {
+            pause = properties.waitingMinDelay();
+        }
+        if (pause.compareTo(properties.waitingMaxDelay()) > 0) {
+            pause = properties.waitingMaxDelay();
+        }
+        log.warn("Stage {} of book {} waits for an outside service, next try in {}: {}", job.stage(), job.bookId(),
+                pause, waiting.getMessage());
+        jobs.waiting(job, "Waiting: " + waiting.getMessage(), Instant.now().plus(pause));
     }
 
     private void fail(ClaimedJob job, Throwable cause) {

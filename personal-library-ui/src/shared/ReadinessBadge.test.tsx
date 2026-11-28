@@ -29,6 +29,12 @@ describe('ReadinessBadge', () => {
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Catalogued · processing')
   })
 
+  it('says that there is nothing to index for a book without any passage', () => {
+    show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z', empty: true }, detail: true })
+    expect(screen.getByTestId('readiness-badge')).toHaveTextContent('nothing to index')
+    expect(screen.queryByTestId('readiness-detail')).toBeNull()
+  })
+
   it('shows plain processing before the book is catalogued', () => {
     show({ catalogReadyAt: null })
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Processing')

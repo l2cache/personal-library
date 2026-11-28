@@ -15,6 +15,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param maxAttempts    failed executions of one job before it is {@code FAILED} (a crash or a shutdown is not one)
  * @param maxReclaims    takeovers of an expired lease (crashed workers) before a job is {@code FAILED}
  * @param retryBackoff   base of the exponential delay between attempts (base, 2 x base, 4 x base, ...)
+ * @param waitingHorizon how long a stage may wait for an outside service ({@code StageWaitingException}) before it fails
+ * @param waitingMinDelay first pause of a waiting stage; the pause grows to half the time waited
+ * @param waitingMaxDelay longest pause of a waiting stage
  */
 @ConfigurationProperties("personal-library.processing")
 public record ProcessingProperties(
@@ -24,5 +27,8 @@ public record ProcessingProperties(
         @DefaultValue("60s") Duration lease,
         @DefaultValue("3") int maxAttempts,
         @DefaultValue("5") int maxReclaims,
-        @DefaultValue("5s") Duration retryBackoff) {
+        @DefaultValue("5s") Duration retryBackoff,
+        @DefaultValue("12h") Duration waitingHorizon,
+        @DefaultValue("30s") Duration waitingMinDelay,
+        @DefaultValue("15m") Duration waitingMaxDelay) {
 }

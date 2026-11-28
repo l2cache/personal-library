@@ -278,7 +278,7 @@ class SectionMapperPropertyTest {
                 inOrder.add(entry);
             }
             if (random.nextInt(3) == 0 && entries.size() > 3) {
-                Entry moved = entries.remove(random.nextInt(entries.size() - 1));
+                Entry moved = entries.remove(1 + random.nextInt(entries.size() - 2)); // not the first: a page below all the others is distrusted
                 entries.add(moved);
             }
             List<PageFacts> facts = new ArrayList<>();

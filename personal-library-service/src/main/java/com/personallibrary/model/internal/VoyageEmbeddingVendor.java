@@ -42,6 +42,9 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
     private final Duration initialBackoff;
     private final HttpClient http;
     private final Sleeper sleeper;
+    private final int tokensPerMinute;
+    /** Requests of the last minute: {time in ms, estimated tokens}. */
+    private final java.util.ArrayDeque<long[]> window = new java.util.ArrayDeque<>();
 
     /** Waits between attempts; replaced in tests. */
     @FunctionalInterface
@@ -49,12 +52,19 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
         void sleep(Duration duration) throws InterruptedException;
     }
 
-    VoyageEmbeddingVendor(String apiKey, String baseUrl, Duration timeout, int maxRetries, Duration initialBackoff) {
-        this(apiKey, baseUrl, timeout, maxRetries, initialBackoff, d -> Thread.sleep(d));
+    VoyageEmbeddingVendor(String apiKey, String baseUrl, Duration timeout, int maxRetries, Duration initialBackoff,
+            int tokensPerMinute) {
+        this(apiKey, baseUrl, timeout, maxRetries, initialBackoff, d -> Thread.sleep(d), tokensPerMinute);
     }
 
     VoyageEmbeddingVendor(String apiKey, String baseUrl, Duration timeout, int maxRetries, Duration initialBackoff,
             Sleeper sleeper) {
+        this(apiKey, baseUrl, timeout, maxRetries, initialBackoff, sleeper, 0);
+    }
+
+    VoyageEmbeddingVendor(String apiKey, String baseUrl, Duration timeout, int maxRetries, Duration initialBackoff,
+            Sleeper sleeper, int tokensPerMinute) {
+        this.tokensPerMinute = tokensPerMinute;
         this.apiKey = apiKey;
         String base = baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl.replaceAll("/+$", "");
         this.endpoint = URI.create(base + VoyageRequests.PATH);
@@ -79,6 +89,7 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
         byte[] body = JSON.writeValueAsBytes(VoyageRequests.body(model, dimensions, texts, purpose));
         RawExchange exchange = new RawExchange().withoutMedia();
         try {
+            pace(texts.stream().mapToLong(t -> t.length() / 3 + 1).sum());
             JsonNode answer = send(body, exchange);
             List<float[]> vectors = VoyageRequests.vectors(answer, texts.size());
             int size = vectors.isEmpty() ? 0 : vectors.get(0).length;
@@ -106,7 +117,12 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
                 int status = response.statusCode();
                 record.response(status, response.body());
                 if (status / 100 == 2) {
-                    return JSON.readTree(response.body());
+                    try {
+                        return JSON.readTree(response.body());
+                    } catch (RuntimeException e) {
+                        throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                                "Voyage answered HTTP " + status + " with a body that is not JSON");
+                    }
                 }
                 if (status == 401 || status == 403) {
                     throw new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_AUTH_FAILED",
@@ -120,7 +136,7 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
                     last = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
                             "Voyage answered HTTP " + status);
                 } else {
-                    throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                    throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_REQUEST_REJECTED",
                             "Voyage answered HTTP " + status + ": " + errorDetail(response.body()));
                 }
             } catch (IOException e) {
@@ -154,14 +170,58 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
         return delay.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : delay;
     }
 
-    private static Duration retryAfter(HttpResponse<?> response) {
-        return response.headers().firstValue("retry-after").map(v -> {
+    /** Retry-After as seconds or as an HTTP date; null when absent or unreadable. */
+    static Duration retryAfter(HttpResponse<?> response) {
+        return response.headers().firstValue("retry-after").map(v -> retryAfter(v, java.time.Instant.now()))
+                .orElse(null);
+    }
+
+    static Duration retryAfter(String value, java.time.Instant now) {
+        String v = value.strip();
+        try {
+            return Duration.ofSeconds(Math.max(0, Long.parseLong(v)));
+        } catch (NumberFormatException e) {
             try {
-                return Duration.ofSeconds(Long.parseLong(v.strip()));
-            } catch (NumberFormatException e) {
-                return (Duration) null;
+                java.time.Instant at = java.time.ZonedDateTime.parse(v,
+                        java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                Duration wait = Duration.between(now, at);
+                return wait.isNegative() ? Duration.ZERO : wait;
+            } catch (java.time.format.DateTimeParseException ignored) {
+                return null;
             }
-        }).orElse(null);
+        }
+    }
+
+    /**
+     * Keeps the estimated input tokens sent within any minute at or below {@code tokensPerMinute} (when it is above
+     * 0) by waiting until the oldest requests leave the window; a single request larger than the limit goes out alone.
+     */
+    private void pace(long tokens) {
+        if (tokensPerMinute <= 0) {
+            return;
+        }
+        while (true) {
+            long wait;
+            synchronized (window) {
+                long now = System.currentTimeMillis();
+                while (!window.isEmpty() && now - window.peekFirst()[0] >= 60_000) {
+                    window.pollFirst();
+                }
+                long used = window.stream().mapToLong(w -> w[1]).sum();
+                if (window.isEmpty() || used + tokens <= tokensPerMinute) {
+                    window.addLast(new long[] {now, tokens});
+                    return;
+                }
+                wait = 60_000 - (now - window.peekFirst()[0]);
+            }
+            try {
+                sleeper.sleep(Duration.ofMillis(Math.max(1, wait)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                        "The Voyage request was interrupted");
+            }
+        }
     }
 
     private static String errorDetail(byte[] body) {

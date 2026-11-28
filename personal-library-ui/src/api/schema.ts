@@ -937,6 +937,7 @@ export interface components {
             space: string;
             /** Format: date-time */
             readyAt: string;
+            empty: boolean;
         };
         ProcessingResponse: {
             /** @enum {string} */
@@ -1301,6 +1302,7 @@ export interface components {
         };
         IndexingResponse: {
             chunked: boolean;
+            nothingToIndex: boolean;
             /** Format: int32 */
             chunks: number;
             /** Format: int64 */

@@ -23,7 +23,15 @@ How a model call picks the vendor and model that answer it, and how the three ga
 an error, never silently cut) and `output_dimension` when the catalog names one; the answer is ordered by `index`, tokens
 come from `usage.total_tokens`. Retries: a 429 or 5xx or an I/O error is repeated up to `max-retries` (6) times with exponential
 backoff from 2 s plus jitter, at least the `Retry-After` the vendor sent, at most 60 s; 401/403 is `VENDOR_AUTH_FAILED` at once; another 4xx
-is a final `MODEL_CALL_FAILED`; an exhausted 429 is `VENDOR_RATE_LIMITED`. Every attempt is recorded in the call log
+is a final `MODEL_CALL_FAILED`; an exhausted 429 is `VENDOR_RATE_LIMITED`. A 2xx answer whose body is not JSON is a `MODEL_CALL_FAILED` (never a crash). `Retry-After` is read as seconds or as an HTTP
+date. Limits per model (`DefaultEmbeddingGateway.limits`, https://docs.voyageai.com/reference/embeddings-api): 1,000 texts
+per request; tokens per request `voyage-4` 320K, `voyage-4-large` 120K, `voyage-4-lite` 1M. Account limits
+(https://docs.voyageai.com/docs/rate-limits): per organization, `voyage-4` 8M tokens and 2,000 requests per minute (tier 1,
+payment method on file; tier 2 doubles it after $100 billed, tier 3 triples it after $1,000), `voyage-4-lite` 16M,
+`voyage-4-large` 3M tokens per minute. The page names no lower limit for an account without a payment method, so the owner
+should add one. A first indexing of 300K tokens is far below them; `personal-library.vendors.voyage.tokens-per-minute`
+(default 0 = no pacing) spaces the requests inside the adapter when a lower limit applies. A rate limit that persists is
+handled by the `EMBED` waiting mode, not by failing the book. Every attempt is recorded in the call log
 (`RawExchange`), the vectors are not. Tests: `VoyageEmbeddingVendorTest` (local HTTP server), live `EmbeddingLiveTest`.
 
 ## Roles and vendors

@@ -60,10 +60,16 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
 
     @Override
     public Limits limits(String vendor, String model) {
+        // Voyage: 1,000 texts per request, tokens per request by model (docs.voyageai.com/reference/embeddings-api)
         return switch (vendor) {
-            case "voyage" -> new Limits(1000, 320_000, 32_000);
-            case "openai" -> new Limits(2048, 300_000, 8_000);
-            default -> new Limits(1000, 1_000_000, 8_000);
+            case "voyage" -> switch (model) {
+                case "voyage-4-lite" -> new Limits(1000, 1_000_000, 32_000);
+                case "voyage-4-large" -> new Limits(1000, 120_000, 32_000);
+                case "voyage-4" -> new Limits(1000, 320_000, 32_000);
+                default -> new Limits(1000, 120_000, 32_000); // an unknown Voyage model: the smallest known
+            };
+            case "openai" -> new Limits(2048, 300_000, 8_191);
+            default -> new Limits(1000, 100_000, 8_000);
         };
     }
 

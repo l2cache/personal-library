@@ -45,25 +45,35 @@ public class IndexingProgress {
      */
     @Transactional
     public void setQuestionReadiness(BookId id, String spaceKey, java.time.Instant readyAt) {
+        setQuestionReadiness(id, spaceKey, readyAt, false);
+    }
+
+    /** As above; {@code empty} says that the book has no passage to index (see {@link QuestionReadiness#empty()}). */
+    @Transactional
+    public void setQuestionReadiness(BookId id, String spaceKey, java.time.Instant readyAt, boolean empty) {
         if (spaceKey == null) {
             int removed = jdbc.sql("DELETE FROM book_question_readiness WHERE book_id = :id")
                     .param("id", id.value()).update();
             if (removed > 0) {
-                jdbc.sql("UPDATE book_card SET questions_ready_at = NULL, questions_space = NULL WHERE book_id = :id")
+                jdbc.sql("UPDATE book_card SET questions_ready_at = NULL, questions_space = NULL, questions_empty = false WHERE book_id = :id")
                         .param("id", id.value()).update();
             }
             return;
         }
         int changed = jdbc.sql("""
-                INSERT INTO book_question_readiness (book_id, space_key, ready_at) VALUES (:id, :space, :at)
-                ON CONFLICT (book_id) DO UPDATE SET space_key = EXCLUDED.space_key, ready_at = EXCLUDED.ready_at
-                WHERE book_question_readiness.space_key <> EXCLUDED.space_key""")
-                .param("id", id.value()).param("space", spaceKey)
+                INSERT INTO book_question_readiness (book_id, space_key, ready_at, empty)
+                VALUES (:id, :space, :at, :empty)
+                ON CONFLICT (book_id) DO UPDATE SET space_key = EXCLUDED.space_key, ready_at = EXCLUDED.ready_at,
+                    empty = EXCLUDED.empty
+                WHERE book_question_readiness.space_key <> EXCLUDED.space_key
+                   OR book_question_readiness.empty <> EXCLUDED.empty""")
+                .param("id", id.value()).param("space", spaceKey).param("empty", empty)
                 .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
         if (changed > 0) {
             jdbc.sql("""
-                    UPDATE book_card SET questions_ready_at = :at, questions_space = :space WHERE book_id = :id""")
-                    .param("id", id.value()).param("space", spaceKey)
+                    UPDATE book_card SET questions_ready_at = :at, questions_space = :space, questions_empty = :empty
+                    WHERE book_id = :id""")
+                    .param("id", id.value()).param("space", spaceKey).param("empty", empty)
                     .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
         }
     }

@@ -166,9 +166,9 @@ public class BookService {
         List<Author> bookAuthors = authors.find(book.authors().stream().map(BookAuthor::authorId).toList());
         boolean hasCover = jdbc.sql("SELECT EXISTS (SELECT 1 FROM book_image WHERE book_id = :id AND kind = 'COVER')")
                 .param("id", book.id()).query(Boolean.class).single();
-        QuestionReadiness questions = jdbc.sql("SELECT space_key, ready_at FROM book_question_readiness WHERE book_id = :id")
+        QuestionReadiness questions = jdbc.sql("SELECT space_key, ready_at, empty FROM book_question_readiness WHERE book_id = :id")
                 .param("id", book.id()).query((rs, n) -> QuestionReadiness.of(rs.getString("space_key"),
-                        rs.getObject("ready_at", java.time.OffsetDateTime.class)))
+                        rs.getObject("ready_at", java.time.OffsetDateTime.class), rs.getBoolean("empty")))
                 .optional().orElse(null);
         return new BookView(book, entry.file(), bookAuthors, hasCover, questions);
     }

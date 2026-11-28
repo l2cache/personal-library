@@ -109,7 +109,7 @@ class PassageSearchTimingIT extends AbstractIntegrationTest {
                     FROM generate_series(0, ?) n""", book, b, CHUNKS - 1);
             jdbc.update("""
                     INSERT INTO chunk_embedding (chunk_id, space_id, book_id, embedding)
-                    SELECT c.id, ?, c.book_id, (SELECT array_agg(random()::real - 0.5) FROM generate_series(1, ?))::vector
+                    SELECT c.id, ?, c.book_id, (SELECT array_agg(random()::real - 0.5) FROM generate_series(1, ?) g WHERE c.id IS NOT NULL)::vector
                     FROM chunk c WHERE c.book_id = ?""", spaceId, DIMENSIONS, book);
             jdbc.update("""
                     INSERT INTO chunk_set (book_id, text_generation, tree_built_at, fingerprint, chunk_count,

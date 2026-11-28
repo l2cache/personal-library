@@ -22,7 +22,7 @@ class IndexingController {
      * The chunks of a book and its embeddings per space; {@code ready} says that every chunk is embedded in that
      * space. {@code active} is the space new questions are answered from.
      */
-    record IndexingResponse(boolean chunked, int chunks, long tokens, @Schema(nullable = true) Instant builtAt,
+    record IndexingResponse(boolean chunked, boolean nothingToIndex, int chunks, long tokens, @Schema(nullable = true) Instant builtAt,
             List<SpaceResponse> spaces) {
     }
 
@@ -39,10 +39,10 @@ class IndexingController {
     /** {@code 404 BOOK_NOT_FOUND} for an unknown book; {@code chunked} is false until the chunks exist. */
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     IndexingResponse get(@PathVariable UUID id) {
-        return index.summary(new BookId(id)).map(s -> new IndexingResponse(true, s.chunks(), s.tokens(), s.builtAt(),
+        return index.summary(new BookId(id)).map(s -> new IndexingResponse(true, s.chunks() == 0, s.chunks(), s.tokens(), s.builtAt(),
                 s.spaces().stream().map(p -> new SpaceResponse(p.space().key(), p.space().vendor(),
                         p.space().model(), p.space().dimensions(), p.space().active(), p.embeddedChunks(),
                         p.totalChunks(), p.ready(), p.readyAt())).toList()))
-                .orElseGet(() -> new IndexingResponse(false, 0, 0, null, List.of()));
+                .orElseGet(() -> new IndexingResponse(false, false, 0, 0, null, List.of()));
     }
 }

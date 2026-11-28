@@ -63,7 +63,15 @@ class EmbeddingStates {
                     Timestamp at = rs.getTimestamp(1);
                     return at == null ? null : at.toInstant();
                 }, bookId.value(), active.id()).stream().filter(java.util.Objects::nonNull).findFirst();
-        catalog.setQuestionReadiness(bookId, ready.isPresent() ? active.key() : null, ready.orElse(null));
+        // A book that has a chunk set without a single chunk has nothing to embed: that is its final state, not a wait.
+        boolean empty = ready.isEmpty() && Boolean.TRUE.equals(t.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM chunk_set WHERE book_id = ? AND chunk_count = 0)", Boolean.class,
+                bookId.value()));
+        if (empty) {
+            catalog.setQuestionReadiness(bookId, active.key(), java.time.Instant.now(), true);
+        } else {
+            catalog.setQuestionReadiness(bookId, ready.isPresent() ? active.key() : null, ready.orElse(null), false);
+        }
     }
 
     /** The state of the book in every registered space, the active one first. */

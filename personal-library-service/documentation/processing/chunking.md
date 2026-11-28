@@ -37,10 +37,17 @@ cut from, the settings fingerprint, the counts, and when it was built.
    never contains text of another section.
 3. Boundaries fall at paragraph and sentence ends. A chunk is closed at a paragraph end once it holds 80 % of the target,
    or at a sentence end once it holds the target; a sentence longer than the maximum is cut at word boundaries. A last
-   chunk shorter than the minimum is joined to the one before it (the maximum may then be exceeded by less than the
-   minimum).
-4. Sizes are token budgets measured with `TokenEstimator`, a deterministic estimate (runs of letters or digits cost one
-   token per four characters, other visible characters one, CJK characters one each). It is not the vendor's count: the
+   chunk shorter than the minimum is joined to the one before it only when the two together stay within the maximum.
+   The maximum holds for every script: a text without spaces or sentence ends is cut at word boundaries
+   (`BreakIterator`), and a "word" that is longer than the target by itself (a dot leader, a symbol run, CJK without
+   punctuation) is cut by estimated tokens.
+4. **Page furniture** (`PageFurniture`): the first and last two lines of a page with at least four lines, when the first or
+   last word of the line is the page's printed label (running header "Summary 69", footer "69 Chapter 4"), are not part of
+   the chunk text. Offsets still refer to the full book text, so citations and spans stay exact; a chunk made only of
+   furniture is dropped. Chunking `VERSION` is 2.
+5. Sizes are token budgets measured with `TokenEstimator`, a deterministic estimate (runs of Latin letters or digits cost one
+   token per four characters, other alphabets two characters per token, Thai and similar scripts and CJK one per character,
+   other visible characters one). It is not the vendor's count: the
    live test compares both. Settings (`personal-library.indexing`): `chunk-target-tokens` 700, `chunk-max-tokens` 900,
    `chunk-min-tokens` 80, `overlap-fraction` 0.15 (of the target, in whole sentences).
 5. A chunk of a descendant is not part of its parent's chunks; the scope "chapter or section" of a search is the section's

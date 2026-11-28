@@ -130,6 +130,8 @@ final class SectionMapper {
     private static final int MIN_BARE_TITLE = 4;
     /** A heading wrapped over at most this many text lines. */
     static final int MAX_HEADING_LINES = 6;
+    /** See {@link #orderByPage}: how many bookmarks must be listed above an entry whose page is below all the others'. */
+    static final int OUTLIER_SIBLINGS = 3;
     private static final Pattern NUMBER = Pattern.compile("\\d{1,5}");
     /** What may follow a title on its line at the top of a page: the running page number, arabic or roman. */
     private static final Pattern RUNNING_NUMBER = Pattern.compile("\\d{1,5}|[ivxlcdm]{1,6}");
@@ -191,21 +193,41 @@ final class SectionMapper {
      * @param rivals the normalised titles of the other entries on this page
      */
     static OptionalInt findHeading(String pageText, String title, boolean topOnly, int from, List<String> rivals) {
+        Found found = findDetailed(pageText, title, topOnly, from, rivals);
+        return found == null ? OptionalInt.empty() : OptionalInt.of(found.offset());
+    }
+
+    /**
+     * A heading position. {@code runningHeader} says that the line found is the page's running header (the title with the
+     * page number beside it, "Summary 69") and no line of the page is the heading itself: the section then starts at the
+     * page, not at a heading.
+     */
+    record Found(int offset, boolean runningHeader) {
+    }
+
+    /** {@link #findHeading} with the kind of match; null when nothing matches. */
+    static Found findDetailed(String pageText, String title, boolean topOnly, int from, List<String> rivals) {
         String wanted = normalise(title);
         if (wanted.length() < 2 || pageText.isEmpty()) {
-            return OptionalInt.empty();
+            return null;
         }
         Lines parts = Lines.of(pageText);
-        OptionalInt found = findLines(parts, wanted, null, topOnly, from, rivals);
-        if (found.isPresent()) {
+        Found found = findLines(parts, wanted, null, topOnly, from, rivals);
+        if (found != null && !found.runningHeader()) {
             return found;
         }
         // "Chapter 3: Data Preparation" in the contents, "3" and "Data Preparation" on the page.
         Numbering numbering = Numbering.of(title);
         if (numbering != null && normalise(numbering.rest()).length() >= MIN_BARE_TITLE) {
-            return findLines(parts, normalise(numbering.rest()), numbering.number(), topOnly, from, rivals);
+            Found numbered = findLines(parts, normalise(numbering.rest()), numbering.number(), topOnly, from, rivals);
+            if (numbered != null && !numbered.runningHeader()) {
+                return numbered;
+            }
+            if (found == null) {
+                found = numbered;
+            }
         }
-        return OptionalInt.empty();
+        return found;
     }
 
     /** A title that starts with a chapter word and number, or a section number; {@code number} is null for the latter. */
@@ -236,8 +258,9 @@ final class SectionMapper {
      * equal {@code wanted}; see {@link #findHeading}. With {@code number} (the chapter number the contents names) a
      * line above the heading that is that bare number, or a "Chapter 3" line, belongs to the heading.
      */
-    private static OptionalInt findLines(Lines parts, String wanted, String number, boolean topOnly, int from,
+    private static Found findLines(Lines parts, String wanted, String number, boolean topOnly, int from,
             List<String> rivals) {
+        Found header = null;
         List<String> lines = parts.text();
         List<Integer> starts = parts.starts();
         int limit = topOnly ? Math.min(lines.size(), TOP_LINES) : lines.size();
@@ -257,8 +280,12 @@ final class SectionMapper {
                 boolean exact = text.equals(wanted);
                 boolean trailing = i < 5 && text.startsWith(wanted)
                         && RUNNING_NUMBER.matcher(text.substring(wanted.length())).matches();
-                if (exact || trailing) {
-                    return OptionalInt.of(withLabel(lines, starts, i, number, from));
+                if (exact) {
+                    return new Found(withLabel(lines, starts, i, number, from), false);
+                }
+                if (trailing && header == null) {
+                    // the title and a number: the page's running header unless a line of its own follows
+                    header = new Found(starts.get(i), true);
                 }
                 if (text.length() > wanted.length() + 8) {
                     break;
@@ -273,11 +300,11 @@ final class SectionMapper {
                 String line = normalise(lines.get(i));
                 if (line.startsWith(wanted) && rivals.stream().noneMatch(
                         r -> r.length() > wanted.length() && r.startsWith(wanted) && line.startsWith(r))) {
-                    return OptionalInt.of(withLabel(lines, starts, i, number, from));
+                    return new Found(withLabel(lines, starts, i, number, from), false);
                 }
             }
         }
-        return OptionalInt.empty();
+        return header;
     }
 
     /**
@@ -482,10 +509,15 @@ final class SectionMapper {
             rivals.remove(wanted[i]);
             OptionalInt found;
             StartBasis how = StartBasis.HEADING;
+            boolean header = false;
             if (basis[i] == PageBasis.HEADING) {
-                found = findHeading(text.text(p), title, true, from, rivals);
+                Found match = findDetailed(text.text(p), title, true, from, rivals);
+                found = match == null ? OptionalInt.empty() : OptionalInt.of(match.offset());
+                header = match != null && match.runningHeader();
             } else {
-                found = findHeading(text.text(p), title, false, from, rivals);
+                Found match = findDetailed(text.text(p), title, false, from, rivals);
+                found = match == null ? OptionalInt.empty() : OptionalInt.of(match.offset());
+                header = match != null && match.runningHeader();
                 if (found.isEmpty() && entries.get(i).anchor() != null) {
                     found = findAnchor(text.text(p), entries.get(i).anchor(), from);
                     how = StartBasis.POSITION;
@@ -507,7 +539,7 @@ final class SectionMapper {
             }
             page[i] = p;
             long start = pages.get(p - 1).charStart() + (found.isPresent() ? found.getAsInt() : 0);
-            startBasis[i] = found.isPresent() ? how : StartBasis.PAGE_START;
+            startBasis[i] = found.isPresent() && !header ? how : StartBasis.PAGE_START;
             if (p == previousPage) {
                 start = Math.max(start, previousChar);
             }
@@ -566,12 +598,13 @@ final class SectionMapper {
         }
         boolean[] changed = {false};
         List<Integer> order = new ArrayList<>(n);
-        sortChildren(entries, parent, end, -1, 0, n, order, changed);
+        Entry[] unplaced = new Entry[n];
+        sortChildren(entries, parent, end, -1, 0, n, order, changed, unplaced);
         if (!changed[0]) {
             return entries;
         }
         List<Entry> sorted = new ArrayList<>(n);
-        order.forEach(i -> sorted.add(entries.get(i)));
+        order.forEach(i -> sorted.add(unplaced[i] != null ? unplaced[i] : entries.get(i)));
         return sorted;
     }
 
@@ -584,14 +617,41 @@ final class SectionMapper {
         return false;
     }
 
+    private static int lowestPageOfOthers(List<Entry> entries, int[] end, int from, int to, int except) {
+        int lowest = Integer.MAX_VALUE;
+        for (int i = from; i < to; i = end[i]) {
+            if (i == except) {
+                continue;
+            }
+            for (int k = i; k < end[i]; k++) {
+                Integer page = entries.get(k).pdfPage();
+                if (page != null) {
+                    lowest = Math.min(lowest, page);
+                    break;
+                }
+            }
+        }
+        return lowest;
+    }
+
     private static void sortChildren(List<Entry> entries, int[] parent, int[] end, int owner, int from, int to,
-            List<Integer> order, boolean[] changed) {
+            List<Integer> order, boolean[] changed, Entry[] unplaced) {
         List<int[]> blocks = new ArrayList<>(); // {first index, key page}
         int previousKey = 0;
         for (int i = from; i < to; i = end[i]) {
             Integer key = null;
             for (int k = i; k < end[i] && key == null; k++) {
                 key = entries.get(k).pdfPage();
+            }
+            Integer own = entries.get(i).pdfPage();
+            if (own != null && blocks.size() >= OUTLIER_SIBLINGS && own < lowestPageOfOthers(entries, end, from, to, i)) {
+                // A page before the pages of all the other bookmarks of the list, listed after at least
+                // OUTLIER_SIBLINGS of them (page 1 in the middle of a chapter list), is not a misplaced bookmark
+                // but a wrong one: it stays where it is, without a page, and is found like an entry that has none.
+                Entry e = entries.get(i);
+                unplaced[i] = new Entry(e.title(), e.level(), e.printedLabel(), null, e.anchor());
+                changed[0] = true;
+                key = null;
             }
             previousKey = key != null ? key : previousKey;
             blocks.add(new int[] {i, previousKey});
@@ -604,7 +664,7 @@ final class SectionMapper {
         for (int[] block : sorted) {
             int i = block[0];
             order.add(i);
-            sortChildren(entries, parent, end, i, i + 1, end[i], order, changed);
+            sortChildren(entries, parent, end, i, i + 1, end[i], order, changed, unplaced);
         }
     }
 

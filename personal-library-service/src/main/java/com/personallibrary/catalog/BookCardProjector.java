@@ -34,7 +34,8 @@ class BookCardProjector {
                 INSERT INTO book_card (book_id, title, subtitle, authors, author_ids, original_filename, page_count,
                                        status, identification_state, has_cover, language, published_year,
                                        title_search, authors_search, search_tsv, symbol_terms,
-                                       catalog_ready_at, created_at, questions_ready_at, questions_space)
+                                       catalog_ready_at, created_at, questions_ready_at, questions_space,
+                                       questions_empty)
                 SELECT b.id, b.title, b.subtitle, au.names, au.ids, b.original_filename, b.page_count,
                        b.indexing_status, b.identification_state,
                        EXISTS (SELECT 1 FROM book_image i WHERE i.book_id = b.id AND i.kind = 'COVER'),
@@ -45,7 +46,8 @@ class BookCardProjector {
                        || setweight(to_tsvector('simple', unaccent(coalesce(b.subtitle, ''))), 'C'),
                        book_card_symbol_terms(b.title || ' ' || coalesce(b.subtitle, '') || ' '
                                               || array_to_string(au.names, ' ')),
-                       b.catalog_ready_at, b.created_at, q.ready_at, q.space_key
+                       b.catalog_ready_at, b.created_at, q.ready_at, q.space_key,
+                       coalesce(q.empty, false)
                 FROM book b
                 LEFT JOIN book_question_readiness q ON q.book_id = b.id
                 CROSS JOIN LATERAL (
@@ -62,7 +64,8 @@ class BookCardProjector {
                     title_search = EXCLUDED.title_search, authors_search = EXCLUDED.authors_search,
                     search_tsv = EXCLUDED.search_tsv, symbol_terms = EXCLUDED.symbol_terms,
                     catalog_ready_at = EXCLUDED.catalog_ready_at,
-                    questions_ready_at = EXCLUDED.questions_ready_at, questions_space = EXCLUDED.questions_space
+                    questions_ready_at = EXCLUDED.questions_ready_at, questions_space = EXCLUDED.questions_space,
+                    questions_empty = EXCLUDED.questions_empty
                 RETURNING (xmax = 0) AS created""")
                 .param("id", event.bookId().value()).query(Boolean.class).optional().orElse(false);
         if (created) {

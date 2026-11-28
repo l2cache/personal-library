@@ -1,7 +1,7 @@
 # Embedding spaces and the passage index
 
 Embeddings of chunks, the embedding space that keeps vectors of different models apart, the per-space HNSW index, the
-readiness of a book for questions, and how embedding is structured so that Step 09 can add the batch route. Module
+readiness of a book for questions, and how embedding is structured so that another way of obtaining vectors (a vendor batch) can replace one step. Module
 `processing` (with `EmbeddingGateway` of `model` and `PassageSearch` of `retrieval`). Chunks are in
 [chunking.md](chunking.md); the vendors are in [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md).
 
@@ -65,7 +65,7 @@ readiness when new chunks lack vectors and gets it back when they are embedded; 
 
 ## Embedding: plan, obtain, store
 
-`EMBED` is three steps with a seam between each, so the batch route of Step 09 replaces only the middle one:
+`EMBED` is three steps with a seam between each, so a batch route replaces only the middle one:
 
 1. **Plan** (`EmbeddingPlanner`, pure): the chunks without a vector in the space, in order, grouped into requests of at
    most `min(embed-batch-texts, vendor max texts)` texts and `min(embed-batch-tokens, vendor max request tokens)`
@@ -78,7 +78,31 @@ readiness when new chunks lack vectors and gets it back when they are embedded; 
    was deleted meanwhile and one that is already embedded) and refreshes the counters. A crash after a request loses at
    most that request, and the next run embeds only what is still missing.
 
-`EMBED` fails (and is retried) if a chunk still lacks its vector after the run. No embedding request is made for a chunk
+`EMBED` fails (and is retried) if a chunk still lacks its vector after the run.
+
+### When the embedding service does not answer
+
+`EmbedStage.obtain` sorts a vendor failure by what the owner can do about it:
+
+- **Key or model wrong** (`VENDOR_AUTH_FAILED`, model not in the catalog): `StageFatalException`, the stage is `FAILED` at
+  once with "The embedding service voyage rejected the API key. Fix the key (PL_VOYAGE_API_KEY) and press Retry."; the retry
+  button queues it again.
+- **Outage, rate limit, timeout** (`VENDOR_RATE_LIMITED`, `MODEL_VENDOR_UNAVAILABLE`, `MODEL_CALL_FAILED`,
+  `MODEL_CALL_TIMEOUT`): `StageWaitingException`. The job goes back to `PENDING` without using an attempt; its summary reads
+  "Waiting: the embedding service ... is not answering (...)", `processing_job.waiting_since` keeps the first moment, and
+  the next try comes after half the time waited (at least `personal-library.processing.waiting-min-delay` 30 s, at most
+  `waiting-max-delay` 15 min). After `waiting-horizon` (12 h) the stage fails with the reason and "gave up after waiting".
+  The book shows "indexing" meanwhile, and the vectors already stored stay.
+- Anything else is an ordinary failed attempt (3 attempts, backoff).
+
+### Readiness and the active space
+
+The readiness a card shows is the one in the **active** space. At startup (`ProcessingStarter.reconcileReadiness`) every
+chunked book's counts are recalculated before its jobs are queued: a book with no vectors in the new active space (a key
+was added, the model changed) loses its "ready" mark at once and `EMBED` (outdated) is queued for it, so the card says
+pending until the additional indexing is done. A book that has a chunk set with no chunk (only contents and index
+sections, or blank text) is `book_question_readiness.empty = true`: the API says `questions.empty` (`indexing`:
+`nothingToIndex`), and the badge shows "Catalogued - nothing to index" instead of waiting forever. No embedding request is made for a chunk
 that has a vector in the space, which is the **content-hash memo**: unchanged text keeps its chunk id (see
 [chunking.md](chunking.md)) and so its vector.
 

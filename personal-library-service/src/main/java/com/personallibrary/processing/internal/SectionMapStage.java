@@ -99,7 +99,7 @@ class SectionMapStage implements Stage {
 
     @Override
     public int version() {
-        return 3;
+        return 4;
     }
 
     /** The pages of the active text and what the mapper needs of them. */

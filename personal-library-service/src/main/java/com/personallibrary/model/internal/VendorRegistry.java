@@ -68,7 +68,8 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
         }
         if (voyage.hasKey()) {
             embeddings.put(VoyageEmbeddingVendor.KEY, new VoyageEmbeddingVendor(voyage.apiKey(), voyage.baseUrl(),
-                    voyage.timeout(), voyage.maxRetries(), java.time.Duration.ofSeconds(2)));
+                    voyage.timeout(), voyage.maxRetries(), java.time.Duration.ofSeconds(2),
+                    voyage.tokensPerMinute()));
         }
         decisions.put(StubVendor.KEY, stubDecisions);
         generation.put(StubVendor.KEY, stub);

@@ -157,7 +157,11 @@ second one, and an entry whose page is known is never unresolved because its hea
    digits (a heading run into its text). A line that begins with the longer title of another entry on the same page is
    not the heading of the shorter one ("Memory" is not "Memory systems"). An entry looks for its heading after the
    heading of the entry before it on the same page, so two sections never claim one line. A short "Chapter 3" line
-   right above the heading belongs to it. A heading may be wrapped over `SectionMapper.MAX_HEADING_LINES` text lines,
+   right above the heading belongs to it. **A running header is not a heading**: a page that begins with a line "Summary 69"
+   (the title and the page number, repeated on every page of the chapter) has the real heading further down; the exact
+   standalone heading is preferred, and the title-plus-number line is used only when nothing else on the page matches. A
+   section placed on such a header is reported as `PAGE_START`, not `HEADING`. The chunker removes the furniture lines
+   (see [chunking.md](chunking.md)) so they are not in any passage. A heading may be wrapped over `SectionMapper.MAX_HEADING_LINES` text lines,
    blank lines between them do not count. A title that starts with a chapter word and number, or a section number
    ("Chapter 3: Data Preparation", "3. Data Preparation") is looked for first as written and then without that
    prefix; found without it, a line above the heading that is the bare chapter number the title names (not another
@@ -217,7 +221,7 @@ reused when the text they were given is unchanged, so an unchanged text costs no
 ran with (set when it is claimed, and when it is created); when the code's version is higher, the next queueing of the
 book's jobs (startup, upload) runs the stage and the stages behind it again. A stage that failed or was blocked at the
 current version is not queued again by that; the retry endpoint does that. `TOC_LOCATE` and `TOC_PARSE` are at
-version 2, `SECTION_MAP` at version 3: books processed before the tie-break, batching, coverage and the heading rules
+version 2, `SECTION_MAP` at version 4: books processed before the tie-break, batching, coverage and the heading rules
 above existed get them on the next start. `EXTRACT_TEXT` takes its version from the extractor's output version
 (`PdfTextExtractor.OUTPUT_VERSION`, see [text-extraction.md](text-extraction.md)), so a book whose text was
 extracted by an older layout is extracted again together with every stage behind it. Raise a version when a stage's

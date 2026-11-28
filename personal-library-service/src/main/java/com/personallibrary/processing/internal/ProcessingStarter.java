@@ -23,10 +23,35 @@ class ProcessingStarter {
 
     private final JobEngine engine;
     private final IndexingProgress catalog;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.personallibrary.processing.EmbeddingSpaces spaces;
+    private final EmbeddingStates states;
+    private final org.springframework.transaction.support.TransactionTemplate transaction;
 
-    ProcessingStarter(JobEngine engine, IndexingProgress catalog) {
+    ProcessingStarter(JobEngine engine, IndexingProgress catalog, org.springframework.jdbc.core.JdbcTemplate jdbc,
+            com.personallibrary.processing.EmbeddingSpaces spaces, EmbeddingStates states,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.engine = engine;
         this.catalog = catalog;
+        this.jdbc = jdbc;
+        this.spaces = spaces;
+        this.states = states;
+        this.transaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+    }
+
+    /**
+     * The readiness a book shows is the one in the ACTIVE embedding space. After the active space changed (a key was
+     * added, the model was switched) a book that is ready in the old space is not ready in the new one: the card says
+     * so before its additional indexing ({@code EmbedStage.outdated}) has run.
+     */
+    void reconcileReadiness(com.personallibrary.shared.BookId bookId) {
+        transaction.executeWithoutResult(status -> {
+            boolean chunked = Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM chunk_set WHERE book_id = ?)", Boolean.class, bookId.value()));
+            if (chunked) {
+                states.refresh(jdbc, bookId, spaces.active());
+            }
+        });
     }
 
     @ApplicationModuleListener
@@ -45,6 +70,7 @@ class ProcessingStarter {
         try {
             for (var book : catalog.catalogReadyBooks()) {
                 try {
+                    reconcileReadiness(book.bookId());
                     engine.enqueue(book.bookId(), book.indexingMode());
                     visited++;
                 } catch (RuntimeException e) {

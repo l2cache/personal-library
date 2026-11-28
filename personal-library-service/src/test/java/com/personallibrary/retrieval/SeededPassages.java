@@ -5,13 +5,13 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Seeds books, chunks and embeddings straight into the tables, in a space of the test's own. */
-final class SeededPassages {
+public final class SeededPassages {
 
     private SeededPassages() {
     }
 
     /** Registers an inactive space with its partial HNSW index, as {@code EmbeddingSpaces} does. */
-    static int space(JdbcTemplate jdbc, String key, int dimensions) {
+    public static int space(JdbcTemplate jdbc, String key, int dimensions) {
         int id = jdbc.queryForObject("""
                 INSERT INTO embedding_space (key, vendor, model, dimensions, status)
                 VALUES (?, 'test', ?, ?, 'INACTIVE') RETURNING id""", Integer.class, key, key, dimensions);
@@ -20,7 +20,7 @@ final class SeededPassages {
         return id;
     }
 
-    static UUID book(JdbcTemplate jdbc) {
+    public static UUID book(JdbcTemplate jdbc) {
         UUID blob = UUID.randomUUID();
         UUID book = UUID.randomUUID();
         String hash = blob.toString().replace("-", "") + blob.toString().replace("-", "");
@@ -37,7 +37,7 @@ final class SeededPassages {
      * A chunk of a book; {@code vector} is the text form {@code [1,0,0]}. The core of chunk n is
      * {@code n*100 .. n*100+100}.
      */
-    static UUID chunk(JdbcTemplate jdbc, UUID book, int ordinal, String kind, String text, int spaceId,
+    public static UUID chunk(JdbcTemplate jdbc, UUID book, int ordinal, String kind, String text, int spaceId,
             String vector) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
@@ -54,7 +54,7 @@ final class SeededPassages {
     }
 
     /** Marks the book's set and its state in the space: ready when {@code ready}. */
-    static void state(JdbcTemplate jdbc, UUID book, int spaceId, long generation, boolean ready) {
+    public static void state(JdbcTemplate jdbc, UUID book, int spaceId, long generation, boolean ready) {
         int total = jdbc.queryForObject("SELECT count(*) FROM chunk WHERE book_id = ?", Integer.class, book);
         jdbc.update("""
                 INSERT INTO chunk_set (book_id, text_generation, tree_built_at, fingerprint, chunk_count, token_count)
