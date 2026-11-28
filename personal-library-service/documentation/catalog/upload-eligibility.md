@@ -55,7 +55,8 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 |---|---|
 | `GET /api/books` | Every book, newest first |
 | `GET /api/books/{id}` | One book; `404 BOOK_NOT_FOUND` |
-| `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file |
+| `GET /api/books/{id}/pages` | Printed page labels, see [file-streaming.md](file-streaming.md) |
+| `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file (details: [file-streaming.md](file-streaming.md)) |
 
 `BookDetail` fields: id, originalFilename, pageCount, sizeBytes, sha256, indexingStatus, createdAt. The OpenAPI
 convention (every field required unless `@Schema(nullable = true)`) applies; see

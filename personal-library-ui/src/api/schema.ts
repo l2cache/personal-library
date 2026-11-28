@@ -53,6 +53,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Printed page labels declared by the PDF */
+        get: operations["pages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/file": {
         parameters: {
             query?: never;
@@ -94,6 +111,11 @@ export interface components {
             pgvectorVersion: string;
             modelProfile: string;
             activeProfiles: string[];
+        };
+        PageLabelsResponse: {
+            /** @enum {string} */
+            source: "PDF_PAGE_LABELS" | "NONE";
+            labels: (string | null)[];
         };
     };
     responses: never;
@@ -189,6 +211,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    pages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageLabelsResponse"];
                 };
             };
         };

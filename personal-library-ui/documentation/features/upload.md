@@ -14,7 +14,7 @@ Adding PDFs and the plain list of uploaded books. Code in `src/features/upload` 
 ## Behaviour
 
 - `LibraryPage` opens the dialog from "Add book". It shows "No books yet" for an empty library, otherwise a table
-  (`data-testid="book-list"`) with file name, pages, size and a Download link
+  (`data-testid="book-list"`) with file name, pages, size and a Read link (opens the reader, see [reader.md](reader.md)) and a Download link
   (`/api/books/{id}/file?download=true`, the browser saves the original PDF).
 - `UploadDialog` enables Upload once a file is chosen. The upload is `multipart/form-data` with the single part
   `file`, sent with `XMLHttpRequest` (not `fetch`) because only XHR reports upload progress. On success the `books`

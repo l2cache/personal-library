@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import com.personallibrary.catalog.Book;
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.BookService.BookWithFile;
+import com.personallibrary.catalog.PageLabelService;
 import com.personallibrary.catalog.UploadRejectedException;
 import com.personallibrary.catalog.UploadRejectedException.Reason;
 import com.personallibrary.catalog.UploadService;
@@ -41,10 +42,12 @@ class BookController {
 
     private final UploadService uploads;
     private final BookService books;
+    private final PageLabelService pageLabels;
 
-    BookController(UploadService uploads, BookService books) {
+    BookController(UploadService uploads, BookService books, PageLabelService pageLabels) {
         this.uploads = uploads;
         this.books = books;
+        this.pageLabels = pageLabels;
     }
 
     @Operation(summary = "Uploads a PDF", responses = @ApiResponse(responseCode = "201", description = "Created"))
@@ -70,6 +73,12 @@ class BookController {
     @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     BookDetail get(@PathVariable UUID id) {
         return BookDetail.of(books.get(new BookId(id)));
+    }
+
+    @Operation(summary = "Printed page labels declared by the PDF")
+    @GetMapping(path = "/{id}/pages", produces = MediaType.APPLICATION_JSON_VALUE)
+    PageLabelsResponse pages(@PathVariable UUID id) {
+        return PageLabelsResponse.of(pageLabels.get(new BookId(id)));
     }
 
     /**

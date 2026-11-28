@@ -2,6 +2,7 @@ import type { components } from './schema'
 
 export type SystemInfo = components['schemas']['SystemInfo']
 export type BookDetail = components['schemas']['BookDetail']
+export type PageLabels = components['schemas']['PageLabelsResponse']
 
 /** An `application/problem+json` response of the service. */
 export class ApiProblem extends Error {
@@ -89,5 +90,7 @@ export function bookFileUrl(id: string, download = false): string {
 export const api = {
   systemInfo: () => getJson<SystemInfo>('/api/system/info'),
   books: () => getJson<BookDetail[]>('/api/books'),
+  book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
+  pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   uploadBook,
 }

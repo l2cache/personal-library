@@ -18,7 +18,7 @@ scripts/              api-check.mjs
 `App` creates the TanStack `QueryClient` (retries disabled), the Mantine provider (colour scheme follows the OS) and
 the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with the sidebar and a footer.
 
-- Routes: `/` is the library (`features/library/LibraryPage.tsx`); any other path renders `NotFoundPage`. The app opens
+- Routes: `/` is the library (`features/library/LibraryPage.tsx`); `/books/:bookId/read?page=N` is the reader (`features/reader`, see [features/reader.md](features/reader.md)); any other path renders `NotFoundPage`. The app opens
   directly into the library; there is no sign-in.
 - The library page (`features/library`) has an "Add book" button (`features/upload`, see [features/upload.md](features/upload.md)), the empty state "No books yet" and a table of uploaded books.
 - The sidebar links to Library; Conversations, Discovery and Collections are disabled entries without a destination.

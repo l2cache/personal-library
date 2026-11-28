@@ -31,6 +31,16 @@ export function booksHandler(books: BookDetail[] = []) {
   return http.get('/api/books', () => HttpResponse.json(books))
 }
 
+/** Answers `GET /api/books/{id}` and `GET /api/books/{id}/pages` (printed page labels) for the reader. */
+export function readerHandlers(book: BookDetail = sampleBook, labels: (string | null)[] = []) {
+  return [
+    http.get(`/api/books/${book.id}`, () => HttpResponse.json(book)),
+    http.get(`/api/books/${book.id}/pages`, () =>
+      HttpResponse.json({ source: labels.some(Boolean) ? 'PDF_PAGE_LABELS' : 'NONE', labels }),
+    ),
+  ]
+}
+
 /** Answers an upload with the given book (201) or a problem+json rejection. */
 export function uploadHandler(result: BookDetail | { status: number; code: string; detail: string }) {
   return http.post('/api/books', () =>

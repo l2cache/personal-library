@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Route, Routes } from 'react-router'
 import { LibraryPage } from '../features/library/LibraryPage'
+import { ReaderPage } from '../features/reader/ReaderPage'
 import { NotFoundPage } from './NotFoundPage'
 import { Shell } from './Shell'
 
@@ -16,6 +17,7 @@ export function App() {
         <Routes>
           <Route element={<Shell />}>
             <Route index element={<LibraryPage />} />
+            <Route path="books/:bookId/read" element={<ReaderPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Routes>

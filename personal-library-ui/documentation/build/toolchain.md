@@ -72,4 +72,5 @@ context contains only what the build needs (see `.dockerignore`), so `src/api/sc
   off` for `/api/`, and the same `Host` / `X-Forwarded-*` headers for both;
 - the upstream is resolved per request through Docker's resolver (`127.0.0.11`, variable `proxy_pass`), so recreating
   only the service container does not leave nginx with a stale IP;
-- `client_max_body_size 210m` (the upload limit is 200 MiB plus form overhead).
+- `client_max_body_size 210m` (the upload limit is 200 MiB plus form overhead);
+- `.mjs` files are served as `text/javascript` (the pdf.js worker; see [../features/reader.md](../features/reader.md)).

@@ -10,6 +10,8 @@ import java.util.Arrays;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDPageLabelRange;
+import org.apache.pdfbox.pdmodel.common.PDPageLabels;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 
@@ -50,6 +52,31 @@ public final class TestPdfFactory {
                     new AccessPermission());
             policy.setEncryptionKeyLength(128);
             document.protect(policy);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A PDF with {@code romanPages} front pages labelled i, ii, iii, ... followed by {@code arabicPages} pages
+     * labelled 1, 2, 3, ... (the /PageLabels tree has two ranges).
+     */
+    public static byte[] withRomanThenArabicLabels(int romanPages, int arabicPages, String marker) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            for (int i = 0; i < romanPages + arabicPages; i++) {
+                document.addPage(new PDPage());
+            }
+            document.getDocumentInformation().setTitle(marker);
+            PDPageLabels labels = new PDPageLabels(document);
+            PDPageLabelRange roman = new PDPageLabelRange();
+            roman.setStyle(PDPageLabelRange.STYLE_ROMAN_LOWER);
+            labels.setLabelItem(0, roman);
+            PDPageLabelRange arabic = new PDPageLabelRange();
+            arabic.setStyle(PDPageLabelRange.STYLE_DECIMAL);
+            labels.setLabelItem(romanPages, arabic);
+            document.getDocumentCatalog().setPageLabels(labels);
             document.save(out);
             return out.toByteArray();
         } catch (IOException e) {

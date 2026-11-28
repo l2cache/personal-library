@@ -10,4 +10,5 @@ repository `CLAUDE.md`.
 | [architecture/aggregates.md](architecture/aggregates.md) | Adding or changing an aggregate root (ids, `@Version`, auditing, repositories) |
 | [storage/pdf-large-objects.md](storage/pdf-large-objects.md) | Storing, reading or range-reading PDFs; changing `pdf_blob`; anything that touches PostgreSQL large objects |
 | [storage/cache.md](storage/cache.md) | Needing a local file of a PDF (PDFBox); the cache directory, its budget and eviction; the rule that the cache is disposable |
+| [catalog/file-streaming.md](catalog/file-streaming.md) | Changing how the reader gets the PDF (Range semantics) or `GET /api/books/{id}/pages` (printed page labels) |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
