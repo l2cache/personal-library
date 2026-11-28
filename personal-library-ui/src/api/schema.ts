@@ -574,6 +574,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/indexing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_7"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/file": {
         parameters: {
             query?: never;
@@ -670,7 +686,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_7"];
+        get: operations["get_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -909,12 +925,18 @@ export interface components {
             identificationFailure?: string | null;
             /** Format: uuid */
             identificationCallId?: string | null;
+            questions?: components["schemas"]["QuestionReadiness"];
         };
         PageRange: {
             /** Format: int32 */
             from: number;
             /** Format: int32 */
             to: number;
+        };
+        QuestionReadiness: {
+            space: string;
+            /** Format: date-time */
+            readyAt: string;
         };
         ProcessingResponse: {
             /** @enum {string} */
@@ -1204,6 +1226,7 @@ export interface components {
             favorite: boolean;
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
+            questions: components["schemas"]["QuestionReadiness"];
         };
         CollectionBooksResponse: {
             items: components["schemas"]["BookCard"][];
@@ -1236,6 +1259,7 @@ export interface components {
             favorite: boolean;
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
+            questions?: components["schemas"]["QuestionReadiness"];
         };
         DanglingResponse: {
             authorIds: string[];
@@ -1274,6 +1298,31 @@ export interface components {
             /** @enum {string} */
             source: "PDF_PAGE_LABELS" | "HEADER_FOOTER" | "TOC_OFFSET" | "NONE";
             labels: (string | null)[];
+        };
+        IndexingResponse: {
+            chunked: boolean;
+            /** Format: int32 */
+            chunks: number;
+            /** Format: int64 */
+            tokens: number;
+            /** Format: date-time */
+            builtAt?: string | null;
+            spaces: components["schemas"]["SpaceResponse"][];
+        };
+        SpaceResponse: {
+            key: string;
+            vendor: string;
+            model: string;
+            /** Format: int32 */
+            dimensions: number;
+            active: boolean;
+            /** Format: int32 */
+            embeddedChunks: number;
+            /** Format: int32 */
+            totalChunks: number;
+            ready: boolean;
+            /** Format: date-time */
+            readyAt?: string | null;
         };
         BookCollectionsResponse: {
             items: components["schemas"]["CollectionRefResponse"][];
@@ -2393,6 +2442,28 @@ export interface operations {
             };
         };
     };
+    get_7: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingResponse"];
+                };
+            };
+        };
+    };
     file: {
         parameters: {
             query?: {
@@ -2510,7 +2581,7 @@ export interface operations {
             };
         };
     };
-    get_7: {
+    get_8: {
         parameters: {
             query?: never;
             header?: never;

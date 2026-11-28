@@ -68,6 +68,8 @@ export function BookPage() {
             />
             <ReadinessBadge
               catalogReadyAt={book.catalogReadyAt}
+              questions={book.questions}
+              detail
               indexingStatus={book.indexingStatus}
               identificationState={book.identificationState}
             />

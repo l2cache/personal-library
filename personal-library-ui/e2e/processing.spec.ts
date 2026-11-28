@@ -44,10 +44,10 @@ test("the processing panel follows the stages to completion and the reader shows
   const panel = page.getByTestId("processing-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByTestId("processing-progress")).toHaveText(
-    "6 of 6 stages finished",
+    "8 of 8 stages finished",
     { timeout: 60_000 },
   );
-  for (const stage of ["COVER", "EXTRACT_TEXT", "PAGE_LABELS", "TOC_LOCATE", "SECTION_MAP"]) {
+  for (const stage of ["COVER", "EXTRACT_TEXT", "PAGE_LABELS", "TOC_LOCATE", "SECTION_MAP", "CHUNK", "EMBED"]) {
     await expect(
       panel.getByTestId(`stage-${stage}`).getByTestId("stage-status"),
     ).toHaveText("Done");
@@ -58,8 +58,17 @@ test("the processing panel follows the stages to completion and the reader shows
   await expect(
     panel.getByTestId("stage-PAGE_LABELS").getByTestId("stage-detail"),
   ).toContainText("inferred");
+  await expect(
+    panel.getByTestId("stage-CHUNK").getByTestId("stage-detail"),
+  ).toContainText("chunks");
+  await expect(
+    panel.getByTestId("stage-EMBED").getByTestId("stage-detail"),
+  ).toContainText("embedded in");
   await expect(page.getByTestId("readiness-badge")).toHaveText(
-    "Catalogued · text extracted",
+    "Ready for questions",
+  );
+  await expect(page.getByTestId("readiness-detail")).toContainText(
+    "Embedded in",
   );
 
   // The reader's indicator uses the inferred labels: PDF page 5 is printed page 3.
@@ -101,6 +110,6 @@ test('the library badge leaves "processing queued" once processing finished', as
     .getByTestId("book-card")
     .filter({ has: page.locator(`a[href="/books/${bookId}"]`) });
   await expect(card.getByTestId("readiness-badge")).toHaveText(
-    "Catalogued · text extracted",
+    "Ready for questions",
   );
 });

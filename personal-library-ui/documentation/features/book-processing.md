@@ -28,10 +28,14 @@ The "Processing" panel of the book page and the readiness badge that follows pro
   that ended with a fallback result because a vendor call failed (`degradedReason`) shows an orange "Done, degraded"
   badge and the reason under its summary, still counts as finished, and shows "Retry degraded stages" (the same retry
   request) when no stage failed.
-- The badge texts say what is true: "Catalogued · processing queued" (`PENDING`), "· processing" (`RUNNING`), "· waiting
-  for model batch", "· text extracted" (`READY`: every stage finished; it does not claim that the book can be used in chat),
-  "· processing failed", "· no text layer". A stage behind a failed one shows "Waiting for a failed stage". The library list refreshes every 3 seconds while a
+- The badge texts say what is true ([../shared/readiness.md](../shared/readiness.md)): "Catalogued · processing queued"
+  (`PENDING`), "· processing" (`RUNNING`), "· waiting for model batch", "Ready for questions" (`READY` and every passage
+  embedded), "· indexed, not ready for questions" (`READY` without readiness), "· processing failed", "· no text layer". A
+  stage behind a failed one shows "Waiting for a failed stage". The library list refreshes every 3 seconds while a
   listed book is `PENDING` or `RUNNING` (`features/library/useBooks.ts`).
+- The stages "Passages" (`CHUNK`: "n chunks, about t tokens; k kept, n new, r removed") and "Embeddings" (`EMBED`:
+  "n of m chunks embedded in vendor/model (d dimensions): r requests, t tokens", or "no embedding request" when nothing
+  was missing) show their summaries like every stage.
 
 ## Rules
 

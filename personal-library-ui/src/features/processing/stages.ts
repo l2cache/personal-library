@@ -8,6 +8,8 @@ const LABELS: Record<string, string> = {
   TOC_LOCATE: 'Locate table of contents',
   TOC_PARSE: 'Read table of contents',
   SECTION_MAP: 'Chapters and sections',
+  CHUNK: 'Passages',
+  EMBED: 'Embeddings',
 }
 
 export function stageLabel(stage: string): string {
