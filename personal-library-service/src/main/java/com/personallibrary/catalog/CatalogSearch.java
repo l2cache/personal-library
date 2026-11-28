@@ -12,8 +12,11 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -59,6 +62,14 @@ public class CatalogSearch {
         }
     }
 
+    /** Which of the asked author, tag and category ids exist. */
+    public record References(Set<UUID> authorIds, Set<UUID> tagIds, Set<UUID> categoryIds) {
+    }
+
+    /** A statement that selects book ids, with its bound parameters. */
+    public record IdSelect(String sql, java.util.Map<String, Object> params) {
+    }
+
     /** The criteria as they are evaluated (dangling ids removed) and what was removed. */
     public record Resolved(CatalogCriteria criteria, Dangling dangling) {
     }
@@ -81,6 +92,22 @@ public class CatalogSearch {
      */
     public static CatalogSort defaultSort(CatalogCriteria criteria) {
         return !CatalogCriteriaSql.parse(criteria.text()).isEmpty() ? CatalogSort.RELEVANCE : CatalogSort.ADDED;
+    }
+
+    /**
+     * Which of these ids exist: one query per kind, however many criteria they come from (a caller that checks many
+     * saved criteria gathers their ids first).
+     */
+    public References existing(Set<UUID> authorIds, Set<UUID> tagIds, Set<UUID> categoryIds) {
+        return new References(existingAuthors(authorIds),
+                tagIds.isEmpty() ? Set.of() : references.existingTags(tagIds),
+                categoryIds.isEmpty() ? Set.of() : references.existingCategories(categoryIds));
+    }
+
+    /** The ids of the criteria that are not among the {@code existing} ones. */
+    public static Dangling danglingOf(CatalogCriteria criteria, References existing) {
+        return new Dangling(missing(criteria.authorIds(), existing.authorIds()),
+                missing(criteria.tagIds(), existing.tagIds()), missing(criteria.categoryIds(), existing.categoryIds()));
     }
 
     /** Removes the ids that no longer exist from the criteria and reports them. */
@@ -118,6 +145,55 @@ public class CatalogSearch {
         CatalogCriteriaSql.Fragment filter = CatalogCriteriaSql.of(resolve(requested).criteria());
         return jdbc.sql("SELECT count(*) FROM book_card c WHERE " + filter.where()).params(filter.params())
                 .query(Long.class).single();
+    }
+
+    /**
+     * The ids of every catalog-ready book that matches (dangling ids ignored), newest first, as a snapshot list. For
+     * large libraries prefer {@link #bookIdSelect}, which keeps the ids in the database.
+     */
+    public List<UUID> bookIds(CatalogCriteria requested) {
+        return bookIdsOf(resolve(requested).criteria());
+    }
+
+    /** {@link #bookIds} for criteria the caller knows to be free of dangling ids (no reference check). */
+    public List<UUID> bookIdsOf(CatalogCriteria criteria) {
+        CatalogCriteriaSql.Fragment filter = CatalogCriteriaSql.of(criteria);
+        return jdbc.sql("SELECT c.book_id FROM book_card c WHERE " + filter.where()
+                + " ORDER BY c.created_at DESC, c.book_id DESC").params(filter.params()).query(UUID.class).list();
+    }
+
+    /** {@link #count} for criteria the caller knows to be free of dangling ids (no reference check). */
+    public long countOf(CatalogCriteria criteria) {
+        CatalogCriteriaSql.Fragment filter = CatalogCriteriaSql.of(criteria);
+        return jdbc.sql("SELECT count(*) FROM book_card c WHERE " + filter.where()).params(filter.params())
+                .query(Long.class).single();
+    }
+
+    /**
+     * {@code SELECT c.book_id FROM book_card c WHERE ...} for the criteria exactly as given (the caller deals with
+     * dangling ids), every parameter name starting with {@code paramPrefix}, to be embedded in another statement.
+     */
+    public IdSelect bookIdSelect(CatalogCriteria criteria, String paramPrefix) {
+        CatalogCriteriaSql.Fragment filter = CatalogCriteriaSql.of(criteria, paramPrefix);
+        return new IdSelect("SELECT c.book_id FROM book_card c WHERE " + filter.where(), filter.params());
+    }
+
+    /**
+     * The cards of the given books, in the order of {@code bookIds}; a book without a card (not catalog-ready, or
+     * unknown) is left out.
+     */
+    public List<BookCard> cards(List<UUID> bookIds) {
+        if (bookIds.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, BookCard> byId = new HashMap<>();
+        jdbc.sql("SELECT " + COLUMNS + " FROM book_card c WHERE c.book_id = ANY (CAST(:ids AS uuid[]))")
+                .param("ids", SqlArrays.uuids(bookIds)).query((rs, row) -> {
+                    BookCard card = card(rs);
+                    byId.put(card.id(), card);
+                    return null;
+                }).list();
+        return bookIds.stream().map(byId::get).filter(Objects::nonNull).toList();
     }
 
     /**

@@ -1,5 +1,20 @@
-import { Alert, Anchor, Button, FileInput, Group, Loader, Modal, NativeSelect, Progress, Stack, TagsInput, Text, TextInput } from '@mantine/core'
+import {
+  Alert,
+  Anchor,
+  Button,
+  FileInput,
+  Group,
+  Loader,
+  Modal,
+  NativeSelect,
+  Progress,
+  Stack,
+  TagsInput,
+  Text,
+  TextInput,
+} from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { refreshSmartCollections } from '../../shared/collectionRefresh'
 import { queryKeys } from '../../shared/queryKeys'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -37,6 +52,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: queryKeys.books })
+      refreshSmartCollections(queryClient)
     },
     onSettled: () => setIdentifying(false),
   })
@@ -168,11 +184,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               <Button variant="default" onClick={close}>
                 {identifying ? 'Close' : 'Cancel'}
               </Button>
-              <Button
-                disabled={file === null}
-                loading={upload.isPending}
-                onClick={() => file && upload.mutate(file)}
-              >
+              <Button disabled={file === null} loading={upload.isPending} onClick={() => file && upload.mutate(file)}>
                 Upload
               </Button>
             </Group>

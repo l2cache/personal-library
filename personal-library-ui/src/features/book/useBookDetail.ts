@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { refreshSmartCollections } from '../../shared/collectionRefresh'
 import { queryKeys } from '../../shared/queryKeys'
 import { api, type BookPatch } from '../../api/client'
 
@@ -18,6 +19,7 @@ export function useUpdateBook(bookId: string, version: number) {
     onSuccess: async (book) => {
       queryClient.setQueryData(queryKeys.book(bookId), book)
       await queryClient.invalidateQueries({ queryKey: queryKeys.bookLists })
+      refreshSmartCollections(queryClient)
     },
   })
 }

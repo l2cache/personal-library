@@ -1,5 +1,6 @@
 import type { RouteObject } from 'react-router'
 import { bookFeature } from '../features/book/routes'
+import { collectionsFeature } from '../features/collections/routes'
 import { libraryFeature } from '../features/library/routes'
 import { organizationFeature } from '../features/organization/routes'
 import { readerFeature } from '../features/reader/routes'
@@ -28,6 +29,7 @@ export interface Feature {
 const features: Feature[] = [
   libraryFeature,
   organizationFeature,
+  collectionsFeature,
   bookFeature,
   readerFeature,
   llmCallsFeature,

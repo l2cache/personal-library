@@ -15,6 +15,7 @@ repository `CLAUDE.md`.
 | [catalog/catalog-search.md](catalog/catalog-search.md) | Changing `GET /api/books` (criteria, sorting, cursors), the `book_card` table and its search columns, browse by author; evaluating a criteria object from another module |
 | [organization/tags-categories.md](organization/tags-categories.md) | Changing tags (owner and model, removal rules), the two-level category taxonomy, or their endpoints; assigning model tags |
 | [organization/reading-state.md](organization/reading-state.md) | Changing favourites or reading status |
+| [organization/collections.md](organization/collections.md) | Changing manual or smart collections, their endpoints or storage; resolving which books a collection holds from another module (`CollectionMembership`) |
 | [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
 | [processing/pipeline-and-jobs.md](processing/pipeline-and-jobs.md) | Changing the job engine, leases, retries or the book's indexing status; adding a pipeline stage; the processing endpoints |

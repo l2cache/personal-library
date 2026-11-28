@@ -18,12 +18,15 @@
 query parameters; its JSON form (only non-empty components, sets sorted, so equal criteria serialise equally) carries a
 `version` (currently 1). The reader is tolerant: unknown properties and null set elements are ignored, a missing
 version is the current one, and a newer version is `400 CRITERIA_INVALID`. Control characters are removed from `text`.
-`CatalogSearch.search(criteria, sort, cursor, limit)` and `count(criteria)` are the entry points for any module.
+`CatalogSearch.search(criteria, sort, cursor, limit)`, `count(criteria)`, `bookIds(criteria)` (every matching id, newest first) and `cards(ids)` (cards in the order given) are the entry points for any module; smart collections ([../organization/collections.md](../organization/collections.md)) store criteria and evaluate them through them.
 
 **Dangling ids.** Ids of authors, tags or categories that no longer exist are dropped before evaluation, in `search`
 and `count` alike (`CatalogSearch.resolve`; tags and categories are checked through the `CriteriaReferences` interface
 that `organization` implements). The page response lists them as `dangling{authorIds,tagIds,categoryIds}`, so a client
-can tell the owner that part of a bookmarked search is gone instead of silently returning nothing.
+can tell the owner that part of a bookmarked search is gone instead of silently returning nothing. A saved smart collection
+does the opposite on purpose: any dangling reference makes it hold nothing (see [../organization/collections.md](../organization/collections.md)),
+because a saved collection must never silently widen. `CatalogSearch.existing`, `danglingOf`, `countOf` and `bookIdSelect`
+serve that evaluation in batches.
 
 | Component (parameter) | Meaning |
 |---|---|

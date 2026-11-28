@@ -22,6 +22,14 @@ export type RejectedCategory = components['schemas']['RejectedCategoryResponse']
 export type BookCategories = components['schemas']['BookCategoriesResponse']
 /** Ids of a search that name an author, tag or category that no longer exists; the search ignored them. */
 export type Dangling = components['schemas']['DanglingResponse']
+export type Collection = components['schemas']['CollectionResponse']
+export type CollectionKind = Collection['kind']
+/** OK holds books; NEEDS_ATTENTION (deleted references) and UNREADABLE (stored criteria) hold none until repaired. */
+export type CollectionState = Collection['state']
+/** The criteria of a smart collection as the service stores and returns them. */
+export type CriteriaBody = components['schemas']['CriteriaBody']
+export type CollectionBooksPage = components['schemas']['CollectionBooksResponse']
+export type CollectionRef = components['schemas']['CollectionRefResponse']
 export type AuthorInfo = components['schemas']['AuthorResponse']
 export type AuthorPage = components['schemas']['AuthorPageResponse']
 export type PageLabels = components['schemas']['PageLabelsResponse']
@@ -335,6 +343,53 @@ export const api = {
   /** The authors with these ids (those that exist): how the filter shows the names of ids held in the address. */
   authorsByIds: (ids: string[]) => getJson<AuthorPage>(`/api/authors?${ids.map((id) => `id=${id}`).join('&')}`),
   author: (id: string) => getJson<AuthorInfo>(`/api/authors/${id}`),
+  collections: (kind?: CollectionKind) =>
+    getJson<{ items: Collection[] }>(`/api/collections${kind ? `?kind=${kind}` : ''}`),
+  collection: (id: string) => getJson<Collection>(`/api/collections/${id}`),
+  /** A manual collection (`criteria` absent) or a smart one (`criteria` required). */
+  createCollection: (body: {
+    name: string
+    description?: string | null
+    kind: CollectionKind
+    criteria?: CriteriaBody | null
+  }) =>
+    postJson<Collection>('/api/collections', {
+      description: null,
+      criteria: null,
+      ...body,
+    }),
+  /** A null component leaves the field; criteria only for a smart collection. */
+  updateCollection: (
+    id: string,
+    patch: {
+      name?: string | null
+      description?: string | null
+      criteria?: CriteriaBody | null
+    },
+    /** The version of the collection the change is based on; the service refuses it when the collection moved on. */
+    version?: number,
+  ) =>
+    sendJson<Collection>(
+      'PATCH',
+      `/api/collections/${id}`,
+      { name: null, description: null, criteria: null, ...patch },
+      version === undefined ? {} : { 'If-Match': `"${version}"` },
+    ),
+  deleteCollection: (id: string) => sendNoContent('DELETE', `/api/collections/${id}`),
+  collectionBooks: (id: string, cursor: string | null = null, limit = BOOKS_PAGE_SIZE) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    return getJson<CollectionBooksPage>(`/api/collections/${id}/books?${params.toString()}`)
+  },
+  /** Puts the book into a manual collection (last, or at `position`); a member stays where it is without one. */
+  addToCollection: (id: string, bookId: string, position?: number) =>
+    sendJson<Collection>('PUT', `/api/collections/${id}/books/${bookId}`, {
+      position: position ?? null,
+    }),
+  removeFromCollection: (id: string, bookId: string) =>
+    sendEmpty<Collection>('DELETE', `/api/collections/${id}/books/${bookId}`),
+  /** The manual collections that hold the book. */
+  bookCollections: (bookId: string) => getJson<{ items: CollectionRef[] }>(`/api/books/${bookId}/collections`),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),

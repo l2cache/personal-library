@@ -15,6 +15,7 @@ import {
   type ReadingState,
   type ReadingStatus,
 } from '../../api/client'
+import { refreshSmartCollections } from '../../shared/collectionRefresh'
 import { queryKeys } from '../../shared/queryKeys'
 
 /**
@@ -22,6 +23,8 @@ import { queryKeys } from '../../shared/queryKeys'
  * lists are marked stale (they reload when next shown) instead of being reloaded while the owner is working elsewhere.
  */
 function markListsStale(queryClient: QueryClient) {
+  // smart collections are searches over the same tags and categories: their counts and books may change too
+  refreshSmartCollections(queryClient)
   return queryClient.invalidateQueries({
     queryKey: queryKeys.bookLists,
     refetchType: 'none',

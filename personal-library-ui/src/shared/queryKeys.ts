@@ -31,6 +31,15 @@ export const queryKeys = {
   tagsByIds: (ids: string[]) => ['tags', 'ids', ids] as const,
   /** The category tree. */
   categories: ['categories'] as const,
+  /** Every cached collection query (list, one collection, its books). */
+  collections: ['collections'] as const,
+  /** Every cached list of collections, whatever the kind filter. */
+  collectionLists: ['collections', 'list'] as const,
+  collectionList: (kind: string) => ['collections', 'list', kind] as const,
+  collection: (id: string) => ['collections', 'one', id] as const,
+  collectionBooks: (id: string) => ['collections', 'books', id] as const,
+  /** The manual collections that hold one book. */
+  bookCollections: (bookId: string) => ['books', bookId, 'collections'] as const,
   authorList: (text: string) => ['authors', 'list', text] as const,
   authorsByIds: (ids: string[]) => ['authors', 'ids', ids] as const,
   author: (id: string) => ['authors', 'one', id] as const,

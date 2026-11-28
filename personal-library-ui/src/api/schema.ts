@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/collections/{id}/books/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Puts a book into a manual collection, or moves it inside
+         * @description Idempotent. Without a body or position a new book goes last and a member stays where it is. 409 COLLECTION_NOT_MANUAL for a smart collection.
+         */
+        put: operations["add"];
+        post?: never;
+        /** Takes a book out of a manual collection */
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/categories/{id}/parent": {
         parameters: {
             query?: never;
@@ -121,6 +142,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The collections by name, each with its current book count */
+        get: operations["list_1"];
+        put?: never;
+        /**
+         * Creates a manual collection, or a smart one from catalog criteria
+         * @description A smart collection holds no books: it holds the criteria and its books are whatever they match when it is read. Criteria that filter nothing are refused (COLLECTION_INVALID).
+         */
+        post: operations["create_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/categories": {
         parameters: {
             query?: never;
@@ -131,7 +173,7 @@ export interface paths {
         /** The two-level taxonomy with book counts */
         get: operations["tree"];
         put?: never;
-        post: operations["create_1"];
+        post: operations["create_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -169,7 +211,7 @@ export interface paths {
          * Catalog-ready books that match the criteria, one page at a time
          * @description Every parameter narrows the result. q searches title, subtitle and authors (word beginnings, typo-tolerant); author, category, readingStatus, language and indexingStatus match any of the values given, tag requires all. sort defaults to RELEVANCE with q and ADDED (newest first) without.
          */
-        get: operations["list_1"];
+        get: operations["list_2"];
         put?: never;
         /**
          * Uploads a PDF; the optional JSON part 'metadata' carries what the owner knows
@@ -293,7 +335,7 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
-    "/api/categories/{id}": {
+    "/api/collections/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -303,11 +345,32 @@ export interface paths {
         get: operations["get_1"];
         put?: never;
         post?: never;
-        /** Deletes the category and its subcategories; the books stay in the library */
+        /** Deletes the collection; its books stay in the library */
         delete: operations["delete_1"];
         options?: never;
         head?: never;
+        /**
+         * Renames, describes or (smart collections) changes the criteria
+         * @description Send the version of the collection you loaded as If-Match (an ETag as returned by GET); 412 COLLECTION_VERSION_CONFLICT when it changed since. New criteria must refer only to existing tags, authors and categories (400 CRITERIA_REFERENCE_UNKNOWN lists the others); they are also how a collection that needs attention or is unreadable is repaired.
+         */
         patch: operations["update_1"];
+        trace?: never;
+    };
+    "/api/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_2"];
+        put?: never;
+        post?: never;
+        /** Deletes the category and its subcategories; the books stay in the library */
+        delete: operations["delete_2"];
+        options?: never;
+        head?: never;
+        patch: operations["update_2"];
         trace?: never;
     };
     "/api/books/{id}": {
@@ -317,7 +380,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_2"];
+        get: operations["get_3"];
         put?: never;
         post?: never;
         delete?: never;
@@ -353,7 +416,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_2"];
+        get: operations["list_3"];
         put?: never;
         post?: never;
         delete?: never;
@@ -417,7 +480,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_3"];
+        get: operations["list_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -433,7 +496,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_3"];
+        get: operations["get_4"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/collections/{id}/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The books of the collection, one page at a time
+         * @description A manual collection is in the owner's order and ignores sort. A smart collection is evaluated now by the catalog search (sort as in GET /api/books); dangling lists references of its criteria that no longer exist.
+         */
+        get: operations["books"];
         put?: never;
         post?: never;
         delete?: never;
@@ -449,7 +532,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_4"];
+        get: operations["get_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -527,6 +610,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The manual collections that hold the book */
+        get: operations["ofBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/categories": {
         parameters: {
             query?: never;
@@ -554,7 +654,7 @@ export interface paths {
          * Authors of catalog-ready books with their book counts, by sort name
          * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
          */
-        get: operations["list_4"];
+        get: operations["list_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -603,6 +703,52 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        MembershipRequest: {
+            position?: string | null;
+        };
+        CollectionDanglingResponse: {
+            authorIds: string[];
+            tagIds: string[];
+            categoryIds: string[];
+        };
+        CollectionResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            version: number;
+            name: string;
+            description?: string | null;
+            /** @enum {string} */
+            kind: "MANUAL" | "SMART";
+            /** @enum {string} */
+            state: "OK" | "NEEDS_ATTENTION" | "UNREADABLE";
+            criteria?: components["schemas"]["CriteriaBody"];
+            rawCriteria?: string | null;
+            problem?: string | null;
+            /** Format: int64 */
+            bookCount: number;
+            dangling: components["schemas"]["CollectionDanglingResponse"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CriteriaBody: {
+            /** Format: int32 */
+            version?: number | null;
+            text?: string | null;
+            authorIds?: string[] | null;
+            tagIds?: string[] | null;
+            categoryIds?: string[] | null;
+            readingStatuses?: ("UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED")[] | null;
+            favorite?: boolean | null;
+            languages?: string[] | null;
+            /** Format: int32 */
+            yearFrom?: number | null;
+            /** Format: int32 */
+            yearTo?: number | null;
+            indexingStatuses?: ("PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER")[] | null;
+        };
         CategoryParent: {
             /** Format: uuid */
             parentId?: string | null;
@@ -694,6 +840,13 @@ export interface components {
         RebuildResponse: {
             /** Format: int32 */
             rebuilt: number;
+        };
+        CollectionCreate: {
+            name: string;
+            description?: string | null;
+            /** @enum {string} */
+            kind: "MANUAL" | "SMART";
+            criteria?: components["schemas"]["CriteriaBody"];
         };
         CategoryCreate: {
             name: string;
@@ -815,6 +968,11 @@ export interface components {
         TagPatch: {
             name?: string | null;
             description?: string | null;
+        };
+        CollectionPatch: {
+            name?: string | null;
+            description?: string | null;
+            criteria?: components["schemas"]["CriteriaBody"];
         };
         CategoryPatch: {
             name?: string | null;
@@ -1024,6 +1182,33 @@ export interface components {
             } | null;
             responseText?: string | null;
         };
+        CollectionListResponse: {
+            items: components["schemas"]["CollectionResponse"][];
+        };
+        BookCard: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            originalFilename: string;
+            /** Format: int32 */
+            pageCount: number;
+            /** @enum {string} */
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            /** @enum {string} */
+            identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
+            /** Format: date-time */
+            catalogReadyAt: string;
+            hasCover: boolean;
+            favorite: boolean;
+            /** @enum {string} */
+            readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
+        };
+        CollectionBooksResponse: {
+            items: components["schemas"]["BookCard"][];
+            nextCursor?: string | null;
+            dangling: components["schemas"]["CollectionDanglingResponse"];
+        };
         CategoryTreeResponse: {
             items: components["schemas"]["CategoryResponse"][];
         };
@@ -1088,6 +1273,14 @@ export interface components {
             source: "PDF_PAGE_LABELS" | "HEADER_FOOTER" | "NONE";
             labels: (string | null)[];
         };
+        BookCollectionsResponse: {
+            items: components["schemas"]["CollectionRefResponse"][];
+        };
+        CollectionRefResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         AuthorPageResponse: {
             items: components["schemas"]["AuthorResponse"][];
             nextCursor?: string | null;
@@ -1109,6 +1302,56 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MembershipRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+        };
+    };
     move: {
         parameters: {
             query?: never;
@@ -1324,6 +1567,52 @@ export interface operations {
             };
         };
     };
+    list_1: {
+        parameters: {
+            query?: {
+                kind?: "MANUAL" | "SMART";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionListResponse"];
+                };
+            };
+        };
+    };
+    create_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionCreate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+        };
+    };
     tree: {
         parameters: {
             query?: never;
@@ -1344,7 +1633,7 @@ export interface operations {
             };
         };
     };
-    create_1: {
+    create_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -1394,7 +1683,7 @@ export interface operations {
             };
         };
     };
-    list_1: {
+    list_2: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -1679,7 +1968,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CategoryResponse"];
+                    "application/json": components["schemas"]["CollectionResponse"];
                 };
             };
         };
@@ -1707,6 +1996,76 @@ export interface operations {
     update_1: {
         parameters: {
             query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+        };
+    };
+    get_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+        };
+    };
+    delete_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_2: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 id: string;
@@ -1730,7 +2089,7 @@ export interface operations {
             };
         };
     };
-    get_2: {
+    get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -1800,7 +2159,7 @@ export interface operations {
             };
         };
     };
-    list_2: {
+    list_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -1884,7 +2243,7 @@ export interface operations {
             };
         };
     };
-    list_3: {
+    list_4: {
         parameters: {
             query?: {
                 purpose?: string;
@@ -1918,7 +2277,7 @@ export interface operations {
             };
         };
     };
-    get_3: {
+    get_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -1940,7 +2299,33 @@ export interface operations {
             };
         };
     };
-    get_4: {
+    books: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                sort?: "RELEVANCE" | "ADDED" | "TITLE";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionBooksResponse"];
+                };
+            };
+        };
+    };
+    get_5: {
         parameters: {
             query?: never;
             header?: never;
@@ -2054,6 +2439,28 @@ export interface operations {
             };
         };
     };
+    ofBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookCollectionsResponse"];
+                };
+            };
+        };
+    };
     categories: {
         parameters: {
             query?: never;
@@ -2076,7 +2483,7 @@ export interface operations {
             };
         };
     };
-    list_4: {
+    list_5: {
         parameters: {
             query?: {
                 q?: string;

@@ -15,8 +15,9 @@
   "From the file name".
 - `bookPageSections.ts` - the registry of sections other features contribute; `features/reader/bookPageSection.tsx`
   contributes the "Read" button, `features/organization/bookPageSection.tsx` the favourite, reading status, tags and
-  categories ([organization.md](organization.md)) and `features/processing/bookPageSection.tsx` the Processing panel (see
-  [book-processing.md](book-processing.md)), `features/contents/bookPageSection.tsx` the Contents list: every section with
+  categories ([organization.md](organization.md)), `features/processing/bookPageSection.tsx` the Processing panel (see
+  [book-processing.md](book-processing.md)), `features/collections/bookPageSection.tsx` the collections
+  ([collections.md](collections.md)) and `features/contents/bookPageSection.tsx` the Contents list: every section with
   its printed and PDF page, linking to `/books/:id/read?page=N` (`ContentsPanel.tsx`, `data-testid="contents-panel"`;
   hidden until sections exist).
 - Tests: `BookPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
