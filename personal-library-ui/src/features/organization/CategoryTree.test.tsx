@@ -40,7 +40,10 @@ function renderTree(initial: CategoryNode[]) {
   server.use(
     http.get('/api/categories', () => HttpResponse.json({ items: tree })),
     http.post('/api/categories', async ({ request }) => {
-      const body = (await request.json()) as { name: string; parentId: string | null }
+      const body = (await request.json()) as {
+        name: string
+        parentId: string | null
+      }
       requests.push({ method: 'POST', url: '/api/categories', body })
       const created: CategoryNode = {
         id: `new-${body.name}`,
@@ -56,19 +59,39 @@ function renderTree(initial: CategoryNode[]) {
       return HttpResponse.json(created, { status: 201 })
     }),
     http.delete('/api/categories/:id', ({ params }) => {
-      requests.push({ method: 'DELETE', url: `/api/categories/${params.id as string}` })
+      requests.push({
+        method: 'DELETE',
+        url: `/api/categories/${params.id as string}`,
+      })
       tree = tree.filter((t) => t.id !== params.id)
       return new HttpResponse(null, { status: 204 })
     }),
     http.patch('/api/categories/:id', async ({ request, params }) => {
       const body = (await request.json()) as { name: string }
-      requests.push({ method: 'PATCH', url: `/api/categories/${params.id as string}`, body })
+      requests.push({
+        method: 'PATCH',
+        url: `/api/categories/${params.id as string}`,
+        body,
+      })
       tree = tree.map((t) => (t.id === params.id ? { ...t, name: body.name } : t))
       return HttpResponse.json(tree.find((t) => t.id === params.id))
     }),
+    http.post('/api/categories/:id/shift', async ({ request, params }) => {
+      const body = (await request.json()) as { direction: string }
+      requests.push({
+        method: 'POST',
+        url: `/api/categories/${params.id as string}/shift`,
+        body,
+      })
+      return HttpResponse.json(art)
+    }),
     http.put('/api/categories/:id/parent', async ({ request, params }) => {
       const body = (await request.json()) as { parentId: string | null }
-      requests.push({ method: 'PUT', url: `/api/categories/${params.id as string}/parent`, body })
+      requests.push({
+        method: 'PUT',
+        url: `/api/categories/${params.id as string}/parent`,
+        body,
+      })
       return HttpResponse.json(art)
     }),
   )
@@ -136,7 +159,13 @@ describe('CategoryTree', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(await screen.findByRole('link', { name: 'Arts' })).toBeInTheDocument()
-    expect(requests).toEqual([{ method: 'PATCH', url: `/api/categories/${art.id}`, body: { name: 'Arts' } }])
+    expect(requests).toEqual([
+      {
+        method: 'PATCH',
+        url: `/api/categories/${art.id}`,
+        body: { name: 'Arts' },
+      },
+    ])
   })
 
   it('asks before deleting and keeps the category when cancelled', async () => {
@@ -150,7 +179,9 @@ describe('CategoryTree', () => {
 
     await user.click(screen.getByRole('button', { name: 'Delete Art' }))
     await user.click(screen.getByRole('button', { name: 'Confirm delete Art' }))
-    await within(screen.getByTestId('category-tree')).findByRole('link', { name: 'Science' })
+    await within(screen.getByTestId('category-tree')).findByRole('link', {
+      name: 'Science',
+    })
     expect(requests).toEqual([{ method: 'DELETE', url: `/api/categories/${art.id}` }])
     expect(screen.queryByRole('link', { name: 'Art' })).not.toBeInTheDocument()
   })
@@ -161,7 +192,41 @@ describe('CategoryTree', () => {
 
     await user.selectOptions(await screen.findByLabelText('Move Physics'), 'top')
 
-    expect(requests).toEqual([{ method: 'PUT', url: `/api/categories/${physics.id}/parent`, body: { parentId: null } }])
+    expect(requests).toEqual([
+      {
+        method: 'PUT',
+        url: `/api/categories/${physics.id}/parent`,
+        body: { parentId: null },
+      },
+    ])
+  })
+
+  it('moves a category up and down among its siblings, not past the first or last place', async () => {
+    const requests = renderTree([science, art])
+    const user = userEvent.setup()
+
+    await screen.findByRole('link', { name: 'Science' })
+    expect(screen.getByRole('button', { name: 'Move Science up' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move Art down' })).toBeDisabled()
+    // a subcategory is alone under its category
+    expect(screen.getByRole('button', { name: 'Move Physics up' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move Physics down' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Move Art up' }))
+    await user.click(screen.getByRole('button', { name: 'Move Science down' }))
+
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        url: `/api/categories/${art.id}/shift`,
+        body: { direction: 'UP' },
+      },
+      {
+        method: 'POST',
+        url: `/api/categories/${science.id}/shift`,
+        body: { direction: 'DOWN' },
+      },
+    ])
   })
 
   it('shows the reason when the service refuses a change', async () => {
@@ -169,8 +234,15 @@ describe('CategoryTree', () => {
     server.use(
       http.post('/api/categories', () =>
         HttpResponse.json(
-          { status: 409, code: 'CATEGORY_EXISTS', detail: "'Science' exists already at this level" },
-          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+          {
+            status: 409,
+            code: 'CATEGORY_EXISTS',
+            detail: "'Science' exists already at this level",
+          },
+          {
+            status: 409,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
         ),
       ),
     )

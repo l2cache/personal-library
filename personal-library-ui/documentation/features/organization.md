@@ -23,22 +23,26 @@ How the owner organises books. Code in `src/features/organization`; the grid and
 - **Tags.** Each tag is a badge `<name> · <source>`: `you` for tags the owner attached, `model 83%` (with the model's
   confidence) for tags the model identified (`data-source` is `USER` or `MODEL`). Every badge has a remove button
   (`Remove tag <name>`); a removed model tag is remembered by the service and not assigned again. "Add tag" (suggests
-  existing tags) plus "Add" attaches a tag; adding a tag the book already has does nothing. The editor sends the whole
-  list of names to `PUT /api/books/{id}/tags`. Tags are not edited in the metadata form.
+  existing tags) plus "Add" attaches a tag; adding a tag the book already has does nothing. Each action is one call
+  (`POST /api/books/{id}/tags`, `DELETE .../tags/{tagId}`, `POST .../tags/{tagId}/restore`), never a whole list, and the
+  answer replaces the cached tags, so an out-of-date screen cannot undo a change made elsewhere. Removed model tags are
+  listed under "Removed model tags" with a "Restore tag <name>" button. Tags are not edited in the metadata form.
 - **Categories on a book.** Chips show `Category / Subcategory` and link to the browse page; "Add to category" is a
-  searchable select grouped by category.
+  searchable select grouped by category. Assign, unassign and restore (for removed model categories) are one call each.
 - **Taxonomy editor.** Add a category, then "Add subcategory to <name>" under a category (not under a subcategory);
   Rename, Delete (asks first; a category with subcategories says so) and a "Move <name>" select (a subcategory can go to
-  the top level or to another category; a category with subcategories cannot be moved). Counts come from the service
+  the top level or to another category; a category with subcategories cannot be moved) and up/down buttons ("Move <name>
+  up/down") that reorder among the siblings. Counts come from the service
   (a category counts its subcategories' books). The service's refusal (`CATEGORY_EXISTS`, `CATEGORY_TOO_DEEP`) is shown
   in `data-testid="category-error"`.
 - **`/categories/:categoryId`** shows the books of the category (including its subcategories) with the same grid as the
   library (`BookResults`); a category links its subcategories with their counts.
-- Every mutation refreshes the cached grids (`['books', 'list']`), so favourites, status and filters stay current.
+- Favourite and reading-status changes write the answer into the card in every cached grid page; no page is reloaded.
+  Tag and category changes mark the cached grids stale (they reload when shown again).
 
 ## Rules
 
 - A component that changes favourite, status, tags or categories MUST use the hooks in `useOrganization.ts`. Reason:
-  they refresh the cached grids and vocabulary.
+  they keep the cached grids and vocabulary current.
 - Model-assigned tags and categories need no UI change: they arrive with `source: 'MODEL'` and are shown and removable
   like the owner's.

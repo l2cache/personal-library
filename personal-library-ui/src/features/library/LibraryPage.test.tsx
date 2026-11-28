@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter, useLocation } from 'react-router'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { booksHandler, sampleBook, sampleCard, type BookCard, uploadHandler } from '../../test/handlers'
 import { server } from '../../test/server'
@@ -11,7 +11,13 @@ import { LibraryPage } from './LibraryPage'
 
 function Location() {
   const location = useLocation()
-  return <span data-testid="location">{location.search}</span>
+  const navigate = useNavigate()
+  return (
+    <>
+      <span data-testid="location">{location.search}</span>
+      <button onClick={() => void navigate(-1)}>history back</button>
+    </>
+  )
 }
 
 function renderPage(path = '/') {
@@ -125,15 +131,83 @@ describe('LibraryPage', () => {
       http.put(`/api/books/${sampleCard.id}/reading-state`, async ({ request }) => {
         const body = await request.json()
         sent.push(body)
-        return HttpResponse.json({ favorite: true, readingStatus: 'READING' })
+        return HttpResponse.json({
+          favorite: true,
+          readingStatus: 'READING',
+        })
       }),
     )
     renderPage()
     const user = userEvent.setup()
 
-    await user.click(await screen.findByRole('button', { name: 'Add Domain-Driven Design to favorites' }))
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Add Domain-Driven Design to favorites',
+      }),
+    )
     await user.selectOptions(screen.getByLabelText('Reading status of Domain-Driven Design'), 'READING')
 
     await waitFor(() => expect(sent).toEqual([{ favorite: true }, { readingStatus: 'READING' }]))
+  })
+
+  it('adds a history entry for a filter change, so the back button returns to the previous search', async () => {
+    server.use(booksHandler([sampleCard]))
+    renderPage('/?favorite=true')
+    const user = userEvent.setup()
+    await screen.findByText('Domain-Driven Design')
+
+    await user.click(screen.getByRole('button', { name: 'Filters (1)' }))
+    await user.selectOptions(await screen.findByLabelText('Favorites'), 'false')
+    expect(screen.getByTestId('location')).toHaveTextContent('favorite=false')
+    await user.click(screen.getByRole('button', { name: 'history back' }))
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('favorite=true'))
+  })
+
+  it('tells the owner that deleted tags, authors or categories in the search are ignored', async () => {
+    server.use(
+      http.get('/api/books', () =>
+        HttpResponse.json({
+          items: [sampleCard],
+          nextCursor: null,
+          dangling: { authorIds: [], tagIds: ['gone'], categoryIds: [] },
+        }),
+      ),
+    )
+    renderPage('/?tag=gone')
+
+    expect(await screen.findByTestId('dangling-filters')).toHaveTextContent('1 tag no longer exist')
+  })
+
+  it('updates the card in the cached grid when the favourite is toggled, without reloading the pages', async () => {
+    let listRequests = 0
+    server.use(
+      http.get('/api/books', () => {
+        listRequests++
+        return HttpResponse.json({
+          items: [sampleCard],
+          nextCursor: null,
+          dangling: { authorIds: [], tagIds: [], categoryIds: [] },
+        })
+      }),
+      http.put(`/api/books/${sampleCard.id}/reading-state`, () =>
+        HttpResponse.json({ favorite: true, readingStatus: 'UNREAD' }),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Add Domain-Driven Design to favorites',
+      }),
+    )
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Remove Domain-Driven Design from favorites',
+      }),
+    ).toBeInTheDocument()
+    expect(listRequests).toBe(1)
   })
 })

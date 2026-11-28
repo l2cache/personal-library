@@ -1,5 +1,6 @@
 package com.personallibrary.shared;
 
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -15,7 +16,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 /**
  * Renders every error as {@code application/problem+json}. Each problem carries a {@code code} property:
- * the code of an {@link ApiException}, otherwise the HTTP status name (for example {@code NOT_FOUND}).
+ * the code of an {@link ApiException}, otherwise the HTTP status name (for example {@code NOT_FOUND}). A query
+ * parameter the container cannot decode (invalid UTF-8) is a {@code 400} with the code {@code PARAMETER_INVALID}.
  */
 @RestControllerAdvice
 class ProblemExceptionHandler extends ResponseEntityExceptionHandler {
@@ -28,6 +30,15 @@ class ProblemExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setProperty("code", ex.code());
         ex.properties().forEach(problem::setProperty);
         return ResponseEntity.status(ex.status()).body(problem);
+    }
+
+    /** The container could not decode a query parameter, for example bytes that are not valid UTF-8. */
+    @ExceptionHandler(InvalidParameterException.class)
+    ResponseEntity<ProblemDetail> handleUndecodableParameter(InvalidParameterException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "A request parameter is not valid UTF-8 text or has a malformed escape");
+        problem.setProperty("code", "PARAMETER_INVALID");
+        return ResponseEntity.badRequest().body(problem);
     }
 
     @ExceptionHandler(Exception.class)

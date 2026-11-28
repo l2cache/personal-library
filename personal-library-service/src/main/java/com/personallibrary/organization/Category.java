@@ -3,6 +3,7 @@ package com.personallibrary.organization;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.personallibrary.shared.TextFolding;
 import com.personallibrary.shared.UuidV7;
 
 import org.springframework.data.annotation.CreatedDate;
@@ -40,6 +41,6 @@ public record Category(
     }
 
     public static String displayName(String name) {
-        return name.strip().replaceAll("\\s+", " ");
+        return TextFolding.display(name);
     }
 }

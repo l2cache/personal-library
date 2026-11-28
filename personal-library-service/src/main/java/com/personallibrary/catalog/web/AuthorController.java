@@ -37,11 +37,17 @@ class AuthorController {
         this.authors = authors;
     }
 
-    @Operation(summary = "Authors of catalog-ready books with their book counts, by sort name")
+    @Operation(summary = "Authors of catalog-ready books with their book counts, by sort name",
+            description = "q narrows by name. With id, the authors with those ids (at most 50) are returned instead,"
+                    + " without paging: how a client shows the names of ids it holds.")
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     AuthorPageResponse list(@RequestParam(name = "q", required = false) String text,
             @RequestParam(name = "cursor", required = false) String cursor,
-            @RequestParam(name = "limit", defaultValue = "" + AuthorBrowse.DEFAULT_PAGE_SIZE) int limit) {
+            @RequestParam(name = "limit", defaultValue = "" + AuthorBrowse.DEFAULT_PAGE_SIZE) int limit,
+            @RequestParam(name = "id", required = false) List<UUID> ids) {
+        if (ids != null && !ids.isEmpty()) {
+            return new AuthorPageResponse(authors.byIds(ids).stream().map(AuthorResponse::of).toList(), null);
+        }
         AuthorPage page = authors.list(text, cursor, limit);
         return new AuthorPageResponse(page.items().stream().map(AuthorResponse::of).toList(), page.nextCursor());
     }

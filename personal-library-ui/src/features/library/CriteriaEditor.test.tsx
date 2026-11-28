@@ -9,17 +9,62 @@ import { server } from '../../test/server'
 import { CriteriaEditor } from './CriteriaEditor'
 import { criteriaFromParams, criteriaParams, emptyCriteria, filterCount, type Criteria } from './criteria'
 
+interface Named {
+  id: string
+  name: string
+}
+
+/** Serves a list the way the service does: filtered by `q`, paged by `cursor` (two per page), or by `id`. */
+function listHandler(path: string, all: Named[], requests: URL[], label: 'name' | 'displayName') {
+  return http.get(path, ({ request }) => {
+    const url = new URL(request.url)
+    requests.push(url)
+    const shape = (n: Named) =>
+      label === 'name'
+        ? {
+            id: n.id,
+            name: n.name,
+            description: null,
+            origin: 'USER',
+            bookCount: 1,
+          }
+        : { id: n.id, displayName: n.name, sortName: n.name, bookCount: 1 }
+    const ids = url.searchParams.getAll('id')
+    if (ids.length > 0) {
+      return HttpResponse.json({
+        items: all.filter((n) => ids.includes(n.id)).map(shape),
+        nextCursor: null,
+      })
+    }
+    const q = (url.searchParams.get('q') ?? '').toLowerCase()
+    const matching = all.filter((n) => n.name.toLowerCase().includes(q))
+    const from = Number(url.searchParams.get('cursor') ?? 0)
+    const next = from + 2 < matching.length ? String(from + 2) : null
+    return HttpResponse.json({
+      items: matching.slice(from, from + 2).map(shape),
+      nextCursor: next,
+    })
+  })
+}
+
+const allTags: Named[] = [
+  { id: 'tag-ddd', name: 'ddd' },
+  { id: 'tag-arch', name: 'architecture' },
+  { id: 'tag-far', name: 'zeta tag far down the list' },
+]
+const allAuthors: Named[] = [
+  { id: 'a-evans', name: 'Eric Evans' },
+  { id: 'a-fowler', name: 'Martin Fowler' },
+  { id: 'a-zed', name: 'Zed Last' },
+]
+
 function renderEditor(initial: Criteria = emptyCriteria) {
   const seen: Criteria[] = []
+  const tagRequests: URL[] = []
+  const authorRequests: URL[] = []
   server.use(
-    http.get('/api/tags', () =>
-      HttpResponse.json({
-        items: [
-          { id: 'tag-ddd', name: 'ddd', description: null, origin: 'USER', bookCount: 2 },
-          { id: 'tag-arch', name: 'architecture', description: null, origin: 'USER', bookCount: 1 },
-        ],
-      }),
-    ),
+    listHandler('/api/tags', allTags, tagRequests, 'name'),
+    listHandler('/api/authors', allAuthors, authorRequests, 'displayName'),
     http.get('/api/categories', () =>
       HttpResponse.json({
         items: [
@@ -29,7 +74,16 @@ function renderEditor(initial: Criteria = emptyCriteria) {
             name: 'Science',
             ordinal: 0,
             bookCount: 1,
-            children: [{ id: 'cat-phys', parentId: 'cat-sci', name: 'Physics', ordinal: 0, bookCount: 1, children: [] }],
+            children: [
+              {
+                id: 'cat-phys',
+                parentId: 'cat-sci',
+                name: 'Physics',
+                ordinal: 0,
+                bookCount: 1,
+                children: [],
+              },
+            ],
           },
         ],
       }),
@@ -54,24 +108,92 @@ function renderEditor(initial: Criteria = emptyCriteria) {
       </QueryClientProvider>
     </MantineProvider>,
   )
-  return seen
+  return { seen, tagRequests, authorRequests }
 }
 
 describe('CriteriaEditor', () => {
   it('chooses tags and categories from what the library has', async () => {
-    const seen = renderEditor()
+    const { seen } = renderEditor()
     const user = userEvent.setup()
 
     await user.click(await screen.findByLabelText('Tags', { selector: 'input' }))
     await user.click(await screen.findByRole('option', { name: 'ddd', hidden: true }))
     await user.click(screen.getByLabelText('Categories', { selector: 'input' }))
-    await user.click(await screen.findByRole('option', { name: 'Science / Physics', hidden: true }))
+    await user.click(
+      await screen.findByRole('option', {
+        name: 'Science / Physics',
+        hidden: true,
+      }),
+    )
 
-    expect(seen.at(-1)).toMatchObject({ tagIds: ['tag-ddd'], categoryIds: ['cat-phys'] })
+    expect(seen.at(-1)).toMatchObject({
+      tagIds: ['tag-ddd'],
+      categoryIds: ['cat-phys'],
+    })
+  })
+
+  it('searches the whole tag vocabulary on the service as you type, not a preloaded list', async () => {
+    const { seen, tagRequests } = renderEditor()
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Tags', { selector: 'input' }), 'far down')
+    await user.click(
+      await screen.findByRole('option', {
+        name: 'zeta tag far down the list',
+        hidden: true,
+      }),
+    )
+
+    expect(tagRequests.some((u) => u.searchParams.get('q') === 'far down')).toBe(true)
+    expect(seen.at(-1)).toMatchObject({ tagIds: ['tag-far'] })
+  })
+
+  it('loads more tags and more authors page by page', async () => {
+    const { seen } = renderEditor()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByLabelText('Tags', { selector: 'input' }))
+    expect(await screen.findByRole('option', { name: 'architecture', hidden: true })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', {
+        name: 'zeta tag far down the list',
+        hidden: true,
+      }),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More tags' }))
+    await user.click(
+      await screen.findByRole('option', {
+        name: 'zeta tag far down the list',
+        hidden: true,
+      }),
+    )
+
+    await user.click(screen.getByLabelText('Authors', { selector: 'input' }))
+    expect(await screen.findByRole('option', { name: 'Eric Evans', hidden: true })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More authors' }))
+    await user.click(await screen.findByRole('option', { name: 'Zed Last', hidden: true }))
+
+    expect(seen.at(-1)).toMatchObject({
+      tagIds: ['tag-far'],
+      authorIds: ['a-zed'],
+    })
+  })
+
+  it('shows the names of tags and authors chosen earlier, also those beyond the first page', async () => {
+    renderEditor({
+      ...emptyCriteria,
+      tagIds: ['tag-far'],
+      authorIds: ['a-zed', 'gone-author'],
+    })
+
+    expect((await screen.findAllByText('zeta tag far down the list')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Zed Last')).length).toBeGreaterThan(0)
+    // an id that no longer exists can still be seen and removed
+    expect((await screen.findAllByText('Deleted or unknown')).length).toBeGreaterThan(0)
   })
 
   it('sets reading status, favorites, languages and years', async () => {
-    const seen = renderEditor()
+    const { seen } = renderEditor()
     const user = userEvent.setup()
 
     await user.click(screen.getByLabelText('Reading status', { selector: 'input' }))
@@ -91,7 +213,12 @@ describe('CriteriaEditor', () => {
   })
 
   it('clears the filters but keeps the search text', async () => {
-    const seen = renderEditor({ ...emptyCriteria, text: 'design', favorite: false, tagIds: ['tag-ddd'] })
+    const { seen } = renderEditor({
+      ...emptyCriteria,
+      text: 'design',
+      favorite: false,
+      tagIds: ['tag-ddd'],
+    })
     const user = userEvent.setup()
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))

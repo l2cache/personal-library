@@ -56,6 +56,50 @@ public final class CategoryTree {
         return result;
     }
 
+    /** The position after the last of the children of {@code parentId}. */
+    public int nextOrdinal(UUID parentId) {
+        return children(parentId).stream().mapToInt(Category::ordinal).max().orElse(-1) + 1;
+    }
+
+    /** Which way a category moves among its siblings. */
+    public enum Direction { UP, DOWN }
+
+    /**
+     * The new positions after moving a category one place up or down among its siblings. The siblings are numbered
+     * 0, 1, 2, ... in their display order first, so equal or gapped ordinals do not matter. Only the categories whose
+     * position changes are returned; at the first or last place the result is empty.
+     */
+    public Map<UUID, Integer> shifted(UUID id, Direction direction) {
+        Category category = require(id);
+        List<Category> siblings = children(category.parentId());
+        int from = -1;
+        for (int i = 0; i < siblings.size(); i++) {
+            if (siblings.get(i).id().equals(id)) {
+                from = i;
+            }
+        }
+        int to = direction == Direction.UP ? from - 1 : from + 1;
+        Map<UUID, Integer> changed = new HashMap<>();
+        if (to < 0 || to >= siblings.size()) {
+            return changed;
+        }
+        List<Category> order = new ArrayList<>(siblings);
+        order.add(to, order.remove(from));
+        for (int i = 0; i < order.size(); i++) {
+            if (order.get(i).ordinal() != i) {
+                changed.put(order.get(i).id(), i);
+            }
+        }
+        return changed;
+    }
+
+    /** @throws ApiException {@code CATEGORY_INVALID} (400) for a negative position */
+    public static void checkOrdinal(int ordinal) {
+        if (ordinal < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CATEGORY_INVALID", "The position must not be negative");
+        }
+    }
+
     /** The ids of the categories themselves and of all their ancestors. */
     public Set<UUID> withAncestors(Collection<UUID> ids) {
         Set<UUID> result = new HashSet<>();
@@ -112,7 +156,7 @@ public final class CategoryTree {
     }
 
     public static void checkName(String name) {
-        if (name == null || name.isBlank()) {
+        if (name == null || Category.displayName(name).isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CATEGORY_INVALID", "A category needs a name");
         }
         if (Category.displayName(name).length() > NAME_MAX) {

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.personallibrary.organization.TagService;
+import com.personallibrary.organization.TagService.TagPage;
 import com.personallibrary.organization.TagService.TagView;
 import com.personallibrary.organization.TagSource;
 
@@ -36,7 +37,8 @@ class TagController {
         }
     }
 
-    public record TagListResponse(List<TagResponse> items) {
+    /** One page of tags by name; {@code nextCursor} is null on the last page. */
+    public record TagListResponse(List<TagResponse> items, @Schema(nullable = true) String nextCursor) {
     }
 
     public record TagCreate(String name, @Schema(nullable = true) String description) {
@@ -52,11 +54,20 @@ class TagController {
         this.tags = tags;
     }
 
-    @Operation(summary = "The tag vocabulary by name; q narrows it to names that contain or resemble the text")
+    @Operation(summary = "The tag vocabulary by name, one page at a time",
+            description = "q narrows it to names that contain or resemble the text. With id, the tags with those ids"
+                    + " (at most 50, those that exist) are returned instead, without paging: how a client shows the"
+                    + " names of ids it holds.")
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     TagListResponse list(@RequestParam(name = "q", required = false) String text,
-            @RequestParam(name = "limit", defaultValue = "" + TagService.MAX_LIST) int limit) {
-        return new TagListResponse(tags.list(text, limit).stream().map(TagResponse::of).toList());
+            @RequestParam(name = "cursor", required = false) String cursor,
+            @RequestParam(name = "limit", defaultValue = "" + TagService.DEFAULT_PAGE_SIZE) int limit,
+            @RequestParam(name = "id", required = false) List<UUID> ids) {
+        if (ids != null && !ids.isEmpty()) {
+            return new TagListResponse(tags.byIds(ids).stream().map(TagResponse::of).toList(), null);
+        }
+        TagPage page = tags.list(text, cursor, limit);
+        return new TagListResponse(page.items().stream().map(TagResponse::of).toList(), page.nextCursor());
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
@@ -70,6 +81,10 @@ class TagController {
         return TagResponse.of(tags.get(id));
     }
 
+    @Operation(summary = "Renames and/or describes a tag",
+            description = "Renaming onto the name of another tag (case, accents and spacing ignored) merges the two:"
+                    + " the other tag survives with its books, provenance and rejections combined, and is the one"
+                    + " returned (its id differs from the path).")
     @PatchMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     TagResponse update(@PathVariable UUID id, @RequestBody TagPatch patch) {

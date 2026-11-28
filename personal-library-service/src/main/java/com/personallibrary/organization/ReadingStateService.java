@@ -19,11 +19,14 @@ public class ReadingStateService {
     private final ReadingStateRepository states;
     private final BookService books;
     private final CardFacetProjector facets;
+    private final OrganizationLock lock;
 
-    ReadingStateService(ReadingStateRepository states, BookService books, CardFacetProjector facets) {
+    ReadingStateService(ReadingStateRepository states, BookService books, CardFacetProjector facets,
+            OrganizationLock lock) {
         this.states = states;
         this.books = books;
         this.facets = facets;
+        this.lock = lock;
     }
 
     /** @throws ApiException {@code BOOK_NOT_FOUND} (404) */
@@ -40,6 +43,8 @@ public class ReadingStateService {
      */
     @Transactional
     public ReadingState update(BookId bookId, Boolean favorite, ReadingStatus status) {
+        books.requireExists(bookId);
+        lock.lock(bookId.value());
         ReadingState next = get(bookId).with(favorite, status);
         try {
             next = states.save(next);

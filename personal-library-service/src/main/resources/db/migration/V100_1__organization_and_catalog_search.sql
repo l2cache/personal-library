@@ -52,6 +52,8 @@ CREATE TABLE book_category (
     category_id uuid             NOT NULL REFERENCES category (id) ON DELETE CASCADE,
     source      text             NOT NULL,
     confidence  double precision,
+    -- a model assignment the owner removed stays as a rejection, so the model does not assign it again
+    rejected_by_user boolean     NOT NULL DEFAULT false,
     llm_call_id uuid,
     PRIMARY KEY (book_id, category_id),
     CONSTRAINT book_category_source_check CHECK (source IN ('USER', 'MODEL'))
@@ -60,6 +62,17 @@ CREATE TABLE book_category (
 CREATE INDEX book_category_category_idx ON book_category (category_id);
 
 CREATE INDEX tag_name_trgm_idx ON tag USING gin (normalized_name gin_trgm_ops);
+
+-- The terms of a text that contain a symbol (C++, C#, F#, .NET, AT&T): lower case, unaccented, without surrounding
+-- punctuation. Full-text and trigram indexes ignore symbols, so the catalog search matches these terms exactly, through
+-- a GIN index on the array. The search text is split the same way in CatalogCriteriaSql.parse.
+CREATE FUNCTION book_card_symbol_terms(p_text text) RETURNS text[]
+    LANGUAGE sql STABLE AS $$
+    SELECT coalesce(array_agg(DISTINCT x.t), ARRAY[]::text[])
+    FROM regexp_split_to_table(lower(unaccent(p_text)), '\s+') AS t0,
+    LATERAL (SELECT regexp_replace(regexp_replace(t0, '[,;:!?)\]}"'']+$', ''), '^[(\[{"'']+', '') AS t) x
+    WHERE x.t ~ '[[:alnum:]]' AND (x.t ~ '[+#@&]' OR x.t ~ '^\.[^.]')
+$$;
 
 -- book_card: search columns (written by the catalog's BookCardProjector) and facets (written by the organization
 -- module through BookCardFacets). title_search/authors_search are lower case and unaccented.
@@ -74,7 +87,11 @@ ALTER TABLE book_card
     ADD COLUMN category_ids    uuid[]   NOT NULL DEFAULT ARRAY[]::uuid[],
     ADD COLUMN title_search    text     NOT NULL DEFAULT '',
     ADD COLUMN authors_search  text     NOT NULL DEFAULT '',
-    ADD COLUMN search_tsv      tsvector NOT NULL DEFAULT ''::tsvector;
+    ADD COLUMN search_tsv      tsvector NOT NULL DEFAULT ''::tsvector,
+    ADD COLUMN symbol_terms    text[]   NOT NULL DEFAULT ARRAY[]::text[];
+
+-- Language tags are stored with "-" (BCP 47): pt_BR becomes pt-BR.
+UPDATE book SET language = replace(language, '_', '-') WHERE language LIKE '%\_%';
 
 UPDATE book_card c SET
     subtitle = b.subtitle,
@@ -84,6 +101,8 @@ UPDATE book_card c SET
     authors = au.names,
     tag_ids = coalesce((SELECT array_agg(DISTINCT bt.tag_id) FROM book_tag bt
                         WHERE bt.book_id = b.id AND NOT bt.rejected_by_user), ARRAY[]::uuid[]),
+    symbol_terms = book_card_symbol_terms(b.title || ' ' || coalesce(b.subtitle, '') || ' '
+                                          || array_to_string(au.names, ' ')),
     title_search = lower(unaccent(b.title)),
     authors_search = lower(unaccent(array_to_string(au.names, ' '))),
     search_tsv = setweight(to_tsvector('simple', unaccent(b.title)), 'A')
@@ -101,6 +120,7 @@ ALTER TABLE book_card
     ADD CONSTRAINT book_card_reading_status_check
         CHECK (reading_status IN ('UNREAD', 'WANT_TO_READ', 'READING', 'FINISHED', 'ABANDONED'));
 
+CREATE INDEX book_card_symbol_terms_idx ON book_card USING gin (symbol_terms);
 CREATE INDEX book_card_tsv_idx ON book_card USING gin (search_tsv);
 CREATE INDEX book_card_title_trgm_idx ON book_card USING gin (title_search gin_trgm_ops);
 CREATE INDEX book_card_authors_trgm_idx ON book_card USING gin (authors_search gin_trgm_ops);

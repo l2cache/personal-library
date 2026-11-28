@@ -25,7 +25,7 @@ public final class IdentificationRules {
     public static final int TAGS_MAX = 50;
     public static final int MIN_YEAR = 1000;
 
-    private static final Pattern LANGUAGE = Pattern.compile("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+    private static final Pattern LANGUAGE = Pattern.compile("[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*");
 
     private IdentificationRules() {
     }
@@ -58,12 +58,15 @@ public final class IdentificationRules {
         return null;
     }
 
-    /** A language tag such as {@code en} or {@code pt-BR} (primary subtag lower case), or null when malformed. */
+    /**
+     * A language tag such as {@code en} or {@code pt-BR} (primary subtag lower case, a two-letter region upper case,
+     * subtags joined by {@code -}; {@code pt_BR} is read as {@code pt-BR}), or null when malformed.
+     */
     public static String language(String raw) {
         if (raw == null || !LANGUAGE.matcher(raw.strip()).matches()) {
             return null;
         }
-        String[] parts = raw.strip().split("-");
+        String[] parts = raw.strip().replace('_', '-').split("-");
         parts[0] = parts[0].toLowerCase(Locale.ROOT);
         for (int i = 1; i < parts.length; i++) {
             parts[i] = parts[i].length() == 2 ? parts[i].toUpperCase(Locale.ROOT) : parts[i];

@@ -1,7 +1,17 @@
 package com.personallibrary.organization;
 
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+
+import com.personallibrary.catalog.SqlArrays;
 
 import com.personallibrary.organization.internal.TagRepository;
 import com.personallibrary.shared.ApiException;
@@ -13,15 +23,24 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** The tag vocabulary: list with usage, create, rename, describe, delete. Attaching tags to books is {@link BookTagging}. */
+/**
+ * The tag vocabulary: list with usage, create, rename (onto an existing name: merge), describe, delete. Attaching tags
+ * to books is {@link BookTagging}.
+ */
 @Service
 public class TagService {
 
     public static final int DESCRIPTION_MAX = 500;
-    public static final int MAX_LIST = 500;
+    public static final int DEFAULT_PAGE_SIZE = 100;
+    public static final int MAX_PAGE_SIZE = 500;
+    public static final int MAX_IDS = 50;
 
     /** A tag with the number of catalog-ready books that show it. */
     public record TagView(UUID id, String name, String description, TagSource origin, long bookCount) {
+    }
+
+    /** One page of tags by name; {@code nextCursor} is null on the last page. */
+    public record TagPage(List<TagView> items, String nextCursor) {
     }
 
     private final TagRepository tags;
@@ -35,24 +54,83 @@ public class TagService {
     }
 
     /**
-     * Tags by name; with {@code text}, only those whose name contains it or resembles it (typos tolerated).
+     * Tags by name, keyset-paged; with {@code text}, only those whose name contains it or resembles it (typos
+     * tolerated).
      *
-     * @param limit at most {@value #MAX_LIST}
+     * @param cursor {@code nextCursor} of the previous page (same text)
+     * @param limit  1 to {@value #MAX_PAGE_SIZE}
+     * @throws ApiException {@code LIMIT_INVALID}, {@code CURSOR_INVALID} (400)
      */
-    public List<TagView> list(String text, int limit) {
-        if (limit < 1 || limit > MAX_LIST) {
+    public TagPage list(String text, String cursor, int limit) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "LIMIT_INVALID",
-                    "The limit must be between 1 and " + MAX_LIST);
+                    "The limit must be between 1 and " + MAX_PAGE_SIZE);
         }
-        String query = text == null || text.isBlank() ? null : Tag.normalize(text);
+        String query = text == null || Tag.displayName(text).isEmpty() ? null : Tag.normalize(text);
+        String[] position = cursor == null ? null : decode(cursor);
+        Map<String, Object> params = new HashMap<>();
+        params.put("limit", limit + 1);
+        StringBuilder sql = new StringBuilder("SELECT t.id, t.name, t.normalized_name, t.description, t.origin,"
+                + " (SELECT count(*) FROM book_card c WHERE c.tag_ids @> ARRAY[t.id]) AS books FROM tag t WHERE TRUE");
+        if (query != null) {
+            sql.append(" AND (position(:q IN t.normalized_name) > 0 OR t.normalized_name % :q)");
+            params.put("q", query);
+        }
+        if (position != null) {
+            sql.append(" AND (t.normalized_name, t.id) > (:afterName, :afterId)");
+            params.put("afterName", position[0]);
+            params.put("afterId", UUID.fromString(position[1]));
+        }
+        sql.append(" ORDER BY t.normalized_name, t.id LIMIT :limit");
+        List<String[]> keys = new ArrayList<>();
+        List<TagView> items = new ArrayList<>(jdbc.sql(sql.toString()).params(params).query((rs, row) -> {
+            keys.add(new String[] {rs.getString("normalized_name"), rs.getString("id")});
+            return new TagView(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"),
+                    TagSource.valueOf(rs.getString("origin")), rs.getLong("books"));
+        }).list());
+        if (items.size() <= limit) {
+            return new TagPage(List.copyOf(items), null);
+        }
+        return new TagPage(List.copyOf(items.subList(0, limit)), encode(keys.get(limit - 1)));
+    }
+
+    /**
+     * The tags with the given ids (those that exist), by name; how a client resolves the labels of ids it holds.
+     *
+     * @throws ApiException {@code TAG_INVALID} (400) for more than {@value #MAX_IDS} ids
+     */
+    public List<TagView> byIds(Collection<UUID> ids) {
+        if (ids.size() > MAX_IDS) {
+            throw BookTagging.invalid("At most " + MAX_IDS + " tags can be asked for by id");
+        }
+        if (ids.isEmpty()) {
+            return List.of();
+        }
         return jdbc.sql("SELECT t.id, t.name, t.description, t.origin, (SELECT count(*) FROM book_card c"
-                + " WHERE c.tag_ids @> ARRAY[t.id]) AS books FROM tag t"
-                + (query == null ? "" : " WHERE position(:q IN t.normalized_name) > 0 OR t.normalized_name % :q")
-                + " ORDER BY t.normalized_name LIMIT :limit")
-                .params(query == null ? java.util.Map.of("limit", limit) : java.util.Map.of("limit", limit, "q", query))
+                + " WHERE c.tag_ids @> ARRAY[t.id]) AS books FROM tag t WHERE t.id = ANY (CAST(:ids AS uuid[]))"
+                + " ORDER BY t.normalized_name, t.id").param("ids", SqlArrays.uuids(ids))
                 .query((rs, row) -> new TagView(rs.getObject("id", UUID.class), rs.getString("name"),
                         rs.getString("description"), TagSource.valueOf(rs.getString("origin")), rs.getLong("books")))
                 .list();
+    }
+
+    private static String encode(String[] key) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((URLEncoder.encode(key[0], StandardCharsets.UTF_8) + "|" + key[1])
+                        .getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String[] decode(String cursor) {
+        try {
+            String[] parts = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("[|]", -1);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException();
+            }
+            UUID.fromString(parts[1]);
+            return new String[] {URLDecoder.decode(parts[0], StandardCharsets.UTF_8), parts[1]};
+        } catch (RuntimeException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CURSOR_INVALID", "The cursor is not valid");
+        }
     }
 
     /** @throws ApiException {@code TAG_NOT_FOUND} (404) */
@@ -73,27 +151,43 @@ public class TagService {
     }
 
     /**
+     * Renames and/or describes a tag. Renaming it onto the name of another tag (case, accents and spacing ignored)
+     * merges the two: the other tag survives with its name, description and origin, receives the books of this tag
+     * (see {@link TagMerge}), and this tag is gone; the result is the surviving tag, so its id differs from
+     * {@code id}. A description sent with the merge replaces the survivor's.
+     *
      * @param name        null leaves the name
      * @param description null leaves it, an empty text clears it
-     * @throws ApiException {@code TAG_NOT_FOUND} (404), {@code TAG_EXISTS} (409), {@code TAG_INVALID} (400)
+     * @throws ApiException {@code TAG_NOT_FOUND} (404), {@code TAG_INVALID} (400), {@code TAG_CONFLICT} (409)
      */
     @Transactional
     public TagView update(UUID id, String name, String description) {
         Tag tag = find(id);
+        Tag survivor = tag;
         if (name != null) {
-            tag = tag.renamed(checkedName(name));
+            Tag renamed = tag.renamed(checkedName(name));
+            Tag clash = tags.findByNormalizedName(renamed.normalizedName()).filter(t -> !t.id().equals(id))
+                    .orElse(null);
+            if (clash != null) {
+                survivor = clash;
+                List<UUID> affected = TagMerge.apply(jdbc, id, clash.id());
+                facets.refresh(affected);
+                if (description == null) {
+                    return view(clash);
+                }
+            } else {
+                survivor = renamed;
+            }
         }
         if (description != null) {
-            tag = tag.withDescription(checkedDescription(description));
+            survivor = survivor.withDescription(checkedDescription(description));
         }
         try {
-            tag = tags.save(tag);
-        } catch (DuplicateKeyException e) {
-            throw exists(tag.name());
-        } catch (OptimisticLockingFailureException e) {
+            survivor = tags.save(survivor);
+        } catch (DuplicateKeyException | OptimisticLockingFailureException e) {
             throw new ApiException(HttpStatus.CONFLICT, "TAG_CONFLICT", "The tag was changed meanwhile; try again");
         }
-        return view(tag);
+        return view(survivor);
     }
 
     /** Deletes the tag and removes it from every book. @throws ApiException {@code TAG_NOT_FOUND} (404) */
@@ -119,14 +213,7 @@ public class TagService {
     }
 
     private static String checkedName(String name) {
-        if (name == null || name.isBlank()) {
-            throw BookTagging.invalid("A tag needs a name");
-        }
-        String display = Tag.displayName(name);
-        if (display.length() > BookTagging.TAG_MAX) {
-            throw BookTagging.invalid("A tag has at most " + BookTagging.TAG_MAX + " characters");
-        }
-        return display;
+        return BookTagging.checkedName(name);
     }
 
     private static String checkedDescription(String description) {

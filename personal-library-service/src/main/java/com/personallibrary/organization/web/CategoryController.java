@@ -5,7 +5,10 @@ import java.util.List;
 import java.util.UUID;
 
 import com.personallibrary.organization.CategoryService;
+import com.personallibrary.organization.CategoryTree;
 import com.personallibrary.organization.CategoryService.CategoryNode;
+
+import com.personallibrary.shared.ApiException;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -42,8 +45,12 @@ class CategoryController {
     public record CategoryCreate(String name, @Schema(nullable = true) UUID parentId) {
     }
 
-    /** A null component leaves the field. */
+    /** A null component leaves the field; a position must not be negative. */
     public record CategoryPatch(@Schema(nullable = true) String name, @Schema(nullable = true) Integer ordinal) {
+    }
+
+    /** One place up or down among the siblings. */
+    public record CategoryShift(@Schema(nullable = true) CategoryTree.Direction direction) {
     }
 
     /** {@code parentId} null moves the category to the top level. */
@@ -79,7 +86,19 @@ class CategoryController {
         return CategoryResponse.of(categories.update(id, patch.name(), patch.ordinal()));
     }
 
-    @Operation(summary = "Moves a category to the top level or under a top-level category without subcategories")
+    @Operation(summary = "Moves a category one place up or down among its siblings",
+            description = "The siblings are renumbered in display order; at the first or last place nothing changes.")
+    @PostMapping(path = "/{id}/shift", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    CategoryResponse shift(@PathVariable UUID id, @RequestBody CategoryShift shift) {
+        if (shift.direction() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CATEGORY_INVALID", "The direction must be UP or DOWN");
+        }
+        return CategoryResponse.of(categories.shift(id, shift.direction()));
+    }
+
+    @Operation(summary = "Moves a category to the top level or under a top-level category without subcategories",
+            description = "The category becomes the last of its new siblings. A missing parentId means the top level.")
     @PutMapping(path = "/{id}/parent", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     CategoryResponse move(@PathVariable UUID id, @RequestBody CategoryParent parent) {

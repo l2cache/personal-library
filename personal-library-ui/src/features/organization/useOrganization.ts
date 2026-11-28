@@ -1,19 +1,78 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { api, type CategoryNode, type ReadingStatus } from '../../api/client'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query'
+import {
+  api,
+  type BookCardPage,
+  type BookCategories,
+  type BookTags,
+  type CategoryNode,
+  type ReadingState,
+  type ReadingStatus,
+} from '../../api/client'
 
-/** What changes the cards of the grid (favourite, reading status, tags, categories): every cached list is reloaded. */
-function refreshLists(queryClient: QueryClient) {
-  return queryClient.invalidateQueries({ queryKey: ['books', 'list'] })
+/**
+ * A change of tags or categories alters which books the filtered lists contain, but not what a card shows. The cached
+ * lists are marked stale (they reload when next shown) instead of being reloaded while the owner is working elsewhere.
+ */
+function markListsStale(queryClient: QueryClient) {
+  return queryClient.invalidateQueries({
+    queryKey: ['books', 'list'],
+    refetchType: 'none',
+  })
 }
 
-/** The tag vocabulary, optionally narrowed by a typed text; used for suggestions and the filter. */
+/** The first page of the tag vocabulary, optionally narrowed by a typed text; used for suggestions. */
 export function useTagVocabulary(text = '') {
-  return useQuery({ queryKey: ['tags', text], queryFn: () => api.tags(text), select: (data) => data.items })
+  return useQuery({
+    queryKey: ['tags', 'suggest', text],
+    queryFn: () => api.tags(text, null, 20),
+    select: (d) => d.items,
+  })
+}
+
+/** The tag vocabulary matching `text`, page by page: the options of the tag filter. */
+export function useTagSearch(text: string) {
+  return useInfiniteQuery({
+    queryKey: ['tags', 'search', text],
+    queryFn: ({ pageParam }) => api.tags(text, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/** The tags with these ids (those that exist), to show the names of the ids in the address bar. */
+export function useTagsByIds(ids: string[]) {
+  return useQuery({
+    queryKey: ['tags', 'ids', ids],
+    queryFn: () => api.tagsByIds(ids),
+    enabled: ids.length > 0,
+    select: (d) => d.items,
+  })
+}
+
+/** The authors with these ids (those that exist), to show the names of the ids in the address bar. */
+export function useAuthorsByIds(ids: string[]) {
+  return useQuery({
+    queryKey: ['authors', 'ids', ids],
+    queryFn: () => api.authorsByIds(ids),
+    enabled: ids.length > 0,
+    select: (d) => d.items,
+  })
 }
 
 /** The two-level taxonomy with book counts. */
 export function useCategories() {
-  return useQuery({ queryKey: ['categories'], queryFn: () => api.categories(), select: (data) => data.items })
+  return useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api.categories(),
+    select: (data) => data.items,
+  })
 }
 
 /** A category's name with its parent's, "Science / Physics". */
@@ -27,57 +86,115 @@ export function categoryPath(tree: CategoryNode[], id: string): string {
 }
 
 export function useBookTags(bookId: string) {
-  return useQuery({ queryKey: ['books', bookId, 'tags'], queryFn: () => api.bookTags(bookId), select: (d) => d.tags })
+  return useQuery({
+    queryKey: ['books', bookId, 'tags'],
+    queryFn: () => api.bookTags(bookId),
+  })
 }
 
-/** Makes the given names the tags the book shows; the cached tags, the vocabulary and the grid follow. */
-export function useSetBookTags(bookId: string) {
+/**
+ * Add, remove and restore one tag of a book. Each call touches only that tag on the service, so the screen cannot undo
+ * what changed meanwhile; the answer (the tags of the book now) replaces the cached tags.
+ */
+export function useBookTagActions(bookId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (names: string[]) => api.setBookTags(bookId, names),
-    onSuccess: async (saved) => {
-      queryClient.setQueryData(['books', bookId, 'tags'], saved)
-      await Promise.all([refreshLists(queryClient), queryClient.invalidateQueries({ queryKey: ['tags'] })])
-    },
-  })
+  const saved = async (state: BookTags) => {
+    queryClient.setQueryData(['books', bookId, 'tags'], state)
+    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: ['tags'] })])
+  }
+  return {
+    add: useMutation({
+      mutationFn: (name: string) => api.addBookTag(bookId, name),
+      onSuccess: saved,
+    }),
+    remove: useMutation({
+      mutationFn: (tagId: string) => api.removeBookTag(bookId, tagId),
+      onSuccess: saved,
+    }),
+    restore: useMutation({
+      mutationFn: (tagId: string) => api.restoreBookTag(bookId, tagId),
+      onSuccess: saved,
+    }),
+  }
 }
 
 export function useBookCategories(bookId: string) {
   return useQuery({
     queryKey: ['books', bookId, 'categories'],
     queryFn: () => api.bookCategories(bookId),
-    select: (d) => d.categories,
   })
 }
 
-export function useSetBookCategories(bookId: string) {
+/** Assign, unassign and restore one category of a book; see {@link useBookTagActions}. */
+export function useBookCategoryActions(bookId: string) {
   const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (ids: string[]) => api.setBookCategories(bookId, ids),
-    onSuccess: async (saved) => {
-      queryClient.setQueryData(['books', bookId, 'categories'], saved)
-      await Promise.all([refreshLists(queryClient), queryClient.invalidateQueries({ queryKey: ['categories'] })])
-    },
-  })
+  const saved = async (state: BookCategories) => {
+    queryClient.setQueryData(['books', bookId, 'categories'], state)
+    await Promise.all([markListsStale(queryClient), queryClient.invalidateQueries({ queryKey: ['categories'] })])
+  }
+  return {
+    assign: useMutation({
+      mutationFn: (id: string) => api.assignBookCategory(bookId, id),
+      onSuccess: saved,
+    }),
+    unassign: useMutation({
+      mutationFn: (id: string) => api.unassignBookCategory(bookId, id),
+      onSuccess: saved,
+    }),
+    restore: useMutation({
+      mutationFn: (id: string) => api.restoreBookCategory(bookId, id),
+      onSuccess: saved,
+    }),
+  }
 }
 
 export function useReadingState(bookId: string) {
-  return useQuery({ queryKey: ['books', bookId, 'reading-state'], queryFn: () => api.readingState(bookId) })
+  return useQuery({
+    queryKey: ['books', bookId, 'reading-state'],
+    queryFn: () => api.readingState(bookId),
+  })
 }
 
-/** Sets the favourite flag or the reading status of one book; the grid and the book page follow. */
+/** Writes the new reading state into the card of the book in every cached page of the grid, and nothing else. */
+function updateCachedCard(queryClient: QueryClient, bookId: string, state: ReadingState) {
+  queryClient.setQueriesData<InfiniteData<BookCardPage>>({ queryKey: ['books', 'list'] }, (data) => {
+    if (!data) return data
+    return {
+      ...data,
+      pages: data.pages.map((page) => ({
+        ...page,
+        items: page.items.map((card) =>
+          card.id === bookId
+            ? {
+                ...card,
+                favorite: state.favorite,
+                readingStatus: state.readingStatus,
+              }
+            : card,
+        ),
+      })),
+    }
+  })
+}
+
+/**
+ * Sets the favourite flag or the reading status of one book. The card in the cached pages of the grid is updated in
+ * place with the answer (no page is reloaded); the lists are marked stale, because a filtered list may now contain
+ * other books, and reload when next shown.
+ */
 export function useSetReadingState(bookId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (patch: { favorite?: boolean; readingStatus?: ReadingStatus }) => api.setReadingState(bookId, patch),
     onSuccess: async (saved) => {
       queryClient.setQueryData(['books', bookId, 'reading-state'], saved)
-      await refreshLists(queryClient)
+      updateCachedCard(queryClient, bookId, saved)
+      await markListsStale(queryClient)
     },
   })
 }
 
-/** Create, rename, move and delete categories; the tree is reloaded afterwards. */
+/** Create, rename, move, reorder and delete categories; the tree is reloaded afterwards. */
 export function useCategoryActions() {
   const queryClient = useQueryClient()
   const done = async () => {
@@ -99,11 +216,18 @@ export function useCategoryActions() {
       mutationFn: (v: { id: string; parentId: string | null }) => api.moveCategory(v.id, v.parentId),
       onSuccess: done,
     }),
-    remove: useMutation({ mutationFn: (id: string) => api.deleteCategory(id), onSuccess: done }),
+    shift: useMutation({
+      mutationFn: (v: { id: string; direction: 'UP' | 'DOWN' }) => api.shiftCategory(v.id, v.direction),
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: ['categories'] }),
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api.deleteCategory(id),
+      onSuccess: done,
+    }),
   }
 }
 
-/** The authors of the library with their book counts, by sort name, page by page. */
+/** The authors of the library matching `text` with their book counts, by sort name, page by page. */
 export function useAuthors(text = '') {
   return useInfiniteQuery({
     queryKey: ['authors', 'list', text],
@@ -114,5 +238,8 @@ export function useAuthors(text = '') {
 }
 
 export function useAuthor(id: string) {
-  return useQuery({ queryKey: ['authors', 'one', id], queryFn: () => api.author(id) })
+  return useQuery({
+    queryKey: ['authors', 'one', id],
+    queryFn: () => api.author(id),
+  })
 }

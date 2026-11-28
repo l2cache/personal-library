@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.personallibrary.shared.ApiException;
+import com.personallibrary.shared.TextFolding;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -52,7 +53,7 @@ public class AuthorBrowse {
                 JOIN book_author ba ON ba.author_id = a.id
                 JOIN book_card c ON c.book_id = ba.book_id
                 WHERE TRUE""");
-        String name = text == null || text.isBlank() ? null : Author.normalize(text);
+        String name = text == null || TextFolding.clean(text).isEmpty() ? null : Author.normalize(TextFolding.clean(text));
         if (name != null) {
             sql.append(" AND position(:name IN a.normalized_name) > 0");
         }
@@ -76,6 +77,31 @@ public class AuthorBrowse {
         }
         AuthorSummary last = items.get(limit - 1);
         return new AuthorPage(List.copyOf(items.subList(0, limit)), encode(last.sortName(), last.id()));
+    }
+
+    public static final int MAX_IDS = 50;
+
+    /**
+     * The authors with the given ids that have catalog-ready books, by sort name; how a client shows the names of ids
+     * it holds.
+     *
+     * @throws ApiException {@code LIMIT_INVALID} (400) for more than {@value #MAX_IDS} ids
+     */
+    public List<AuthorSummary> byIds(java.util.Collection<UUID> ids) {
+        if (ids.size() > MAX_IDS) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "LIMIT_INVALID",
+                    "At most " + MAX_IDS + " authors can be asked for by id");
+        }
+        return jdbc.sql("""
+                SELECT a.id, a.display_name, a.sort_name, count(DISTINCT c.book_id) AS books
+                FROM author a
+                JOIN book_author ba ON ba.author_id = a.id
+                JOIN book_card c ON c.book_id = ba.book_id
+                WHERE a.id = ANY (CAST(:ids AS uuid[])) GROUP BY a.id ORDER BY a.sort_name, a.id""")
+                .param("ids", SqlArrays.uuids(ids))
+                .query((rs, row) -> new AuthorSummary(rs.getObject("id", UUID.class), rs.getString("display_name"),
+                        rs.getString("sort_name"), rs.getLong("books")))
+                .list();
     }
 
     /** @throws ApiException {@code AUTHOR_NOT_FOUND} (404), also for an author without catalog-ready books */

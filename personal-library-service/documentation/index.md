@@ -12,7 +12,7 @@ repository `CLAUDE.md`.
 | [storage/cache.md](storage/cache.md) | Needing a local file of a PDF (PDFBox); the cache directory, its budget and eviction; the rule that the cache is disposable |
 | [catalog/file-streaming.md](catalog/file-streaming.md) | Changing how the reader gets the PDF (Range semantics) or `GET /api/books/{id}/pages` (printed page labels) |
 | [catalog/book-aggregate.md](catalog/book-aggregate.md) | Changing the Book or Author aggregates, identification fields and their provenance, or `PATCH /api/books/{id}` |
-| [catalog/catalog-search.md](catalog/catalog-search.md) | Changing `GET /api/books` (criteria, sorting, cursors), the `book_card` table and its search columns, browse by author; reusing the criteria for saved searches |
+| [catalog/catalog-search.md](catalog/catalog-search.md) | Changing `GET /api/books` (criteria, sorting, cursors), the `book_card` table and its search columns, browse by author; evaluating a criteria object from another module |
 | [organization/tags-categories.md](organization/tags-categories.md) | Changing tags (owner and model, removal rules), the two-level category taxonomy, or their endpoints; assigning model tags |
 | [organization/reading-state.md](organization/reading-state.md) | Changing favourites or reading status |
 | [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |

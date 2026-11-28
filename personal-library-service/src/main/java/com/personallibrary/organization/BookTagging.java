@@ -3,6 +3,7 @@ package com.personallibrary.organization;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.UUID;
 
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.BookStored;
+import com.personallibrary.catalog.IdentificationRules;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
 
@@ -21,20 +23,33 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The tags of books: what the owner attaches and removes, and (for the model's classification) assignments that
- * respect what the owner removed. The rules are in {@link BookTags}.
+ * The tags of books, changed only by intent: the owner adds a tag, removes a tag or restores a tag they removed; the
+ * model assigns tags it identified. Each operation touches the one tag it is about and nothing else, so a client that
+ * works from an out-of-date list cannot undo what changed meanwhile. The rules are in {@link BookTags}; operations
+ * on one book are serialised by {@link OrganizationLock}.
+ *
+ * <p>The limits of a tag name and of the tags of a book are those of {@link IdentificationRules}, which also checks
+ * the tags that come with an upload.
  */
 @Service
 public class BookTagging {
 
-    public static final int TAG_MAX = 64;
-    public static final int TAGS_MAX = 50;
+    public static final int TAG_MAX = IdentificationRules.TAG_MAX;
+    public static final int TAGS_MAX = IdentificationRules.TAGS_MAX;
 
     /**
      * A tag as the book shows it. {@code source} is {@code USER} when the owner attached the tag (even if the model
      * assigned it too), otherwise {@code MODEL}; {@code confidence} is the model's, null for owner tags.
      */
     public record AssignedTag(UUID id, String name, TagSource source, Double confidence) {
+    }
+
+    /** A model tag the owner removed; it can be restored. */
+    public record RejectedTag(UUID id, String name) {
+    }
+
+    /** The tags of a book: those it shows and the model tags the owner removed. */
+    public record BookTagState(List<AssignedTag> tags, List<RejectedTag> rejected) {
     }
 
     /** A tag the model proposes for a book. */
@@ -45,51 +60,78 @@ public class BookTagging {
     private final TagDirectory directory;
     private final BookService books;
     private final CardFacetProjector facets;
+    private final OrganizationLock lock;
 
-    BookTagging(JdbcClient jdbc, TagDirectory directory, BookService books, CardFacetProjector facets) {
+    BookTagging(JdbcClient jdbc, TagDirectory directory, BookService books, CardFacetProjector facets,
+            OrganizationLock lock) {
         this.jdbc = jdbc;
         this.directory = directory;
         this.books = books;
         this.facets = facets;
+        this.lock = lock;
     }
 
     /** @throws ApiException {@code BOOK_NOT_FOUND} (404) */
-    public List<AssignedTag> tagsOf(BookId bookId) {
+    public BookTagState tagsOf(BookId bookId) {
         books.requireExists(bookId);
-        return assigned(load(bookId.value()));
+        return state(load(bookId.value()));
     }
 
     /**
-     * Makes {@code names} the tags the book shows: names that are not shown yet become owner tags (new labels are
-     * created with origin {@code USER}); shown tags that are not in {@code names} are removed (a model tag is
-     * rejected, so it does not come back); the others stay as they are, with their source.
+     * The owner adds a tag by name; a name that is not in the vocabulary yet creates a tag with origin {@code USER}.
+     * Nothing else changes: a model row of the same tag keeps its provenance and the tag stays visible.
      *
      * @throws ApiException {@code BOOK_NOT_FOUND} (404), {@code TAG_INVALID} (400)
      */
     @Transactional
-    public List<AssignedTag> replace(BookId bookId, List<String> names) {
+    public BookTagState add(BookId bookId, String name) {
         books.requireExists(bookId);
-        Set<UUID> desired = directory.resolve(checked(names), TagSource.USER);
-        BookTags current = load(bookId.value());
-        Set<UUID> visible = current.visibleTagIds();
-        BookTags next = current;
-        for (UUID id : desired) {
-            if (!visible.contains(id)) {
-                next = next.withUserTag(id);
-            }
+        String display = checkedName(name);
+        lock.lock(bookId.value());
+        UUID tagId = directory.resolve(List.of(display), TagSource.USER).iterator().next();
+        BookTags before = load(bookId.value());
+        BookTags after = before.withUserTag(tagId);
+        if (after.visibleTagIds().size() > TAGS_MAX) {
+            throw invalid("A book has at most " + TAGS_MAX + " tags");
         }
-        for (UUID id : visible) {
-            if (!desired.contains(id)) {
-                next = next.without(id);
-            }
-        }
-        save(bookId.value(), next);
-        return assigned(next);
+        save(bookId.value(), before, after);
+        return state(after);
+    }
+
+    /**
+     * The owner removes a tag from the book: an owner tag is deleted; a model tag is rejected and stays rejected until
+     * the owner restores it. A tag the book does not show is left as it is.
+     *
+     * @throws ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    @Transactional
+    public BookTagState remove(BookId bookId, UUID tagId) {
+        books.requireExists(bookId);
+        lock.lock(bookId.value());
+        BookTags before = load(bookId.value());
+        BookTags after = before.without(tagId);
+        save(bookId.value(), before, after);
+        return state(after);
+    }
+
+    /**
+     * The owner takes back a model tag they removed. A tag that is not rejected is left as it is.
+     *
+     * @throws ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    @Transactional
+    public BookTagState restore(BookId bookId, UUID tagId) {
+        books.requireExists(bookId);
+        lock.lock(bookId.value());
+        BookTags before = load(bookId.value());
+        BookTags after = before.restored(tagId);
+        save(bookId.value(), before, after);
+        return state(after);
     }
 
     /**
      * Assigns tags the model identified. Unknown names become tags with origin {@code MODEL}. A tag the owner
-     * removed from this book before is skipped.
+     * removed from this book before is skipped; tags the book shows already keep their provenance.
      *
      * @throws ApiException {@code BOOK_NOT_FOUND} (404), {@code TAG_INVALID} (400)
      */
@@ -99,15 +141,17 @@ public class BookTagging {
         Map<String, ModelTag> byName = new HashMap<>();
         proposals.forEach(p -> byName.putIfAbsent(Tag.normalize(p.name()), p));
         List<String> names = checked(proposals.stream().map(ModelTag::name).toList());
+        lock.lock(bookId.value());
         Set<UUID> ids = directory.resolve(names, TagSource.MODEL);
         Map<UUID, Tag> tags = new HashMap<>();
         directory.find(ids).forEach(t -> tags.put(t.id(), t));
-        BookTags next = load(bookId.value());
+        BookTags before = load(bookId.value());
+        BookTags after = before;
         for (UUID id : ids) {
             ModelTag proposal = byName.get(tags.get(id).normalizedName());
-            next = next.withModelTag(id, proposal.confidence(), proposal.llmCallId());
+            after = after.withModelTag(id, proposal.confidence(), proposal.llmCallId());
         }
-        save(bookId.value(), next);
+        save(bookId.value(), before, after);
     }
 
     /** The owner's tags supplied with an upload, attached in the transaction that stores the book. */
@@ -116,11 +160,13 @@ public class BookTagging {
         if (event.userTags().isEmpty()) {
             return;
         }
-        BookTags next = load(event.bookId().value());
+        lock.lock(event.bookId().value());
+        BookTags before = load(event.bookId().value());
+        BookTags after = before;
         for (UUID id : directory.resolve(checked(event.userTags()), TagSource.USER)) {
-            next = next.withUserTag(id);
+            after = after.withUserTag(id);
         }
-        save(event.bookId().value(), next);
+        save(event.bookId().value(), before, after);
     }
 
     private BookTags load(UUID bookId) {
@@ -133,47 +179,78 @@ public class BookTagging {
                 .list());
     }
 
-    private void save(UUID bookId, BookTags tags) {
-        jdbc.sql("DELETE FROM book_tag WHERE book_id = :id").param("id", bookId).update();
-        for (BookTag row : tags.rows()) {
-            jdbc.sql("""
-                    INSERT INTO book_tag (book_id, tag_id, source, confidence, rejected_by_user, llm_call_id)
-                    VALUES (:book, :tag, :source, :confidence, :rejected, :call)""")
-                    .param("book", bookId).param("tag", row.tagId()).param("source", row.source().name())
-                    .param("confidence", row.confidence()).param("rejected", row.rejectedByUser())
-                    .param("call", row.llmCallId()).update();
+    /** Writes the difference between two states, row by row, then refreshes the card. */
+    private void save(UUID bookId, BookTags before, BookTags after) {
+        if (before.rows().equals(after.rows())) {
+            return;
+        }
+        Set<String> keptKeys = new HashSet<>();
+        after.rows().forEach(r -> keptKeys.add(r.tagId() + "/" + r.source()));
+        for (BookTag row : before.rows()) {
+            if (!keptKeys.contains(row.tagId() + "/" + row.source())) {
+                jdbc.sql("DELETE FROM book_tag WHERE book_id = :book AND tag_id = :tag AND source = :source")
+                        .param("book", bookId).param("tag", row.tagId()).param("source", row.source().name())
+                        .update();
+            }
+        }
+        for (BookTag row : after.rows()) {
+            if (!before.rows().contains(row)) {
+                jdbc.sql("""
+                        INSERT INTO book_tag (book_id, tag_id, source, confidence, rejected_by_user, llm_call_id)
+                        VALUES (:book, :tag, :source, :confidence, :rejected, :call)
+                        ON CONFLICT (book_id, tag_id, source) DO UPDATE SET confidence = EXCLUDED.confidence,
+                            rejected_by_user = EXCLUDED.rejected_by_user, llm_call_id = EXCLUDED.llm_call_id""")
+                        .param("book", bookId).param("tag", row.tagId()).param("source", row.source().name())
+                        .param("confidence", row.confidence()).param("rejected", row.rejectedByUser())
+                        .param("call", row.llmCallId()).update();
+            }
         }
         facets.refresh(bookId);
     }
 
-    private List<AssignedTag> assigned(BookTags tags) {
+    private BookTagState state(BookTags tags) {
         Map<UUID, Tag> byId = new HashMap<>();
         directory.find(tags.rows().stream().map(BookTag::tagId).toList()).forEach(t -> byId.put(t.id(), t));
-        Map<UUID, AssignedTag> result = new HashMap<>();
+        Map<UUID, AssignedTag> shown = new HashMap<>();
         for (BookTag row : tags.rows()) {
             if (row.rejectedByUser()) {
                 continue;
             }
             AssignedTag candidate = new AssignedTag(row.tagId(), byId.get(row.tagId()).name(), row.source(),
                     row.confidence());
-            result.merge(row.tagId(), candidate, (a, b) -> a.source() == TagSource.USER ? a : b);
+            shown.merge(row.tagId(), candidate, (a, b) -> a.source() == TagSource.USER ? a : b);
         }
-        return new ArrayList<>(result.values()).stream()
-                .sorted(Comparator.comparing(AssignedTag::name, String.CASE_INSENSITIVE_ORDER)).toList();
+        List<RejectedTag> rejected = new ArrayList<>();
+        for (UUID id : tags.rejectedTagIds()) {
+            rejected.add(new RejectedTag(id, byId.get(id).name()));
+        }
+        return new BookTagState(
+                shown.values().stream().sorted(Comparator.comparing(AssignedTag::name, String.CASE_INSENSITIVE_ORDER))
+                        .toList(),
+                rejected.stream().sorted(Comparator.comparing(RejectedTag::name, String.CASE_INSENSITIVE_ORDER))
+                        .toList());
+    }
+
+    /** The display name of one tag, within the limit. */
+    static String checkedName(String name) {
+        String display = name == null ? "" : Tag.displayName(name);
+        if (display.isEmpty()) {
+            throw invalid("A tag needs a name");
+        }
+        if (display.length() > TAG_MAX) {
+            throw invalid("A tag has at most " + TAG_MAX + " characters");
+        }
+        return display;
     }
 
     /** Trimmed, non-blank names within the limits. */
     static List<String> checked(List<String> names) {
         Set<String> result = new LinkedHashSet<>();
         for (String name : names) {
-            if (name == null || name.isBlank()) {
+            if (name == null || Tag.displayName(name).isEmpty()) {
                 continue;
             }
-            String display = Tag.displayName(name);
-            if (display.length() > TAG_MAX) {
-                throw invalid("A tag has at most " + TAG_MAX + " characters");
-            }
-            result.add(display);
+            result.add(checkedName(name));
         }
         if (result.size() > TAGS_MAX) {
             throw invalid("A book has at most " + TAGS_MAX + " tags");

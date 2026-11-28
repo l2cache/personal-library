@@ -9,16 +9,24 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.personallibrary.shared.ApiException;
+import com.personallibrary.shared.TextFolding;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.http.HttpStatus;
 
 /**
- * What a catalog search asks for: the one value object behind {@code GET /api/books} and, serialised as JSON, the
- * saved criteria of a smart collection. Every component narrows the result; an absent or empty one does not filter.
- * Sets are kept sorted and without duplicates, so equal criteria serialise to equal JSON.
+ * What a catalog search asks for: the one value object behind {@code GET /api/books}, serialisable as JSON so any
+ * feature can keep criteria and evaluate them later. Every component narrows the result; an absent or empty one does
+ * not filter. Sets are kept sorted and without duplicates, so equal criteria serialise to equal JSON.
+ *
+ * <p>Schema: {@code version} (currently {@value #CURRENT_VERSION}) is written with every serialisation. The reader is
+ * tolerant: a missing version is read as 1, properties it does not know are ignored, a missing component does not
+ * filter. Criteria of a newer version than this code knows are rejected ({@code CRITERIA_INVALID}) because they could
+ * not be evaluated faithfully. Ids of authors, tags and categories that no longer exist are <em>dangling</em>:
+ * {@link CatalogSearch} ignores them when it evaluates the criteria and reports them with the result.
  *
  * <p>Semantics: within {@code authorIds}, {@code categoryIds}, {@code readingStatuses}, {@code languages} and
  * {@code indexingStatuses} a book matches if it has <em>any</em> of the values; {@code tagIds} must <em>all</em> be on
@@ -26,6 +34,7 @@ import org.springframework.http.HttpStatus;
  * title, subtitle and authors (whole words and word beginnings, accents and case ignored, tolerant of typos in the
  * title and author names).
  *
+ * @param version         schema version, null reads as 1
  * @param text            free text, at most {@value #TEXT_MAX} characters; blank means none
  * @param languages       primary language subtags in lower case ({@code en} also matches {@code en-GB})
  * @param yearFrom        first publication year to include
@@ -33,7 +42,9 @@ import org.springframework.http.HttpStatus;
  * @param indexingStatuses the readiness of the book's indexing
  */
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record CatalogCriteria(
+        @Schema(nullable = true) Integer version,
         @Schema(nullable = true) String text,
         Set<UUID> authorIds,
         Set<UUID> tagIds,
@@ -47,13 +58,30 @@ public record CatalogCriteria(
 
     public static final int TEXT_MAX = 200;
     public static final int SET_MAX = 50;
+    public static final int CURRENT_VERSION = 1;
     public static final CatalogCriteria NONE = new CatalogCriteria(null, null, null, null, null, null, null, null,
             null, null);
 
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}");
 
+    /** Criteria of the current schema version. */
+    public CatalogCriteria(String text, Set<UUID> authorIds, Set<UUID> tagIds, Set<UUID> categoryIds,
+            Set<ReadingStatus> readingStatuses, Boolean favorite, Set<String> languages, Integer yearFrom,
+            Integer yearTo, Set<IndexingStatus> indexingStatuses) {
+        this(CURRENT_VERSION, text, authorIds, tagIds, categoryIds, readingStatuses, favorite, languages, yearFrom,
+                yearTo, indexingStatuses);
+    }
+
     public CatalogCriteria {
-        text = text == null || text.isBlank() ? null : text.strip().replaceAll("\\s+", " ");
+        if (version == null) {
+            version = 1;
+        }
+        if (version < 1 || version > CURRENT_VERSION) {
+            throw invalid("The criteria have version " + version + "; this application reads versions 1 to "
+                    + CURRENT_VERSION);
+        }
+        String cleaned = TextFolding.clean(text);
+        text = cleaned.isEmpty() ? null : cleaned.replaceAll("\\s+", " ");
         if (text != null && text.length() > TEXT_MAX) {
             throw invalid("The search text has at most " + TEXT_MAX + " characters");
         }
@@ -79,7 +107,7 @@ public record CatalogCriteria(
         if (values == null) {
             return Collections.emptySortedSet();
         }
-        TreeSet<T> set = new TreeSet<>(values);
+        TreeSet<T> set = new TreeSet<>(values.stream().filter(java.util.Objects::nonNull).toList());
         if (set.size() > SET_MAX) {
             throw invalid("At most " + SET_MAX + " " + what + " can be given");
         }

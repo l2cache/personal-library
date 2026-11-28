@@ -5,11 +5,20 @@ import { useDebouncedValue } from '../../shared/useDebouncedValue'
 import { UploadDialog } from '../upload/UploadDialog'
 import { BookResults } from './BookResults'
 import { CriteriaEditor } from './CriteriaEditor'
-import { criteriaFromParams, criteriaParams, emptyCriteria, filterCount, isEmptyCriteria, type Criteria } from './criteria'
+import {
+  criteriaFromParams,
+  criteriaParams,
+  emptyCriteria,
+  filterCount,
+  isEmptyCriteria,
+  type Criteria,
+} from './criteria'
 
 /**
  * `/`: the library. The search bar and the filter drawer edit the criteria, which live in the address bar
- * (`?q=…&tag=…`), so a search can be bookmarked and the back button undoes it.
+ * (`?q=…&tag=…`), so a search can be bookmarked. Every change of a filter (and Clear) adds a history entry, so the back
+ * button returns to the previous search; typing in the search bar keeps rewriting the current entry, so a sentence does
+ * not leave one entry per pause.
  */
 export function LibraryPage() {
   const [params, setParams] = useSearchParams()
@@ -19,11 +28,13 @@ export function LibraryPage() {
   const [text, setText] = useState(criteria.text)
   const typed = useDebouncedValue(text, 300)
 
-  const update = (next: Criteria) => setParams(criteriaParams(next), { replace: true })
+  /** A filter change is a step in the history; typed text only revises the entry that is current. */
+  const update = (next: Criteria, how: 'push' | 'replace' = 'push') =>
+    setParams(criteriaParams(next), { replace: how === 'replace' })
 
   // The typed text reaches the address bar after a pause; a text that changed there (back button, clear) is shown.
   useEffect(() => {
-    if (typed.trim() !== criteria.text) update({ ...criteria, text: typed })
+    if (typed.trim() !== criteria.text) update({ ...criteria, text: typed }, 'replace')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [typed])
   const [seenText, setSeenText] = useState(criteria.text)
@@ -65,10 +76,10 @@ export function LibraryPage() {
         )}
       </Group>
 
-      <BookResults criteria={criteria} />
+      <BookResults criteria={criteria} onCriteriaChange={update} />
 
       <Drawer opened={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" position="right" size="md">
-        <CriteriaEditor value={criteria} onChange={update} />
+        <CriteriaEditor value={criteria} onChange={(next) => update(next)} />
       </Drawer>
       <UploadDialog opened={uploadOpen} onClose={() => setUploadOpen(false)} />
     </Stack>

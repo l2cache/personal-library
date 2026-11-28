@@ -42,12 +42,23 @@ function NameForm({
   )
 }
 
-function CategoryRow({ node, tops, actions }: { node: CategoryNode; tops: CategoryNode[]; actions: Actions }) {
+function CategoryRow({
+  node,
+  siblings,
+  tops,
+  actions,
+}: {
+  node: CategoryNode
+  siblings: CategoryNode[]
+  tops: CategoryNode[]
+  actions: Actions
+}) {
   const [mode, setMode] = useState<Mode>('view')
   const isTop = !node.parentId
   const back = () => setMode('view')
   // A subcategory can move to another category or to the top level; a category with subcategories cannot move.
   const targets = tops.filter((t) => t.id !== node.id && t.id !== node.parentId)
+  const position = siblings.findIndex((s) => s.id === node.id)
   return (
     <Stack gap={4} data-testid="category-row" data-name={node.name}>
       <Group gap="sm" wrap="wrap">
@@ -59,7 +70,30 @@ function CategoryRow({ node, tops, actions }: { node: CategoryNode; tops: Catego
         </Badge>
         {mode === 'view' && (
           <>
-            <Button size="compact-xs" variant="subtle" onClick={() => setMode('rename')} aria-label={`Rename ${node.name}`}>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              disabled={position <= 0 || actions.shift.isPending}
+              onClick={() => actions.shift.mutate({ id: node.id, direction: 'UP' })}
+              aria-label={`Move ${node.name} up`}
+            >
+              ↑
+            </Button>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              disabled={position < 0 || position >= siblings.length - 1 || actions.shift.isPending}
+              onClick={() => actions.shift.mutate({ id: node.id, direction: 'DOWN' })}
+              aria-label={`Move ${node.name} down`}
+            >
+              ↓
+            </Button>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => setMode('rename')}
+              aria-label={`Rename ${node.name}`}
+            >
               Rename
             </Button>
             {isTop && (
@@ -84,7 +118,11 @@ function CategoryRow({ node, tops, actions }: { node: CategoryNode; tops: Catego
                 ]}
                 onChange={(e) => {
                   const value = e.currentTarget.value
-                  if (value) actions.move.mutate({ id: node.id, parentId: value === 'top' ? null : value })
+                  if (value)
+                    actions.move.mutate({
+                      id: node.id,
+                      parentId: value === 'top' ? null : value,
+                    })
                 }}
               />
             )}
@@ -137,7 +175,7 @@ function CategoryRow({ node, tops, actions }: { node: CategoryNode; tops: Catego
       {node.children.length > 0 && (
         <Stack gap={4} pl="lg">
           {node.children.map((child) => (
-            <CategoryRow key={child.id} node={child} tops={tops} actions={actions} />
+            <CategoryRow key={child.id} node={child} siblings={node.children} tops={tops} actions={actions} />
           ))}
         </Stack>
       )}
@@ -145,12 +183,12 @@ function CategoryRow({ node, tops, actions }: { node: CategoryNode; tops: Catego
   )
 }
 
-/** The category taxonomy (two levels): create, rename, move and delete categories and subcategories. */
+/** The category taxonomy (two levels): create, rename, reorder (up and down among the siblings), move and delete. */
 export function CategoryTree() {
   const tree = useCategories()
   const actions = useCategoryActions()
   const [name, setName] = useState('')
-  const failure = [actions.create, actions.rename, actions.move, actions.remove].find((m) => m.isError)
+  const failure = [actions.create, actions.rename, actions.move, actions.shift, actions.remove].find((m) => m.isError)
 
   function add(event: FormEvent) {
     event.preventDefault()
@@ -180,7 +218,9 @@ export function CategoryTree() {
         <Text c="dimmed">No categories yet. Add one above, then add subcategories to it.</Text>
       )}
       {tree.isSuccess &&
-        tree.data.map((node) => <CategoryRow key={node.id} node={node} tops={tree.data} actions={actions} />)}
+        tree.data.map((node) => (
+          <CategoryRow key={node.id} node={node} siblings={tree.data} tops={tree.data} actions={actions} />
+        ))}
     </Stack>
   )
 }

@@ -14,8 +14,10 @@ import java.util.stream.Collectors;
  *   <li>A tag is <em>visible</em> when at least one of its rows is not rejected.</li>
  *   <li>Removing a tag deletes the owner's row and marks the model's row {@code rejectedByUser}: the model row
  *       stays, so the model can never bring the tag back ({@link #withModelTag} ignores a rejected tag).</li>
- *   <li>Adding a tag by the owner never touches a model row, so the provenance of a tag the model assigned and
- *       the owner kept stays {@code MODEL}.</li>
+ *   <li>Adding a tag by the owner adds an owner row and never touches a model row: the tag then shows as the
+ *       owner's ({@code USER}), and if the owner removes it later the model row is what stays, rejected.</li>
+ *   <li>The owner can restore a tag they removed: the rejection is lifted and the tag is shown again with its
+ *       model provenance.</li>
  * </ul>
  */
 public final class BookTags {
@@ -37,6 +39,26 @@ public final class BookTags {
     /** The tags the book shows. */
     public Set<UUID> visibleTagIds() {
         return rows.stream().filter(r -> !r.rejectedByUser()).map(BookTag::tagId).collect(Collectors.toSet());
+    }
+
+    /** The model tags the owner removed; they stay hidden until restored. */
+    public Set<UUID> rejectedTagIds() {
+        Set<UUID> visible = visibleTagIds();
+        return rows.stream().filter(BookTag::rejectedByUser).map(BookTag::tagId).filter(id -> !visible.contains(id))
+                .collect(Collectors.toSet());
+    }
+
+    /** The owner takes back a tag they removed. */
+    public BookTags restored(UUID tagId) {
+        Set<BookTag> next = new HashSet<>();
+        for (BookTag row : rows) {
+            if (row.tagId().equals(tagId) && row.rejectedByUser()) {
+                next.add(new BookTag(tagId, row.source(), row.confidence(), false, row.llmCallId()));
+            } else {
+                next.add(row);
+            }
+        }
+        return new BookTags(next);
     }
 
     public BookTags withUserTag(UUID tagId) {

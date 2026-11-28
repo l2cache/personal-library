@@ -35,6 +35,8 @@ class CatalogSearchIT extends AbstractIntegrationTest {
     MockMvc mvc;
     @Autowired
     ObjectMapper json;
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
     LibraryFixture library;
     UUID ddd;
@@ -61,8 +63,8 @@ class CatalogSearchIT extends AbstractIntegrationTest {
                 .get("id").asText());
         design = UUID.fromString(library.post("/api/categories",
                 "{\"name\": \"Quixotic Design\", \"parentId\": \"" + software + "\"}", 201).get("id").asText());
-        library.put("/api/books/" + ddd + "/categories", "{\"categoryIds\": [\"" + design + "\"]}", 200);
-        library.put("/api/books/" + refactoring + "/categories", "{\"categoryIds\": [\"" + software + "\"]}", 200);
+        library.put("/api/books/" + ddd + "/categories/" + design, "", 200);
+        library.put("/api/books/" + refactoring + "/categories/" + software, "", 200);
         library.put("/api/books/" + ddd + "/reading-state", "{\"readingStatus\": \"READING\"}", 200);
         library.put("/api/books/" + refactoring + "/reading-state", "{\"readingStatus\": \"FINISHED\"}", 200);
         library.put("/api/books/" + patterns + "/reading-state", "{\"favorite\": true}", 200);
@@ -135,6 +137,21 @@ class CatalogSearchIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void languageTagsAreStoredWithAHyphenAndMatchedByTheirPrimarySubtag() throws Exception {
+        UUID book = library.upload("Hyphenated Language " + System.nanoTime(), List.of("Under Score"), List.of());
+        library.patchBook(book, "{\"language\": \"pt_BR\"}");
+        assertThat(library.get("/api/books/" + book).get("language").asText()).isEqualTo("pt-BR");
+        assertThat(jdbc.sql("SELECT language FROM book_card WHERE book_id = :id").param("id", book)
+                .query(String.class).single()).isEqualTo("pt-BR");
+        assertThat(library.titles("sort=TITLE&language=pt")).contains(PATTERNS)
+                .anyMatch(t -> t.startsWith("Hyphenated Language"));
+        assertThat(library.titles("sort=TITLE&language=PT_br")).contains(PATTERNS)
+                .anyMatch(t -> t.startsWith("Hyphenated Language"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/books/" + book)
+                .contentType("application/json").content("{\"language\": \"english\"}")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void byAuthor() throws Exception {
         String fowler = library.get("/api/books/" + refactoring).get("authors").get(0).get("id").asText();
         assertThat(titles("author=" + fowler)).containsExactly(PATTERNS, REFACTORING);
@@ -149,8 +166,6 @@ class CatalogSearchIT extends AbstractIntegrationTest {
 
     @Test
     void invalidRequestsAreRejected() throws Exception {
-        mvc.perform(get("/api/books?sort=RELEVANCE")).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("SORT_INVALID"));
         mvc.perform(get("/api/books?yearFrom=2000&yearTo=1990")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CRITERIA_INVALID"));
         mvc.perform(get("/api/books?readingStatus=NOPE")).andExpect(status().isBadRequest());
@@ -159,6 +174,8 @@ class CatalogSearchIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value("LIMIT_INVALID"));
         String cursor = library.get("/api/books?limit=1&q=quixotic&sort=TITLE").get("nextCursor").asText();
         mvc.perform(get("/api/books?q=quixotic&sort=ADDED&cursor=" + cursor)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CURSOR_MISMATCH"));
+        mvc.perform(get("/api/books?q=quixotic&sort=TITLE&cursor=" + cursor + "x")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("CURSOR_INVALID"));
     }
 

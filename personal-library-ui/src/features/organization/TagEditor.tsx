@@ -1,7 +1,7 @@
 import { Alert, Autocomplete, Badge, Button, CloseButton, Group, Stack, Text } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
 import type { BookTag } from '../../api/client'
-import { useBookTags, useSetBookTags, useTagVocabulary } from './useOrganization'
+import { useBookTagActions, useBookTags, useTagVocabulary } from './useOrganization'
 
 function sourceLabel(tag: BookTag): string {
   if (tag.source === 'USER') return 'you'
@@ -10,18 +10,23 @@ function sourceLabel(tag: BookTag): string {
 
 /**
  * The tags of one book. Every tag shows who attached it: "you" for the owner's, "model" (with the model's confidence)
- * for those the model identified. Any tag can be removed; a model tag the owner removed is not assigned again.
+ * for those the model identified. Adding and removing act on one tag each, so a list that is out of date cannot undo a
+ * change made meanwhile. A model tag the owner removed is not assigned again; it is listed below and can be restored.
  */
 export function TagEditor({ bookId }: { bookId: string }) {
   const tags = useBookTags(bookId)
   const vocabulary = useTagVocabulary()
-  const save = useSetBookTags(bookId)
+  const actions = useBookTagActions(bookId)
   const [draft, setDraft] = useState('')
 
   if (tags.isPending) return <Text size="sm">Loading tags…</Text>
   if (tags.isError) return <Alert color="red">The tags could not be loaded.</Alert>
 
-  const names = tags.data.map((t) => t.name)
+  const shown = tags.data.tags
+  const rejected = tags.data.rejected
+  const busy = actions.add.isPending || actions.remove.isPending || actions.restore.isPending
+  const error = actions.add.error ?? actions.remove.error ?? actions.restore.error
+  const names = shown.map((t) => t.name)
   const known = (vocabulary.data ?? []).map((t) => t.name).filter((n) => !names.includes(n))
 
   function add(event: FormEvent) {
@@ -31,7 +36,7 @@ export function TagEditor({ bookId }: { bookId: string }) {
       setDraft('')
       return
     }
-    save.mutate([...names, name], { onSuccess: () => setDraft('') })
+    actions.add.mutate(name, { onSuccess: () => setDraft('') })
   }
 
   return (
@@ -40,12 +45,12 @@ export function TagEditor({ bookId }: { bookId: string }) {
         Tags
       </Text>
       <Group gap="xs">
-        {tags.data.length === 0 && (
+        {shown.length === 0 && (
           <Text size="sm" c="dimmed">
             No tags yet
           </Text>
         )}
-        {tags.data.map((tag) => (
+        {shown.map((tag) => (
           <Badge
             key={tag.id}
             size="lg"
@@ -57,13 +62,8 @@ export function TagEditor({ bookId }: { bookId: string }) {
               <CloseButton
                 size="xs"
                 aria-label={`Remove tag ${tag.name}`}
-                disabled={save.isPending}
-                onClick={() =>
-                  save.mutate(
-                    names.filter((n) => n !== tag.name),
-                    {},
-                  )
-                }
+                disabled={busy}
+                onClick={() => actions.remove.mutate(tag.id)}
               />
             }
           >
@@ -71,6 +71,25 @@ export function TagEditor({ bookId }: { bookId: string }) {
           </Badge>
         ))}
       </Group>
+      {rejected.length > 0 && (
+        <Group gap="xs" data-testid="rejected-tags">
+          <Text size="sm" c="dimmed">
+            Removed model tags:
+          </Text>
+          {rejected.map((tag) => (
+            <Button
+              key={tag.id}
+              size="compact-xs"
+              variant="subtle"
+              disabled={busy}
+              aria-label={`Restore tag ${tag.name}`}
+              onClick={() => actions.restore.mutate(tag.id)}
+            >
+              Restore {tag.name}
+            </Button>
+          ))}
+        </Group>
+      )}
       <form onSubmit={add}>
         <Group align="flex-end" gap="xs">
           <Autocomplete
@@ -82,12 +101,12 @@ export function TagEditor({ bookId }: { bookId: string }) {
             limit={8}
             style={{ flex: 1 }}
           />
-          <Button type="submit" variant="default" loading={save.isPending}>
+          <Button type="submit" variant="default" loading={actions.add.isPending}>
             Add
           </Button>
         </Group>
       </form>
-      {save.isError && <Alert color="red">{save.error.message}</Alert>}
+      {error && <Alert color="red">{error.message}</Alert>}
     </Stack>
   )
 }

@@ -12,28 +12,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Moves a category to the top level or under a top-level category without subcategories */
-        put: operations["move"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/books/{bookId}/tags": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tags"];
         /**
-         * Makes the given names the tags of the book
-         * @description Names not on the book become owner tags; tags left out are removed. A removed model tag is remembered as rejected and is not assigned again.
+         * Moves a category to the top level or under a top-level category without subcategories
+         * @description The category becomes the last of its new siblings. A missing parentId means the top level.
          */
-        put: operations["replaceTags"];
+        put: operations["move"];
         post?: never;
         delete?: never;
         options?: never;
@@ -58,18 +41,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/books/{bookId}/categories": {
+    "/api/books/{bookId}/categories/{categoryId}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["categories"];
-        /** Makes the given categories and subcategories the categories of the book */
-        put: operations["replaceCategories"];
+        get?: never;
+        /**
+         * Assigns a category or subcategory to the book
+         * @description Touches only this category. Assigning a category the model proposed makes it the owner's. Assigning one the book shows already changes nothing. Returns the categories of the book.
+         */
+        put: operations["assignCategory"];
         post?: never;
-        delete?: never;
+        /**
+         * Removes a category from the book
+         * @description An owner assignment is deleted; a model assignment is remembered as rejected and is not made again until restored.
+         */
+        delete: operations["unassignCategory"];
         options?: never;
         head?: never;
         patch?: never;
@@ -82,7 +72,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The tag vocabulary by name; q narrows it to names that contain or resemble the text */
+        /**
+         * The tag vocabulary by name, one page at a time
+         * @description q narrows it to names that contain or resemble the text. With id, the tags with those ids (at most 50, those that exist) are returned instead, without paging: how a client shows the names of ids it holds.
+         */
         get: operations["list"];
         put?: never;
         post: operations["create"];
@@ -108,6 +101,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance/card-facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuilds the organization facets of the catalog cards from their sources
+         * @description Favourite, reading status, tags and categories of the cards are derived from reading_state, book_tag and book_category. Idempotent: on a consistent library nothing changes. Rebuilds the card of one book with bookId, otherwise every card.
+         */
+        post: operations["rebuild"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/categories": {
         parameters: {
             query?: never;
@@ -119,6 +132,26 @@ export interface paths {
         get: operations["tree"];
         put?: never;
         post: operations["create_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/categories/{id}/shift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Moves a category one place up or down among its siblings
+         * @description The siblings are renumbered in display order; at the first or last place nothing changes.
+         */
+        post: operations["shift"];
         delete?: never;
         options?: never;
         head?: never;
@@ -169,6 +202,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tags"];
+        put?: never;
+        /**
+         * Adds a tag to the book
+         * @description Touches only this tag: the other tags of the book, including model tags and rejections, stay as they are. Adding a tag the book shows already changes nothing. Returns the tags of the book.
+         */
+        post: operations["addTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/tags/{tagId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes back a model tag the owner removed */
+        post: operations["restoreTag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/categories/{categoryId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes back a model category assignment the owner removed */
+        post: operations["restoreCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tags/{id}": {
         parameters: {
             query?: never;
@@ -183,6 +270,10 @@ export interface paths {
         delete: operations["delete"];
         options?: never;
         head?: never;
+        /**
+         * Renames and/or describes a tag
+         * @description Renaming onto the name of another tag (case, accents and spacing ignored) merges the two: the other tag survives with its books, provenance and rejections combined, and is the one returned (its id differs from the path).
+         */
         patch: operations["update"];
         trace?: never;
     };
@@ -388,6 +479,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["categories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/authors": {
         parameters: {
             query?: never;
@@ -395,7 +502,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Authors of catalog-ready books with their book counts, by sort name */
+        /**
+         * Authors of catalog-ready books with their book counts, by sort name
+         * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
+         */
         get: operations["list_4"];
         put?: never;
         post?: never;
@@ -421,6 +531,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/tags/{tagId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Removes a tag from the book
+         * @description An owner tag is deleted; a model tag is remembered as rejected and is not assigned again until restored. A tag the book does not show is left as it is.
+         */
+        delete: operations["removeTag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -441,21 +571,6 @@ export interface components {
             bookCount: number;
             children: components["schemas"]["CategoryResponse"][];
         };
-        BookTagsRequest: {
-            names: string[];
-        };
-        BookTagResponse: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** @enum {string} */
-            source: "USER" | "MODEL";
-            /** Format: double */
-            confidence?: number | null;
-        };
-        BookTagsResponse: {
-            tags: components["schemas"]["BookTagResponse"][];
-        };
         ReadingStatePatch: {
             favorite?: boolean | null;
             /** @enum {string|null} */
@@ -466,11 +581,9 @@ export interface components {
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
         };
-        BookCategoriesRequest: {
-            categoryIds: string[];
-        };
         BookCategoriesResponse: {
             categories: components["schemas"]["BookCategoryResponse"][];
+            rejected: components["schemas"]["RejectedCategoryResponse"][];
         };
         BookCategoryResponse: {
             /** Format: uuid */
@@ -482,6 +595,13 @@ export interface components {
             source: "USER" | "MODEL";
             /** Format: double */
             confidence?: number | null;
+        };
+        RejectedCategoryResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            name: string;
         };
         TagCreate: {
             name: string;
@@ -523,10 +643,18 @@ export interface components {
             errorCode?: string | null;
             error?: string | null;
         };
+        RebuildResponse: {
+            /** Format: int32 */
+            rebuilt: number;
+        };
         CategoryCreate: {
             name: string;
             /** Format: uuid */
             parentId?: string | null;
+        };
+        CategoryShift: {
+            /** @enum {string|null} */
+            direction?: "UP" | "DOWN" | null;
         };
         UploadMetadata: {
             title?: string | null;
@@ -587,6 +715,27 @@ export interface components {
             /** Format: int32 */
             to: number;
         };
+        TagAddRequest: {
+            name?: string | null;
+        };
+        BookTagResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            source: "USER" | "MODEL";
+            /** Format: double */
+            confidence?: number | null;
+        };
+        BookTagsResponse: {
+            tags: components["schemas"]["BookTagResponse"][];
+            rejected: components["schemas"]["RejectedTagResponse"][];
+        };
+        RejectedTagResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         TagPatch: {
             name?: string | null;
             description?: string | null;
@@ -610,6 +759,7 @@ export interface components {
         };
         TagListResponse: {
             items: components["schemas"]["TagResponse"][];
+            nextCursor?: string | null;
         };
         SystemInfo: {
             applicationName: string;
@@ -804,6 +954,7 @@ export interface components {
         BookCardPageResponse: {
             items: components["schemas"]["BookCardResponse"][];
             nextCursor?: string | null;
+            dangling: components["schemas"]["DanglingResponse"];
         };
         BookCardResponse: {
             /** Format: uuid */
@@ -823,6 +974,11 @@ export interface components {
             favorite: boolean;
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
+        };
+        DanglingResponse: {
+            authorIds: string[];
+            tagIds: string[];
+            categoryIds: string[];
         };
         PageLabelsResponse: {
             /** @enum {string} */
@@ -876,54 +1032,6 @@ export interface operations {
             };
         };
     };
-    tags: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                bookId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BookTagsResponse"];
-                };
-            };
-        };
-    };
-    replaceTags: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                bookId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BookTagsRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BookTagsResponse"];
-                };
-            };
-        };
-    };
     readingState: {
         parameters: {
             query?: never;
@@ -972,12 +1080,13 @@ export interface operations {
             };
         };
     };
-    categories: {
+    assignCategory: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 bookId: string;
+                categoryId: string;
             };
             cookie?: never;
         };
@@ -994,20 +1103,17 @@ export interface operations {
             };
         };
     };
-    replaceCategories: {
+    unassignCategory: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 bookId: string;
+                categoryId: string;
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BookCategoriesRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -1024,7 +1130,9 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                cursor?: string;
                 limit?: number;
+                id?: string[];
             };
             header?: never;
             path?: never;
@@ -1091,6 +1199,28 @@ export interface operations {
             };
         };
     };
+    rebuild: {
+        parameters: {
+            query?: {
+                bookId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildResponse"];
+                };
+            };
+        };
+    };
     tree: {
         parameters: {
             query?: never;
@@ -1121,6 +1251,32 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+        };
+    };
+    shift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryShift"];
             };
         };
         responses: {
@@ -1215,6 +1371,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookTagsResponse"];
+                };
+            };
+        };
+    };
+    addTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagAddRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookTagsResponse"];
+                };
+            };
+        };
+    };
+    restoreTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                tagId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookTagsResponse"];
+                };
+            };
+        };
+    };
+    restoreCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                categoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookCategoriesResponse"];
                 };
             };
         };
@@ -1635,12 +1885,35 @@ export interface operations {
             };
         };
     };
+    categories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookCategoriesResponse"];
+                };
+            };
+        };
+    };
     list_4: {
         parameters: {
             query?: {
                 q?: string;
                 cursor?: string;
                 limit?: number;
+                id?: string[];
             };
             header?: never;
             path?: never;
@@ -1677,6 +1950,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthorResponse"];
+                };
+            };
+        };
+    };
+    removeTag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+                tagId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookTagsResponse"];
                 };
             };
         };

@@ -28,7 +28,7 @@ public class BookCardFacets {
 
     private final JdbcClient jdbc;
 
-    BookCardFacets(JdbcClient jdbc) {
+    public BookCardFacets(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 

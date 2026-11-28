@@ -10,9 +10,17 @@ export type FieldSource = BookDetail['sources'][string]
 export type ReadingStatus = components['schemas']['ReadingStateResponse']['readingStatus']
 export type ReadingState = components['schemas']['ReadingStateResponse']
 export type BookTag = components['schemas']['BookTagResponse']
+export type RejectedTag = components['schemas']['RejectedTagResponse']
+/** The tags a book shows and the model tags the owner removed (they can be restored). */
+export type BookTags = components['schemas']['BookTagsResponse']
 export type TagInfo = components['schemas']['TagResponse']
+export type TagPage = components['schemas']['TagListResponse']
 export type CategoryNode = components['schemas']['CategoryResponse']
 export type BookCategory = components['schemas']['BookCategoryResponse']
+export type RejectedCategory = components['schemas']['RejectedCategoryResponse']
+export type BookCategories = components['schemas']['BookCategoriesResponse']
+/** Ids of a search that name an author, tag or category that no longer exists; the search ignored them. */
+export type Dangling = components['schemas']['DanglingResponse']
 export type AuthorInfo = components['schemas']['AuthorResponse']
 export type AuthorPage = components['schemas']['AuthorPageResponse']
 export type IndexingStatus = BookDetail['indexingStatus']
@@ -91,7 +99,9 @@ function problemFrom(status: number, text: string): ApiProblem {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { headers: { Accept: 'application/json' } })
+  const response = await fetch(path, {
+    headers: { Accept: 'application/json' },
+  })
   if (!response.ok) {
     throw problemFrom(response.status, await response.text())
   }
@@ -155,11 +165,32 @@ function cleanMetadata(metadata: UploadMetadata): UploadMetadata {
   return supplied
 }
 
-async function sendJson<T>(method: string, path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
+async function sendJson<T>(
+  method: string,
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...headers },
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...headers,
+    },
     body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw problemFrom(response.status, await response.text())
+  }
+  return (await response.json()) as T
+}
+
+/** A request without a body whose answer is JSON (an intent such as removing or restoring). */
+async function sendEmpty<T>(method: string, path: string): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { Accept: 'application/json' },
   })
   if (!response.ok) {
     throw problemFrom(response.status, await response.text())
@@ -233,35 +264,67 @@ export const api = {
   uploadBook,
   /** `version` is the version of the book the correction is based on; the service refuses it when the book moved on. */
   updateBook: (id: string, patch: BookPatch, version?: number) =>
-    sendJson<BookDetail>('PATCH', `/api/books/${id}`, patch, version === undefined ? {} : { 'If-Match': `"${version}"` }),
+    sendJson<BookDetail>(
+      'PATCH',
+      `/api/books/${id}`,
+      patch,
+      version === undefined ? {} : { 'If-Match': `"${version}"` },
+    ),
   /** Runs the identification again for a book whose last attempt fell back. */
   retryIdentification: (id: string) => sendJson<BookDetail>('POST', `/api/books/${id}/identification`, {}),
   readingState: (bookId: string) => getJson<ReadingState>(`/api/books/${bookId}/reading-state`),
   /** Sets the favourite flag and/or the reading status; what is left out stays. */
   setReadingState: (bookId: string, patch: { favorite?: boolean; readingStatus?: ReadingStatus }) =>
     sendJson<ReadingState>('PUT', `/api/books/${bookId}/reading-state`, patch),
-  bookTags: (bookId: string) => getJson<{ tags: BookTag[] }>(`/api/books/${bookId}/tags`),
-  /** Makes `names` the tags the book shows: new names become the owner's tags, the others are removed. */
-  setBookTags: (bookId: string, names: string[]) =>
-    sendJson<{ tags: BookTag[] }>('PUT', `/api/books/${bookId}/tags`, { names }),
-  tags: (text = '') =>
-    getJson<{ items: TagInfo[] }>(`/api/tags${text ? `?q=${encodeURIComponent(text)}` : ''}`),
+  bookTags: (bookId: string) => getJson<BookTags>(`/api/books/${bookId}/tags`),
+  /** Adds one tag by name (a new name creates the tag); nothing else on the book changes. */
+  addBookTag: (bookId: string, name: string) => sendJson<BookTags>('POST', `/api/books/${bookId}/tags`, { name }),
+  /** Removes one tag; a model tag is remembered as rejected and can be restored. */
+  removeBookTag: (bookId: string, tagId: string) => sendEmpty<BookTags>('DELETE', `/api/books/${bookId}/tags/${tagId}`),
+  /** Takes back a model tag the owner removed. */
+  restoreBookTag: (bookId: string, tagId: string) =>
+    sendEmpty<BookTags>('POST', `/api/books/${bookId}/tags/${tagId}/restore`),
+  /** The vocabulary by name, one page at a time; `text` narrows it to names that contain or resemble it. */
+  tags: (text = '', cursor: string | null = null, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (text) params.set('q', text)
+    if (cursor) params.set('cursor', cursor)
+    return getJson<TagPage>(`/api/tags?${params.toString()}`)
+  },
+  /** The tags with these ids (those that exist): how the filter shows the names of ids held in the address. */
+  tagsByIds: (ids: string[]) => getJson<TagPage>(`/api/tags?${ids.map((id) => `id=${id}`).join('&')}`),
   categories: () => getJson<{ items: CategoryNode[] }>('/api/categories'),
   createCategory: (name: string, parentId?: string) =>
-    sendJson<CategoryNode>('POST', '/api/categories', { name, parentId: parentId ?? null }),
+    sendJson<CategoryNode>('POST', '/api/categories', {
+      name,
+      parentId: parentId ?? null,
+    }),
   renameCategory: (id: string, name: string) => sendJson<CategoryNode>('PATCH', `/api/categories/${id}`, { name }),
   moveCategory: (id: string, parentId: string | null) =>
     sendJson<CategoryNode>('PUT', `/api/categories/${id}/parent`, { parentId }),
+  /** One place up or down among the siblings. */
+  shiftCategory: (id: string, direction: 'UP' | 'DOWN') =>
+    sendJson<CategoryNode>('POST', `/api/categories/${id}/shift`, {
+      direction,
+    }),
   deleteCategory: (id: string) => sendNoContent('DELETE', `/api/categories/${id}`),
-  bookCategories: (bookId: string) => getJson<{ categories: BookCategory[] }>(`/api/books/${bookId}/categories`),
-  setBookCategories: (bookId: string, categoryIds: string[]) =>
-    sendJson<{ categories: BookCategory[] }>('PUT', `/api/books/${bookId}/categories`, { categoryIds }),
+  bookCategories: (bookId: string) => getJson<BookCategories>(`/api/books/${bookId}/categories`),
+  /** Assigns one category or subcategory; nothing else on the book changes. */
+  assignBookCategory: (bookId: string, categoryId: string) =>
+    sendEmpty<BookCategories>('PUT', `/api/books/${bookId}/categories/${categoryId}`),
+  /** Removes one category; a model assignment is remembered as rejected and can be restored. */
+  unassignBookCategory: (bookId: string, categoryId: string) =>
+    sendEmpty<BookCategories>('DELETE', `/api/books/${bookId}/categories/${categoryId}`),
+  restoreBookCategory: (bookId: string, categoryId: string) =>
+    sendEmpty<BookCategories>('POST', `/api/books/${bookId}/categories/${categoryId}/restore`),
   authors: (text = '', cursor: string | null = null, limit = 100) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (text) params.set('q', text)
     if (cursor) params.set('cursor', cursor)
     return getJson<AuthorPage>(`/api/authors?${params.toString()}`)
   },
+  /** The authors with these ids (those that exist): how the filter shows the names of ids held in the address. */
+  authorsByIds: (ids: string[]) => getJson<AuthorPage>(`/api/authors?${ids.map((id) => `id=${id}`).join('&')}`),
   author: (id: string) => getJson<AuthorInfo>(`/api/authors/${id}`),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),

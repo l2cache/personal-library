@@ -1,62 +1,90 @@
 # Tags and categories
 
-The owner's vocabulary for the library: flat tags (shared by owner and model) and a two-level subject taxonomy. Module
-`organization`; conventions for aggregates are in [../architecture/aggregates.md](../architecture/aggregates.md).
+The owner's vocabulary for the library: flat tags and a two-level subject taxonomy. Both can be attached by the owner or
+by another module on behalf of a model (`source` `USER` or `MODEL`). Module `organization`; conventions for aggregates
+are in [../architecture/aggregates.md](../architecture/aggregates.md).
 
 ## Code locations
 
-- `organization/Tag` (table `tag`, aggregate root), `TagService` (vocabulary CRUD with usage counts), `TagDirectory`
-  (package-private: find-or-create by normalised name, same ordered upsert as the catalog's `AuthorDirectory`).
-- `organization/BookTag`, `TagSource`, `BookTags` (the rules for one book's tags, pure logic), `BookTagging` (loads and
-  saves `book_tag`, the entry point for the owner and for model classification).
-- `organization/Category` (table `category`, aggregate root), `CategoryTree` (the taxonomy rules over a snapshot),
-  `CategoryService` (CRUD, move, delete, categories of a book, table `book_category`).
-- `organization/CardFacetProjector` - writes the organization columns of `book_card` (see
-  [../catalog/catalog-search.md](../catalog/catalog-search.md)).
-- `organization/web/TagController`, `CategoryController`, `BookOrganizationController`.
-- Migration `V100_1__organization_and_catalog_search.sql`.
-- Tests: `BookTagsTest`, `CategoryDepthTest` (unit); `TagsAndCategoriesIT`.
+- `organization/Tag` (table `tag`, aggregate root), `TagService` (vocabulary: paged list, by ids, rename with merge),
+  `TagDirectory` (package-private find-or-create by normalised name, ordered upsert), `TagMerge` (moves the rows of one
+  tag to another; used by rename and by the normalisation migration).
+- `BookTag`, `TagSource`, `BookTags` (immutable aggregate: the rules for one book's tags, pure logic), `BookTagging`
+  (loads the aggregate, writes the difference to `book_tag`).
+- `Category`, `CategoryTree` (taxonomy rules over a snapshot), `CategoryService` (CRUD, move, shift, categories of a
+  book, table `book_category`), `BookCategory`, `BookCategories` (immutable aggregate, same shape as `BookTags`).
+- `OrganizationLock` - per-book advisory lock; `CardFacetProjector` - writes the organization columns of `book_card`
+  (see [../catalog/catalog-search.md](../catalog/catalog-search.md)); `OrganizationCriteriaReferences` - answers the
+  catalog's question which tag and category ids exist.
+- `shared/TextFolding` - the one text normalisation (see below).
+- `organization/web/TagController`, `CategoryController`, `BookOrganizationController`, `MaintenanceController`.
+- Migrations `V100_1__organization_and_catalog_search.sql` and the Java migration
+  `db.migration.V100_2__Renormalize_tags_and_rebuild_card_facets`.
+- Tests: `BookTagsTest`, `CategoryDepthTest` (unit); `TagsAndCategoriesIT`, `TagVocabularyIT`, `CardFacetsIT`.
 
 ## Tags
 
-- A tag is a flat label identified by its lower-cased, whitespace-collapsed name (`normalized_name`, unique); `origin`
-  (`USER` or `MODEL`) says who introduced the label. Names have at most 64 characters, a book at most 50 tags.
-- `book_tag(book_id, tag_id, source, confidence, rejected_by_user, llm_call_id)`: one row per book, tag and source, so
-  an owner row and a model row of the same tag coexist. Rules (`BookTags`):
+- A tag is a flat label identified by `normalized_name` (unique). `TextFolding.key` builds it: Unicode NFKC, lower case,
+  whitespace collapsed, and accents removed for Latin, Greek and Cyrillic letters only (so `Café` and `cafe` are one
+  tag, while marks that carry meaning in Hindi, Arabic or Thai stay). Authors use the same folding. The display name is
+  NFC. `origin` (`USER` or `MODEL`) says who introduced the label.
+- Limits are owned by `IdentificationRules.TAG_MAX` (name length) and `TAGS_MAX` (tags per book); every entry point
+  reuses them (`TAG_INVALID`).
+- `book_tag(book_id, tag_id, source, confidence, rejected_by_user, llm_call_id)`: one row per book, tag and source.
+  Rules (`BookTags`):
   - A tag is *shown* when at least one of its rows is not rejected.
-  - The owner removing a tag deletes the owner row and sets `rejected_by_user` on the model row. The model row is kept
-    on purpose: `BookTagging.assignModelTags` skips a tag whose model row is rejected, so a removed tag never comes
-    back from the model. The owner can still add it again (an owner row).
-  - Keeping a shown model tag in the list sent to `PUT /api/books/{id}/tags` leaves it a model tag.
-- `BookTagging.assignModelTags(bookId, proposals)` is the entry point for model classification: unknown names become tags
-  with origin `MODEL`, assignments carry confidence and the `llm_call` id.
-- Tags supplied with an upload reach the book through the synchronous catalog event `BookStored`
-  (`BookTagging.on(BookStored)`), in the transaction that stores the book. The catalog does not know the tag tables.
+  - Owner add: writes a `USER` row; if the model had assigned the tag, it then shows as `USER` and the model row stays.
+  - Owner remove: deletes the `USER` row and sets `rejected_by_user` on a model row. The rejection is remembered, so
+    `assignModelTags` never brings the tag back. Owner restore clears the rejection.
+  - Merging rows of the same source combines `rejected_by_user` with AND, the greatest confidence and the first
+    non-null `llm_call_id`.
+- `BookTagging.assignModelTags(bookId, proposals)` is the entry point for another module to attach model tags: unknown
+  names become tags with origin `MODEL`; rejected ones are skipped.
+- Upload tags reach the book through the synchronous catalog event `BookStored` (`BookTagging.on(BookStored)`), in the
+  transaction that stores the book. The catalog does not know the tag tables.
+- Renaming a tag to a name that exists (after normalisation) merges the two: the existing tag survives and the response
+  carries its id, which differs from the path id. The normalisation migration merged tags that now collide (the oldest
+  survives).
 
 ## Categories
 
 - Two levels: a category (`parent_id` null) with optional subcategories. `CategoryTree` checks creating and moving
-  (`CATEGORY_TOO_DEEP` when the parent is a subcategory or the moved category has subcategories; `CATEGORY_INVALID` for
-  its own parent), sibling names are unique ignoring case (`CATEGORY_EXISTS`, also a unique index), names have at most
-  100 characters. A database trigger (`category_enforce_depth`) enforces the depth as a last line.
-- Siblings are ordered by `ordinal`, then name; a new category gets the next ordinal.
-- Deleting a category deletes its subcategories and the assignments; books are never deleted. Moving changes the card
+  (`CATEGORY_TOO_DEEP`, `CATEGORY_INVALID` for its own parent), sibling names are unique ignoring case
+  (`CATEGORY_EXISTS`), names have at most 100 characters. A database trigger (`category_enforce_depth`) enforces the
+  depth as a last line.
+- Siblings are ordered by `ordinal`, then name. A new category, and one moved to another parent, goes to the end.
+  `POST /api/categories/{id}/shift {direction: UP|DOWN}` swaps it with a neighbour. A negative ordinal is rejected.
+- Deleting a category deletes its subcategories and assignments; books are never deleted. Moving changes the card
   facets of the books below it.
-- `book_category(book_id, category_id, source, confidence, llm_call_id)`: one row per pair. A book assigned to a
-  subcategory is also found by its category, because the card stores the ancestors too.
+- `book_category(book_id, category_id, source, confidence, llm_call_id, rejected_by_user)`. The owner assigning a
+  category takes it over (source `USER`); unassigning a model category keeps the row with `rejected_by_user`, and
+  `CategoryService.assignModelCategories` skips it. A rejected category is not in the card facets. A book in a
+  subcategory is also found by its category, because the card stores the ancestors.
 - Counts in the tree (`bookCount`) come from `book_card`; a category counts the books of its subcategories.
 
 ## API
 
 | Call | Notes |
 |---|---|
-| `GET /api/tags[?q=&limit=]` | Vocabulary by name with `origin` and `bookCount`; `q` matches names containing or resembling it |
-| `POST /api/tags`, `GET/PATCH/DELETE /api/tags/{id}` | `409 TAG_EXISTS`; delete removes the tag from every book |
-| `GET/PUT /api/books/{id}/tags` | `PUT {names}` makes the names the shown tags (see the rules above); entries carry `source` (`USER` when the owner attached it) and `confidence` |
-| `GET/POST /api/categories`, `GET/PATCH/DELETE /api/categories/{id}`, `PUT /api/categories/{id}/parent` | Tree with counts; `parentId` null moves to the top level |
-| `GET/PUT /api/books/{id}/categories` | `PUT {categoryIds}` replaces; a category already assigned keeps its source |
+| `GET /api/tags[?q=&cursor=&limit=&id=]` | `{items, nextCursor}` by name, `origin` and `bookCount`; `limit` default 100, max 500; `id` (repeatable) returns those tags |
+| `POST /api/tags`, `GET/PATCH/DELETE /api/tags/{id}` | `409 TAG_EXISTS`; delete removes the tag from every book; patch may merge |
+| `GET /api/books/{id}/tags` | `{tags, rejected}`; tags carry `source` and `confidence` |
+| `POST /api/books/{id}/tags {name}`, `DELETE /api/books/{id}/tags/{tagId}`, `POST .../{tagId}/restore` | one intent each, answered with `{tags, rejected}` |
+| `GET/POST /api/categories`, `GET/PATCH/DELETE /api/categories/{id}`, `PUT .../{id}/parent`, `POST .../{id}/shift` | Tree with counts; `parentId` null moves to the top level |
+| `GET /api/books/{id}/categories` | `{categories, rejected}` |
+| `PUT/DELETE /api/books/{id}/categories/{categoryId}`, `POST .../{categoryId}/restore` | assign, unassign, restore |
+| `POST /api/maintenance/card-facets[?bookId=]` | rebuilds card facets; `{rebuilt}` |
 
+There is no call that replaces a whole list: a screen with an out-of-date list cannot undo what changed meanwhile.
 Errors: `TAG_INVALID`, `TAG_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `BOOK_NOT_FOUND`.
+
+## Concurrency and facets
+
+- Every write for a book takes `OrganizationLock` (`pg_advisory_xact_lock` on the book, taken in id order for bulk
+  operations); `CardFacetProjector.refresh` and `ReadingStateService` take it too, so concurrent writes serialise
+  instead of failing.
+- `CardFacetProjector` rebuilds a book's facets from `book_tag`, `book_category` and reading state; `rebuild(bookId)` and
+  `rebuildAll()` are idempotent.
 
 ## Rules
 
@@ -64,5 +92,6 @@ Errors: `TAG_INVALID`, `TAG_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `BOOK_NOT_FOUND`.
   Reason: the catalog search reads only `book_card`.
 - Tags MUST be created through `TagDirectory` or `TagService`. Reason: concurrent creation of the same label must not
   race on the unique name.
-- Code outside `organization` MUST add model tags through `BookTagging.assignModelTags`, never by writing `book_tag`.
-  Reason: it is the only place that honours a removed tag.
+- Code outside `organization` MUST attach model tags and categories through `assignModelTags` and
+  `assignModelCategories`, never by writing the tables. Reason: they are the only places that honour a removal.
+- Names MUST be normalised with `TextFolding`. Reason: tags and authors must agree on what "the same name" means.
