@@ -132,6 +132,35 @@ describe('ProcessingPanel', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry failed stages' })).not.toBeInTheDocument())
   })
 
+  it('shows a degraded stage with its reason and offers a retry', async () => {
+    const degraded: ProcessingState = {
+      ...sampleProcessing,
+      indexingStatus: 'READY',
+      stages: sampleProcessing.stages.map((s) =>
+        s.stage === 'TOC_LOCATE' ? { ...s, degradedReason: 'the contents-page decision failed (MODEL_VENDOR_UNAVAILABLE)' } : s,
+      ),
+    }
+    let retried = false
+    server.use(
+      processingHandler(degraded),
+      http.post('/api/books/:id/processing/retry', () => {
+        retried = true
+        return HttpResponse.json(sampleProcessing)
+      }),
+    )
+    renderPanel()
+    const user = userEvent.setup()
+
+    const row = await screen.findByTestId('stage-TOC_LOCATE')
+    expect(within(row).getByTestId('stage-status')).toHaveTextContent('Done, degraded')
+    expect(within(row).getByTestId('stage-degraded')).toHaveTextContent('MODEL_VENDOR_UNAVAILABLE')
+    expect(screen.getByTestId('processing-progress')).toHaveTextContent('4 of 4 stages finished')
+    await user.click(screen.getByRole('button', { name: 'Retry degraded stages' }))
+
+    await waitFor(() => expect(retried).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry degraded stages' })).not.toBeInTheDocument())
+  })
+
   it('explains a PDF without a text layer', async () => {
     server.use(processingHandler({ ...sampleProcessing, indexingStatus: 'NO_TEXT_LAYER' }))
     renderPanel()

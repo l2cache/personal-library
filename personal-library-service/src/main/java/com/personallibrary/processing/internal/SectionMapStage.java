@@ -10,6 +10,7 @@ import com.personallibrary.catalog.Book;
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.PageLabelSource;
 import com.personallibrary.catalog.PageRange;
+import com.personallibrary.processing.SectionTree;
 import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.KindBasis;
 import com.personallibrary.processing.SectionTree.PageBasis;
@@ -124,8 +125,18 @@ class SectionMapStage implements Stage {
             runs.add(new SectionMapper.Run(range.from(), range.to()));
         }
 
+        // No section starts on the pages of any contents candidate, whichever of them is read.
+        Set<Integer> otherPages = new java.util.HashSet<>();
+        for (Candidate candidate : location.candidates()) {
+            for (int p = candidate.fromPage(); p <= candidate.toPage(); p++) {
+                otherPages.add(p);
+            }
+        }
+
         List<Attempt> attempts = new ArrayList<>();
         List<String> notes = new ArrayList<>();
+        // What a failing vendor cost the result: the stage ends with this fallback, marked degraded, and is retried.
+        List<String> degraded = new ArrayList<>();
 
         // 1. The contents pages: the chosen run, then further ranked candidates when it cannot be placed.
         if (location.source() == TocLocation.Source.USER || location.source() == TocLocation.Source.SCORED) {
@@ -135,12 +146,13 @@ class SectionMapStage implements Stage {
             } else {
                 context.checkActive();
                 attempts.add(attempt(Source.TOC, "contents on PDF pages " + PageRange.format(location.ranges()),
-                        toEntries(stored.get().entries()), pages, text, runs, PageBasis.OUTLINE));
+                        toEntries(stored.get().entries()), pages, text, runs, PageBasis.OUTLINE, otherPages));
             }
             if (attempts.isEmpty() || !attempts.get(0).eligible()) {
                 for (Candidate candidate : alternates(location)) {
                     context.checkActive();
-                    Attempt alternate = alternate(context, bookId, candidate, pages, text, notes);
+                    Attempt alternate = alternate(context, bookId, candidate, pages, text, notes, degraded,
+                            otherPages);
                     if (alternate != null) {
                         attempts.add(alternate);
                         if (alternate.eligible()) {
@@ -155,9 +167,14 @@ class SectionMapStage implements Stage {
         try (PdfLocalCopy copy = cache.openPdf(book.pdfBlobId())) {
             var outline = structure.outline(copy.path());
             if (PdfStructure.topLevel(outline) >= MIN_ENTRIES) {
-                attempts.add(attempt(Source.OUTLINE, "PDF outline", outline.stream()
-                        .map(o -> new SectionMapper.Entry(o.title(), o.level(), null, o.pdfPage())).toList(), pages,
-                        text, runs, PageBasis.OUTLINE));
+                List<String> anchors = structure.anchors(copy.path(), outline);
+                List<SectionMapper.Entry> entries = new ArrayList<>();
+                for (int i = 0; i < outline.size(); i++) {
+                    var o = outline.get(i);
+                    entries.add(new SectionMapper.Entry(o.title(), o.level(), null, o.pdfPage(), anchors.get(i)));
+                }
+                attempts.add(attempt(Source.OUTLINE, "PDF outline", entries, pages, text, runs, PageBasis.OUTLINE,
+                        otherPages));
             }
             if (SectionSelection.choose(attempts).isEmpty() && pages.textLayer()) {
                 context.checkActive();
@@ -165,7 +182,7 @@ class SectionMapStage implements Stage {
                 if (headings.size() >= PdfStructure.MIN_HEADINGS) {
                     attempts.add(attempt(Source.HEADINGS, "headings", headings.stream()
                             .map(h -> new SectionMapper.Entry(h.title(), h.level(), null, h.pdfPage())).toList(),
-                            pages, text, runs, PageBasis.SCAN));
+                            pages, text, runs, PageBasis.SCAN, otherPages));
                 }
             }
         }
@@ -196,6 +213,7 @@ class SectionMapStage implements Stage {
                     unresolved > 0 ? String.format(Locale.ROOT, ", %d without a page", unresolved) : ""));
             if (decided.failure() != null) {
                 summary.add("kinds by the keyword rule: the kind decision failed (" + decided.failure() + ")");
+                degraded.add("the kind decision failed (" + decided.failure() + ")");
             }
             notes.addAll(mapped.notes());
         }
@@ -224,14 +242,16 @@ class SectionMapStage implements Stage {
             }
             Sections.replace(t, bookId, finalSource, pages.generation(), pages.extractorVersion(), finalRows);
             writeOffsetLabels(t, bookId, pages.generation(), offsetLabels);
-            return StageOutcome.done(finalSummary);
+            return degraded.isEmpty() ? StageOutcome.done(finalSummary)
+                    : StageOutcome.degraded(finalSummary, String.join("; ", degraded));
         });
     }
 
     private Attempt attempt(Source source, String label, List<SectionMapper.Entry> entries, Pages pages,
-            SectionMapper.PageText text, List<SectionMapper.Run> runs, PageBasis direct) {
+            SectionMapper.PageText text, List<SectionMapper.Run> runs, PageBasis direct,
+            Set<Integer> otherPages) {
         SectionMapper.Result result = SectionMapper.map(entries, pages.facts(), pages.labelsUsable(), text, runs,
-                direct);
+                direct, otherPages);
         return new Attempt(source, label, (int) result.entryCount(), (int) result.resolvedCount(), result);
     }
 
@@ -253,7 +273,7 @@ class SectionMapStage implements Stage {
     }
 
     private Attempt alternate(StageContext context, BookId bookId, Candidate candidate, Pages pages,
-            SectionMapper.PageText text, List<String> notes) {
+            SectionMapper.PageText text, List<String> notes, List<String> degraded, Set<Integer> otherPages) {
         PageRange range = new PageRange(candidate.fromPage(), candidate.toPage());
         String label = "contents on PDF pages " + PageRange.format(List.of(range));
         try {
@@ -263,12 +283,13 @@ class SectionMapStage implements Stage {
                 return null;
             }
             return attempt(Source.TOC, label, toEntries(parsed.entries()), pages, text,
-                    List.of(new SectionMapper.Run(range.from(), range.to())), PageBasis.OUTLINE);
+                    List.of(new SectionMapper.Run(range.from(), range.to())), PageBasis.OUTLINE, otherPages);
         } catch (StageCancelledException e) {
             throw e;
         } catch (RuntimeException e) {
-            notes.add("the candidate " + label + " could not be read ("
-                    + (e instanceof ApiException api ? api.code() : e.getClass().getSimpleName()) + ")");
+            String code = e instanceof ApiException api ? api.code() : e.getClass().getSimpleName();
+            notes.add("the candidate " + label + " could not be read (" + code + ")");
+            degraded.add("the candidate " + label + " could not be read (" + code + ")");
             return null;
         }
     }
@@ -306,7 +327,7 @@ class SectionMapStage implements Stage {
                 label = pages.get(node.pdfStart() - 1).label();
             }
             rows.add(new Sections.Row(node.parent(), node.depth(), kind, basis, node.entry().title(), label,
-                    node.pdfStart(), node.pdfEnd(), node.charStart(), node.charEnd(), node.basis()));
+                    node.pdfStart(), node.pdfEnd(), node.charStart(), node.charEnd(), node.basis(), node.startBasis()));
         }
         return rows;
     }
@@ -319,7 +340,7 @@ class SectionMapStage implements Stage {
             long end = to < pages.size() ? pages.get(to).charStart() : pages.get(to - 1).charEnd();
             rows.add(new Sections.Row(-1, 1, Kind.SECTION, KindBasis.DEFAULT,
                     from == to ? "Page " + from : "Pages " + from + "–" + to, pages.get(from - 1).label(), from, to,
-                    pages.get(from - 1).charStart(), end, PageBasis.SYNTHETIC));
+                    pages.get(from - 1).charStart(), end, PageBasis.SYNTHETIC, SectionTree.StartBasis.PAGE_START));
         }
         return rows;
     }

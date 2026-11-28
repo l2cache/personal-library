@@ -22,7 +22,7 @@ repository `CLAUDE.md`.
 | [processing/text-extraction.md](processing/text-extraction.md) | Changing how page text is extracted or stored, the no-text-layer rule, character offsets, the cover backfill |
 | [processing/printed-pages.md](processing/printed-pages.md) | Changing how printed page labels are decided or inferred from headers and footers; `GET /api/books/{id}/pages` sources |
 | [processing/toc-location.md](processing/toc-location.md) | Changing how the table-of-contents pages are located (user pages, outline, scoring) |
-| [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, or reading sections for chunking; `GET /api/books/{id}/sections` |
+| [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, the degraded-stage outcome, or reading the sections of a book (`SectionService`); `GET /api/books/{id}/sections` |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

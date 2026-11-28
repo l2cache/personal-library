@@ -69,6 +69,12 @@ class StageResults {
         t.update("DELETE FROM stage_model_result WHERE book_id = ? AND stage = ?", bookId.value(), stage.value());
     }
 
+    /** Removes the stored answer of one purpose of a stage of the book. */
+    static void clear(JdbcTemplate t, BookId bookId, StageKey stage, String purpose) {
+        t.update("DELETE FROM stage_model_result WHERE book_id = ? AND stage = ? AND purpose = ?", bookId.value(),
+                stage.value(), purpose);
+    }
+
     /** SHA-256 of the parts, separated so that no two different lists give the same hash. */
     static String hash(String... parts) {
         try {

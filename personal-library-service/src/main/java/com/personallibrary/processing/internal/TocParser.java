@@ -14,8 +14,6 @@ import com.personallibrary.catalog.PageRange;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.GenerationGateway;
 import com.personallibrary.model.GenerationResult;
-import com.personallibrary.model.LlmCallFilter;
-import com.personallibrary.model.LlmCallQueries;
 import com.personallibrary.model.ModelException;
 import com.personallibrary.model.PromptCall;
 import com.personallibrary.model.PromptRepository;
@@ -33,8 +31,11 @@ import tools.jackson.databind.json.JsonMapper;
  * Reads the entries of a contents from its pages with the prompt {@value #PROMPT}, in bounded batches of pages so that
  * no answer outgrows the model's output limit however long the contents is. A batch overlaps the previous one by a
  * page (an entry that wraps over a page break is seen whole) and the overlap is merged away. A batch whose answer is
- * cut off or invalid is split in two and both halves are asked again; a single page that still fails is reported, not
- * retried forever.
+ * cut off at the model's output limit is split in two and both halves are asked again; a single page that still is cut
+ * off is reported. A batch whose answer is invalid for another reason (the model does not follow the schema) is asked
+ * once more and then reported as not read: splitting cannot fix it and every split is a paid call. A run makes at most
+ * {@link #maxCalls} calls (a little more than two per page, which is what splitting every batch down to single pages
+ * costs); the batches that are left are reported as not read.
  *
  * <p>Every batch answer is stored right after the call ({@code stage_model_result}, one row per page range, keyed by
  * a hash of the prompt revision and the pages' text), so a run that repeats pays only for batches that are new.
@@ -51,6 +52,13 @@ class TocParser {
     static final int BATCH_PAGES = 6;
     /** Pages two consecutive batches share. */
     static final int OVERLAP_PAGES = 1;
+    /** Calls a parse may make beyond two per page. */
+    private static final int EXTRA_CALLS = 8;
+
+    /** The most model calls a parse of this many pages makes, whatever the answers. */
+    static int maxCalls(int pages) {
+        return 2 * pages + EXTRA_CALLS;
+    }
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -66,16 +74,14 @@ class TocParser {
     private final GenerationGateway generation;
     private final PromptRepository prompts;
     private final StageResults results;
-    private final LlmCallQueries callLog;
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
 
-    TocParser(GenerationGateway generation, PromptRepository prompts, StageResults results, LlmCallQueries callLog,
-            JdbcTemplate jdbc, JsonMapper json) {
+    TocParser(GenerationGateway generation, PromptRepository prompts, StageResults results, JdbcTemplate jdbc,
+            JsonMapper json) {
         this.generation = generation;
         this.prompts = prompts;
         this.results = results;
-        this.callLog = callLog;
         this.jdbc = jdbc;
         this.json = json;
     }
@@ -94,7 +100,7 @@ class TocParser {
     /** Parses the contents on these pages. Throws what the model layer throws for an unavailable vendor. */
     Parsed parse(StageContext context, BookId bookId, List<PageRange> ranges) {
         List<Integer> pages = pagesOf(ranges);
-        Run run = new Run(context, bookId);
+        Run run = new Run(context, bookId, maxCalls(pages.size()));
         List<Entry> merged = new ArrayList<>();
         int start = 0;
         while (start < pages.size()) {
@@ -112,16 +118,18 @@ class TocParser {
     private final class Run {
         final StageContext context;
         final BookId bookId;
+        final int maxCalls;
         int calls;
         int reused;
         final List<String> failures = new ArrayList<>();
 
-        Run(StageContext context, BookId bookId) {
+        Run(StageContext context, BookId bookId, int maxCalls) {
+            this.maxCalls = maxCalls;
             this.context = context;
             this.bookId = bookId;
         }
 
-        /** The entries of these pages, asked as one batch and split in two when the answer is cut off or invalid. */
+        /** The entries of these pages, asked as one batch and split in two when the answer is cut off. */
         List<Entry> window(List<Integer> pages) {
             String text = contentsText(bookId, pages);
             if (text.isBlank()) {
@@ -139,36 +147,53 @@ class TocParser {
                 reused++;
                 return read(answer.get("entries"));
             }
-            context.checkActive();
-            try {
-                calls++;
-                GenerationResult result = generation.complete(PromptCall.of(PROMPT,
-                        variables(pages.size() == 1 ? "PDF page " + pages.get(0) : "PDF pages " + label, text),
-                        CallContext.of("TOC_PARSE").forBook(bookId.value())));
-                List<Entry> entries = TocParseStage.sanitize(read(json.readTree(result.structuredJson())
-                        .get("entries")));
-                String answer = json.writeValueAsString(Map.of("entries", entries));
-                UUID callId = result.callId();
-                context.fenced(t -> {
-                    StageResults.save(t, bookId, StageKey.TOC_PARSE, purpose, hash, answer, callId);
-                    return null;
-                });
-                return entries;
-            } catch (ModelException e) {
-                if (!"MODEL_OUTPUT_INVALID".equals(e.code())) {
-                    throw e;
-                }
-                String why = finishReason(context).map(r -> "the answer ended with " + r).orElse("invalid answer");
-                if (pages.size() == 1) {
-                    failures.add("PDF page " + pages.get(0) + ": " + why);
+            boolean retried = false;
+            while (true) {
+                if (calls >= maxCalls) {
+                    failures.add("PDF pages " + label + ": not asked, the limit of " + maxCalls
+                            + " model calls for one parse was reached");
                     return List.of();
                 }
-                String marker = json.writeValueAsString(Map.of("split", true, "entries", List.of()));
-                context.fenced(t -> {
-                    StageResults.save(t, bookId, StageKey.TOC_PARSE, purpose, hash, marker, null);
-                    return null;
-                });
-                return split(pages);
+                context.checkActive();
+                try {
+                    calls++;
+                    GenerationResult result = generation.complete(PromptCall.of(PROMPT,
+                            variables(pages.size() == 1 ? "PDF page " + pages.get(0) : "PDF pages " + label, text),
+                            CallContext.of("TOC_PARSE").forBook(bookId.value())));
+                    List<Entry> entries = TocParseStage.sanitize(read(json.readTree(result.structuredJson())
+                            .get("entries")));
+                    String answer = json.writeValueAsString(Map.of("entries", entries));
+                    UUID callId = result.callId();
+                    context.fenced(t -> {
+                        StageResults.save(t, bookId, StageKey.TOC_PARSE, purpose, hash, answer, callId);
+                        return null;
+                    });
+                    return entries;
+                } catch (ModelException e) {
+                    if (!"MODEL_OUTPUT_INVALID".equals(e.code())) {
+                        throw e;
+                    }
+                    if (!e.truncated()) {
+                        // Not a length problem: a smaller batch would not help. Ask once more, then give the batch up.
+                        if (!retried) {
+                            retried = true;
+                            continue;
+                        }
+                        failures.add("PDF pages " + label + ": the answer was invalid twice (finish reason "
+                                + (e.finishReason() == null ? "unknown" : e.finishReason()) + ")");
+                        return List.of();
+                    }
+                    if (pages.size() == 1) {
+                        failures.add("PDF page " + pages.get(0) + ": the answer ended at the output limit");
+                        return List.of();
+                    }
+                    String marker = json.writeValueAsString(Map.of("split", true, "entries", List.of()));
+                    context.fenced(t -> {
+                        StageResults.save(t, bookId, StageKey.TOC_PARSE, purpose, hash, marker, null);
+                        return null;
+                    });
+                    return split(pages);
+                }
             }
         }
 
@@ -183,21 +208,6 @@ class TocParser {
 
     }
 
-    /** The finish reason of the newest call of this execution, when the call log has one. */
-    private Optional<String> finishReason(StageContext context) {
-        try {
-            var page = callLog.list(new LlmCallFilter("TOC_PARSE", null, null, null, null, context.bookId().value(),
-                    null, context.traceId(), null, null, null), null, 1);
-            if (page.items().isEmpty()) {
-                return Optional.empty();
-            }
-            return callLog.find(page.items().get(0).id()).map(d -> d.result()).map(r -> r.get("finishReason"))
-                    .map(Object::toString);
-        } catch (RuntimeException e) {
-            return Optional.empty();
-        }
-    }
-
     /**
      * Appends {@code next} to {@code previous}: the leading entries of {@code next} that repeat the trailing entries
      * of {@code previous} (the overlap) are dropped, and so is an entry that repeats the one right before it.
@@ -207,24 +217,39 @@ class TocParser {
         for (int k = Math.min(previous.size(), next.size()); k > 0 && overlap == 0; k--) {
             boolean same = true;
             for (int i = 0; i < k && same; i++) {
-                same = key(previous.get(previous.size() - k + i)).equals(key(next.get(i)));
+                same = same(previous.get(previous.size() - k + i), next.get(i));
             }
             if (same) {
                 overlap = k;
             }
         }
         List<Entry> merged = new ArrayList<>(previous);
+        for (int i = 0; i < overlap; i++) {
+            // An entry that wraps over a page break was seen without its page on the first page: keep the page.
+            int at = previous.size() - overlap + i;
+            if (merged.get(at).page() == null && next.get(i).page() != null) {
+                merged.set(at, next.get(i));
+            }
+        }
         for (int i = overlap; i < next.size(); i++) {
             Entry entry = next.get(i);
-            if (merged.isEmpty() || !key(merged.get(merged.size() - 1)).equals(key(entry))) {
+            if (merged.isEmpty() || !same(merged.get(merged.size() - 1), entry)) {
                 merged.add(entry);
+            } else if (merged.get(merged.size() - 1).page() == null && entry.page() != null) {
+                merged.set(merged.size() - 1, entry);
             }
         }
         return merged;
     }
 
-    private static String key(Entry entry) {
-        return SectionMapper.normalise(entry.title()) + "|" + (entry.page() == null ? "" : entry.page().strip());
+    /** The same title, and the same page unless one of them has none (an entry cut by a page break has none). */
+    private static boolean same(Entry a, Entry b) {
+        if (!SectionMapper.normalise(a.title()).equals(SectionMapper.normalise(b.title()))) {
+            return false;
+        }
+        String pa = a.page() == null ? "" : a.page().strip();
+        String pb = b.page() == null ? "" : b.page().strip();
+        return pa.equals(pb) || pa.isEmpty() || pb.isEmpty();
     }
 
     private String contentsText(BookId bookId, List<Integer> pages) {

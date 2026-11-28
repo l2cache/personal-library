@@ -56,10 +56,13 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
         String text = responder.respond(new StubResponder.Request(request.promptId(), request.variables(),
                 request.system(), request.user(), request.outputSchemaJson(), request.tools(),
                 request.attachments()));
+        String finishReason = responder.finishReason(new StubResponder.Request(request.promptId(),
+                request.variables(), request.system(), request.user(), request.outputSchemaJson(), request.tools(),
+                request.attachments()), text);
         int in = estimateTokens(request.system()) + estimateTokens(request.user());
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("model", MODEL);
-        raw.put("finishReason", "stop");
+        raw.put("finishReason", finishReason);
         raw.put("text", text);
         Map<String, Object> sent = new LinkedHashMap<>();
         sent.put("stub", true);
@@ -69,7 +72,7 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
         if (!request.attachments().isEmpty()) {
             sent.put("attachments", request.attachments().stream().map(a -> a.describe()).toList());
         }
-        return new GenerationVendor.Response(text, TokenUsage.of(in, estimateTokens(text)), MODEL, "stop",
+        return new GenerationVendor.Response(text, TokenUsage.of(in, estimateTokens(text)), MODEL, finishReason,
                 RawExchange.synthetic(sent, raw, raw));
     }
 

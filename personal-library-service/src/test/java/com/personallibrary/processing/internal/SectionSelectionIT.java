@@ -108,6 +108,11 @@ class SectionSelectionIT extends AbstractSectionIT {
         controls.failSectionKind = true;
         UUID id = upload(TocBooks.contentsAtBack("kind-fails-" + System.nanoTime(), true));
         engine.runUntilIdle();
+        // the degraded result is retried with the normal budget before it settles (see StageRecoveryIT)
+        for (int attempt = 0; attempt < 2; attempt++) {
+            jdbc.update("UPDATE processing_job SET run_after = now() WHERE book_id = ? AND status = 'PENDING'", id);
+            engine.runUntilIdle();
+        }
 
         assertThat(stageStatus(id, "SECTION_MAP")).isEqualTo("DONE");
         SectionTree tree = tree(id);

@@ -93,6 +93,12 @@ Structured output: when the prompt declares `output-schema` the gateway validate
 (networknt json-schema-validator), for every vendor including the stub. An answer that is not JSON or violates the
 schema is `MODEL_OUTPUT_INVALID`; its row keeps the response and is marked `ERROR`.
 
+Finish reason: `GenerationResult.finishReason()` is the reason the vendor gave for stopping (`stop`, `end_turn`,
+`length`, `max_tokens`, ...; also in the call row's result). `GenerationResult.truncated()` (and
+`ModelException.truncated()` on a `MODEL_OUTPUT_INVALID`, whose `finishReason()` is the reason of the invalid answer)
+is true for a length stop, so a caller can tell an answer cut off at the output limit from one that is invalid for
+another reason.
+
 Streaming: `stream` hands deltas to the caller's sink. If the sink throws, the call is logged as `CANCELLED` with the
 text delivered so far and the sink's exception is rethrown unchanged; if the vendor fails mid-stream the row is
 `ERROR` with the partial text and the tokens known so far, and the translated error is thrown.

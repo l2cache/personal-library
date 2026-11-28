@@ -19,6 +19,14 @@ class JobRecoveryIT extends AbstractPipelineIT {
     @Autowired
     ProcessingProperties properties;
 
+    /** Every stage is DONE, except TOC_PARSE, which is skipped for a book without contents pages. */
+    private void assertEveryStageFinished(UUID id) {
+        java.util.Map<String, String> expected = new java.util.TreeMap<>();
+        registry.order().forEach(stage -> expected.put(stage.value(), "DONE"));
+        expected.put("TOC_PARSE", "SKIPPED");
+        assertThat(jobStatuses(id)).isEqualTo(expected);
+    }
+
     @Test
     void expiredLeaseIsRetaken() throws Exception {
         UUID id = upload(TestBooks.numbered("recovery-" + System.nanoTime(), 8, 0));
@@ -29,7 +37,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
 
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
+        assertEveryStageFinished(id);
         // a crashed worker is not a failure of the stage: no attempt is consumed, the takeover is counted apart
         assertThat(jdbc.queryForMap("SELECT attempts, claims, reclaims FROM processing_job WHERE book_id = ? "
                 + "AND stage = 'EXTRACT_TEXT'", id)).containsEntry("attempts", 0).containsEntry("claims", 2)
@@ -70,7 +78,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
                 .andExpect(jsonPath("$.stages[?(@.stage=='EXTRACT_TEXT')].status").value("PENDING"));
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
+        assertEveryStageFinished(id);
         assertThat(indexingStatus(id)).isEqualTo("READY");
     }
 
@@ -107,7 +115,7 @@ class JobRecoveryIT extends AbstractPipelineIT {
         starter.enqueueAll();
         engine.runUntilIdle();
 
-        assertThat(jobStatuses(id).values()).containsOnly("DONE", "SKIPPED"); // TOC_PARSE is skipped without contents
+        assertEveryStageFinished(id);
         assertThat(indexingStatus(id)).isEqualTo("READY");
         assertThat(IndexingMode.valueOf(jdbc.queryForObject("SELECT mode FROM processing_job WHERE book_id = ? "
                 + "LIMIT 1", String.class, id))).isEqualTo(IndexingMode.SYNC);

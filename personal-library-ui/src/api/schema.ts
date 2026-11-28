@@ -935,6 +935,7 @@ export interface components {
             finishedAt?: string | null;
             summary?: string | null;
             error?: string | null;
+            degradedReason?: string | null;
         };
         IdentificationResultResponse: {
             book: components["schemas"]["BookDetail"];
@@ -1263,6 +1264,7 @@ export interface components {
             /** Format: int64 */
             charEnd?: number | null;
             pageBasis: string;
+            startBasis: string;
         };
         SectionsResponse: {
             source?: string | null;

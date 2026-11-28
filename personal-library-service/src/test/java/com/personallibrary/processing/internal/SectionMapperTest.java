@@ -9,6 +9,7 @@ import java.util.Map;
 
 import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.PageBasis;
+import com.personallibrary.processing.SectionTree.StartBasis;
 import com.personallibrary.processing.internal.SectionMapper.Entry;
 import com.personallibrary.processing.internal.SectionMapper.Node;
 import com.personallibrary.processing.internal.SectionMapper.PageFacts;
@@ -17,6 +18,8 @@ import com.personallibrary.processing.internal.SectionMapper.Run;
 import org.junit.jupiter.api.Test;
 
 class SectionMapperTest {
+
+    private static final String NL = "\n";
 
     /** A book of short pages; headings maps a PDF page to the lines that start its text; labels may be null. */
     static final class Book {
@@ -179,14 +182,94 @@ class SectionMapperTest {
     }
 
     @Test
-    void aSecondEntryOnTheSamePageWithoutAHeadingIsLeftUnresolvedNotEmpty() {
+    void aSecondEntryOnTheSamePageWithoutAHeadingKeepsItsPageAndSharesIt() {
         Book book = new Book(6, Map.of(3, "Chapter 1 Memory"), p -> Integer.toString(p));
 
         var result = book.map(List.of(e("Chapter 1 Memory", 1, "3"), e("Something not on the page", 1, "3"),
                 e("Chapter 3", 1, "5")), true, List.of());
 
-        assertThat(entries(result)).extracting(Node::pdfStart).containsExactly(3, null, 5);
-        assertThat(entries(result).get(0).charEnd()).isGreaterThan(entries(result).get(0).charStart());
+        List<Node> nodes = entries(result);
+        assertThat(nodes).extracting(Node::pdfStart).containsExactly(3, 3, 5);
+        assertThat(nodes).extracting(Node::startBasis).containsExactly(StartBasis.HEADING, StartBasis.SHARED,
+                StartBasis.PAGE_START);
+        // the earlier entry keeps the text; the later one is empty, where the earlier one ends
+        assertThat(nodes.get(0).charEnd()).isGreaterThan(nodes.get(0).charStart());
+        assertThat(nodes.get(1).charStart()).isEqualTo(nodes.get(0).charEnd()).isEqualTo(nodes.get(2).charStart());
+        assertThat(nodes.get(1).charEnd()).isEqualTo(nodes.get(1).charStart());
+    }
+
+    @Test
+    void anEntryWhosePageIsKnownIsPlacedAtThePageStartWhenItsHeadingIsNotFound() {
+        Book book = new Book(6, Map.of(), p -> Integer.toString(p));
+
+        var result = book.map(List.of(e("Chapter 1 Memory", 1, "2"), e("Chapter 2 Attention", 1, "4")), true,
+                List.of());
+
+        assertThat(entries(result)).extracting(Node::startBasis).containsExactly(StartBasis.PAGE_START,
+                StartBasis.PAGE_START);
+        assertThat(entries(result)).extracting(Node::basis).containsOnly(PageBasis.LABEL);
+    }
+
+    @Test
+    void aHeadingRunIntoItsTextIsFoundAsTheBeginningOfALine() {
+        // "Test Automation" and the text after it on one line, as an extractor that glues them gives
+        String text = "Test Automation Software testing is the activity of checking" + NL
+                + "more text of the page" + NL + "Unit Tests Each unit test checks one function" + NL + "end";
+
+        assertThat(SectionMapper.findHeading(text, "Test Automation", false)).hasValue(0);
+        assertThat(SectionMapper.findHeading(text, "Unit Tests", false)).isPresent();
+    }
+
+    @Test
+    void aShorterTitleIsNotTheHeadingOfALongerOne() {
+        String text = "Memory systems and their design start here" + NL + "body text" + NL
+                + "Memory is a thing that body text mentions" + NL + "end";
+
+        // "Memory systems" is another entry of the page: the first line is not "Memory"
+        assertThat(SectionMapper.findHeading(text, "Memory", false, 0, List.of("memorysystems"))).isEmpty();
+        assertThat(SectionMapper.findHeading(text, "Memory systems", false, 0, List.of("memory"))).hasValue(0);
+    }
+
+    @Test
+    void severalHeadingsGluedToTheirTextOnOnePageAreAllFound() {
+        // the layout of a real book: three headings on a page, each followed by its first line on the same line
+        String page = "Software testing Testing is the process of evaluating" + NL + "filler line one" + NL
+                + "Unit tests Unit tests exercise a single function" + NL + "filler line two" + NL
+                + "Integration tests Integration tests check the parts together" + NL + "filler line three";
+        Map<Integer, String> texts = new HashMap<>();
+        List<PageFacts> facts = new ArrayList<>();
+        long offset = 0;
+        for (int p = 1; p <= 4; p++) {
+            String text = p == 2 ? page : "plain page " + p;
+            texts.put(p, text);
+            long end = offset + text.codePointCount(0, text.length());
+            facts.add(new PageFacts(p, offset, end, null, SectionMapper.topOf(text)));
+            offset = end + 1;
+        }
+
+        var result = SectionMapper.map(List.of(new Entry("Software testing", 1, null, 2),
+                new Entry("Unit tests", 2, null, 2), new Entry("Integration tests", 2, null, 2)), facts, false,
+                texts::get, List.of(), PageBasis.OUTLINE);
+
+        List<Node> nodes = entries(result);
+        assertThat(nodes).extracting(Node::startBasis).containsOnly(StartBasis.HEADING);
+        assertThat(nodes).extracting(Node::charStart).isSorted().doesNotHaveDuplicates();
+        assertThat(result.resolvedCount()).isEqualTo(3);
+    }
+
+    @Test
+    void theLineAnOutlineDestinationPointsToStartsASectionWhoseTitleIsNotInTheText() {
+        String text = "A line above" + NL + "Mem. systems and caches" + NL + "more text" + NL + "end";
+        Map<Integer, String> texts = Map.of(1, "front", 2, text);
+        List<PageFacts> facts = List.of(new PageFacts(1, 0, 5, null, SectionMapper.topOf("front")),
+                new PageFacts(2, 6, 6 + text.length(), null, SectionMapper.topOf(text)));
+
+        var result = SectionMapper.map(List.of(new Entry("Memory systems", 1, null, 2, "Mem. systems and caches")),
+                facts, false, texts::get, List.of(), PageBasis.OUTLINE);
+
+        Node node = entries(result).get(0);
+        assertThat(node.startBasis()).isEqualTo(StartBasis.POSITION);
+        assertThat(node.charStart()).isEqualTo(6 + "A line above".length() + 1);
     }
 
     @Test

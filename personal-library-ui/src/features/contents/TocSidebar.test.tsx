@@ -18,6 +18,7 @@ function section(over: Partial<SectionItem> & Pick<SectionItem, 'id' | 'title' |
     charStart: null,
     charEnd: null,
     pageBasis: 'LABEL',
+    startBasis: 'HEADING',
     ...over,
   }
 }

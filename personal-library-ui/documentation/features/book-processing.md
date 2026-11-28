@@ -24,7 +24,10 @@ The "Processing" panel of the book page and the readiness badge that follows pro
   changes it refreshes the cached book (`queryKeys.book`), every library list (`isBookListKey`), the page labels and the
   sections, so
   the badge on the page and in the grid, the reader's printed page numbers and its contents follow without a reload.
-- `NO_TEXT_LAYER` shows an orange explanation (the PDF is a scan). A failed stage shows "Retry failed stages".
+- `NO_TEXT_LAYER` shows an orange explanation (the PDF is a scan). A failed stage shows "Retry failed stages". A stage
+  that ended with a fallback result because a vendor call failed (`degradedReason`) shows an orange "Done, degraded"
+  badge and the reason under its summary, still counts as finished, and shows "Retry degraded stages" (the same retry
+  request) when no stage failed.
 - The badge texts say what is true: "Catalogued · processing queued" (`PENDING`), "· processing" (`RUNNING`), "· waiting
   for model batch", "· text extracted" (`READY`: every stage finished; it does not claim that the book can be used in chat),
   "· processing failed", "· no text layer". A stage behind a failed one shows "Waiting for a failed stage". The library list refreshes every 3 seconds while a

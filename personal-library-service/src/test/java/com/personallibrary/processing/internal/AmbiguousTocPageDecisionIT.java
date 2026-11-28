@@ -19,7 +19,7 @@ class AmbiguousTocPageDecisionIT extends AbstractSectionIT {
     ProcessingService processing;
 
     /** Two contents-like pages: page 3 has page numbers all over the place, page 58 is the real, rising list. */
-    private static byte[] twoContentsLikeRuns(String marker) {
+    static byte[] twoContentsLikeRuns(String marker) {
         List<List<TocBooks.Line>> pages = new ArrayList<>();
         for (int p = 1; p <= 60; p++) {
             pages.add(TocBooks.prose(p));
@@ -80,6 +80,11 @@ class AmbiguousTocPageDecisionIT extends AbstractSectionIT {
         controls.failTocPage = true;
         UUID id = upload(twoContentsLikeRuns("ambiguous-failing-" + System.nanoTime()));
         engine.runUntilIdle();
+        // the degraded result is retried with the normal budget before it settles (see StageRecoveryIT)
+        for (int attempt = 0; attempt < 2; attempt++) {
+            jdbc.update("UPDATE processing_job SET run_after = now() WHERE book_id = ? AND status = 'PENDING'", id);
+            engine.runUntilIdle();
+        }
 
         // the decision could not be asked: the scorer's first run (the scrambled page 3) is the located contents ...
         TocLocation location = processing.tocLocation(bookId(id)).orElseThrow();

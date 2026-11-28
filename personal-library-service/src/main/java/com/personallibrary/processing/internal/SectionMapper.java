@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 
 import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.PageBasis;
+import com.personallibrary.processing.SectionTree.StartBasis;
 
 /**
  * Places the entries of a contents list (or of an outline or a heading scan) in the book: which PDF page and which
@@ -27,10 +28,19 @@ import com.personallibrary.processing.SectionTree.PageBasis;
  * non-decreasing run of them is kept and an entry outside it is unresolved (a misread number must not drag the others
  * with it).
  *
- * <p><b>Character</b>: the title is looked for as a heading line on its page (and, for a printed page, on the pages
- * next to it, but never beyond the pages of the entries around it); the section starts there, otherwise at the start
- * of the page. Starts never decrease in document order. An entry whose start equals the start of the next section
- * outside it would be empty and is left unresolved.
+ * <p><b>Character</b> (a question of its own: an entry whose page is known is placed even when its heading cannot be
+ * located). The section starts, first that applies, at the line of its page that is the title (a line or up to four
+ * lines that read as the title, or a line that begins with a title of eight letters or more, and is not the longer
+ * title of another entry on the page: "Memory" is not "Memory systems"); at the first text line at or below the
+ * destination the PDF outline gives ({@link Entry#anchor}); otherwise at the start of the page. For a printed page the
+ * pages next to it are tried too, but never beyond the pages of the entries around it. Starts never decrease in
+ * document order, and an entry looks for its heading after the heading of the entry before it on the same page.
+ *
+ * <p><b>Sections that cannot be told apart.</b> When an entry whose heading was not found starts where the next
+ * section outside it starts, the earlier section would be empty. The later one yields instead: it keeps its page
+ * and gets an empty range ({@link StartBasis#SHARED}) at the place where the earlier one ends, or at the start of its
+ * own first subsection, so that the earlier section keeps the text, ranges stay ordered and nested, and every
+ * character is still in exactly one own range.
  *
  * <p><b>Coverage</b>: text no entry lists gets sections of its own, so that every character is in exactly one
  * section: front matter before the first entry, the contents pages, the text after the contents pages, and an
@@ -42,8 +52,15 @@ import com.personallibrary.processing.SectionTree.PageBasis;
  */
 final class SectionMapper {
 
-    /** An entry to place. {@code printedLabel} and {@code pdfPage} may be null; {@code level} is the raw level. */
-    record Entry(String title, int level, String printedLabel, Integer pdfPage) {
+    /**
+     * An entry to place. {@code printedLabel} and {@code pdfPage} may be null; {@code level} is the raw level.
+     * {@code anchor} is the text of the first line at or below the destination the PDF outline gives for the entry
+     * (null: none), a second way to find where the entry starts on its page.
+     */
+    record Entry(String title, int level, String printedLabel, Integer pdfPage, String anchor) {
+        Entry(String title, int level, String printedLabel, Integer pdfPage) {
+            this(title, level, printedLabel, pdfPage, null);
+        }
     }
 
     /** The facts of one page; {@code top} is the normalised text of its first lines. */
@@ -61,7 +78,7 @@ final class SectionMapper {
      * entries, whose kind is decided later.
      */
     record Node(int index, int parent, int depth, Entry entry, Kind kind, PageBasis basis, Integer pdfStart,
-            Integer pdfEnd, Long charStart, Long charEnd) {
+            Integer pdfEnd, Long charStart, Long charEnd, StartBasis startBasis) {
         boolean resolved() {
             return pdfStart != null;
         }
@@ -96,6 +113,7 @@ final class SectionMapper {
         int depth;
         Integer page;
         PageBasis basis = PageBasis.UNRESOLVED;
+        StartBasis startBasis = StartBasis.NONE;
         long start;
 
         boolean resolved() {
@@ -106,6 +124,8 @@ final class SectionMapper {
     static final int TOP_LINES = 8;
     private static final Pattern CHAPTER_LABEL = Pattern.compile(
             "(?i)^(chapter|part|section|appendix|book|kapitel|teil|chapitre|partie|cap[ií]tulo|capitolo|rozdzia[lł])\\s+[\\divxlcdm]{1,7}\\.?$");
+    /** A title shorter than this is not looked for as the beginning of a line of body text. */
+    private static final int MIN_PREFIX_TITLE = 8;
     private static final Pattern NUMBER = Pattern.compile("\\d{1,5}");
     /** What may follow a title on its line at the top of a page: the running page number, arabic or roman. */
     private static final Pattern RUNNING_NUMBER = Pattern.compile("\\d{1,5}|[ivxlcdm]{1,6}");
@@ -135,27 +155,50 @@ final class SectionMapper {
         return top.toString();
     }
 
+    /** A heading search without a position floor and without rivals (see the long form). */
+    static OptionalInt findHeading(String pageText, String title, boolean topOnly) {
+        return findHeading(pageText, title, topOnly, 0, List.of());
+    }
+
+    /** The lines of a page text and the code point offset each one starts at. */
+    private record Lines(List<String> text, List<Integer> starts) {
+        static Lines of(String pageText) {
+            List<String> lines = new ArrayList<>();
+            List<Integer> starts = new ArrayList<>();
+            int offset = 0;
+            for (String line : pageText.split("\n", -1)) {
+                lines.add(line);
+                starts.add(offset);
+                offset += line.codePointCount(0, line.length()) + 1;
+            }
+            return new Lines(lines, starts);
+        }
+    }
+
     /**
      * Where the heading with this title starts in the page text, as a code point offset into the text. A heading is
      * one to four consecutive lines whose letters and digits equal the title's; at the top of the page (the first
-     * lines) the lines may continue after the title (a running page number). A short "Chapter 3" line right above the
-     * heading belongs to it.
+     * lines) the lines may continue after the title (a running page number). Failing that, a heading is a line that
+     * begins with the title (a heading run into its text), when the title has eight letters and digits or more and no
+     * longer title among {@code rivals} (the other entries of the page) also begins that line. A short "Chapter 3"
+     * line right above the heading belongs to it.
+     *
+     * @param from   the earliest offset a heading may start at (the heading of the entry before is above it)
+     * @param rivals the normalised titles of the other entries on this page
      */
-    static OptionalInt findHeading(String pageText, String title, boolean topOnly) {
+    static OptionalInt findHeading(String pageText, String title, boolean topOnly, int from, List<String> rivals) {
         String wanted = normalise(title);
         if (wanted.length() < 2 || pageText.isEmpty()) {
             return OptionalInt.empty();
         }
-        List<String> lines = new ArrayList<>();
-        List<Integer> starts = new ArrayList<>();
-        int offset = 0;
-        for (String line : pageText.split("\n", -1)) {
-            lines.add(line);
-            starts.add(offset);
-            offset += line.codePointCount(0, line.length()) + 1;
-        }
+        Lines parts = Lines.of(pageText);
+        List<String> lines = parts.text();
+        List<Integer> starts = parts.starts();
         int limit = topOnly ? Math.min(lines.size(), TOP_LINES) : lines.size();
         for (int i = 0; i < limit; i++) {
+            if (starts.get(i) < from) {
+                continue;
+            }
             StringBuilder accumulated = new StringBuilder();
             for (int j = i; j < Math.min(lines.size(), i + 4); j++) {
                 accumulated.append(normalise(lines.get(j)));
@@ -165,7 +208,8 @@ final class SectionMapper {
                         && RUNNING_NUMBER.matcher(text.substring(wanted.length())).matches();
                 if (exact || trailing) {
                     int start = starts.get(i);
-                    if (i > 0 && CHAPTER_LABEL.matcher(lines.get(i - 1).strip()).matches()) {
+                    if (i > 0 && CHAPTER_LABEL.matcher(lines.get(i - 1).strip()).matches()
+                            && starts.get(i - 1) >= from) {
                         start = starts.get(i - 1);
                     }
                     return OptionalInt.of(start);
@@ -173,6 +217,40 @@ final class SectionMapper {
                 if (text.length() > wanted.length() + 8) {
                     break;
                 }
+            }
+        }
+        if (wanted.length() >= MIN_PREFIX_TITLE) {
+            for (int i = 0; i < limit; i++) {
+                if (starts.get(i) < from) {
+                    continue;
+                }
+                String line = normalise(lines.get(i));
+                if (line.startsWith(wanted) && rivals.stream().noneMatch(
+                        r -> r.length() > wanted.length() && r.startsWith(wanted) && line.startsWith(r))) {
+                    return OptionalInt.of(starts.get(i));
+                }
+            }
+        }
+        return OptionalInt.empty();
+    }
+
+    /**
+     * Where the line the PDF outline points to starts in the page text: the first line (at or after {@code from})
+     * that begins with the anchor's text or that the anchor begins with.
+     */
+    static OptionalInt findAnchor(String pageText, String anchor, int from) {
+        String wanted = normalise(anchor);
+        if (wanted.length() < 3 || pageText.isEmpty()) {
+            return OptionalInt.empty();
+        }
+        Lines parts = Lines.of(pageText);
+        for (int i = 0; i < parts.text().size(); i++) {
+            if (parts.starts().get(i) < from) {
+                continue;
+            }
+            String line = normalise(parts.text().get(i));
+            if (line.length() >= 3 && (line.startsWith(wanted) || wanted.startsWith(line))) {
+                return OptionalInt.of(parts.starts().get(i));
             }
         }
         return OptionalInt.empty();
@@ -188,9 +266,18 @@ final class SectionMapper {
      */
     static Result map(List<Entry> entries, List<PageFacts> pages, boolean labelsUsable, PageText text,
             List<Run> contents, PageBasis directBasis) {
+        return map(entries, pages, labelsUsable, text, contents, directBasis, Set.of());
+    }
+
+    /**
+     * @param otherContents pages of other contents candidates: no section starts on them, but they are not made a
+     *                      section of their own
+     */
+    static Result map(List<Entry> entries, List<PageFacts> pages, boolean labelsUsable, PageText text,
+            List<Run> contents, PageBasis directBasis, Set<Integer> otherContents) {
         int n = entries.size();
         int pageCount = pages.size();
-        Set<Integer> tocPages = new java.util.HashSet<>();
+        Set<Integer> tocPages = new java.util.HashSet<>(otherContents);
         for (Run run : contents) {
             for (int p = run.from(); p <= run.to(); p++) {
                 tocPages.add(p);
@@ -294,12 +381,24 @@ final class SectionMapper {
 
         keepLongestNonDecreasing(page, basis);
 
+        // The titles of the entries on each page, so that "Memory" is not mistaken for the heading "Memory systems".
+        Map<Integer, List<String>> titlesOnPage = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            if (page[i] != null) {
+                titlesOnPage.computeIfAbsent(page[i], k -> new ArrayList<>()).add(wanted[i]);
+            }
+        }
+
         // Closer look at the page of each placed entry: where the heading starts, and (for printed pages) the
         // neighbouring pages when it is not on the page the number points to, never past the pages of the entries
-        // around it, so that the starts cannot run backwards.
+        // around it, so that the starts cannot run backwards. An entry whose heading is not found keeps its page and
+        // starts at the page's first character.
         long[] charStart = new long[n];
+        StartBasis[] startBasis = new StartBasis[n];
+        Arrays.fill(startBasis, StartBasis.NONE);
         int previousPage = 1;
         long previousChar = 0;
+        int previousOffset = -1; // offset of the previous entry's heading on previousPage, -1: none found there
         for (int i = 0; i < n; i++) {
             if (page[i] == null) {
                 continue;
@@ -313,16 +412,25 @@ final class SectionMapper {
             }
             int p = page[i];
             String title = entries.get(i).title();
+            int from = p == previousPage && previousOffset >= 0 ? previousOffset + 1 : 0;
+            List<String> rivals = new ArrayList<>(titlesOnPage.getOrDefault(p, List.of()));
+            rivals.remove(wanted[i]);
             OptionalInt found;
+            StartBasis how = StartBasis.HEADING;
             if (basis[i] == PageBasis.HEADING) {
-                found = findHeading(text.text(p), title, true);
+                found = findHeading(text.text(p), title, true, from, rivals);
             } else {
-                found = findHeading(text.text(p), title, false);
+                found = findHeading(text.text(p), title, false, from, rivals);
+                if (found.isEmpty() && entries.get(i).anchor() != null) {
+                    found = findAnchor(text.text(p), entries.get(i).anchor(), from);
+                    how = StartBasis.POSITION;
+                }
                 if (found.isEmpty() && basis[i] != PageBasis.OUTLINE && basis[i] != PageBasis.SCAN) {
+                    how = StartBasis.HEADING;
                     for (int q : new int[] {p - 1, p + 1}) {
                         if (q >= previousPage && q <= nextPage && q >= 1 && q <= pageCount
                                 && !tocPages.contains(q)) {
-                            OptionalInt near = findHeading(text.text(q), title, true);
+                            OptionalInt near = findHeading(text.text(q), title, true, 0, List.of());
                             if (near.isPresent()) {
                                 p = q;
                                 found = near;
@@ -334,10 +442,12 @@ final class SectionMapper {
             }
             page[i] = p;
             long start = pages.get(p - 1).charStart() + (found.isPresent() ? found.getAsInt() : 0);
+            startBasis[i] = found.isPresent() ? how : StartBasis.PAGE_START;
             if (p == previousPage) {
                 start = Math.max(start, previousChar);
             }
             charStart[i] = Math.min(start, Math.max(pages.get(p - 1).charEnd(), pages.get(p - 1).charStart()));
+            previousOffset = found.isPresent() ? found.getAsInt() : (p == previousPage ? previousOffset : -1);
             previousPage = p;
             previousChar = charStart[i];
         }
@@ -350,10 +460,11 @@ final class SectionMapper {
             item.page = page[i];
             item.basis = basis[i];
             item.start = charStart[i];
+            item.startBasis = startBasis[i];
             items.add(item);
         }
         long bookEnd = pages.isEmpty() ? 0 : pages.get(pageCount - 1).charEnd();
-        dropEmpty(items, bookEnd);
+        separate(items, bookEnd);
         List<String> notes = new ArrayList<>();
         addCreatedSections(items, pages, text, contents, tocPages, bookEnd, notes);
         return new Result(nodes(items, pages, bookEnd), offset, notes);
@@ -371,28 +482,38 @@ final class SectionMapper {
         return j < items.size() ? j : -1;
     }
 
-    /** Leaves unresolved every section that would be empty: it starts where the next section outside it starts. */
-    private static void dropEmpty(List<Item> items, long bookEnd) {
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (int i = 0; i < items.size() && !changed; i++) {
-                Item item = items.get(i);
-                if (!item.resolved()) {
-                    continue;
+    /**
+     * Gives every section that would be empty (it starts where the next section outside it starts) its text, by
+     * moving the later of the two: the later section keeps its page and starts at the end of the earlier one's text
+     * (the start of the next section outside it) or at the start of its own first subsection, whichever comes first;
+     * its range is then empty or covers only its subsections. Items are visited last to first, so that a run of
+     * sections that share a page ends up as: the first with the text, the others empty, in order.
+     */
+    private static void separate(List<Item> items, long bookEnd) {
+        int[] next = new int[items.size()];
+        int[] last = new int[items.size()]; // the last item whose next outside item is this one
+        Arrays.fill(last, -1);
+        for (int i = 0; i < items.size(); i++) {
+            next[i] = items.get(i).resolved() ? nextOutside(items, i) : -1;
+            if (next[i] >= 0) {
+                last[next[i]] = i;
+            }
+        }
+        for (int y = items.size() - 1; y >= 0; y--) {
+            Item item = items.get(y);
+            if (!item.resolved() || last[y] < 0 || items.get(last[y]).start < item.start) {
+                continue;
+            }
+            long limit = next[y] >= 0 ? items.get(next[y]).start : bookEnd;
+            for (int d = y + 1; d < items.size() && items.get(d).depth > item.depth; d++) {
+                if (items.get(d).resolved()) {
+                    limit = Math.min(limit, items.get(d).start);
+                    break;
                 }
-                int k = nextOutside(items, i);
-                Item victim = null;
-                if (k >= 0 && items.get(k).start <= item.start) {
-                    victim = items.get(k);
-                } else if (k < 0 && bookEnd <= item.start) {
-                    victim = item;
-                }
-                if (victim != null) {
-                    victim.page = null;
-                    victim.basis = PageBasis.UNRESOLVED;
-                    changed = true;
-                }
+            }
+            if (limit > item.start) {
+                item.start = limit;
+                item.startBasis = StartBasis.SHARED;
             }
         }
     }
@@ -408,18 +529,21 @@ final class SectionMapper {
             return;
         }
         List<Item> created = new ArrayList<>();
-        created.add(created(Kind.FRONT_MATTER, "Front matter", 0, PageBasis.IMPLIED));
+        created.add(created(Kind.FRONT_MATTER, "Front matter", 0, PageBasis.IMPLIED, StartBasis.IMPLIED));
         for (Run run : contents) {
             if (run.from() < 1 || run.to() > pageCount) {
                 continue;
             }
             long from = pages.get(run.from() - 1).charStart();
             long to = run.to() < pageCount ? pages.get(run.to()).charStart() : bookEnd;
-            created.add(created(Kind.CONTENTS, "Contents", from, PageBasis.IMPLIED));
+            if (from >= to) {
+                continue; // contents pages without any text (empty pages at the end): nothing to make a section of
+            }
+            created.add(created(Kind.CONTENTS, "Contents", from, PageBasis.IMPLIED, StartBasis.IMPLIED));
             if (to < bookEnd) {
                 boolean front = to <= firstEntry;
                 created.add(created(front ? Kind.FRONT_MATTER : Kind.BACK_MATTER,
-                        front ? "Front matter" : "Back matter", to, PageBasis.IMPLIED));
+                        front ? "Front matter" : "Back matter", to, PageBasis.IMPLIED, StartBasis.IMPLIED));
             }
         }
         // An index, bibliography, references or glossary that no entry lists, found by its heading after the last
@@ -443,13 +567,18 @@ final class SectionMapper {
                 if (at.isPresent()) {
                     found.add(heading.getValue());
                     created.add(created(heading.getValue(), heading.getKey(), page.charStart() + at.getAsInt(),
-                            PageBasis.HEADING));
+                            PageBasis.HEADING, StartBasis.HEADING));
                 }
             }
         }
         created.sort(java.util.Comparator.comparingLong(i -> i.start));
         for (Item item : created) {
-            if (!insert(items, item) && item.start > 0) {
+            // A front or back matter section that cannot be inserted has no text of its own: its text belongs to the
+            // section around it. Only a headed index, bibliography or glossary that was found in the text and lost is
+            // worth a note, and not when an entry of the contents starts at that very place.
+            boolean headed = item.startBasis == StartBasis.HEADING;
+            boolean entryHere = items.stream().anyMatch(o -> o.resolved() && o.start == item.start);
+            if (!insert(items, item) && headed && !entryHere) {
                 notes.add(item.entry.title() + " at character " + item.start + " was not made a section of its own");
             }
         }
@@ -460,7 +589,7 @@ final class SectionMapper {
         }
     }
 
-    private static Item created(Kind kind, String title, long start, PageBasis basis) {
+    private static Item created(Kind kind, String title, long start, PageBasis basis, StartBasis startBasis) {
         Item item = new Item();
         item.entry = new Entry(title, 1, null, null);
         item.kind = kind;
@@ -468,6 +597,7 @@ final class SectionMapper {
         item.start = start;
         item.page = 1;
         item.basis = basis;
+        item.startBasis = startBasis;
         return item;
     }
 
@@ -515,14 +645,16 @@ final class SectionMapper {
             Item item = items.get(i);
             if (!item.resolved()) {
                 nodes.add(new Node(i, parent[i], item.depth, item.entry, item.kind, PageBasis.UNRESOLVED, null, null,
-                        null, null));
+                        null, null, StartBasis.NONE));
                 continue;
             }
             int next = nextOutside(items, i);
             long end = next >= 0 ? items.get(next).start : bookEnd;
             int endPage = end > item.start ? pageOf(pages, end - 1) : item.page;
+            // A section that ends up without text is a shared one, whatever way it got there.
+            StartBasis startBasis = end <= item.start ? StartBasis.SHARED : item.startBasis;
             nodes.add(new Node(i, parent[i], item.depth, item.entry, item.kind, item.basis, item.page,
-                    Math.max(endPage, item.page), item.start, end));
+                    Math.max(endPage, item.page), item.start, Math.max(end, item.start), startBasis));
         }
         return nodes;
     }

@@ -45,7 +45,7 @@ public class PdfTextExtractor {
      * Identifies the extraction algorithm. It changes when PDFBox or the settings or the layout or the normalisation
      * change, which is the signal that stored text may differ from a fresh extraction.
      */
-    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/2";
+    public static final String EXTRACTOR_VERSION = "pdfbox-" + Version.getVersion() + "/3";
 
     /** Fraction of the page height, from the top and from the bottom, that counts as header and footer. */
     static final double MARGIN_BAND = 0.08;
@@ -145,7 +145,7 @@ public class PdfTextExtractor {
             setPageStart("");
             setPageEnd("");
             setArticleStart("");
-            setArticleEnd("");
+            setArticleEnd("\n"); // every layout region ends its last line: no heading glued to the text after it
             setAddMoreFormatting(false);
             setShouldSeparateByBeads(false);
         }

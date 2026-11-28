@@ -32,18 +32,23 @@ class TocStubs {
 
     /**
      * What a test can switch in the offline answers: the longest answer of {@code processing/toc-parse} in characters
-     * of JSON (a longer one is cut off, as a vendor does at its output limit), and whether the two decisions fail as
-     * an unavailable vendor does. Everything is off by default.
+     * of JSON (a longer one is cut off and reported with the finish reason {@code length}, as a vendor does at its
+     * output limit), whether that prompt answers something that is not the schema's JSON (finish reason {@code stop}),
+     * and whether the prompt and the two decisions fail as an unavailable vendor does. Everything is off by default.
      */
     static final class Controls {
         volatile int outputCharacters = Integer.MAX_VALUE;
         volatile boolean failSectionKind;
         volatile boolean failTocPage;
+        volatile boolean failTocParse;
+        volatile boolean invalidTocParse;
 
         void reset() {
             outputCharacters = Integer.MAX_VALUE;
             failSectionKind = false;
             failTocPage = false;
+            failTocParse = false;
+            invalidTocParse = false;
         }
     }
 
@@ -61,7 +66,18 @@ class TocStubs {
             }
 
             @Override
+            public String finishReason(Request request, String answer) {
+                return !controls.invalidTocParse && answer.length() >= controls.outputCharacters ? "length" : "stop";
+            }
+
+            @Override
             public String respond(Request request) {
+                if (controls.failTocParse) {
+                    throw com.personallibrary.model.ModelException.unavailable("The stub vendor is switched off");
+                }
+                if (controls.invalidTocParse) {
+                    return "I could not read this contents.";
+                }
                 String text = String.valueOf(request.variables().get("tocText"));
                 List<Map<String, Object>> entries = new ArrayList<>();
                 for (String raw : text.split("\n")) {

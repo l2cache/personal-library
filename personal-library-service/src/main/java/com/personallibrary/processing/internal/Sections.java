@@ -13,6 +13,7 @@ import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.KindBasis;
 import com.personallibrary.processing.SectionTree.PageBasis;
 import com.personallibrary.processing.SectionTree.Section;
+import com.personallibrary.processing.SectionTree.StartBasis;
 import com.personallibrary.shared.BookId;
 
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
@@ -67,7 +68,7 @@ public class Sections {
 
     private static final String SELECT = """
             SELECT id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label, pdf_page_start,
-                   pdf_page_end, char_start, char_end, page_basis FROM section""";
+                   pdf_page_end, char_start, char_end, page_basis, start_basis FROM section""";
 
     private static Section row(java.sql.ResultSet rs) throws SQLException {
         return new Section(rs.getObject("id", UUID.class), rs.getObject("parent_id", UUID.class),
@@ -75,12 +76,14 @@ public class Sections {
                 KindBasis.valueOf(rs.getString("kind_basis")), rs.getString("title"),
                 rs.getString("printed_page_label"), (Integer) rs.getObject("pdf_page_start"),
                 (Integer) rs.getObject("pdf_page_end"), (Long) rs.getObject("char_start"),
-                (Long) rs.getObject("char_end"), PageBasis.valueOf(rs.getString("page_basis")));
+                (Long) rs.getObject("char_end"), PageBasis.valueOf(rs.getString("page_basis")),
+                StartBasis.valueOf(rs.getString("start_basis")));
     }
 
     /** One section to store; {@code parent} is the position in the list of its parent, or -1. */
     record Row(int parent, int level, Kind kind, KindBasis kindBasis, String title, String printedPageLabel,
-            Integer pdfPageStart, Integer pdfPageEnd, Long charStart, Long charEnd, PageBasis pageBasis) {
+            Integer pdfPageStart, Integer pdfPageEnd, Long charStart, Long charEnd, PageBasis pageBasis,
+            StartBasis startBasis) {
     }
 
     /** Replaces the tree of the book, through the template of the caller's fenced transaction. */
@@ -99,8 +102,9 @@ public class Sections {
         }
         t.batchUpdate("""
                 INSERT INTO section (id, book_id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label,
-                                     pdf_page_start, pdf_page_end, char_start, char_end, source, page_basis)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", new BatchPreparedStatementSetter() {
+                                     pdf_page_start, pdf_page_end, char_start, char_end, source, page_basis,
+                                     start_basis)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", new BatchPreparedStatementSetter() {
             @Override
             public void setValues(PreparedStatement ps, int i) throws SQLException {
                 Row row = rows.get(i);
@@ -119,6 +123,7 @@ public class Sections {
                 ps.setObject(13, row.charEnd(), Types.BIGINT);
                 ps.setString(14, source.name());
                 ps.setString(15, row.pageBasis().name());
+                ps.setString(16, row.startBasis().name());
             }
 
             @Override

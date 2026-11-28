@@ -30,7 +30,10 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   is not a column. Regions are read left to right and top to bottom; the header margin (top 8 %) first, the footer
   margin (bottom 8 %) last. A region that cannot be cut but whose lines break at wide gaps (a table) keeps the order in
   which the PDF drew it, because a geometric sort would interleave the cells; every other region is sorted by line,
-  then by position. When the layout cannot decide, the drawing order stands.
+  then by position. When the layout cannot decide, the drawing order stands. Every region ends its last line
+  (`setArticleEnd` is a line break): without it the last line of one region ran on into the first line of the next, and
+  a heading that is a region of its own (a larger font above a gap) was glued to the body line below it, which the
+  section mapper cannot find as a heading. `EXTRACTOR_VERSION` ends in `/3` since that fix, so text is extracted again.
 - **De-hyphenation.** A line that ends in a hyphen (U+002D, U+2010) after a letter, followed by a line that starts in a
   lower-case letter, loses the hyphen and the line break (`inter-` + `national` is `international`); a following
   capital, digit or symbol keeps both. Soft hyphens (U+00AD) are removed. The rule works on the lines of one page, so a

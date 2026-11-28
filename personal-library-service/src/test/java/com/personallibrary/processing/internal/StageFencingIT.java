@@ -3,8 +3,6 @@ package com.personallibrary.processing.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doCallRealMethod;
-import static org.mockito.Mockito.doThrow;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -34,6 +32,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -94,14 +94,43 @@ class StageFencingIT extends AbstractPipelineIT {
         ScriptedStage textUserStage() {
             return new ScriptedStage(TEXT_USER, true);
         }
+
+        @Bean
+        @Primary
+        FaultyJobs faultyJobs(JdbcClient jdbc) {
+            return new FaultyJobs(jdbc);
+        }
+    }
+
+    /**
+     * The job repository with a switch for the heartbeat. A switch instead of a Mockito stubbing: stubbing a spy that
+     * other threads (heartbeats of earlier tests) call at the same moment throws UnfinishedStubbingException.
+     */
+    static class FaultyJobs extends JobRepository {
+        static volatile Runnable fault; // static: the bean is a proxy, a field set on it would not reach the target
+        static final AtomicInteger heartbeats = new AtomicInteger();
+
+        FaultyJobs(JdbcClient jdbc) {
+            super(jdbc);
+        }
+
+        @Override
+        boolean heartbeat(ClaimedJob job, Duration lease) {
+            Runnable injected = fault;
+            if (injected != null) {
+                heartbeats.incrementAndGet();
+                injected.run();
+            }
+            return super.heartbeat(job, lease);
+        }
     }
 
     @Autowired
     ScriptedStage fenceStage;
     @Autowired
     ScriptedStage textUserStage;
-    @MockitoSpyBean
-    JobRepository jobs;
+    @Autowired
+    FaultyJobs jobs;
     @MockitoSpyBean
     PdfTextExtractor extractor;
     @Autowired
@@ -115,6 +144,7 @@ class StageFencingIT extends AbstractPipelineIT {
         jdbc.update("DELETE FROM fence_test_output");
         // other tests may have left work behind; this class runs only the jobs it sets up
         jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE status IN ('PENDING', 'RUNNING')");
+        FaultyJobs.fault = null;
         fenceStage.invocations.set(0);
         fenceStage.script = ctx -> StageOutcome.done("default");
         textUserStage.script = ctx -> StageOutcome.done("default");
@@ -268,12 +298,11 @@ class StageFencingIT extends AbstractPipelineIT {
     void aHeartbeatThatFailsTransientlyIsRetriedAndTheRunKeepsItsLease() throws Exception {
         UUID id = bookWithOnly(FENCE, TestBooks.numbered("transient-" + System.nanoTime(), 3, 0));
         AtomicInteger failures = new AtomicInteger();
-        doAnswer(invocation -> {
+        FaultyJobs.fault = () -> {
             if (failures.incrementAndGet() <= 3) {
                 throw new DataAccessResourceFailureException("injected connection failure");
             }
-            return invocation.callRealMethod();
-        }).when(jobs).heartbeat(any(), any());
+        };
         fenceStage.script = ctx -> {
             for (int i = 0; i < 100; i++) { // 5 s, longer than the 3 s lease
                 ctx.checkActive();
@@ -300,8 +329,9 @@ class StageFencingIT extends AbstractPipelineIT {
     @Test
     void aHeartbeatThatNeverSucceedsCancelsTheStageBeforeAnotherWorkerCouldTakeOver() throws Exception {
         UUID id = bookWithOnly(FENCE, TestBooks.numbered("dead-heartbeat-" + System.nanoTime(), 3, 0));
-        doThrow(new DataAccessResourceFailureException("injected connection failure")).when(jobs)
-                .heartbeat(any(), any());
+        FaultyJobs.fault = () -> {
+            throw new DataAccessResourceFailureException("injected connection failure");
+        };
         AtomicReference<StageCancelledException.Reason> seen = new AtomicReference<>();
         fenceStage.script = ctx -> {
             try {
@@ -324,7 +354,7 @@ class StageFencingIT extends AbstractPipelineIT {
         // lost leases are not failures: the job is still RUNNING (expired) and counts no attempt
         assertThat(jdbc.queryForMap("SELECT status, attempts FROM processing_job WHERE book_id = ? "
                 + "AND stage = 'FENCE_TEST'", id)).containsEntry("status", "RUNNING").containsEntry("attempts", 0);
-        doCallRealMethod().when(jobs).heartbeat(any(), any());
+        FaultyJobs.fault = null;
     }
 
     @Test
@@ -373,7 +403,7 @@ class StageFencingIT extends AbstractPipelineIT {
     @Test
     void aScanIsNotSettledWhileItsLaterStagesArePending() throws Exception {
         UUID id = upload(TestPdfFactory.scanned("scan-pending-" + System.nanoTime(), "A Scan", "Some Author"));
-        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id = ? AND stage IN ('FENCE_TEST', 'SECTION_MAP', "
+        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id = ? AND stage IN ('FENCE_TEST', 'SECTION_MAP', 'TOC_PARSE', "
                 + "'TEXT_USER_TEST')", id);
         jdbc.update("UPDATE processing_job SET status = 'DONE' WHERE book_id = ? AND stage IN ('COVER', "
                 + "'EXTRACT_TEXT')", id);

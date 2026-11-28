@@ -40,4 +40,30 @@ class LongContentsIT extends AbstractSectionIT {
         runAgain(id, "TOC_PARSE");
         assertThat(calls(id, "TOC_PARSE")).isEqualTo(before);
     }
+
+    @Test
+    void anAnswerThatIsInvalidForAnyOtherReasonIsAskedOnceMoreAndNotSplit() throws Exception {
+        controls.invalidTocParse = true;
+        UUID id = upload(TocBooks.contentsAtBack("invalid-" + System.nanoTime(), true));
+        engine.runUntilIdle();
+
+        // one batch: asked twice, never split into halves; the stage fails and waits for its retry
+        assertThat(calls(id, "TOC_PARSE")).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM stage_model_result WHERE book_id = ? "
+                + "AND purpose LIKE 'TOC_PARSE:%'", Integer.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT error FROM processing_job WHERE book_id = ? AND stage = 'TOC_PARSE'",
+                String.class, id)).contains("invalid twice").contains("finish reason stop");
+    }
+
+    @Test
+    void aRunStopsAtItsLimitOfCallsAndSaysSo() throws Exception {
+        controls.outputCharacters = 10; // every answer is cut off, however small the batch
+        UUID id = upload(TocBooks.longContents("capped-" + System.nanoTime(), 600, 30), "\"tocPages\":\"2-21\"");
+        engine.runUntilIdle();
+
+        int limit = TocParser.maxCalls(20);
+        assertThat(calls(id, "TOC_PARSE")).isEqualTo(limit);
+        assertThat(jdbc.queryForObject("SELECT error FROM processing_job WHERE book_id = ? AND stage = 'TOC_PARSE'",
+                String.class, id)).contains("the limit of " + limit + " model calls");
+    }
 }

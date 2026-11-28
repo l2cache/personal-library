@@ -16,6 +16,7 @@ import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.KindBasis;
 import com.personallibrary.processing.SectionTree.PageBasis;
 import com.personallibrary.processing.SectionTree.Section;
+import com.personallibrary.processing.SectionTree.StartBasis;
 import com.personallibrary.processing.internal.SectionMapper.Entry;
 import com.personallibrary.processing.internal.SectionMapper.Node;
 import com.personallibrary.processing.internal.SectionMapper.PageFacts;
@@ -101,9 +102,61 @@ class SectionMapperPropertyTest {
         for (Node n : result.nodes()) {
             sections.add(new Section(ids.get(n.index()), n.parent() < 0 ? null : ids.get(n.parent()), n.index(),
                     n.depth(), n.kind() == null ? Kind.CHAPTER : n.kind(), KindBasis.DEFAULT, n.entry().title(), null,
-                    n.pdfStart(), n.pdfEnd(), n.charStart(), n.charEnd(), n.basis()));
+                    n.pdfStart(), n.pdfEnd(), n.charStart(), n.charEnd(), n.basis(), n.startBasis()));
         }
         return new SectionTree(SectionTree.Source.TOC, 1, "test", sections);
+    }
+
+    /** The invariants of a tree; returns {resolved, unresolved} counts. */
+    private static int[] check(String where, SectionMapper.Result result, long bookEnd) {
+        int resolvedTotal = 0;
+        int unresolvedTotal = 0;
+        SectionTree tree = tree(result);
+
+        // starts do not decrease in pre-order; only a section that shares its page has no text
+        long previous = -1;
+        for (Section s : tree.sections()) {
+            if (s.resolved()) {
+                assertThat(s.charStart()).as(where + " start of " + s.title()).isGreaterThanOrEqualTo(previous);
+                if (s.startBasis() != StartBasis.SHARED) {
+                    assertThat(s.charEnd()).as(where + " no empty section " + s.title()).isGreaterThan(s.charStart());
+                }
+                assertThat(s.startBasis()).as(where + " " + s.title()).isNotEqualTo(StartBasis.NONE);
+                previous = s.charStart();
+                resolvedTotal++;
+            } else {
+                assertThat(s.startBasis()).isEqualTo(StartBasis.NONE);
+                unresolvedTotal++;
+            }
+        }
+        // a section lies inside its nearest resolved ancestor
+        for (Section s : tree.sections()) {
+            if (!s.resolved()) {
+                continue;
+            }
+            for (Section child : tree.rangeChildren(s)) {
+                assertThat(child.charStart()).as(where + " " + child.title() + " in " + s.title())
+                        .isGreaterThanOrEqualTo(s.charStart());
+                assertThat(child.charEnd()).as(where + " " + child.title() + " in " + s.title())
+                        .isLessThanOrEqualTo(s.charEnd());
+            }
+        }
+        // own ranges are disjoint and are exactly the text
+        List<CharRange> own = new ArrayList<>();
+        for (Section s : tree.sections()) {
+            own.addAll(tree.ownRanges(s));
+        }
+        own.sort(Comparator.comparingLong(CharRange::start));
+        long position = 0;
+        for (CharRange range : own) {
+            assertThat(range.start()).as(where + " gap or overlap before " + range).isEqualTo(position);
+            assertThat(range.end()).isGreaterThan(range.start());
+            position = range.end();
+        }
+        if (tree.sections().stream().anyMatch(Section::resolved)) {
+            assertThat(position).as(where + " the text is covered to its end").isEqualTo(bookEnd);
+        }
+        return new int[] {resolvedTotal, unresolvedTotal};
     }
 
     @Test
@@ -114,52 +167,57 @@ class SectionMapperPropertyTest {
             Case c = generate(seed);
             var result = SectionMapper.map(c.entries(), c.facts(), c.labelsUsable(), c.texts()::get, c.contents(),
                     PageBasis.OUTLINE);
-            long bookEnd = c.facts().get(c.facts().size() - 1).charEnd();
-            SectionTree tree = tree(result);
-            String where = "seed " + seed;
-
-            // starts do not decrease in pre-order
-            long previous = -1;
-            for (Section s : tree.sections()) {
-                if (s.resolved()) {
-                    assertThat(s.charStart()).as(where + " start of " + s.title()).isGreaterThanOrEqualTo(previous);
-                    assertThat(s.charEnd()).as(where + " no empty section " + s.title()).isGreaterThan(s.charStart());
-                    previous = s.charStart();
-                    resolvedTotal++;
-                } else {
-                    unresolvedTotal++;
-                }
-            }
-            // a section lies inside its nearest resolved ancestor
-            for (Section s : tree.sections()) {
-                if (!s.resolved()) {
-                    continue;
-                }
-                for (Section child : tree.rangeChildren(s)) {
-                    assertThat(child.charStart()).as(where + " " + child.title() + " in " + s.title())
-                            .isGreaterThanOrEqualTo(s.charStart());
-                    assertThat(child.charEnd()).as(where + " " + child.title() + " in " + s.title())
-                            .isLessThanOrEqualTo(s.charEnd());
-                }
-            }
-            // own ranges are disjoint and are exactly the text
-            List<CharRange> own = new ArrayList<>();
-            for (Section s : tree.sections()) {
-                own.addAll(tree.ownRanges(s));
-            }
-            own.sort(Comparator.comparingLong(CharRange::start));
-            long position = 0;
-            for (CharRange range : own) {
-                assertThat(range.start()).as(where + " gap or overlap before " + range).isEqualTo(position);
-                assertThat(range.end()).isGreaterThan(range.start());
-                position = range.end();
-            }
-            if (tree.sections().stream().anyMatch(Section::resolved)) {
-                assertThat(position).as(where + " the text is covered to its end").isEqualTo(bookEnd);
-            }
+            int[] counts = check("seed " + seed, result, c.facts().get(c.facts().size() - 1).charEnd());
+            resolvedTotal += counts[0];
+            unresolvedTotal += counts[1];
         }
         // the generator really produces both placed and unplaced sections
         assertThat(resolvedTotal).isGreaterThan(10_000);
         assertThat(unresolvedTotal).isGreaterThan(5_000);
+    }
+
+    /**
+     * An outline names the page of every entry, but the page texts show only some of the titles (the others are glued
+     * into running text or absent): every entry is placed anyway, several entries share pages, and the invariants hold.
+     */
+    @Test
+    void everyOutlineEntryWithAPageIsPlacedEvenWhenItsHeadingIsNotFound() {
+        int shared = 0;
+        for (long seed = 0; seed < 3000; seed++) {
+            Random random = new Random(seed);
+            int pageCount = 5 + random.nextInt(40);
+            Map<Integer, String> texts = new HashMap<>();
+            List<PageFacts> facts = new ArrayList<>();
+            long offset = 0;
+            List<Entry> entries = new ArrayList<>();
+            int level = 1;
+            for (int p = 1; p <= pageCount; p++) {
+                StringBuilder text = new StringBuilder();
+                int headings = random.nextInt(4) == 0 ? 0 : 1 + random.nextInt(4);
+                for (int h = 0; h < headings; h++) {
+                    String title = "Topic " + p + "." + h + " " + "xyz".repeat(h + 1);
+                    level = Math.max(1, Math.min(4, level + random.nextInt(3) - 1));
+                    entries.add(new Entry(title, level, null, p));
+                    switch (random.nextInt(3)) {
+                        case 0 -> text.append(title).append('\n');
+                        case 1 -> text.append("Body words ").append(title.toLowerCase()).append(" glued\n");
+                        default -> text.append("Unrelated text line\n");
+                    }
+                    text.append("running text of the section ").append("w".repeat(random.nextInt(50))).append('\n');
+                }
+                text.append("x".repeat(10 + random.nextInt(40)));
+                String page = text.toString();
+                texts.put(p, page);
+                long end = offset + page.codePointCount(0, page.length());
+                facts.add(new PageFacts(p, offset, end, null, SectionMapper.topOf(page)));
+                offset = end + 1;
+            }
+            var result = SectionMapper.map(entries, facts, false, texts::get, List.of(), PageBasis.OUTLINE);
+            assertThat(result.resolvedCount()).as("seed " + seed + " every entry has its page")
+                    .isEqualTo(result.entryCount());
+            shared += (int) result.nodes().stream().filter(n -> n.startBasis() == StartBasis.SHARED).count();
+            check("seed " + seed, result, facts.get(facts.size() - 1).charEnd());
+        }
+        assertThat(shared).as("the generator produces sections that share a page").isGreaterThan(500);
     }
 }

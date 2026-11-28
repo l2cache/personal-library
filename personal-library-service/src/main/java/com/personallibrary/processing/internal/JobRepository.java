@@ -46,7 +46,7 @@ class JobRepository {
 
     /** A job row as shown to clients. */
     record JobRow(StageKey stage, String status, int attempts, Instant startedAt, Instant finishedAt, String summary,
-            String error) {
+            String error, String degradedReason) {
     }
 
     private final JdbcClient jdbc;
@@ -55,16 +55,20 @@ class JobRepository {
         this.jdbc = jdbc;
     }
 
-    /** Creates a PENDING job for every stage the book does not have one for yet. Returns how many were created. */
-    int ensureJobs(BookId bookId, IndexingMode mode, Collection<StageKey> stages) {
+    /**
+     * Creates a PENDING job for every stage the book does not have one for yet, at the stage's current code version
+     * (a job that was never run is not outdated). Returns how many were created.
+     */
+    int ensureJobs(BookId bookId, IndexingMode mode, Map<StageKey, Integer> stageVersions) {
         int created = 0;
-        for (StageKey stage : stages) {
+        for (var stage : stageVersions.entrySet()) {
             created += jdbc.sql("""
-                    INSERT INTO processing_job (id, book_id, stage, mode, status, trace_id)
-                    VALUES (:id, :book, :stage, :mode, 'PENDING', :trace)
+                    INSERT INTO processing_job (id, book_id, stage, mode, status, trace_id, stage_version)
+                    VALUES (:id, :book, :stage, :mode, 'PENDING', :trace, :version)
                     ON CONFLICT (book_id, stage) DO NOTHING""")
-                    .param("id", UuidV7.generate()).param("book", bookId.value()).param("stage", stage.value())
-                    .param("mode", mode.name()).param("trace", UuidV7.generate()).update();
+                    .param("id", UuidV7.generate()).param("book", bookId.value()).param("stage", stage.getKey().value())
+                    .param("mode", mode.name()).param("trace", UuidV7.generate()).param("version", stage.getValue())
+                    .update();
         }
         return created;
     }
@@ -75,25 +79,27 @@ class JobRepository {
      * workers skip locked rows.
      *
      * @param predecessors every registered stage with its predecessors; jobs of other stages are ignored
+     * @param versions     the current code version of every stage; a claimed job records the version it runs with
      * @param onlyBook     restricts the claim to one book (tests); null: any book
      */
     Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
-            Map<StageKey, Set<StageKey>> softPredecessors, BookId onlyBook) {
+            Map<StageKey, Set<StageKey>> softPredecessors, Map<StageKey, Integer> versions, BookId onlyBook) {
         // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
         String deps = predecessors.entrySet().stream()
                 .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
-                        + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ")")
+                        + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ", "
+                        + versions.getOrDefault(e.getKey(), 1) + ")")
                 .collect(Collectors.joining(", "));
         if (deps.isEmpty()) {
             return Optional.empty();
         }
         return jdbc.sql("""
-                WITH deps(stage, after, soft) AS (VALUES %s)
+                WITH deps(stage, after, soft, version) AS (VALUES %s)
                 UPDATE processing_job j
                 SET reclaims = j.reclaims + CASE WHEN j.status = 'RUNNING' THEN 1 ELSE 0 END,
                     status = 'RUNNING', claims = j.claims + 1, lease_owner = :owner,
                     lease_until = now() + make_interval(secs => :lease), started_at = now(), finished_at = NULL,
-                    updated_at = now()
+                    updated_at = now(), stage_version = (SELECT d.version FROM deps d WHERE d.stage = j.stage)
                 WHERE j.id = (
                     SELECT c.id FROM processing_job c JOIN deps d ON d.stage = c.stage
                     WHERE (CAST(:onlyBook AS uuid) IS NULL OR c.book_id = CAST(:onlyBook AS uuid))
@@ -133,18 +139,54 @@ class JobRepository {
     }
 
     /**
-     * Marks the job DONE or SKIPPED if this execution still owns it. Stages that complete through
-     * {@code StageContext.complete} have done this in their output transaction already.
+     * Marks the job DONE or SKIPPED (with the degraded reason, if any) if this execution still owns it. Stages that
+     * complete through {@code StageContext.complete} have done this in their output transaction already.
+     *
+     * <p>When a soft predecessor finished after this execution started (it ran again while this one was running), the
+     * result was built on its previous output: the job goes back to PENDING instead and runs once more.
+     *
+     * @return false when the execution no longer owns the job
      */
-    boolean finish(ClaimedJob job, String status, String summary, int stageVersion) {
+    boolean finish(ClaimedJob job, String status, String summary, int stageVersion, String degradedReason,
+            Collection<StageKey> softPredecessors) {
         return jdbc.sql("""
-                UPDATE processing_job
-                SET status = :status, summary = :summary, error = NULL, finished_at = now(), updated_at = now(),
+                UPDATE processing_job j
+                SET status = CASE WHEN s.stale THEN 'PENDING' ELSE :status END, summary = :summary, error = NULL,
+                    attempts = CASE WHEN s.stale THEN 0 ELSE j.attempts END,
+                    run_after = CASE WHEN s.stale THEN now() ELSE j.run_after END,
+                    degraded_reason = CASE WHEN s.stale THEN NULL ELSE :degraded END,
+                    finished_at = CASE WHEN s.stale THEN NULL ELSE now() END, updated_at = now(),
                     lease_owner = NULL, lease_until = NULL, stage_version = :version
-                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                FROM (SELECT x.id, EXISTS (SELECT 1 FROM processing_job p
+                                           WHERE p.book_id = x.book_id AND p.stage = ANY (:soft)
+                                             AND p.status IN ('DONE', 'SKIPPED') AND p.finished_at > x.started_at)
+                             AS stale
+                      FROM processing_job x WHERE x.id = :id) s
+                WHERE j.id = s.id AND j.status = 'RUNNING' AND j.lease_owner = :owner AND j.claims = :claims""")
                 .param("status", status).param("summary", summary).param("version", stageVersion)
+                .param("degraded", degradedReason).param("soft", keys(softPredecessors))
                 .param("id", job.id()).param("owner", job.owner())
                 .param("claims", job.claims()).update() > 0;
+    }
+
+    /**
+     * Gives a degraded execution another attempt: attempts + 1, PENDING again after {@code retryAfter}. The summary and
+     * the reason stay visible while it waits.
+     */
+    boolean degradeRetry(ClaimedJob job, String summary, String reason, Instant retryAfter) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = 'PENDING', summary = :summary, degraded_reason = :reason, error = NULL,
+                    attempts = attempts + 1, run_after = :retry, updated_at = now(), lease_owner = NULL,
+                    lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("summary", summary).param("reason", reason)
+                .param("retry", Timestamp.from(retryAfter), java.sql.Types.TIMESTAMP).param("id", job.id())
+                .param("owner", job.owner()).param("claims", job.claims()).update() > 0;
+    }
+
+    private static String[] keys(Collection<StageKey> stages) {
+        return stages.stream().map(StageKey::value).toArray(String[]::new);
     }
 
     /** Records a failed execution: attempts + 1, back to PENDING after {@code retryAfter}, or FAILED when it is null. */
@@ -154,7 +196,8 @@ class JobRepository {
                 UPDATE processing_job
                 SET status = CASE WHEN :final THEN 'FAILED' ELSE 'PENDING' END, error = :error,
                     attempts = attempts + 1, run_after = coalesce(:retry, run_after), updated_at = now(),
-                    finished_at = CASE WHEN :final THEN now() END, lease_owner = NULL, lease_until = NULL
+                    finished_at = CASE WHEN :final THEN now() END, lease_owner = NULL, lease_until = NULL,
+                    degraded_reason = NULL
                 WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
                 .param("final", retryAfter == null).param("error", error).param("retry", retry, java.sql.Types.TIMESTAMP)
                 .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
@@ -174,7 +217,8 @@ class JobRepository {
         return jdbc.sql("""
                 UPDATE processing_job
                 SET status = 'FAILED', error = 'The worker stopped without finishing, ' || reclaims || ' times',
-                    finished_at = now(), updated_at = now(), lease_owner = NULL, lease_until = NULL
+                    finished_at = now(), updated_at = now(), lease_owner = NULL, lease_until = NULL,
+                    degraded_reason = NULL
                 WHERE status = 'RUNNING' AND lease_until < now() AND reclaims >= :max
                 RETURNING book_id, stage""")
                 .param("max", maxReclaims).query((rs, n) -> new Abandoned(new BookId(rs.getObject("book_id", UUID.class)),
@@ -193,25 +237,30 @@ class JobRepository {
                 .update();
     }
 
-    /** Puts the FAILED and BLOCKED jobs of a book back to PENDING with a fresh budget. Returns how many. */
+    /**
+     * Puts the FAILED and BLOCKED jobs of a book, and the DONE ones that ended degraded, back to PENDING with a fresh
+     * budget. Returns how many.
+     */
     int retryFailed(BookId bookId) {
         return jdbc.sql("""
                 UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
-                    run_after = now(), finished_at = NULL, updated_at = now()
-                WHERE book_id = :book AND status IN ('FAILED', 'BLOCKED')""").param("book", bookId.value()).update();
+                    degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
+                WHERE book_id = :book AND (status IN ('FAILED', 'BLOCKED')
+                                           OR (status = 'DONE' AND degraded_reason IS NOT NULL))""")
+                .param("book", bookId.value()).update();
     }
 
     /** A finished job with the version of its stage code. */
-    record Finished(StageKey stage, String status, int stageVersion) {
+    record Finished(StageKey stage, String status, int stageVersion, String degradedReason) {
     }
 
     List<Finished> finished(BookId bookId) {
         return jdbc.sql("""
-                SELECT stage, status, stage_version FROM processing_job
+                SELECT stage, status, stage_version, degraded_reason FROM processing_job
                 WHERE book_id = :book AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""")
                 .param("book", bookId.value())
                 .query((rs, n) -> new Finished(new StageKey(rs.getString("stage")), rs.getString("status"),
-                        rs.getInt("stage_version"))).list();
+                        rs.getInt("stage_version"), rs.getString("degraded_reason"))).list();
     }
 
     /**
@@ -228,7 +277,7 @@ class JobRepository {
 
     private static final String REQUEUE = """
             UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL,
-                run_after = now(), finished_at = NULL, updated_at = now()
+                degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
             WHERE book_id = :book AND stage = ANY (:stages) AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""";
 
     /** Same as {@link #requeue(BookId, Collection)}, inside the transaction of the caller (a stage's output). */
@@ -243,11 +292,12 @@ class JobRepository {
 
     List<JobRow> rows(BookId bookId) {
         return jdbc.sql("""
-                SELECT stage, status, attempts, started_at, finished_at, summary, error
+                SELECT stage, status, attempts, started_at, finished_at, summary, error, degraded_reason
                 FROM processing_job WHERE book_id = :book""").param("book", bookId.value())
                 .query((rs, n) -> new JobRow(new StageKey(rs.getString("stage")), rs.getString("status"),
                         rs.getInt("attempts"), instant(rs.getTimestamp("started_at")),
-                        instant(rs.getTimestamp("finished_at")), rs.getString("summary"), rs.getString("error")))
+                        instant(rs.getTimestamp("finished_at")), rs.getString("summary"), rs.getString("error"),
+                        rs.getString("degraded_reason")))
                 .list();
     }
 

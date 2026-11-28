@@ -92,6 +92,12 @@ class TocParseStage implements Stage {
         }
         context.checkActive();
         String pagesLabel = PageRange.format(location.ranges());
+        // The result of an earlier run must not stand in for this one when this one fails: the merged result is
+        // stored again only when the run completes.
+        context.fenced(t -> {
+            StageResults.clear(t, bookId, StageKey.TOC_PARSE, PURPOSE);
+            return null;
+        });
         TocParser.Parsed parsed = parser.parse(context, bookId, location.ranges());
         if (parsed.entries().isEmpty() && !parsed.failures().isEmpty()) {
             throw new IllegalStateException("The contents on PDF pages " + pagesLabel + " could not be read: "

@@ -50,17 +50,21 @@ class SectionsController {
      * {@code kind}: FRONT_MATTER, CONTENTS, PART, CHAPTER, SECTION, APPENDIX, BIBLIOGRAPHY, INDEX, GLOSSARY or
      * BACK_MATTER. {@code pageBasis}: LABEL, INTERPOLATED, OFFSET, OUTLINE, SCAN, HEADING, IMPLIED (front matter,
      * contents and back matter the service derived), SYNTHETIC or UNRESOLVED; {@code kindBasis}: DECISION,
-     * HEURISTIC or DEFAULT.
+     * HEURISTIC or DEFAULT. {@code startBasis} says how the first character was found: HEADING (the title is a line
+     * of the page), POSITION (the line the PDF outline points to), PAGE_START (the heading was not found on the
+     * page), SHARED (not told apart from an earlier section on the same page; the page is known and the range is
+     * empty), IMPLIED (a section the service derived) or NONE (unresolved).
      */
     record SectionResponse(UUID id, @Schema(nullable = true) UUID parentId, int ordinal, int level, String kind,
             String kindBasis, String title, @Schema(nullable = true) String printedPageLabel,
             @Schema(nullable = true) Integer pdfPageStart, @Schema(nullable = true) Integer pdfPageEnd,
-            @Schema(nullable = true) Long charStart, @Schema(nullable = true) Long charEnd, String pageBasis) {
+            @Schema(nullable = true) Long charStart, @Schema(nullable = true) Long charEnd, String pageBasis,
+            String startBasis) {
 
         static SectionResponse of(SectionTree.Section s) {
             return new SectionResponse(s.id(), s.parentId(), s.ordinal(), s.level(), s.kind().name(),
                     s.kindBasis().name(), s.title(), s.printedPageLabel(), s.pdfPageStart(), s.pdfPageEnd(),
-                    s.charStart(), s.charEnd(), s.pageBasis().name());
+                    s.charStart(), s.charEnd(), s.pageBasis().name(), s.startBasis().name());
         }
     }
 }

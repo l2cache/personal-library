@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
-import { duration, stageLabel, statusColor, statusText } from './stages'
+import { duration, isDegraded, stageLabel, statusColor, statusText } from './stages'
 import { useProcessing, useRetryProcessing } from './useProcessing'
 
 /** The stage list of one book: status, what each finished stage found, timings and errors. Updates while running. */
@@ -19,6 +19,7 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
   }
   const { indexingStatus, stages } = query.data
   const failed = stages.some((s) => s.status === 'FAILED')
+  const degraded = stages.some(isDegraded)
   const done = stages.filter((s) => s.status === 'DONE' || s.status === 'SKIPPED').length
   return (
     <Stack gap="xs" data-testid="processing-panel">
@@ -42,7 +43,7 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
                 <Table.Td w={160}>
                   <Group gap={6} wrap="nowrap">
                     {stage.status === 'RUNNING' && <Loader size={12} />}
-                    <Badge color={statusColor(stage.status)} variant="light" data-testid="stage-status">
+                    <Badge color={statusColor(stage)} variant="light" data-testid="stage-status">
                       {statusText(stage)}
                     </Badge>
                   </Group>
@@ -51,6 +52,11 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
                   <Text size="sm" data-testid="stage-detail">
                     {stage.error && stage.status !== 'DONE' ? stage.error : (stage.summary ?? '')}
                   </Text>
+                  {stage.degradedReason != null && (
+                    <Text size="xs" c="orange" data-testid="stage-degraded">
+                      Fallback result: {stage.degradedReason}
+                    </Text>
+                  )}
                 </Table.Td>
                 <Table.Td w={90}>
                   <Text size="xs" c="dimmed">
@@ -62,10 +68,10 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
           </Table.Tbody>
         </Table>
       )}
-      {failed && (
+      {(failed || degraded) && (
         <Group>
           <Button size="xs" variant="default" onClick={() => retry.mutate()} loading={retry.isPending}>
-            Retry failed stages
+            {failed ? 'Retry failed stages' : 'Retry degraded stages'}
           </Button>
           {retry.isError && (
             <Text size="sm" c="red">

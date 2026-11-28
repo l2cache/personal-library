@@ -192,6 +192,37 @@ class TocLiveTest extends AbstractSectionIT {
         assertThat(tree(twinBook).source()).isEqualTo(SectionTree.Source.TOC);
     }
 
+    @Test
+    void liveKindDecisionOfAnOutlineOfTwoHundredEntries() throws Exception {
+        OutlineLayoutIT.Layout layout = OutlineLayoutIT.book("live-outline200-" + System.nanoTime(), 68, true, false);
+        UUID id = upload(layout.pdf());
+        engine.runUntilIdle();
+
+        System.out.println("LIVE ==== outline of " + layout.entries() + " entries ====");
+        System.out.println("LIVE stages " + jobStatuses(id));
+        System.out.println("LIVE SECTION_MAP: " + stageSummary(id, "SECTION_MAP"));
+        SectionTree tree = tree(id);
+        long unresolved = tree.sections().stream().filter(s -> s.pageBasis() == SectionTree.PageBasis.UNRESOLVED).count();
+        System.out.println("LIVE tree source=" + tree.source() + " sections=" + tree.sections().size()
+                + " unresolved=" + unresolved);
+        System.out.println("LIVE kinds by basis " + jdbc.queryForList("""
+                SELECT kind_basis, count(*) AS n FROM section WHERE book_id = ? GROUP BY kind_basis""", id));
+        long in = 0;
+        long out = 0;
+        int requests = 0;
+        for (Map<String, Object> call : jdbc.queryForList("""
+                SELECT purpose, mode, vendor, model, status, input_tokens, output_tokens
+                FROM llm_call WHERE book_id = ? AND purpose = 'SECTION_KIND' ORDER BY started_at""", id)) {
+            System.out.println("LIVE   call " + call);
+            requests++;
+            in += call.get("input_tokens") == null ? 0 : ((Number) call.get("input_tokens")).longValue();
+            out += call.get("output_tokens") == null ? 0 : ((Number) call.get("output_tokens")).longValue();
+        }
+        System.out.println("LIVE   kind decision requests=" + requests + " tokens in=" + in + " out=" + out);
+        assertThat(tree.source()).isEqualTo(SectionTree.Source.OUTLINE);
+        assertThat(unresolved).isZero();
+    }
+
     private static String[] concat(String heading, List<String> entries) {
         List<String> lines = new ArrayList<>();
         lines.add(heading);

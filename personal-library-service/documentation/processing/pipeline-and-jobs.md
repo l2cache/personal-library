@@ -85,6 +85,9 @@ row still carries that identity.
 | every job `DONE` or `SKIPPED`, the text has no text layer | `NO_TEXT_LAYER` |
 | every job `DONE` or `SKIPPED` | `READY` |
 
+A `DONE` job that ended degraded (below) counts as `DONE`: it does not hold the book back, and the processing view
+shows its reason.
+
 `NO_TEXT_LAYER` and `READY` therefore appear only when every stage finished, so a client may stop polling on
 `READY`, `FAILED` and `NO_TEXT_LAYER`. `READY` means "every registered stage finished", which today is "text, printed
 page labels, contents location and the section tree are stored". It does not mean that the book can be used in chat or
@@ -109,8 +112,10 @@ for a book without text layer the engine marks it `SKIPPED` with the reason abov
 - After startup `ProcessingStarter.enqueueAll` visits every catalog-ready book and creates the jobs it lacks. This covers
   books catalogued before the pipeline existed, a crash between the upload commit and the delivery of the event, and
   stages added to the application.
-- `POST /api/books/{id}/processing/retry` puts `FAILED` and `BLOCKED` jobs back to `PENDING` with a fresh budget
-  (`attempts` and `reclaims` reset). Nothing else re-runs a finished stage.
+- `POST /api/books/{id}/processing/retry` puts `FAILED` and `BLOCKED` jobs, and the `DONE` ones that ended degraded,
+  back to `PENDING` with a fresh budget (`attempts` and `reclaims` reset). The stages behind a degraded one are queued
+  again too (they wait for it, as the ones behind a failed stage do). Nothing else re-runs a finished stage except the
+  rules under "Soft dependencies, versions and re-queueing".
 - `BLOCKED` is the state of a stage that waits behind a `FAILED` one. It is not in the claim index
   (`processing_job_claim_idx` covers only `PENDING` and `RUNNING`), so failed books cost the claim query nothing.
 
@@ -125,13 +130,23 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 
 - `Stage.softAfter()` names predecessors that must have finished but whose failure does not block the stage: the claim
   accepts `DONE`, `SKIPPED`, `FAILED` and `BLOCKED` for them, and `StageRegistry.dependents` (what a failure blocks)
-  ignores them. When a failed stage is retried (`JobEngine.retryFailed`), the stages that soft-depend on it run again.
-  `SECTION_MAP` uses it for `TOC_PARSE`: a contents that cannot be read shows as a failed stage and the section map
-  falls back.
-- `Stage.version()` is the version of a stage's output; `processing_job.stage_version` records the version a job
-  finished with. `JobEngine.enqueue` (every upload, and every startup for every catalog-ready book) queues again the
-  finished jobs whose stage has a higher version, with every stage behind them. Raise it when the output of a stage
-  changes, so that the books processed earlier get the new output.
+  ignores them. `SECTION_MAP` uses it for `TOC_PARSE`: a contents that cannot be read shows as a failed stage and the
+  section map falls back.
+- A stage that completes (`DONE` or `SKIPPED`) queues its soft dependents again when they already finished
+  (`JobEngine.settle`): the fallback they made without it is rebuilt, once. A soft dependent that is running when the
+  stage completes has its own completion turned into a new run: `JobRepository.finish` puts the job back to `PENDING`
+  (attempts reset) when a soft predecessor finished after the execution started.
+- `Stage.version()` is the version of a stage's output; `processing_job.stage_version` records the version a job last
+  ran with: it is set when the job is created and when it is claimed. `JobEngine.enqueue` (every upload, and every
+  startup for every catalog-ready book) queues again the finished jobs whose stage has a higher version, with every
+  stage behind them; a job that failed or was blocked at the current version is not queued again by it (only the retry
+  endpoint does that, so a persistent failure does not repeat its paid calls on every start). Raise it when the output
+  of a stage changes, so that the books processed earlier get the new output.
+- **Degraded outcome.** A stage that ends with a usable fallback because a vendor call failed returns
+  `StageOutcome.degraded(summary, reason)` (a model that answered something unusable is not degraded: that is final).
+  While attempts are left the engine puts the job back to `PENDING` with the normal backoff (`attempts + 1`, the reason
+  and summary stay visible); on the last attempt the job is `DONE` with `degraded_reason`. `ProcessingView.StageView`
+  and `GET /api/books/{id}/processing` carry `degradedReason`; a degraded job is retried by the retry endpoint.
 - `EXTRACT_TEXT` queues every stage behind it again in the transaction that makes a new text generation: what was
   computed from the old text (labels, contents, sections) is stale. Stages reuse their stored model answers when the
   text they were given is unchanged.

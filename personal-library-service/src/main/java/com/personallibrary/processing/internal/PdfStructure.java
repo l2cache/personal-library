@@ -12,6 +12,12 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionGoTo;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitWidthDestination;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode;
@@ -36,8 +42,13 @@ class PdfStructure {
     static final int MIN_HEADINGS = 3;
     private static final int CANDIDATES_PER_PAGE = 6;
 
-    /** @param level 1 for top level; @param pdfPage 1-based, null when the entry does not point to a page */
-    record OutlineEntry(String title, int level, Integer pdfPage) {
+    /**
+     * @param level   1 for top level
+     * @param pdfPage 1-based, null when the entry does not point to a page
+     * @param top     the destination's top edge in points measured down from the top of the page, null when the
+     *                destination names none (or the page is rotated)
+     */
+    record OutlineEntry(String title, int level, Integer pdfPage, Float top) {
     }
 
     /** A line that is set larger than the body text. */
@@ -67,20 +78,123 @@ class PdfStructure {
             }
             String title = item.getTitle() == null ? "" : item.getTitle().strip();
             Integer page = null;
+            Float top = null;
             try {
                 var target = item.findDestinationPage(document);
                 if (target != null) {
                     int index = document.getPages().indexOf(target);
                     page = index >= 0 ? index + 1 : null;
+                    top = page == null ? null : destinationTop(document, item, target);
                 }
             } catch (IOException | RuntimeException e) {
                 page = null;
+                top = null;
             }
             if (!title.isEmpty()) {
-                into.add(new OutlineEntry(title, Math.min(level, MAX_DEPTH), page));
+                into.add(new OutlineEntry(title, Math.min(level, MAX_DEPTH), page, top));
             }
             if (level < MAX_DEPTH) {
                 collect(document, item, level + 1, into);
+            }
+        }
+    }
+
+    /** The top edge of the entry's destination, measured down from the top of the page; null when it names none. */
+    private static Float destinationTop(PDDocument document, PDOutlineItem item, PDPage page) throws IOException {
+        PDDestination destination = item.getDestination();
+        if (destination == null && item.getAction() instanceof PDActionGoTo goTo) {
+            destination = goTo.getDestination();
+        }
+        if (destination instanceof PDNamedDestination named) {
+            destination = document.getDocumentCatalog().findNamedDestinationPage(named);
+        }
+        int top = -1;
+        if (destination instanceof PDPageXYZDestination xyz) {
+            top = xyz.getTop();
+        } else if (destination instanceof PDPageFitWidthDestination fit) {
+            top = fit.getTop();
+        }
+        if (top < 0 || page.getRotation() != 0) {
+            return null;
+        }
+        float fromTop = page.getCropBox().getUpperRightY() - top;
+        return fromTop >= 0 && fromTop <= page.getCropBox().getHeight() ? fromTop : null;
+    }
+
+    /**
+     * For each entry of the outline, the text of the first line of its page at or below the destination's top edge
+     * (null where the entry has no destination position or the page has no such line). It lets the section mapper find
+     * where on its page a section starts when the title does not read as a line of the text.
+     */
+    List<String> anchors(Path pdf, List<OutlineEntry> outline) throws IOException {
+        List<String> anchors = new ArrayList<>(java.util.Collections.nCopies(outline.size(), null));
+        java.util.TreeSet<Integer> wanted = new java.util.TreeSet<>();
+        for (OutlineEntry entry : outline) {
+            if (entry.pdfPage() != null && entry.top() != null) {
+                wanted.add(entry.pdfPage());
+            }
+        }
+        if (wanted.isEmpty()) {
+            return anchors;
+        }
+        try (PDDocument document = open(pdf)) {
+            PositionedLines collector = new PositionedLines();
+            for (int p : wanted) {
+                List<PositionedLines.At> lines;
+                try {
+                    lines = collector.page(document, p);
+                } catch (IOException | RuntimeException e) {
+                    continue;
+                }
+                for (int i = 0; i < outline.size(); i++) {
+                    OutlineEntry entry = outline.get(i);
+                    if (entry.pdfPage() == null || entry.pdfPage() != p || entry.top() == null) {
+                        continue;
+                    }
+                    float top = entry.top();
+                    lines.stream().filter(l -> l.y() >= top).min(Comparator.comparingDouble(PositionedLines.At::y))
+                            .ifPresent(l -> anchors.set(index(outline, entry), l.text()));
+                }
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            log.warn("The outline positions of {} could not be read: {}", pdf.getFileName(), e.toString());
+        }
+        return anchors;
+    }
+
+    private static int index(List<OutlineEntry> outline, OutlineEntry entry) {
+        for (int i = 0; i < outline.size(); i++) {
+            if (outline.get(i) == entry) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The text lines of one page with the distance of their baseline from the top of the page. */
+    private static final class PositionedLines extends PDFTextStripper {
+
+        record At(float y, String text) {
+        }
+
+        private final List<At> lines = new ArrayList<>();
+
+        PositionedLines() throws IOException {
+            setSortByPosition(true);
+        }
+
+        List<At> page(PDDocument document, int number) throws IOException {
+            lines.clear();
+            setStartPage(number);
+            setEndPage(number);
+            getText(document);
+            return List.copyOf(lines);
+        }
+
+        @Override
+        protected void writeString(String string, List<TextPosition> positions) {
+            if (!positions.isEmpty() && !string.isBlank()) {
+                lines.add(new At(positions.get(0).getYDirAdj(), string.strip()));
             }
         }
     }

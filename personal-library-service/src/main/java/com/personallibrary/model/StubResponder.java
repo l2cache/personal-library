@@ -16,6 +16,14 @@ public interface StubResponder {
     String respond(Request request);
 
     /**
+     * Why the stub vendor says it stopped after {@code answer}: {@code stop} by default, {@code length} to simulate an
+     * answer cut off at the output limit.
+     */
+    default String finishReason(Request request, String answer) {
+        return "stop";
+    }
+
+    /**
      * @param variables the variables the prompt was rendered with
      * @param system    the rendered system section, may be empty
      * @param user      the rendered user section

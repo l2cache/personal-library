@@ -3,7 +3,9 @@ package com.personallibrary.processing.internal;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -13,6 +15,7 @@ import org.apache.pdfbox.pdmodel.common.PDPageLabels;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode;
@@ -26,7 +29,16 @@ final class TocBooks {
     private TocBooks() {
     }
 
-    record Line(String text, int size) {
+    /** A line of text; {@code gapBefore} is extra space above it (a paragraph or a heading gap). */
+    record Line(String text, int size, int gapBefore) {
+        Line(String text, int size) {
+            this(text, size, 0);
+        }
+
+        static Line spaced(String text, int size, int gapBefore) {
+            return new Line(text, size, gapBefore);
+        }
+
         static Line body(String text) {
             return new Line(text, 11);
         }
@@ -36,8 +48,19 @@ final class TocBooks {
         }
     }
 
-    /** An outline entry that points to a 1-based page; entries nest by {@code level}. */
-    record Bookmark(String title, int level, int page) {
+    /**
+     * An outline entry that points to a 1-based page; entries nest by {@code level}. {@code line}: the destination
+     * also names the top edge of the line with this text on that page (null: the whole page).
+     */
+    record Bookmark(String title, int level, int page, String line) {
+        Bookmark(String title, int level, int page) {
+            this(title, level, page, null);
+        }
+
+        /** An entry whose destination is the line that reads as its title. */
+        static Bookmark positioned(String title, int level, int page) {
+            return new Bookmark(title, level, page, title);
+        }
     }
 
     /** A page label range: from the 0-based page index on, in the style (null: none), numbering from {@code start}. */
@@ -77,12 +100,17 @@ final class TocBooks {
     static byte[] build(String marker, List<List<Line>> pages, List<Bookmark> outline, List<Labels> labels) {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            Map<String, Float> tops = new HashMap<>();
+            int pageNumber = 0;
             for (List<Line> lines : pages) {
                 PDPage page = new PDPage();
                 document.addPage(page);
+                pageNumber++;
                 try (PDPageContentStream content = new PDPageContentStream(document, page)) {
                     float y = 700;
                     for (Line line : lines) {
+                        y -= line.gapBefore();
+                        tops.putIfAbsent(pageNumber + "|" + line.text(), y + line.size());
                         content.beginText();
                         content.setFont(font, line.size());
                         content.newLineAtOffset(72, y);
@@ -100,9 +128,18 @@ final class TocBooks {
                 for (Bookmark bookmark : outline) {
                     PDOutlineItem item = new PDOutlineItem();
                     item.setTitle(bookmark.title());
-                    PDPageFitDestination destination = new PDPageFitDestination();
-                    destination.setPage(document.getPage(bookmark.page() - 1));
-                    item.setDestination(destination);
+                    Float top = bookmark.line() != null ? tops.get(bookmark.page() + "|" + bookmark.line()) : null;
+                    if (top != null) {
+                        PDPageXYZDestination destination = new PDPageXYZDestination();
+                        destination.setPage(document.getPage(bookmark.page() - 1));
+                        destination.setLeft(0);
+                        destination.setTop(Math.round(top));
+                        item.setDestination(destination);
+                    } else {
+                        PDPageFitDestination destination = new PDPageFitDestination();
+                        destination.setPage(document.getPage(bookmark.page() - 1));
+                        item.setDestination(destination);
+                    }
                     parents[bookmark.level() - 1].addLast(item);
                     parents[bookmark.level()] = item;
                 }

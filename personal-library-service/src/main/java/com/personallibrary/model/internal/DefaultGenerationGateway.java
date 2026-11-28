@@ -203,7 +203,8 @@ class DefaultGenerationGateway implements GenerationGateway {
             if (!violations.isEmpty()) {
                 result.put("structured", false);
                 ModelException invalid = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
-                        "The model's answer does not satisfy the output schema: " + String.join("; ", violations));
+                        "The model's answer does not satisfy the output schema: " + String.join("; ", violations),
+                        response.finishReason());
                 entry.failed(LlmCallEntry.describe(invalid));
                 record(entry);
                 throw invalid;
@@ -214,7 +215,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         UUID callId = record(entry);
         return new GenerationResult(callId, response.text(), structured, response.usage(), resolved,
                 response.answeringModel(), doc.version(), doc.revisionId(),
-                finished.toEpochMilli() - vendorStarted.toEpochMilli());
+                finished.toEpochMilli() - vendorStarted.toEpochMilli(), response.finishReason());
     }
 
     /** Calls the vendor; a failure is logged here, with whatever a stream had delivered, and rethrown. */

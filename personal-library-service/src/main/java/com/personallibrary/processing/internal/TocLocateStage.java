@@ -133,12 +133,14 @@ class TocLocateStage implements Stage {
         return context.complete(jdbc -> {
             TocLocations.save(jdbc, book.bookId(), TocLocation.Source.SCORED, List.of(range), result.ambiguous(),
                     result.ranked(), decisionCall);
-            return StageOutcome.done(String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)%s%s",
+            String summary = String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)%s%s",
                     range.from() == range.to() ? range.from() : range.from() + "-" + range.to(), best.score(),
                     finalChosen.isPresent() ? ", chosen by a decision among candidates"
                             : finalFailure != null ? ", the scorer's best run: the decision failed (" + finalFailure + ")"
                             : result.ambiguous() ? ", not decisive" : "",
-                    outlineNote, ""));
+                    outlineNote, "");
+            return finalFailure == null ? StageOutcome.done(summary)
+                    : StageOutcome.degraded(summary, "the contents-page decision failed (" + finalFailure + ")");
         });
     }
 

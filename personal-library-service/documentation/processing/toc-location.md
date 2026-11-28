@@ -45,11 +45,14 @@ entry and does not count.
   first on a tie) and `ambiguous` is true when the best score is below 0.60 or the second run is within 0.10 of it.
 
 The stage uses the first run as the range, unless the scorer was `ambiguous`: then the decision `processing/toc-page`
-chooses among the candidate pages and its run is the range (`toc_location.decision_call_id` is the decision's call row; see
+chooses among the candidate pages and its run is the range (`toc_location.decision_call_id` is the decision's call row;
+see
 [toc-and-sections.md](toc-and-sections.md)). The owner's pages and the outline never reach the decision. The stage
 stores all ranked candidates (`toc_location.candidates`: pages, score, entries, depth) with `ambiguous`, so both a
 brief and a detailed contents stay available, and `SECTION_MAP` can read the next candidate when the chosen run cannot
-be placed. A decision that fails keeps the scorer's best run; the stage summary says so. The stage is at version 2
+be placed. A decision that fails (the vendor cannot be reached) keeps the scorer's best run; the stage summary says so
+and the
+stage ends degraded ([toc-and-sections.md](toc-and-sections.md)), so a retry asks again. The stage is at version 2
 (`Stage.version()`): books located before the tie-break existed are located again on the next start, with the stages
 behind it.
 

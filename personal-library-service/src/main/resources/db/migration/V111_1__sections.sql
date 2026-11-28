@@ -16,7 +16,9 @@ CREATE TABLE section_tree (
 -- before its children). level is the depth in the tree (1 = top). The page range and the character range are null when
 -- the section's start could not be placed in the book (page_basis UNRESOLVED): a gap is stored, never guessed.
 -- char_start/char_end are Unicode code point offsets in the book text, the end is exclusive; the range of a section
--- includes the ranges of its resolved descendants. Every character of the book is in the own range of exactly one
+-- includes the ranges of its resolved descendants. A section whose page is known but whose heading was not found is
+-- placed anyway (start_basis PAGE_START); one that cannot be told apart from an earlier section on the same page has
+-- an empty range (start_basis SHARED). Every character of the book is in the own range of exactly one
 -- section: text outside the listed entries has sections of its own (front matter, contents, back matter).
 CREATE TABLE section (
     id                 uuid PRIMARY KEY,
@@ -38,6 +40,8 @@ CREATE TABLE section (
     page_basis         text    NOT NULL
         CHECK (page_basis IN ('LABEL', 'INTERPOLATED', 'OFFSET', 'OUTLINE', 'SCAN', 'HEADING', 'IMPLIED', 'SYNTHETIC',
                               'UNRESOLVED')),
+    start_basis        text    NOT NULL
+        CHECK (start_basis IN ('HEADING', 'POSITION', 'PAGE_START', 'SHARED', 'IMPLIED', 'NONE')),
     UNIQUE (book_id, ordinal),
     CHECK ((pdf_page_start IS NULL) = (char_start IS NULL) AND (pdf_page_end IS NULL) = (pdf_page_start IS NULL)
            AND (char_end IS NULL) = (char_start IS NULL))
@@ -67,6 +71,10 @@ ALTER TABLE toc_location ADD COLUMN decision_call_id uuid;
 -- The version of the stage code that produced a finished job. A stage whose Stage.version() is higher than the stored
 -- one runs again (with the stages behind it) the next time the book's jobs are queued.
 ALTER TABLE processing_job ADD COLUMN stage_version integer NOT NULL DEFAULT 1;
+
+-- Why a DONE job is degraded: it ended with a usable fallback result because a vendor call failed (null: it is not).
+-- A degraded job is retried by the retry endpoint like a failed one.
+ALTER TABLE processing_job ADD COLUMN degraded_reason text;
 
 -- Printed labels derived from the table of contents (one fitted offset) are a label source of their own, so that a
 -- better source (the PDF's labels, labels read from the page margins) replaces them.

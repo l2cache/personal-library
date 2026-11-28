@@ -16,8 +16,9 @@ import java.util.UUID;
  * section are its nearest resolved descendants, so an unresolved section in between changes nothing.
  *
  * <p>Invariants of a tree the service stores: the resolved starts do not decrease in pre-order; a resolved section
- * lies inside its nearest resolved ancestor; no resolved section is empty; and every character of the book is in the
- * own ranges of exactly one section, so chunking along the tree covers the text once.
+ * lies inside its nearest resolved ancestor; no resolved section is empty unless its {@link StartBasis} is
+ * {@link StartBasis#SHARED}; and every character of the book is in the own ranges of exactly one section, so chunking
+ * along the tree covers the text once.
  *
  * @param source          which strategy built the tree
  * @param textGeneration  the generation of the extracted text ({@code book_text.generation}) the offsets refer to
@@ -62,6 +63,30 @@ public record SectionTree(Source source, long textGeneration, String extractorVe
         UNRESOLVED
     }
 
+    /**
+     * How the first character of a section was found. The page is known on its own ({@link PageBasis}); the character
+     * is a second question, so a section whose page the outline gave but whose heading could not be located is still
+     * placed.
+     */
+    public enum StartBasis {
+        /** The title was found as a line of the page and the section starts at that line. */
+        HEADING,
+        /** The start is the first text line at or below the destination the PDF outline gives for the entry. */
+        POSITION,
+        /** The heading was not found on the page: the section starts at the first character of its page. */
+        PAGE_START,
+        /**
+         * The section could not be told apart from an earlier one on the same page: it keeps its page, the earlier
+         * section keeps the text, and its own range is empty, at the place where the earlier one ends (or where its
+         * first subsection starts).
+         */
+        SHARED,
+        /** A section the service derived (front matter, contents, back matter, a headed index or bibliography). */
+        IMPLIED,
+        /** Unresolved: no start. */
+        NONE
+    }
+
     /** How the kind was chosen: by the classification decision, by the keyword/level rule, or not at all. */
     public enum KindBasis { DECISION, HEURISTIC, DEFAULT }
 
@@ -81,10 +106,11 @@ public record SectionTree(Source source, long textGeneration, String extractorVe
      * @param pdfPageEnd     1-based PDF page of its last character; it may equal the start page of the next section
      * @param charStart      offset of the first character in the book text; null when unresolved
      * @param charEnd        exclusive end offset, including the children; null when unresolved
+     * @param startBasis     how the first character was found; {@link StartBasis#NONE} when unresolved
      */
     public record Section(UUID id, UUID parentId, int ordinal, int level, Kind kind, KindBasis kindBasis, String title,
             String printedPageLabel, Integer pdfPageStart, Integer pdfPageEnd, Long charStart, Long charEnd,
-            PageBasis pageBasis) {
+            PageBasis pageBasis, StartBasis startBasis) {
 
         public boolean resolved() {
             return charStart != null;

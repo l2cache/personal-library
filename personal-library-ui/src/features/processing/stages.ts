@@ -24,13 +24,20 @@ const STATUS_TEXT: Record<string, string> = {
   BLOCKED: 'Waiting for a failed stage',
 }
 
+/** A stage that ended with a fallback result because a vendor call failed: its result is usable, a retry may improve it. */
+export function isDegraded(stage: ProcessingStage): boolean {
+  return stage.degradedReason != null && stage.status === 'DONE'
+}
+
 export function statusText(stage: ProcessingStage): string {
+  if (isDegraded(stage)) return 'Done, degraded'
   const text = STATUS_TEXT[stage.status] ?? stage.status
   return stage.status === 'PENDING' && stage.attempts > 0 ? `${text} (retry ${stage.attempts})` : text
 }
 
-export function statusColor(status: string): string {
-  switch (status) {
+export function statusColor(stage: ProcessingStage): string {
+  if (isDegraded(stage)) return 'orange'
+  switch (stage.status) {
     case 'DONE':
       return 'green'
     case 'RUNNING':
