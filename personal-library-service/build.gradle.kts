@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
 plugins {
@@ -121,23 +123,17 @@ val liveTest = tasks.register<Test>("liveTest") {
     outputs.upToDateWhen { false }
 }
 
-// Every test task reports skipped and failed tests with the full exception and its causes. The tasks that are run for
-// their output (live calls, timings) also list passed tests and show what the tests print. Declared last: these
-// actions run after the ones in the registrations above.
+// Test logging, in one place for every test task: skipped and failed tests are reported with the full exception, its
+// causes and the stack trace. The tasks that are run for their output (live calls, timings) also list passed tests and
+// show what the tests print.
 tasks.withType<Test>().configureEach {
+    val verbose = name in setOf("liveTest", "timingTest")
     testLogging {
-        events("skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        events = if (verbose) setOf(TestLogEvent.PASSED, TestLogEvent.SKIPPED, TestLogEvent.FAILED)
+        else setOf(TestLogEvent.SKIPPED, TestLogEvent.FAILED)
+        showStandardStreams = verbose
+        exceptionFormat = TestExceptionFormat.FULL
         showCauses = true
         showStackTraces = true
-    }
-}
-
-listOf(liveTest, timingTest).forEach { task ->
-    task.configure {
-        testLogging {
-            events("passed", "skipped", "failed")
-            showStandardStreams = true
-        }
     }
 }
