@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # Shared helpers, dot-sourced by the other scripts. Never prints variable values.
 
 # Names of the variables that may live at Windows user scope (a shell started before they were added lacks them).

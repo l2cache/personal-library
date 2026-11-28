@@ -42,6 +42,88 @@ describe('Settings', () => {
     expect(within(screen.getByTestId('model-catalog')).getByText('low, medium, high, xhigh, max')).toBeInTheDocument()
   })
 
+  it('shows the classification vendor, the pinned model and the substitution state', async () => {
+    const overview: ModelsOverview = {
+      ...sampleOverview,
+      vendors: [
+        ...sampleOverview.vendors,
+        { key: 'typesafe', credentialsPresent: false, roles: [{ role: 'classification', available: false }] },
+      ],
+      classification: {
+        vendorRequested: 'typesafe',
+        modelRequested: 'jev-1.14.0',
+        vendor: 'openai',
+        model: 'gpt-6-luna',
+        substituted: true,
+        source: 'prompt',
+        problem: null,
+      },
+    }
+    server.use(modelsHandler(overview), promptsHandler())
+    renderSettings()
+
+    const status = await screen.findByTestId('classification-status')
+    expect(status).toHaveTextContent('Decision files request typesafe / jev-1.14.0')
+    expect(status).toHaveTextContent('Answered by openai / gpt-6-luna')
+    expect(within(status).getByText('substituted')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Test decisions typesafe' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Test model typesafe' })).not.toBeInTheDocument()
+  })
+
+  it('says so when no vendor can answer decisions', async () => {
+    const overview: ModelsOverview = {
+      ...sampleOverview,
+      classification: {
+        vendorRequested: null,
+        modelRequested: null,
+        vendor: null,
+        model: null,
+        substituted: false,
+        source: null,
+        problem: 'Vendor typesafe has no API key and strict-vendors is on',
+      },
+    }
+    server.use(modelsHandler(overview), promptsHandler())
+    renderSettings()
+
+    expect(await screen.findByTestId('classification-status')).toHaveTextContent('strict-vendors is on')
+  })
+
+  it('tests the decisions of a vendor and shows the answer with the substitution', async () => {
+    server.use(
+      modelsHandler({
+        ...sampleOverview,
+        vendors: [{ key: 'typesafe', credentialsPresent: false, roles: [{ role: 'classification', available: false }] }],
+      }),
+      promptsHandler(),
+      modelTestHandler({
+        ok: true,
+        callId: '0196a000-0000-7000-8000-0000000000c2',
+        vendorRequested: 'typesafe',
+        modelRequested: 'jev-1.14.0',
+        vendor: 'openai',
+        model: 'gpt-6-luna',
+        substituted: true,
+        text: 'billing: yes (0.99); tone: angry (0.72); urgency: today (2.00)',
+        inputTokens: 496,
+        outputTokens: 0,
+        latencyMs: 900,
+        promptVersion: 1,
+        errorCode: null,
+        error: null,
+      }),
+    )
+    renderSettings()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Test decisions typesafe' }))
+
+    const result = await screen.findByTestId('test-result')
+    expect(result).toHaveTextContent('billing: yes (0.99)')
+    expect(result).toHaveTextContent('openai / gpt-6-luna')
+    expect(within(result).getByText('substituted')).toBeInTheDocument()
+    expect(result).toHaveTextContent('requested typesafe / jev-1.14.0')
+  })
+
   it('tests a vendor and shows the answer, the model and a link to the logged call', async () => {
     server.use(
       modelsHandler(),

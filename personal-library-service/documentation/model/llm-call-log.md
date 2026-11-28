@@ -13,7 +13,7 @@ Every model call writes one row to `llm_call`; the UI shows them at `/system/llm
 
 ## What a row holds
 
-Purpose, role, mode, prompt id, prompt version and revision id, requested and effective vendor and model,
+Purpose, role, mode (`ONLINE`, `STREAM`, `BATCH`, `DECISION`, `EMBEDDING`), prompt id, prompt version and revision id, requested and effective vendor and model,
 `substituted`, status and error text, token counts (input, output, cache read, cache write, reasoning; null when the
 vendor does not report them), latency, trace id, parent call id, book / conversation / message ids, batch id and
 custom id, and JSON for `parameters`, `request`, `response`, `result` plus the answer text.
@@ -22,6 +22,8 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   variable mismatch, render failure, unknown or unavailable vendor, strict mode) in the generation and the embedding
   gateway. The error text starts with the error code (`PROMPT_NOT_FOUND: ...`). Before a prompt or a vendor is known
   the vendor and model columns hold what was requested, or `unknown`.
+- **Decisions** write one row per vendor request in the classification gateway, pre-call failures included; what such a
+  row holds on top of this is in [classification.md](classification.md).
 - **Status**: `SUCCEEDED`, `ERROR`, or `CANCELLED` (the consumer of a stream threw, for example the client went away).
   A stream that ends early, by either cause, keeps the text delivered so far in `response_text` and the tokens the vendor
   had reported.
@@ -32,6 +34,9 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   kind), so the exact image can be found again and compared by hash. `response` is the vendor response as returned: one entry per vendor request under
   `responses` (content blocks including thinking and tool use, ids, model, usage with the native usage object), the
   tool invocations with their results, the stop reason. Payloads are never capped or truncated.
+- For `DECISION` rows `response` is the vendor's HTTP response as received (status and body per attempt, never
+  headers), see [classification.md](classification.md). For generation rows it is built from Spring AI's response
+  objects (ids, content blocks, usage), not from the HTTP body.
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.

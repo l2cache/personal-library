@@ -20,6 +20,8 @@ final class VendorErrors {
                 status = a.statusCode();
             } else if (t instanceof com.openai.errors.OpenAIServiceException o) {
                 status = o.statusCode();
+            } else if (t instanceof org.springframework.ai.systemone.api.exception.SystemOneApiException s) {
+                status = s.status();
             }
             if (status != null) {
                 return fromStatus(status, t.getMessage());

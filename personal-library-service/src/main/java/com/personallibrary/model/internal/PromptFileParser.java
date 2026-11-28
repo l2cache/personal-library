@@ -3,11 +3,15 @@ package com.personallibrary.model.internal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.snakeyaml.engine.v2.api.Load;
+import org.snakeyaml.engine.v2.api.LoadSettings;
 
-/** Splits a prompt file into its YAML frontmatter and its Markdown body. */
+/**
+ * Splits a prompt file into its YAML frontmatter and its Markdown body. The frontmatter is read as YAML 1.2 with the
+ * core schema (snakeyaml-engine), so {@code yes}, {@code no}, {@code on}, {@code off}, {@code 1:30}, dates and
+ * {@code 1_0} stay text; duplicate keys are rejected and every mapping key must be text (a key such as {@code 007},
+ * {@code ~} or {@code true} is an error, quote it).
+ */
 final class PromptFileParser {
 
     /** @param frontmatter keys in file order, values as parsed by YAML */
@@ -53,7 +57,7 @@ final class PromptFileParser {
         String yamlText = text.substring(4, closing);
         Object loaded;
         try {
-            loaded = new Yaml(new SafeConstructor(new LoaderOptions())).load(yamlText);
+            loaded = new Load(LoadSettings.builder().setAllowDuplicateKeys(false).build()).loadFromString(yamlText);
         } catch (RuntimeException e) {
             throw new FormatException("The frontmatter is not valid YAML: " + firstLine(e.getMessage()));
         }
@@ -61,8 +65,25 @@ final class PromptFileParser {
             throw new FormatException("The frontmatter must be a YAML mapping");
         }
         Map<String, Object> frontmatter = new LinkedHashMap<>();
-        map.forEach((k, v) -> frontmatter.put(String.valueOf(k), v));
+        checkKeys(map, "the frontmatter");
+        map.forEach((k, v) -> frontmatter.put((String) k, v));
         return new Parsed(frontmatter, text.substring(bodyStart));
+    }
+
+    /** Every mapping key, at any depth, must be text: YAML would otherwise turn {@code 007} into 7 and {@code ~} into null. */
+    private static void checkKeys(Object node, String where) {
+        if (node instanceof Map<?, ?> m) {
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                if (!(e.getKey() instanceof String)) {
+                    throw new FormatException("A mapping key in " + where + " is read as "
+                            + (e.getKey() == null ? "null" : e.getKey().getClass().getSimpleName() + " " + e.getKey())
+                            + " instead of text; put it in quotes");
+                }
+                checkKeys(e.getValue(), where + " > " + e.getKey());
+            }
+        } else if (node instanceof java.util.List<?> l) {
+            l.forEach(x -> checkKeys(x, where));
+        }
     }
 
     private static String firstLine(String message) {
