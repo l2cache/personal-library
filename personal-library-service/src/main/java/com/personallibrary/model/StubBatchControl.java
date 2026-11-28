@@ -20,6 +20,11 @@ public class StubBatchControl {
     private final AtomicInteger expireBatches = new AtomicInteger();
     private final AtomicInteger lostSubmits = new AtomicInteger();
     private final AtomicInteger refusedSubmits = new AtomicInteger();
+    private final AtomicInteger failedCancels = new AtomicInteger();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Integer> foreign = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicReference<Runnable> onSubmit = new AtomicReference<>();
+    private final java.util.concurrent.CopyOnWriteArrayList<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final AtomicReference<Boolean> anonymous = new AtomicReference<>(false);
     private final AtomicReference<Boolean> hold = new AtomicReference<>(false);
     private final AtomicReference<Integer> polls = new AtomicReference<>();
     private final AtomicReference<Boolean> reverse = new AtomicReference<>(false);
@@ -54,6 +59,58 @@ public class StubBatchControl {
         return this;
     }
 
+    /** The next {@code n} cancel calls fail like an unreachable vendor; the batch keeps running. */
+    public StubBatchControl failNextCancels(int n) {
+        failedCancels.set(n);
+        return this;
+    }
+
+    /** Listings show batches without telling whose they are, like Anthropic (no batch metadata). */
+    public StubBatchControl anonymousCandidates(boolean anonymous) {
+        this.anonymous.set(anonymous);
+        return this;
+    }
+
+    /** A running batch of someone else with {@code requests} requests appears in the vendor's listings. */
+    public StubBatchControl addForeignBatch(int requests) {
+        foreign.add(requests);
+        return this;
+    }
+
+    public Integer takeForeignBatch() {
+        return foreign.poll();
+    }
+
+    /** Runs {@code action} inside every submit, after the vendor took the batch and before the call returns. */
+    public StubBatchControl onSubmit(Runnable action) {
+        onSubmit.set(action);
+        return this;
+    }
+
+    public void submitted() {
+        Runnable action = onSubmit.get();
+        if (action != null) {
+            action.run();
+        }
+    }
+
+    /** The vendor batch ids that received a cancel call that went through, in order. */
+    public java.util.List<String> cancelledBatches() {
+        return java.util.List.copyOf(cancelled);
+    }
+
+    public void cancelled(String id) {
+        cancelled.add(id);
+    }
+
+    public boolean anonymous() {
+        return anonymous.get();
+    }
+
+    public boolean takeFailedCancel() {
+        return take(failedCancels);
+    }
+
     /** No batch ends until {@link #release()}. */
     public StubBatchControl hold() {
         hold.set(true);
@@ -83,6 +140,11 @@ public class StubBatchControl {
 
     public StubBatchControl reset() {
         failRequests.set(0);
+        failedCancels.set(0);
+        anonymous.set(false);
+        onSubmit.set(null);
+        cancelled.clear();
+        foreign.clear();
         expireRequests.set(0);
         expireBatches.set(0);
         lostSubmits.set(0);

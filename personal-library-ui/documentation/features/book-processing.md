@@ -21,7 +21,7 @@ The "Processing" panel of the book page and the readiness badge that follows pro
   Skipped), what the stage found (its summary, or the error of a failed attempt) and how long it took. The header shows
   "n of m stages finished".
 - It polls every 2 seconds until the book's status is `READY`, `FAILED` or `NO_TEXT_LAYER` (the service reports these only
-  when every stage finished or failed), and every 30 seconds while the status is `AWAITING_BATCH`. Whenever the status
+  when every stage finished or failed), and every 30 seconds while the status is `AWAITING_BATCH`; it stops at `BATCH_INCOMPLETE`, which waits for the owner. A stage in that state shows its summary and two buttons: "Try the batch again" (the retry mutation) and "Finish with synchronous indexing (full price)" (`POST /indexing` with `SYNC`). Whenever the status
   changes it refreshes the cached book (`queryKeys.book`), every library list (`isBookListKey`), the page labels and the
   sections, so
   the badge on the page and in the grid, the reader's printed page numbers and its contents follow without a reload.

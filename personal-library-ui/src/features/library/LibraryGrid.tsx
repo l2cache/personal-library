@@ -33,6 +33,7 @@ export function LibraryGrid({
             <ReadinessBadge
               catalogReadyAt={book.catalogReadyAt}
               questions={book.questions}
+              batch={book.batch}
               indexingStatus={book.indexingStatus}
               identificationState={book.identificationState}
             />

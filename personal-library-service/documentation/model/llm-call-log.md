@@ -83,7 +83,9 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
 - `model_batch_id` and `batch_custom_id` have no foreign key. A batch request is logged as one row at submit (status
   `SUBMITTED`, mode `BATCH`, no finish time, the batch id and custom id as trace information) and closed when the batch ends
   or is given up: `SUCCEEDED` with the token usage of the batch result, `ERROR` (an errored, expired or invalid request, with
-  the vendor's reason) or `CANCELLED` ([batch.md](batch.md)). A `SUBMITTED` row that is still there is a request in flight.
+  the vendor's reason) or `CANCELLED` ([batch.md](batch.md)). A `SUBMITTED` row that is still there is a request in flight. Like an online row it records the real vendor exchange: `request.vendorRequests` is the exact payload
+  of that one request (media redacted, size cap applied, embedding texts as descriptors) and `response.exchanges` the vendor's
+  result for it ([batch.md](batch.md)).
 
 ## Rules
 

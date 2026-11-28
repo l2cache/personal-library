@@ -88,10 +88,21 @@ public interface BatchGateway {
      * them and logs one call row per request. Returns the ids of the batches that were created.
      *
      * @throws ModelException a vendor refusal ({@code VENDOR_AUTH_FAILED}, {@code MODEL_REQUEST_REJECTED},
+     *                        {@code BATCH_NOT_AVAILABLE} (the vendor does not take batch requests from this account),
      *                        {@code VENDOR_RATE_LIMITED}) or an unreachable vendor; batches that may have reached the
      *                        vendor stay {@code PREPARED} and are reconciled by the poller, never submitted twice
      */
     List<UUID> submit(Owner owner, List<? extends Work> work);
+
+    /**
+     * How many distinct requests of the stage were asked in batches and how many have an answer, over every round and
+     * vendor batch of the book; empty when the stage never used a batch.
+     */
+    Optional<Tally> tally(UUID bookId, String stage);
+
+    /** @param requests distinct requests asked; @param answered those with an answer; @param vendor the last vendor */
+    record Tally(String vendor, int requests, int answered) {
+    }
 
     /** True while a batch of this stage of this book is prepared or submitted and not yet ended. */
     boolean hasUnsettled(UUID bookId, String stage);
@@ -120,6 +131,9 @@ public interface BatchGateway {
      * Returns how many batches were cancelled.
      */
     int abandon(UUID bookId, String stage);
+
+    /** {@link #abandon} for every stage of the book that has an outstanding batch (the owner chose SYNC). */
+    int abandonBook(UUID bookId);
 
     /**
      * One pass of the poller: asks the vendors about every batch that is due, stores the results of the ones that

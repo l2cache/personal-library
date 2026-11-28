@@ -46,14 +46,43 @@ interface BatchVendor {
 
     /** One result line; the gateway matches it to its request by {@code customId}. */
     record Result(String customId, Outcome outcome, String text, String finishReason, TokenUsage usage,
-            String answeringModel, List<float[]> vectors, String errorCode, String error) {
+            String answeringModel, List<float[]> vectors, String errorCode, String error, Object raw) {
+
+        /** A result without the vendor's own JSON (the stub). */
+        Result(String customId, Outcome outcome, String text, String finishReason, TokenUsage usage,
+                String answeringModel, List<float[]> vectors, String errorCode, String error) {
+            this(customId, outcome, text, finishReason, usage, answeringModel, vectors, errorCode, error, null);
+        }
     }
 
     /** A vendor batch found while looking for the one whose submit was not confirmed. */
-    record Candidate(String vendorBatchId, Instant createdAt, Instant expiresAt, boolean attributed) {
+    record Candidate(String vendorBatchId, Instant createdAt, Instant expiresAt, boolean attributed,
+            Integer requests) {
+
+        Candidate(String vendorBatchId, Instant createdAt, Instant expiresAt, boolean attributed) {
+            this(vendorBatchId, createdAt, expiresAt, attributed, null);
+        }
     }
 
     String key();
+
+    /**
+     * The request of one batch entry as the vendor receives it (Anthropic: custom id and {@code params}; OpenAI and
+     * Voyage: the line of the input file), for the call log. The default is the logical request.
+     */
+    default Object payload(Spec spec) {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("custom_id", spec.customId());
+        if (spec.generation() != null) {
+            payload.put("model", spec.generation().model());
+            payload.put("system", spec.generation().system());
+            payload.put("user", spec.generation().user());
+        } else {
+            payload.put("model", spec.embedding().model());
+            payload.put("input", spec.embedding().texts());
+        }
+        return payload;
+    }
 
     boolean supportsGeneration();
 

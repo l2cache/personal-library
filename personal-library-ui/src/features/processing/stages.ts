@@ -21,6 +21,7 @@ const STATUS_TEXT: Record<string, string> = {
   PENDING: 'Waiting',
   RUNNING: 'Running',
   AWAITING_BATCH: 'Awaiting batch',
+  BATCH_INCOMPLETE: 'Needs your decision',
   DONE: 'Done',
   FAILED: 'Failed',
   SKIPPED: 'Skipped',
@@ -48,6 +49,8 @@ export function statusColor(stage: ProcessingStage): string {
       return 'blue'
     case 'FAILED':
       return 'red'
+    case 'BATCH_INCOMPLETE':
+      return 'orange'
     case 'SKIPPED':
     case 'BLOCKED':
       return 'gray'

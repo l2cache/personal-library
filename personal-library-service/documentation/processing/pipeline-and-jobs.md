@@ -83,6 +83,7 @@ row still carries that identity.
 | none started (all `PENDING`) | `PENDING` |
 | some `DONE`/`SKIPPED`, some not finished, none awaiting a batch | `RUNNING` |
 | any `AWAITING_BATCH` (and none failed) | `AWAITING_BATCH` |
+| any `BATCH_INCOMPLETE` (none failed) | `BATCH_INCOMPLETE` |
 | every job `DONE` or `SKIPPED`, the text has no text layer | `NO_TEXT_LAYER` |
 | every job `DONE` or `SKIPPED` | `READY` |
 
@@ -148,12 +149,13 @@ readable and downloadable throughout: catalog-ready processing is always synchro
    items (in either mode: a book switched to `SYNC` keeps what the vendor already answered); `consume` them.
 2. In `SYNC` mode: `runOnline` (it does only what is missing and completes).
 3. In `BATCH` mode: if a batch of the stage is still unsettled, suspend again without submitting (a retried or reclaimed
-   execution never pays twice); else if the job used `batch-max-rounds` submits, `runOnline` finishes the rest; else ask
-   `toBatchRequests` for what is missing; nothing missing, or work the vendor cannot batch, means `runOnline`; otherwise
-   `BatchGateway.submit` and suspend.
+   execution never pays twice); else ask `toBatchRequests` for what is missing; nothing missing means `runOnline`; work the vendor cannot batch, or
+   `batch-max-rounds` submits used up, or a vendor refusal of the batch (`BATCH_NOT_AVAILABLE`, `MODEL_REQUEST_REJECTED`) means
+   `BATCH_INCOMPLETE`; otherwise `BatchGateway.submit` and suspend.
 4. **Suspend** is `JobRepository.awaitBatch`: the job becomes `AWAITING_BATCH`, `batch_rounds` grows by one for a new submit, no
    attempt is used, the lease is released, the summary says it waits. It only succeeds while the book is still in `BATCH` mode;
-   if the owner switched meanwhile the batches are abandoned and the job released instead.
+   if the owner switched meanwhile the batches are abandoned and the job released instead. A suspension that lost its lease leaves
+   the batches alone (the new owner of the job follows them).
 5. **Wake.** `JobEngine.wakeSettledBatches` (before every claim, at most once per poll interval) asks the model layer which
    `AWAITING_BATCH` jobs have no unsettled batch left and puts them back to `PENDING`, due now. A job whose batch was lost or
    cancelled is woken the same way. The state is in the tables, so a restart continues where it stopped.
@@ -165,6 +167,19 @@ Failures: a vendor refusal at submit is an ordinary failed attempt, a rejected k
 failed. The processing view and `GET /api/books/{id}/processing` show, for a waiting stage, `batch`: vendor, `submittedAt`,
 `expiresAt`, requests and how many the vendor has `done` or `failed`, and a `detail` (a failing status check, an unconfirmed
 submit). The vendor side is in [../model/batch.md](../model/batch.md).
+
+**Batch indexing could not finish (`BATCH_INCOMPLETE`).** A job status of its own, not a failure: the stage summary reads
+"Batch indexing could not finish: <reason>, N of M requests done", no attempt is consumed, nothing is sent online, the stage is
+not claimed again and the state survives restarts. The book's aggregate status is `BATCH_INCOMPLETE` (a distinct card badge).
+The owner chooses:
+
+- "Try the batch again": `POST /api/books/{id}/processing/retry` also takes `BATCH_INCOMPLETE` stages back to `PENDING` and
+  resets `batch_rounds` and attempts; answered requests are kept and only the missing ones go into a new batch.
+- "Finish with synchronous indexing (full price)": `POST /api/books/{id}/indexing {"mode":"SYNC"}` releases the stage and gives
+  up outstanding batches; the missing work is done online. An unknown mode is `400 INDEXING_MODE_INVALID`; the mode is part of
+  the book detail and so of its ETag.
+
+The processing view gives the sentence as `summary` and the tally as `batch` (`done`, `requests`).
 
 **Retry** (`POST /api/books/{id}/processing/retry`) puts failed stages back and resets `batch_rounds`.
 

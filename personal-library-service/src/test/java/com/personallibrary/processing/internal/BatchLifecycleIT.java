@@ -1,6 +1,7 @@
 package com.personallibrary.processing.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -130,23 +131,120 @@ class BatchLifecycleIT extends AbstractBatchIT {
         }
     }
 
-    @Test
-    void expiredBatchesAreAskedAgainAndThenTheStageFinishesOnline() throws Exception {
+    /** Gets an embedding stage into the owner-decision state: every batch expires, three rounds are used up. */
+    private UUID incompleteBook() throws Exception {
         UUID id = outlineBook(true);
         stub.expireNextBatches(1000);
+        for (int round = 0; round < 4; round++) {
+            turn();
+        }
+        return id;
+    }
 
-        for (int round = 0; round < 3; round++) {
+    @Test
+    void batchesThatKeepExpiringStopTheStageForTheOwnersDecisionInsteadOfPayingOnline() throws Exception {
+        UUID id = incompleteBook();
+
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("BATCH_INCOMPLETE");
+        assertThat(indexingStatus(id)).isEqualTo("BATCH_INCOMPLETE");
+        assertThat(stageSummary(id, "EMBED")).startsWith("Batch indexing could not finish: ")
+                .contains("3 rounds of batches").endsWith(", 0 of " + jdbc.queryForObject("""
+                        SELECT count(DISTINCT i.work_key) FROM model_batch_item i JOIN model_batch b ON b.id = i.batch_id
+                        WHERE b.book_id = ? AND b.stage = 'EMBED'""", Integer.class, id) + " requests done");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM processing_job WHERE book_id = ? AND stage = 'EMBED'",
+                Integer.class, id)).isZero();
+        assertThat(embedded(id)).isZero();
+        assertThat(callRows(id, "EMBED_CHUNKS", "EMBEDDING", "SUCCEEDED")).isZero(); // nothing paid online
+        int batchesBefore = batchStatuses(id, "EMBED").size();
+
+        turn(); // the loop leaves the stage alone: it needs the owner
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("BATCH_INCOMPLETE");
+        assertThat(batchStatuses(id, "EMBED")).hasSize(batchesBefore);
+        mvc.perform(get("/api/books/" + id + "/processing")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.indexingStatus").value("BATCH_INCOMPLETE"))
+                .andExpect(jsonPath("$.stages[?(@.stage=='EMBED')].batch.requests").isNotEmpty())
+                .andExpect(jsonPath("$.stages[?(@.stage=='EMBED')].batch.done").value(0));
+    }
+
+    @Test
+    void theOwnerCanTryTheBatchAgain() throws Exception {
+        UUID id = incompleteBook();
+        stub.expireNextBatches(0);
+
+        mvc.perform(post("/api/books/" + id + "/processing/retry")).andExpect(status().isOk());
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("PENDING");
+        for (int i = 0; i < 6 && !"READY".equals(indexingStatus(id)); i++) {
             turn();
         }
 
-        assertThat(stageStatus(id, "EMBED")).isEqualTo("DONE");
         assertThat(indexingStatus(id)).isEqualTo("READY");
         assertThat(embedded(id)).isEqualTo(chunks(id));
+        assertThat(callRows(id, "EMBED_CHUNKS", "EMBEDDING", "SUCCEEDED")).isZero();
+        assertThat(callRows(id, "EMBED_CHUNKS", "BATCH", "SUCCEEDED")).isPositive();
         assertThat(jdbc.queryForObject("SELECT batch_rounds FROM processing_job WHERE book_id = ? AND stage = 'EMBED'",
-                Integer.class, id)).isEqualTo(3);
+                Integer.class, id)).isLessThanOrEqualTo(1);
+    }
+
+    @Test
+    void theOwnerCanFinishWithSynchronousIndexing() throws Exception {
+        UUID id = incompleteBook();
+
+        switchMode(id, "SYNC");
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("PENDING");
+        engine.runUntilIdle();
+
+        assertThat(indexingStatus(id)).isEqualTo("READY");
+        assertThat(embedded(id)).isEqualTo(chunks(id));
         assertThat(callRows(id, "EMBED_CHUNKS", "EMBEDDING", "SUCCEEDED")).isPositive();
-        assertThat(callRows(id, "EMBED_CHUNKS", "BATCH", "SUCCEEDED")).isZero();
-        assertThat(requestedTexts(id, "EXPIRED")).isEqualTo(3 * chunks(id));
+        assertThat(jdbc.queryForObject("SELECT indexing_mode FROM book WHERE id = ?", String.class, id))
+                .isEqualTo("SYNC");
+    }
+
+    @Test
+    void aBatchTheVendorRefusesStopsTheStageAtOnceForTheOwnersDecision() throws Exception {
+        UUID id = outlineBook(true);
+        stub.refuseNextSubmits(1);
+
+        engine.runUntilIdle();
+
+        assertThat(batchStatuses(id, "EMBED")).containsExactly("FAILED");
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("BATCH_INCOMPLETE");
+        assertThat(stageSummary(id, "EMBED")).startsWith("Batch indexing could not finish: ")
+                .contains("refuses this batch");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM processing_job WHERE book_id = ? AND stage = 'EMBED'",
+                Integer.class, id)).isZero();
+        assertThat(callRows(id, "EMBED_CHUNKS", "EMBEDDING", "SUCCEEDED")).isZero();
+        switchMode(id, "SYNC");
+        engine.runUntilIdle();
+        assertThat(indexingStatus(id)).isEqualTo("READY");
+    }
+
+    @Test
+    void theCardSaysWhenTheBatchWasSubmittedAndHowFarItIs() throws Exception {
+        UUID id = outlineBook(true);
+        stub.hold();
+
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(id, "EMBED")).isEqualTo("AWAITING_BATCH");
+        assertThat(jdbc.queryForObject("SELECT batch_requests FROM book_card WHERE book_id = ?", Integer.class, id))
+                .isPositive();
+        assertThat(jdbc.queryForObject("SELECT batch_submitted_at IS NOT NULL FROM book_card WHERE book_id = ?",
+                Boolean.class, id)).isTrue();
+        mvc.perform(get("/api/books?limit=200")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.id=='" + id + "')].batch.requests").isNotEmpty())
+                .andExpect(jsonPath("$.items[?(@.id=='" + id + "')].batch.submittedAt").isNotEmpty())
+                .andExpect(jsonPath("$.items[?(@.id=='" + id + "')].indexingStatus").value("AWAITING_BATCH"));
+
+        stub.release();
+        for (int i = 0; i < 6 && !"READY".equals(indexingStatus(id)); i++) {
+            turn();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT batch_requests FROM book_card WHERE book_id = ?", Integer.class, id))
+                .isNull();
     }
 
     @Test
@@ -177,27 +275,8 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
-    void aSubmitTheVendorRefusedCostsAnAttemptAndIsTriedAgain() throws Exception {
-        UUID id = outlineBook(true);
-        stub.refuseNextSubmits(1);
-
-        engine.runUntilIdle();
-
-        assertThat(batchStatuses(id, "EMBED")).containsExactly("FAILED");
-        assertThat(jdbc.queryForObject("SELECT attempts FROM processing_job WHERE book_id = ? AND stage = 'EMBED'",
-                Integer.class, id)).isEqualTo(1);
-        jdbc.update("UPDATE processing_job SET run_after = now() WHERE book_id = ?", id);
-
-        turn();
-        turn();
-
-        assertThat(indexingStatus(id)).isEqualTo("READY");
-        assertThat(embedded(id)).isEqualTo(chunks(id));
-    }
-
-    @Test
     void aBatchThatNeverReachedTheVendorBecomesLostAndItsStageRunsAgain() throws Exception {
-        UUID book = UUID.randomUUID();
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(jdbc);
         UUID batch = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO model_batch (id, vendor, kind, model, book_id, stage, status, request_count, prepared_at)
@@ -293,10 +372,121 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
+    void aCancelThatFailsIsRetriedUntilTheVendorConfirmsTheEnd() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("cancel-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        stub.failNextCancels(1);
+
+        switchMode(id, "SYNC");
+
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("CANCEL_PENDING");
+        assertThat(stub.cancelledBatches()).isEmpty(); // the vendor never got the cancel: it keeps running and billing
+        assertThat(batches.hasUnsettled(id, "TOC_PARSE")).isFalse(); // the stage does not wait for it
+
+        batches.pollDue(); // the poller asks again
+
+        assertThat(stub.cancelledBatches()).hasSize(1);
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("CANCELLED");
+    }
+
+    @Test
+    void aBatchThatCompletesWhileItsCancelIsPendingKeepsItsResults() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("late-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        stub.failNextCancels(1);
+        switchMode(id, "SYNC");
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("CANCEL_PENDING");
+
+        stub.release(); // the vendor finished the work after all
+        batches.pollDue();
+
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("COMPLETED");
+        assertThat(callRows(id, "TOC_PARSE", "BATCH", "SUCCEEDED")).isEqualTo(1);
+        var settled = batches.settled(id, "TOC_PARSE");
+        assertThat(settled).hasSize(1);
+        assertThat(settled.get(0).items()).allMatch(BatchGateway.Item::answered); // reusable, not paid twice
+    }
+
+    @Test
+    void cancellingASubmitThatWasNeverConfirmedFindsOurBatchAtTheVendorAndNeverSomeoneElses() throws Exception {
+        UUID id = outlineBook(true);
+        stub.hold().anonymousCandidates(true).loseNextSubmits(1).addForeignBatch(7);
+        engine.runUntilIdle(); // the vendor took the batch, our side lost the answer
+        assertThat(batchStatuses(id, "EMBED")).containsExactly("PREPARED");
+
+        switchMode(id, "SYNC");
+
+        // the vendor batch of ours was found (same number of requests, created after ours) and cancelled
+        assertThat(stub.cancelledBatches()).hasSize(1).noneMatch(c -> c.contains("foreign"));
+        assertThat(batchStatuses(id, "EMBED")).containsExactly("CANCEL_PENDING");
+        batches.pollDue();
+        assertThat(batchStatuses(id, "EMBED")).containsExactly("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT vendor_batch_id FROM model_batch WHERE book_id = ?", String.class, id))
+                .startsWith("stubbatch_").doesNotContain("foreign");
+    }
+
+    @Test
+    void aSuspensionThatLostItsLeaseLeavesTheBatchToTheNewOwner() throws Exception {
+        UUID id = outlineBook(true);
+        stub.hold().onSubmit(() -> jdbc.update("""
+                UPDATE processing_job SET claims = claims + 1, lease_owner = 'other-worker'
+                WHERE book_id = ? AND stage = 'EMBED'""", id));
+
+        engine.runUntilIdle();
+
+        // the execution lost its job meanwhile; the batch it submitted is not cancelled under the new owner
+        assertThat(batchStatuses(id, "EMBED")).isNotEmpty().containsOnly("SUBMITTED");
+        assertThat(stub.cancelledBatches()).isEmpty();
+        jdbc.update("UPDATE processing_job SET status = 'FAILED', lease_owner = NULL, lease_until = NULL WHERE book_id = ?", id);
+    }
+
+    @Test
+    void aBatchWhoseVendorHasNoClientAnyMoreIsReportedAndExpires() throws Exception {
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(jdbc);
+        UUID batch = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO model_batch (id, vendor, kind, model, book_id, stage, status, vendor_batch_id, request_count,
+                    submitted_at, expires_at)
+                VALUES (?, 'nonesuch', 'GENERATION', 'x', ?, 'TOC_PARSE', 'SUBMITTED', 'vb_1', 1, now(),
+                        now() + interval '1 hour')""", batch, book);
+        jdbc.update("INSERT INTO model_batch_item (batch_id, custom_id, seq, work_key) VALUES (?, 'x_0', 0, 'k')", batch);
+
+        batches.pollDue();
+
+        assertThat(batches.progress(book, "TOC_PARSE")).get().extracting(BatchGateway.Progress::detail)
+                .asString().isEqualTo("The key for nonesuch is missing \u2014 batch vb_1 cannot be collected");
+        assertThat(batches.hasUnsettled(book, "TOC_PARSE")).isTrue();
+
+        jdbc.update("UPDATE model_batch SET expires_at = now() - interval '3 hours', next_poll_at = now() WHERE id = ?",
+                batch);
+        batches.pollDue(); // past its expiry (and the grace): the requests count as expired, the stage may go on
+
+        assertThat(batches.hasUnsettled(book, "TOC_PARSE")).isFalse();
+        assertThat(jdbc.queryForObject("SELECT status FROM model_batch WHERE id = ?", String.class, batch))
+                .isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void theModeChangeIsVisibleToClientsHoldingAnETag() throws Exception {
+        UUID id = outlineBook(false);
+        String before = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");
+
+        switchMode(id, "BATCH");
+        String after = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");
+
+        assertThat(before).isNotNull().isNotEqualTo(after);
+    }
+
+    @Test
     void theModeEndpointValidatesItsInput() throws Exception {
         UUID id = outlineBook(false);
         mvc.perform(post("/api/books/" + id + "/indexing").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INDEXING_MODE_REQUIRED"));
+        mvc.perform(post("/api/books/" + id + "/indexing").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"mode\":\"WEEKLY\"}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INDEXING_MODE_INVALID"));
         mvc.perform(post("/api/books/" + UUID.randomUUID() + "/indexing").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"mode\":\"BATCH\"}")).andExpect(status().isNotFound());
     }

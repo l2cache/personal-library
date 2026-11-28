@@ -56,14 +56,16 @@ Checked against the vendors' public documentation when the adapters were written
 `model_batch` is one vendor batch: vendor, kind (`GENERATION` or `EMBEDDING`), model, the owner (`book_id` and `stage`),
 the trace id, the vendor's batch id, request count and bytes, `prepared_at`, `submitted_at`, `expires_at`, the poll
 schedule (`next_poll_at`, `poll_count`, `poll_error`), progress (`done_count`, `failed_count`), `settled_at` and
-`consumed_at`. `model_batch_item` is one request: `custom_id` (the batch id, `_`, a sequence number: this is what the
+`consumed_at`. `book_id` references `book(id)` like the book's other tables do. `model_batch_item` is one request: `custom_id` (the batch id, `_`, a sequence number: this is what the
 vendor echoes), `work_key` (the stage's own correlation id), `refs` (for embeddings the `chunk:<id>` of every text),
 the output schema, the status, the error and the result until it is consumed.
 
 Batch status: `PREPARED` (intent stored, vendor not confirmed) → `SUBMITTED` (the vendor holds it) → `COMPLETED` (the vendor
 ended it and every result is stored; requests may be expired or failed individually), or `FAILED` (refused, or unknown to
-the vendor afterwards), `CANCELLED` (given up by the owner's switch to synchronous indexing), `LOST` (never found at the
-vendor). **Unsettled** means `PREPARED` or `SUBMITTED`. A settled batch is **consumed** once by its stage.
+the vendor afterwards), `CANCELLED` (given up by the owner's switch to synchronous indexing), `CANCEL_PENDING` (given up, but the vendor has not
+confirmed that the batch ended: the cancel call failed or the batch still runs; the poller asks again until it ends), `LOST` (never
+found at the vendor). **Unsettled** means `PREPARED` or `SUBMITTED`; `CANCEL_PENDING` is neither unsettled nor settled (the
+stage does not wait for it, and nothing consumes it until the vendor ends it). A settled batch is **consumed** once by its stage.
 
 Item status: `PENDING`, `SUCCEEDED`, `INVALID` (the model answered but not in the shape of the output schema; the answer is
 kept with its finish reason so the stage can decide, for example split a contents window that was cut off), `ERRORED`,
@@ -110,15 +112,53 @@ kept with its finish reason so the stage can decide, for example split a content
 ## Partial results and rules for retrying
 
 A request that errored, expired or was cancelled has no answer. The stage asks for what is missing again in a new batch, up to
-`personal-library.processing.batch-max-rounds` (3) submits per run of the stage; after that the stage does the rest with
-online calls. Requests that were answered are never asked again.
+`personal-library.processing.batch-max-rounds` (3) submits per run of the stage. **A BATCH book never pays online for batchable
+work on its own**: when the rounds are used up, or the vendor refuses the batch, the stage stops in the state
+`BATCH_INCOMPLETE` and the owner decides (see [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md)). Requests that were answered are never asked again.
 
-## Switching to synchronous indexing
+## Giving a batch up
 
-`abandon(book, stage)` first looks at each submitted batch: if the vendor has ended it meanwhile the results are stored for the
-stage to use; otherwise the batch is cancelled at the vendor (best effort) and closed (`CANCELLED`, call rows `CANCELLED`). A
-request the vendor had already processed when the cancel arrived is billed but unused: the window is small because the batch
-is checked first.
+`abandon` runs only on an explicit decision (the owner switches to synchronous indexing, or chooses it for an incomplete
+batch), never because a worker lost its lease. For each outstanding batch: a `SUBMITTED` one is asked for its status, cancelled,
+and asked again; if the vendor ended it the results are stored for the stage to use (`COMPLETED`, reused and not paid twice),
+and when nothing was answered the batch is `CANCELLED`. If the vendor has not confirmed an end (the cancel call failed, or the
+batch still winds down) the batch becomes `CANCEL_PENDING` and the poller repeats cancel and status check until the vendor
+reports a terminal state; a batch that completed meanwhile keeps its results.
+
+A `PREPARED` batch (the submit answer was lost) is attributed before it is cancelled: OpenAI and Voyage by the marker in the
+batch metadata; Anthropic by the custom ids in the results of an ended candidate (`carries`). A running Anthropic batch cannot
+be attributed, so for cancelling only (never for adopting) a candidate counts as ours when it has our request count and was
+created at most a minute before our intent: a missed cancel keeps billing, and a wrong one is bounded to a batch of that exact
+shape created at that moment. A candidate of another size is never cancelled.
+
+`carries` remembers, per batch row, which ended candidates were examined, and reads only the first line of a candidate's
+results, so a reconcile cycle does not download them again.
+
+A submit that returns after its row was given up or reconciled to `LOST` (`markSubmitted` finds nothing to update) cancels the
+vendor batch it just created through the same mechanism, or follows the row when it already has that vendor id. The poller does
+not reconcile a batch whose submit is in flight in this JVM.
+
+## Refusals and missing keys
+
+A 403 or 404 on the upload of an input file or on batch creation is a vendor refusal (`BATCH_NOT_AVAILABLE`): "Voyage did not
+accept a batch request (HTTP 403|404). Batch embeddings may not be enabled for this account, or the key is wrong." (Voyage's
+batch API is a public preview.) It is not retried; the stage goes to `BATCH_INCOMPLETE` at once. 401 stays `VENDOR_AUTH_FAILED`.
+
+A batch whose vendor has no client any more (the key was removed) is not polled in silence: its poll error says "The key for
+<vendor> is missing - batch <id> cannot be collected", and the normal expiry check (expiry plus grace) still ends it.
+
+## What the call log records
+
+Every request of a batch has its own `llm_call` row. `request.vendorRequests` holds the exact per-request vendor payload (the
+Anthropic request with `custom_id` and `params`, or the JSONL line) with media redacted and the size cap applied; for
+embeddings it holds the usual descriptor instead of the texts. `response.exchanges` holds the vendor's raw result of that request
+(the result node, or the JSONL result line).
+
+## Progress on the card
+
+`BatchService` publishes `BatchProgressed(bookId)` when a batch changes; the processing module refreshes the book, which writes
+`book_card.batch_submitted_at`, `batch_done` and `batch_requests` (summed over the stages awaiting a batch; cleared when none
+waits). The library card API returns them as `batch`.
 
 ## Rules
 

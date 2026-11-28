@@ -40,6 +40,8 @@ class BatchLiveTest extends AbstractIntegrationTest {
     BatchGateway batches;
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    org.springframework.jdbc.core.JdbcTemplate template;
 
     private static Duration waitTime() {
         String seconds = System.getenv("PL_LIVE_BATCH_WAIT_SECONDS");
@@ -47,7 +49,7 @@ class BatchLiveTest extends AbstractIntegrationTest {
     }
 
     private void run(String vendor, String stage, List<BatchGateway.Work> work) throws Exception {
-        UUID book = UUID.randomUUID();
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(template);
         var owner = new BatchGateway.Owner(book, stage, TraceContext.newTraceId());
         List<UUID> ids = batches.submit(owner, work);
         assertThat(ids).hasSize(1);

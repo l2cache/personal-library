@@ -171,6 +171,11 @@ public class JobEngine {
 
     /** What the owner sees of the batches a stage waits for; null when the stage has none pending. */
     private BatchView batchView(BookId bookId, JobRepository.JobRow row) {
+        if ("BATCH_INCOMPLETE".equals(row.status())) {
+            return batches.tally(bookId.value(), row.stage().value())
+                    .map(t -> new BatchView(t.vendor(), null, null, 0, t.requests(), t.answered(), 0, null))
+                    .orElse(null);
+        }
         if (!"AWAITING_BATCH".equals(row.status())) {
             return null;
         }
@@ -190,13 +195,22 @@ public class JobEngine {
         progress.setIndexingMode(bookId, mode);
         jobs.setMode(bookId, mode);
         if (mode == IndexingMode.SYNC) {
+            int released = jobs.wakeIncomplete(bookId);
+            if (released > 0) {
+                log.info("Book {} switched to synchronous indexing: {} stage(s) that waited for the owner continue",
+                        bookId, released);
+            }
+            int cancelled = batches.abandonBook(bookId.value());
             for (var waiting : jobs.awaitingBatch()) {
                 if (waiting.bookId().equals(bookId)) {
-                    int cancelled = batches.abandon(bookId.value(), waiting.stage().value());
                     jobs.wake(bookId, waiting.stage());
-                    log.info("Book {} switched to synchronous indexing: stage {} stops waiting ({} batch(es) cancelled)",
-                            bookId, waiting.stage(), cancelled);
+                    log.info("Book {} switched to synchronous indexing: stage {} stops waiting", bookId,
+                            waiting.stage());
                 }
+            }
+            if (cancelled > 0) {
+                log.info("Book {} switched to synchronous indexing: {} outstanding batch(es) given up", bookId,
+                        cancelled);
             }
         }
         refresh(bookId);
@@ -343,6 +357,13 @@ public class JobEngine {
                         job.stage(), job.bookId());
             } else if (cause instanceof BatchSuspended suspended) {
                 suspend(job, suspended);
+            } else if (cause instanceof BatchIncomplete incomplete) {
+                if (jobs.batchIncomplete(job, incomplete.getMessage())) {
+                    log.warn("Stage {} of book {} waits for the owner: {}", job.stage(), job.bookId(),
+                            incomplete.getMessage());
+                } else {
+                    jobs.release(job); // the book is synchronous now (or the lease is gone): run the stage again
+                }
             } else if (cause instanceof StageWaitingException waiting) {
                 waitForService(job, waiting);
             } else if (cause instanceof StageFatalException fatal) {
@@ -369,6 +390,22 @@ public class JobEngine {
     }
 
     /**
+     * Thrown inside a batched run when batch indexing cannot finish: a book in BATCH mode never makes online calls for
+     * batchable work on its own, so the stage stops in BATCH_INCOMPLETE and the owner chooses.
+     */
+    private static final class BatchIncomplete extends RuntimeException {
+        BatchIncomplete(String message) {
+            super(message, null, false, false);
+        }
+    }
+
+    private BatchIncomplete incomplete(UUID book, String stage, String reason) {
+        String progress = batches.tally(book, stage).filter(t -> t.requests() > 0)
+                .map(t -> ", " + t.answered() + " of " + t.requests() + " requests done").orElse("");
+        return new BatchIncomplete("Batch indexing could not finish: " + reason + progress);
+    }
+
+    /**
      * One round of a stage that can use batches. The results of batches that ended are applied in either mode (a book
      * switched to {@code SYNC} keeps what the vendor already answered). In {@code BATCH} mode, if something is still
      * missing and the vendor can batch it and the rounds are not used up, it is submitted and the job suspends;
@@ -389,12 +426,16 @@ public class JobEngine {
         if (batches.hasUnsettled(book, key)) {
             throw new BatchSuspended(false);
         }
-        if (jobs.batchRounds(job) >= properties.batchMaxRounds()) {
-            return stage.runOnline(context);
-        }
         List<BatchGateway.Work> work = stage.toBatchRequests(context);
-        if (work.isEmpty() || !work.stream().allMatch(batches::supports)) {
-            return stage.runOnline(context);
+        if (work.isEmpty()) {
+            return stage.runOnline(context); // nothing batchable is missing: only local work is left
+        }
+        if (!work.stream().allMatch(batches::supports)) {
+            throw incomplete(book, key, "the vendor has no batch API for this work, or its key is not set");
+        }
+        if (jobs.batchRounds(job) >= properties.batchMaxRounds()) {
+            throw incomplete(book, key, "the vendor did not answer every request in " + properties.batchMaxRounds()
+                    + " rounds of batches");
         }
         context.checkActive();
         try {
@@ -406,21 +447,30 @@ public class JobEngine {
                 case "VENDOR_RATE_LIMITED", "MODEL_VENDOR_UNAVAILABLE", "MODEL_CALL_FAILED", "MODEL_CALL_TIMEOUT" ->
                         throw new StageWaitingException("the vendor's batch service is not answering ("
                                 + e.getMessage() + ")", e);
+                case "BATCH_NOT_AVAILABLE", "MODEL_REQUEST_REJECTED" -> throw incomplete(book, key, e.getMessage());
                 default -> throw e;
             }
         }
         throw new BatchSuspended(true);
     }
 
-    /** The stage waits for its batches: AWAITING_BATCH without a used attempt, unless the owner switched to SYNC. */
+    /**
+     * The stage waits for its batches: AWAITING_BATCH without a used attempt. When that is refused because the owner
+     * switched the book to SYNC meanwhile, the batches are given up (what ended is kept) and the stage runs again; when
+     * it is refused because the lease is gone, another execution owns the job and its batches: nothing is touched.
+     */
     private void suspend(ClaimedJob job, BatchSuspended suspended) {
         if (jobs.awaitBatch(job, "Waiting for the vendor's batch results", suspended.submitted ? 1 : 0)) {
             log.info("Stage {} of book {} waits for its batches", job.stage(), job.bookId());
             return;
         }
-        // the book is in SYNC mode now (or the lease is gone): do not leave batches behind that nobody follows
-        batches.abandon(job.bookId().value(), job.stage().value());
-        jobs.release(job);
+        if (jobs.currentMode(job.bookId()) == IndexingMode.SYNC) {
+            batches.abandon(job.bookId().value(), job.stage().value());
+            jobs.release(job);
+        } else {
+            log.warn("Stage {} of book {} could not suspend: it no longer owns the job; its batches are left alone",
+                    job.stage(), job.bookId());
+        }
     }
 
     /**
@@ -648,12 +698,45 @@ public class JobEngine {
                     "SELECT EXISTS (SELECT 1 FROM book_text WHERE book_id = :id AND NOT has_text_layer)")
                     .param("id", bookId.value()).query(Boolean.class).single();
             progress.setStatus(bookId, aggregate(statuses, noTextLayer));
+            batchHint(bookId);
         });
+    }
+
+    /** The grid card of a book that waits for vendor batches says when they were submitted and how far they are. */
+    private void batchHint(BookId bookId) {
+        Instant submitted = null;
+        Integer done = null;
+        Integer requests = null;
+        boolean unconfirmed = false;
+        for (var row : jobs.rows(bookId)) {
+            if (!"AWAITING_BATCH".equals(row.status()) || !registry.contains(row.stage())) {
+                continue;
+            }
+            var p = batches.progress(bookId.value(), row.stage().value());
+            if (p.isEmpty()) {
+                continue;
+            }
+            done = (done == null ? 0 : done) + p.get().done();
+            requests = (requests == null ? 0 : requests) + p.get().requests();
+            if (p.get().submittedAt() == null) {
+                unconfirmed = true;
+            } else if (submitted == null || p.get().submittedAt().isBefore(submitted)) {
+                submitted = p.get().submittedAt();
+            }
+        }
+        progress.setBatchHint(bookId, unconfirmed ? null : submitted, done, requests);
+    }
+
+    /** The state or progress of a batch changed: the card and the status of the book follow. */
+    @org.springframework.context.event.EventListener
+    void on(com.personallibrary.model.BatchProgressed event) {
+        refresh(new BookId(event.bookId()));
     }
 
     /**
      * The status of a book from the states of its jobs, so that it is terminal exactly when its jobs are:
-     * {@code FAILED} when a job failed (the stages behind it are blocked), otherwise {@code AWAITING_BATCH},
+     * {@code FAILED} when a job failed (the stages behind it are blocked), {@code BATCH_INCOMPLETE} when a stage waits
+     * for the owner's decision on batch indexing, otherwise {@code AWAITING_BATCH},
      * {@code RUNNING} (some work started or finished) or {@code PENDING} (nothing started) while any job is
      * unfinished, and once every job is {@code DONE} or {@code SKIPPED}: {@code NO_TEXT_LAYER} when the PDF has no
      * usable text, else {@code READY}. {@code READY} says that the registered stages finished; it says nothing about
@@ -662,6 +745,9 @@ public class JobEngine {
     public static IndexingStatus aggregate(List<String> jobStatuses, boolean noTextLayer) {
         if (jobStatuses.contains("FAILED")) {
             return IndexingStatus.FAILED;
+        }
+        if (jobStatuses.contains("BATCH_INCOMPLETE")) {
+            return IndexingStatus.BATCH_INCOMPLETE;
         }
         if (jobStatuses.isEmpty() || jobStatuses.stream().allMatch("PENDING"::equals)) {
             return IndexingStatus.PENDING;

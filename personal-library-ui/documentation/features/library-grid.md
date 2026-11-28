@@ -13,7 +13,7 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
 - `shared/ReadinessBadge.tsx` - one text and colour per indexing status ("Catalogued · processing queued", "· processing",
   "Ready for questions", ..., see [book-processing.md](book-processing.md)), "Processing" when the book is not catalog-ready,
   plus "Not identified" (orange) when the model could not identify the book (`identificationState` `FALLBACK`). The list
-  refreshes every 3 seconds while a listed book is `PENDING` or `RUNNING`.
+  refreshes every 3 seconds while a listed book is `PENDING` or `RUNNING`, and every 30 seconds while one is `AWAITING_BATCH` (its card shows when the batch was submitted and "N of M requests done"); `BATCH_INCOMPLETE` waits for the owner and is not polled.
 - Tests: `LibraryGrid.test.tsx`, `LibraryPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
 
 ## Behaviour

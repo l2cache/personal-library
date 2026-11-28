@@ -42,6 +42,27 @@ final class BatchHttp {
         this.timeout = timeout;
     }
 
+    /**
+     * A 403 or 404 on the call that creates a batch (upload of the input file, creation of the batch) means that the
+     * vendor does not take batch requests from this account (Voyage's batch API is a public preview): reported as
+     * {@code BATCH_NOT_AVAILABLE}, which the stage turns into a decision for the owner. Anything else is returned as is.
+     */
+    static ModelException refusal(String vendor, String what, ModelException e) {
+        if (!"VENDOR_FORBIDDEN".equals(e.code()) && !"BATCH_NOT_FOUND".equals(e.code())) {
+            return e;
+        }
+        String name = switch (vendor) {
+            case "openai" -> "OpenAI";
+            case "voyage" -> "Voyage";
+            case "anthropic" -> "Anthropic";
+            default -> vendor;
+        };
+        String http = "VENDOR_FORBIDDEN".equals(e.code()) ? "403" : "404";
+        return new ModelException(HttpStatus.BAD_GATEWAY, "BATCH_NOT_AVAILABLE", name
+                + " did not accept a batch request (HTTP " + http + "). Batch " + what
+                + " may not be enabled for this account, or the key is wrong.");
+    }
+
     JsonNode json(String method, String path, Object body) {
         byte[] payload = body == null ? null : JSON.writeValueAsBytes(body);
         HttpRequest.Builder request = builder(path).header("Content-Type", "application/json");
@@ -58,6 +79,41 @@ final class BatchHttp {
 
     byte[] bytes(String path) {
         return send(builder(path).GET().build());
+    }
+
+    /**
+     * The first non-blank line of a text resource, read from the stream without downloading the rest (the connection
+     * is closed after the line); null when it is empty.
+     */
+    String firstLine(String path) {
+        HttpResponse<java.io.InputStream> response;
+        try {
+            response = http.send(builder(path).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+        } catch (IOException e) {
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                    "The " + vendor + " batch request failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                    "The " + vendor + " batch request was interrupted");
+        }
+        try (java.io.InputStream in = response.body()) {
+            if (response.statusCode() / 100 != 2) {
+                throw error(response.statusCode(), in.readNBytes(8192));
+            }
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isBlank()) {
+                    return line;
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                    "The " + vendor + " batch request failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
     }
 
     /** {@code POST} of a file as {@code multipart/form-data} with one text field {@code purpose}. */
@@ -109,10 +165,16 @@ final class BatchHttp {
         if (status / 100 == 2) {
             return response.body();
         }
-        String detail = detail(response.body());
-        throw switch (status) {
-            case 401, 403 -> new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_AUTH_FAILED",
-                    vendor + " rejected the API key (HTTP " + status + ")");
+        throw error(status, response.body());
+    }
+
+    private ModelException error(int status, byte[] body) {
+        String detail = detail(body);
+        return switch (status) {
+            case 401 -> new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_AUTH_FAILED",
+                    vendor + " rejected the API key (HTTP 401)");
+            case 403 -> new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_FORBIDDEN",
+                    vendor + " refused the request (HTTP 403)" + detail);
             case 429 -> new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "VENDOR_RATE_LIMITED",
                     "The " + vendor + " rate limit was hit (HTTP 429)" + detail);
             case 404 -> new ModelException(HttpStatus.NOT_FOUND, "BATCH_NOT_FOUND",

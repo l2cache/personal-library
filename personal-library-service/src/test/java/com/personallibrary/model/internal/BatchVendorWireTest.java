@@ -255,10 +255,136 @@ class BatchVendorWireTest {
     void httpFailuresBecomeTheErrorCodesTheGatewayActsOn() {
         FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.OPENAI, "k", server.baseUrl(), Duration.ofSeconds(5));
         for (Object[] row : new Object[][] { { 401, "VENDOR_AUTH_FAILED" }, { 429, "VENDOR_RATE_LIMITED" },
-                { 404, "BATCH_NOT_FOUND" }, { 400, "MODEL_REQUEST_REJECTED" }, { 503, "MODEL_CALL_FAILED" } }) {
+                { 403, "VENDOR_FORBIDDEN" }, { 404, "BATCH_NOT_FOUND" }, { 400, "MODEL_REQUEST_REJECTED" }, { 503, "MODEL_CALL_FAILED" } }) {
             server.respondWith(r -> Reply.status((Integer) row[0], "{\"error\":{\"message\":\"x\"}}"));
             assertThatThrownBy(() -> vendor.status("b")).isInstanceOf(ModelException.class)
                     .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo(row[1]));
         }
+    }
+
+    // ----------------------------------------------------------------------------- vendors that refuse batches
+
+    @Test
+    void voyageWithoutBatchAccessIsAVendorRefusalThatNamesBatchAccess() {
+        FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.VOYAGE, "k", server.baseUrl(), Duration.ofSeconds(5));
+        UUID marker = UUID.randomUUID();
+        BatchVendor.Spec spec = BatchVendor.Spec.of(marker + "_0", new BatchVendor.Embedding("voyage-4", null,
+                List.of("a text"), EmbeddingGateway.Purpose.DOCUMENT));
+        for (int status : new int[] { 403, 404 }) {
+            // refused at the upload of the input file
+            server.respondWith(r -> Reply.status(status, "{\"detail\":\"not found\"}"));
+            assertThatThrownBy(() -> vendor.submit(marker, true, "voyage-4", List.of(spec)))
+                    .isInstanceOf(ModelException.class).satisfies(e -> {
+                        ModelException m = (ModelException) e;
+                        assertThat(m.code()).isEqualTo("BATCH_NOT_AVAILABLE");
+                        assertThat(m.getMessage()).isEqualTo("Voyage did not accept a batch request (HTTP " + status
+                                + "). Batch embeddings may not be enabled for this account, or the key is wrong.");
+                    });
+            // accepted upload, refused batch creation
+            server.respondWith(r -> r.path().equals("/v1/files") ? Reply.json("{\"id\":\"file_1\"}")
+                    : Reply.status(status, "{}"));
+            assertThatThrownBy(() -> vendor.submit(marker, true, "voyage-4", List.of(spec)))
+                    .isInstanceOf(ModelException.class)
+                    .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo("BATCH_NOT_AVAILABLE"));
+        }
+        // a rejected key (401) stays an authentication failure
+        server.respondWith(r -> Reply.status(401, "{}"));
+        assertThatThrownBy(() -> vendor.submit(marker, true, "voyage-4", List.of(spec)))
+                .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo("VENDOR_AUTH_FAILED"));
+    }
+
+    @Test
+    void anthropicAndOpenAiRefusalsOfBatchCreationAreNamedToo() {
+        server.respondWith(r -> Reply.status(403, "{}"));
+        AnthropicBatchVendor anthropic = new AnthropicBatchVendor("k", server.baseUrl(), Duration.ofSeconds(5), "2023-06-01");
+        UUID marker = UUID.randomUUID();
+        assertThatThrownBy(() -> anthropic.submit(marker, false, "m", List.of(BatchVendor.Spec.of(marker + "_0", generation()))))
+                .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo("BATCH_NOT_AVAILABLE"));
+        FileBatchVendor openai = new FileBatchVendor(FileBatchVendor.OPENAI, "k", server.baseUrl(), Duration.ofSeconds(5));
+        assertThatThrownBy(() -> openai.submit(marker, false, "m", List.of(BatchVendor.Spec.of(marker + "_0", generation()))))
+                .satisfies(e -> assertThat(((ModelException) e).getMessage())
+                        .startsWith("OpenAI did not accept a batch request (HTTP 403)"));
+    }
+
+    // ---------------------------------------------------------------------------------------- attribution cost
+
+    @Test
+    void attributingAnEndedAnthropicBatchReadsOnlyTheFirstLineOfItsResults() {
+        UUID marker = UUID.randomUUID();
+        StringBuilder results = new StringBuilder();
+        for (int i = 0; i < 2000; i++) {
+            results.append("{\"custom_id\":\"").append(marker).append("_").append(i)
+                    .append("\",\"result\":{\"type\":\"expired\"}}\n");
+        }
+        server.respondWith(r -> r.path().endsWith("/results") ? Reply.json(results.toString())
+                : Reply.json("{\"id\":\"x\",\"processing_status\":\"ended\",\"request_counts\":{}}"));
+        AnthropicBatchVendor vendor = new AnthropicBatchVendor("k", server.baseUrl(), Duration.ofSeconds(5), "2023-06-01");
+
+        assertThat(vendor.carries("x", marker)).contains(true);
+        assertThat(vendor.carries("x", UUID.randomUUID())).contains(false);
+    }
+
+    // --------------------------------------------------------------------------------- what the call log shows
+
+    @Test
+    void theLoggedRequestIsTheVendorsOwnPayloadPerRequest() {
+        AnthropicBatchVendor anthropic = new AnthropicBatchVendor("k", server.baseUrl(), Duration.ofSeconds(5), "2023-06-01");
+        FileBatchVendor openai = new FileBatchVendor(FileBatchVendor.OPENAI, "k", server.baseUrl(), Duration.ofSeconds(5));
+        FileBatchVendor voyage = new FileBatchVendor(FileBatchVendor.VOYAGE, "k", server.baseUrl(), Duration.ofSeconds(5));
+        BatchVendor.Spec chat = BatchVendor.Spec.of("b_0", generation());
+        BatchVendor.Spec embed = BatchVendor.Spec.of("b_1", new BatchVendor.Embedding("voyage-4", null, List.of("t"),
+                EmbeddingGateway.Purpose.DOCUMENT));
+
+        JsonNode a = JSON.valueToTree(anthropic.payload(chat));
+        assertThat(a.path("custom_id").asString()).isEqualTo("b_0");
+        assertThat(a.path("params").path("model").asString()).isEqualTo("claude-haiku-5-5");
+        JsonNode o = JSON.valueToTree(openai.payload(chat));
+        assertThat(o.path("url").asString()).isEqualTo("/v1/chat/completions");
+        assertThat(o.path("body").path("messages").path(0).path("role").asString()).isEqualTo("system");
+        JsonNode v = JSON.valueToTree(voyage.payload(embed));
+        assertThat(v.path("custom_id").asString()).isEqualTo("b_1");
+        assertThat(v.path("body").path("input").path(0).asString()).isEqualTo("t");
+    }
+
+    // ----------------------------------------------------------------------------------------------- splitting
+
+    private static final BatchVendor.Limits ANTHROPIC_LIMITS = new AnthropicBatchVendor("k", "http://x",
+            Duration.ofSeconds(1), "2023-06-01").limits();
+    private static final BatchVendor.Limits OPENAI_LIMITS = new FileBatchVendor(FileBatchVendor.OPENAI, "k", "http://x",
+            Duration.ofSeconds(1)).limits();
+
+    @Test
+    void requestsAreCutIntoBatchesByRequestCountForAnthropicAndOpenAi() {
+        for (BatchVendor.Limits limits : List.of(ANTHROPIC_LIMITS, OPENAI_LIMITS)) {
+            List<Integer> requests = java.util.stream.IntStream.range(0, limits.maxRequests() * 2 + 1).boxed().toList();
+
+            List<List<Integer>> parts = BatchService.cut(limits, requests, r -> 100, r -> 1);
+
+            assertThat(parts).extracting(List::size).containsExactly(limits.maxRequests(), limits.maxRequests(), 1);
+            assertThat(parts.stream().flatMap(List::stream).toList()).isEqualTo(requests); // order kept, nothing lost
+        }
+    }
+
+    @Test
+    void requestsAreCutIntoBatchesByBytesForAnthropicAndOpenAi() {
+        for (BatchVendor.Limits limits : List.of(ANTHROPIC_LIMITS, OPENAI_LIMITS)) {
+            long chunk = limits.maxBytes() / 3 + 1; // three do not fit in one batch
+            List<Integer> requests = List.of(1, 2, 3, 4, 5);
+
+            List<List<Integer>> parts = BatchService.cut(limits, requests, r -> chunk, r -> 1);
+
+            assertThat(parts).extracting(List::size).containsExactly(2, 2, 1);
+            // a request that is too big alone goes alone: the vendor refuses it and says why
+            assertThat(BatchService.cut(limits, List.of(1, 2), r -> limits.maxBytes() + 1, r -> 1))
+                    .extracting(List::size).containsExactly(1, 1);
+        }
+    }
+
+    @Test
+    void openAiEmbeddingInputsAreCutAtTheInputLimitToo() {
+        List<List<Integer>> parts = BatchService.cut(OPENAI_LIMITS, List.of(1, 2, 3), r -> 100,
+                r -> OPENAI_LIMITS.maxInputs() / 2 + 1);
+
+        assertThat(parts).extracting(List::size).containsExactly(1, 1, 1);
     }
 }

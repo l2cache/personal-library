@@ -83,6 +83,7 @@ export const INDEXING_STATUS_LABELS: Record<IndexingStatus, string> = {
   PENDING: 'Processing queued',
   RUNNING: 'Processing',
   AWAITING_BATCH: 'Waiting for model batch',
+  BATCH_INCOMPLETE: 'Batch indexing needs a decision',
   READY: 'Text extracted',
   FAILED: 'Processing failed',
   NO_TEXT_LAYER: 'No text layer',

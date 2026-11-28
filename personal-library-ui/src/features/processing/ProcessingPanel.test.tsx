@@ -218,6 +218,69 @@ describe('ProcessingPanel', () => {
     expect(screen.getByRole('button', { name: 'Switch to batch indexing' })).toBeInTheDocument()
   })
 
+  const undecided: ProcessingState = {
+    ...awaiting,
+    indexingStatus: 'BATCH_INCOMPLETE',
+    stages: awaiting.stages.map((s) =>
+      s.stage === 'EXTRACT_TEXT'
+        ? {
+            ...s,
+            status: 'BATCH_INCOMPLETE',
+            summary: 'Batch indexing could not finish: the vendor did not answer every request in 3 rounds of batches, 2 of 5 requests done',
+          }
+        : s,
+    ),
+  }
+
+  it('asks the owner to decide when batch indexing could not finish, and does not poll on', async () => {
+    server.use(processingHandler(undecided))
+    renderPanel()
+
+    expect(await screen.findByTestId('batch-decision-text')).toHaveTextContent('2 of 5 requests done')
+    expect(within(screen.getByTestId('stage-EXTRACT_TEXT')).getByTestId('stage-status')).toHaveTextContent(
+      'Needs your decision',
+    )
+    expect(screen.getByRole('button', { name: 'Try the batch again' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Finish with synchronous indexing (full price)' })).toBeInTheDocument()
+    expect(screen.queryByTestId('switch-indexing-mode')).not.toBeInTheDocument()
+  })
+
+  it('finishes with synchronous indexing when the owner chooses it', async () => {
+    let body: unknown = null
+    server.use(
+      processingHandler(undecided),
+      http.post('/api/books/:id/indexing', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ ...running, indexingMode: 'SYNC' })
+      }),
+    )
+    renderPanel()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Finish with synchronous indexing (full price)' }))
+
+    await waitFor(() => expect(body).toEqual({ mode: 'SYNC' }))
+    await waitFor(() => expect(screen.queryByTestId('batch-decision')).not.toBeInTheDocument())
+  })
+
+  it('tries the batch again when the owner chooses it', async () => {
+    let retried = false
+    server.use(
+      processingHandler(undecided),
+      http.post('/api/books/:id/processing/retry', () => {
+        retried = true
+        return HttpResponse.json(awaiting)
+      }),
+    )
+    renderPanel()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Try the batch again' }))
+
+    await waitFor(() => expect(retried).toBe(true))
+    await waitFor(() => expect(screen.queryByTestId('batch-decision')).not.toBeInTheDocument())
+  })
+
   it('offers no switch once indexing has finished', async () => {
     server.use(processingHandler())
     renderPanel()

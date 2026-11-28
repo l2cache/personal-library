@@ -19,6 +19,7 @@ import { queryKeys } from '../../shared/queryKeys'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { api, type UploadMetadata } from '../../api/client'
+import { batchSavingsText } from './batchSavings'
 import { uploadErrorMessage } from './uploadMessages'
 
 interface UploadDialogProps {
@@ -159,7 +160,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               onChange={(e) => setIndexingMode(e.currentTarget.value === 'BATCH' ? 'BATCH' : 'SYNC')}
               data={[
                 { value: 'SYNC', label: 'Synchronous: online calls, ready for questions in minutes, full price' },
-                { value: 'BATCH', label: 'Batch: vendor batch APIs, about half the price, ready within a day' },
+                { value: 'BATCH', label: `Batch: vendor batch APIs, cheaper (${batchSavingsText()}), ready within a day` },
               ]}
               disabled={upload.isPending}
             />

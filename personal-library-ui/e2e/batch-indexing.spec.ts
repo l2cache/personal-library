@@ -39,6 +39,8 @@ test("a batch-indexed book is in the catalog and readable while indexing is pend
     "Catalogued · indexing pending (batch)",
     { timeout: 60_000 },
   );
+  await expect(card.getByTestId("batch-hint")).toContainText("Batch submitted");
+  await expect(card.getByTestId("batch-hint")).toContainText(/\d+ of \d+ requests? done/);
   await page.goto(`/books/${id}`);
   const panel = page.getByTestId("processing-panel");
   await expect(panel.getByTestId("indexing-mode-value")).toHaveText("batch");

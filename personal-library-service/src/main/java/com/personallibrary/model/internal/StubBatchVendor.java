@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -111,6 +112,7 @@ class StubBatchVendor implements BatchVendor {
             throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
                     "The stub vendor accepted the batch but the answer was lost");
         }
+        control.submitted();
         return new Created(id, held.created, Instant.now().plus(Duration.ofHours(24)));
     }
 
@@ -189,22 +191,52 @@ class StubBatchVendor implements BatchVendor {
 
     @Override
     public void cancel(String id) {
+        if (control.takeFailedCancel()) {
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED", "The stub vendor is not answering");
+        }
         Held held = held(id);
         synchronized (held) {
             if (!ended(held)) {
                 held.cancelled = true;
             }
         }
+        control.cancelled(id);
     }
 
     @Override
     public List<Candidate> find(UUID marker, Instant since) {
+        for (Integer requests = control.takeForeignBatch(); requests != null; requests = control.takeForeignBatch()) {
+            addForeign(requests);
+        }
         List<Candidate> found = new ArrayList<>();
         batches.forEach((id, held) -> {
-            if (held.marker.equals(marker) && !held.created.isBefore(since)) {
-                found.add(new Candidate(id, held.created, held.created.plus(Duration.ofHours(24)), true));
+            if ((held.marker.equals(marker) || control.anonymous()) && !held.created.isBefore(since)) {
+                found.add(new Candidate(id, held.created, held.created.plus(Duration.ofHours(24)), !control.anonymous(),
+                        held.total));
             }
         });
         return found;
+    }
+
+    @Override
+    public Optional<Boolean> carries(String vendorBatchId, UUID marker) {
+        if (!control.anonymous()) {
+            return Optional.empty();
+        }
+        Held held = batches.get(vendorBatchId);
+        if (held == null || !ended(held)) {
+            return Optional.empty(); // a running batch's requests cannot be read, like Anthropic's
+        }
+        return Optional.of(held.marker.equals(marker));
+    }
+
+    private void addForeign(int requests) {
+        List<Result> results = new ArrayList<>();
+        for (int i = 0; i < requests; i++) {
+            results.add(new Result("foreign_" + i, Outcome.SUCCEEDED, "x", "stop", TokenUsage.NONE, "stub", null, null,
+                    null));
+        }
+        batches.put("stubbatch_foreign_" + UUID.randomUUID(), new Held(UUID.randomUUID(),
+                Instant.now().plus(Duration.ofDays(1)), 1_000_000, results));
     }
 }

@@ -84,7 +84,7 @@ class BatchStore {
     List<Row> claimDue(int limit, Duration lease) {
         return jdbc.sql("""
                 UPDATE model_batch SET next_poll_at = now() + make_interval(secs => :lease)
-                WHERE id IN (SELECT id FROM model_batch WHERE status IN ('PREPARED', 'SUBMITTED')
+                WHERE id IN (SELECT id FROM model_batch WHERE status IN ('PREPARED', 'SUBMITTED', 'CANCEL_PENDING')
                              AND next_poll_at <= now() ORDER BY next_poll_at FOR UPDATE SKIP LOCKED LIMIT :limit)
                 RETURNING """ + " " + COLUMNS).param("lease", lease.toMillis() / 1000.0).param("limit", limit)
                 .query(this::row).list();
@@ -94,7 +94,7 @@ class BatchStore {
         jdbc.sql("""
                 UPDATE model_batch SET done_count = :done, failed_count = :failed, vendor_state = :state,
                     last_polled_at = now(), poll_count = poll_count + 1, poll_error = NULL, next_poll_at = now() + make_interval(secs => :next)
-                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED')""")
+                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED', 'CANCEL_PENDING')""")
                 .param("done", done).param("failed", failed).param("state", state)
                 .param("next", secs(nextPoll)).param("id", id).update();
     }
@@ -103,7 +103,7 @@ class BatchStore {
         jdbc.sql("""
                 UPDATE model_batch SET poll_error = :error, last_polled_at = now(), poll_count = poll_count + 1,
                     next_poll_at = now() + make_interval(secs => :next)
-                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED')""")
+                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED', 'CANCEL_PENDING')""")
                 .param("error", error).param("next", secs(nextPoll))
                 .param("id", id).update();
     }
@@ -121,6 +121,59 @@ class BatchStore {
 
     private static double secs(Duration d) {
         return d.toMillis() / 1000.0;
+    }
+
+    /**
+     * The batch is being given up but the vendor has not confirmed an end: the poller keeps asking (and cancelling)
+     * until it does. The stage does not wait for such a batch.
+     */
+    void markCancelPending(UUID id, Duration firstPoll) {
+        jdbc.sql("""
+                UPDATE model_batch SET status = 'CANCEL_PENDING', cancel_requested_at = coalesce(cancel_requested_at, now()),
+                    next_poll_at = now() + make_interval(secs => :next)
+                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED')""")
+                .param("next", secs(firstPoll)).param("id", id).update();
+    }
+
+    /**
+     * A vendor batch turned up for a row that was already given up (a submit that returned late, or one found by its
+     * marker while cancelling): it is followed by id until the vendor confirms that it ended. False when the row has a
+     * vendor batch already.
+     */
+    boolean adoptForCancel(UUID id, String vendorBatchId) {
+        return jdbc.sql("""
+                UPDATE model_batch SET status = 'CANCEL_PENDING', vendor_batch_id = :vendorId,
+                    cancel_requested_at = coalesce(cancel_requested_at, now()), settled_at = NULL,
+                    consumed_at = NULL, next_poll_at = now()
+                WHERE id = :id AND vendor_batch_id IS NULL
+                  AND status IN ('PREPARED', 'CANCEL_PENDING', 'LOST', 'FAILED', 'CANCELLED')""")
+                .param("vendorId", vendorBatchId).param("id", id).update() > 0;
+    }
+
+    /** A batch whose cancellation ended without any answered request: closed and consumed. */
+    void closeCancelled(UUID id) {
+        jdbc.sql("""
+                UPDATE model_batch SET status = 'CANCELLED', consumed_at = coalesce(consumed_at, now()),
+                    settled_at = coalesce(settled_at, now())
+                WHERE id = :id AND status IN ('COMPLETED', 'CANCEL_PENDING')""").param("id", id).update();
+        jdbc.sql("UPDATE model_batch_item SET result = NULL WHERE batch_id = :id AND result IS NOT NULL")
+                .param("id", id).update();
+    }
+
+    /** Distinct requests asked for the stage over all its batches, and how many of them have an answer. */
+    Optional<TallyRow> tally(UUID bookId, String stage) {
+        return jdbc.sql("""
+                SELECT count(DISTINCT i.work_key) AS requests,
+                       count(DISTINCT i.work_key) FILTER (WHERE i.status IN ('SUCCEEDED', 'INVALID')) AS answered,
+                       (SELECT b2.vendor FROM model_batch b2 WHERE b2.book_id = :book AND b2.stage = :stage
+                        ORDER BY b2.prepared_at DESC LIMIT 1) AS vendor
+                FROM model_batch b JOIN model_batch_item i ON i.batch_id = b.id
+                WHERE b.book_id = :book AND b.stage = :stage""").param("book", bookId).param("stage", stage)
+                .query((rs, n) -> new TallyRow(rs.getString("vendor"), rs.getInt("requests"), rs.getInt("answered")))
+                .optional().filter(t -> t.vendor() != null);
+    }
+
+    record TallyRow(String vendor, int requests, int answered) {
     }
 
     void requestCancel(UUID id) {
@@ -161,7 +214,7 @@ class BatchStore {
                     failed_count = (SELECT count(*) FROM model_batch_item i
                                     WHERE i.batch_id = model_batch.id AND i.status NOT IN ('SUCCEEDED', 'INVALID', 'PENDING')),
                     next_poll_at = now()
-                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED')""")
+                WHERE id = :id AND status IN ('PREPARED', 'SUBMITTED', 'CANCEL_PENDING')""")
                 .param("status", status).param("state", state).param("error", error).param("consumed", consumed)
                 .param("id", id).update();
     }
@@ -173,6 +226,12 @@ class BatchStore {
                 .param("book", bookId).param("stage", stage).query(Boolean.class).single();
     }
 
+    /** The stages of a book that have a batch which is prepared or submitted. */
+    List<String> unsettledStages(UUID bookId) {
+        return jdbc.sql("SELECT DISTINCT stage FROM model_batch WHERE book_id = :book"
+                + " AND status IN ('PREPARED', 'SUBMITTED')").param("book", bookId).query(String.class).list();
+    }
+
     List<Row> unsettled(UUID bookId, String stage) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM model_batch WHERE book_id = :book AND stage = :stage"
                 + " AND status IN ('PREPARED', 'SUBMITTED') ORDER BY prepared_at")
@@ -182,7 +241,7 @@ class BatchStore {
     /** Settled batches that no stage consumed yet. */
     List<Row> settled(UUID bookId, String stage) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM model_batch WHERE book_id = :book AND stage = :stage"
-                + " AND status NOT IN ('PREPARED', 'SUBMITTED') AND consumed_at IS NULL ORDER BY prepared_at")
+                + " AND status NOT IN ('PREPARED', 'SUBMITTED', 'CANCEL_PENDING') AND consumed_at IS NULL ORDER BY prepared_at")
                 .param("book", bookId).param("stage", stage).query(this::row).list();
     }
 
@@ -192,6 +251,7 @@ class BatchStore {
                 SELECT vendor, status, submitted_at, expires_at, request_count, done_count, failed_count,
                     poll_error, vendor_state, error
                 FROM model_batch WHERE book_id = :book AND stage = :stage AND consumed_at IS NULL
+                  AND status <> 'CANCEL_PENDING'
                 ORDER BY prepared_at""").param("book", bookId).param("stage", stage)
                 .query((rs, n) -> new Progress(rs.getString("vendor"), rs.getString("status"),
                         instant(rs.getTimestamp("submitted_at")), instant(rs.getTimestamp("expires_at")),

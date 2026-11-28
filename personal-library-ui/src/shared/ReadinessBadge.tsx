@@ -10,6 +10,8 @@ interface ReadinessBadgeProps {
   identificationState?: IdentificationState
   /** Set when every passage of the book is embedded in the space that questions are answered from. */
   questions?: { space: string; readyAt: string; empty?: boolean } | null
+  /** What the card says while a vendor batch is awaited: when it was submitted and how many requests are answered. */
+  batch?: { submittedAt?: string | null; done: number; requests: number } | null
   /** Also say, below the badge, in which embedding space and since when the book is ready for questions. */
   detail?: boolean
 }
@@ -18,6 +20,7 @@ const INDEXING: Record<IndexingStatus, { color: string; text: string }> = {
   PENDING: { color: 'yellow', text: 'Catalogued · processing queued' },
   RUNNING: { color: 'blue', text: 'Catalogued · processing' },
   AWAITING_BATCH: { color: 'blue', text: 'Catalogued · indexing pending (batch)' },
+  BATCH_INCOMPLETE: { color: 'orange', text: 'Catalogued · batch indexing needs your decision' },
   READY: { color: 'yellow', text: 'Catalogued · indexed, not ready for questions' },
   FAILED: { color: 'red', text: 'Catalogued · processing failed' },
   NO_TEXT_LAYER: { color: 'orange', text: 'Catalogued · no text layer' },
@@ -29,6 +32,7 @@ export function ReadinessBadge({
   indexingStatus,
   identificationState,
   questions,
+  batch,
   detail,
 }: ReadinessBadgeProps) {
   if (!catalogReadyAt) {
@@ -58,6 +62,12 @@ export function ReadinessBadge({
           </Badge>
         )}
       </Group>
+      {indexingStatus === 'AWAITING_BATCH' && !ready && batch != null && (
+        <Text size="xs" c="dimmed" data-testid="batch-hint">
+          {batch.submittedAt ? `Batch submitted ${formatInstant(batch.submittedAt)}` : 'Batch submit being confirmed'} ·{' '}
+          {batch.done} of {batch.requests} request{batch.requests === 1 ? '' : 's'} done
+        </Text>
+      )}
       {ready && detail && (
         <Text size="xs" c="dimmed" data-testid="readiness-detail">
           Embedded in {questions.space} · {formatInstant(questions.readyAt)}

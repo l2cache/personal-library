@@ -73,6 +73,11 @@ final class FileBatchVendor implements BatchVendor {
         return line(spec, spec.customId()).length() + 1L;
     }
 
+    @Override
+    public Object payload(Spec spec) {
+        return BatchHttp.JSON.readTree(line(spec, spec.customId()));
+    }
+
     /** One line of the input file. */
     String line(Spec spec, String customId) {
         Map<String, Object> line = new LinkedHashMap<>();
@@ -136,7 +141,12 @@ final class FileBatchVendor implements BatchVendor {
         for (Spec spec : specs) {
             file.writeBytes((line(spec, spec.customId()) + "\n").getBytes(StandardCharsets.UTF_8));
         }
-        JsonNode uploaded = http.upload("/v1/files", "batch", marker + ".jsonl", file.toByteArray());
+        JsonNode uploaded;
+        try {
+            uploaded = http.upload("/v1/files", "batch", marker + ".jsonl", file.toByteArray());
+        } catch (ModelException e) {
+            throw BatchHttp.refusal(dialect.key(), embeddings ? "embeddings" : "requests", e);
+        }
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("input_file_id", uploaded.path("id").asString());
         request.put("endpoint", embeddings ? "/v1/embeddings" : "/v1/chat/completions");
@@ -153,7 +163,12 @@ final class FileBatchVendor implements BatchVendor {
             }
             request.put("request_params", params);
         }
-        JsonNode batch = http.json("POST", "/v1/batches", request);
+        JsonNode batch;
+        try {
+            batch = http.json("POST", "/v1/batches", request);
+        } catch (ModelException e) {
+            throw BatchHttp.refusal(dialect.key(), embeddings ? "embeddings" : "requests", e);
+        }
         return new Created(batch.path("id").asString(), seconds(batch.path("created_at")),
                 seconds(batch.path("expires_at")));
     }
@@ -217,7 +232,7 @@ final class FileBatchVendor implements BatchVendor {
                 List<float[]> vectors = vectors(body.path("data"));
                 int tokens = usage.path("total_tokens").asInt(usage.path("prompt_tokens").asInt(0));
                 return new Result(customId, Outcome.SUCCEEDED, null, null, new TokenUsage(tokens, null, null, null,
-                        null), body.path("model").asString(null), vectors, null, null);
+                        null), body.path("model").asString(null), vectors, null, null, line);
             }
             JsonNode choice = body.path("choices").path(0);
             Integer reasoning = usage.path("completion_tokens_details").path("reasoning_tokens").isNumber()
@@ -228,7 +243,7 @@ final class FileBatchVendor implements BatchVendor {
                     choice.path("finish_reason").asString(null),
                     new TokenUsage(number(usage, "prompt_tokens"), number(usage, "completion_tokens"), cached, null,
                             reasoning),
-                    body.path("model").asString(null), null, null, null);
+                    body.path("model").asString(null), null, null, null, line);
         }
         JsonNode error = line.path("error");
         if (error.isNull() || error.isMissingNode()) {
@@ -241,7 +256,7 @@ final class FileBatchVendor implements BatchVendor {
         }
         boolean expired = "batch_expired".equals(code);
         return new Result(customId, expired ? Outcome.EXPIRED : Outcome.ERRORED, null, null, TokenUsage.NONE, null,
-                null, code.isEmpty() ? "error" : code, message.isEmpty() ? "The request failed" : message);
+                null, code.isEmpty() ? "error" : code, message.isEmpty() ? "The request failed" : message, line);
     }
 
     private static Integer number(JsonNode node, String field) {

@@ -21,6 +21,7 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
   const { indexingStatus, indexingMode, stages } = query.data
   const finished = indexingStatus === 'READY' || indexingStatus === 'NO_TEXT_LAYER'
   const failed = stages.some((s) => s.status === 'FAILED')
+  const undecided = stages.find((s) => s.status === 'BATCH_INCOMPLETE')
   const degraded = stages.some(isDegraded)
   const done = stages.filter((s) => s.status === 'DONE' || s.status === 'SKIPPED').length
   return (
@@ -38,7 +39,7 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
             {indexingMode === 'BATCH' ? 'batch' : 'synchronous'}
           </Text>
         </Text>
-        {!finished && (
+        {!finished && undecided == null && (
           <Button
             size="compact-xs"
             variant="default"
@@ -55,7 +56,38 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
           </Text>
         )}
       </Group>
-      {indexingMode === 'BATCH' && !finished && (
+      {undecided != null && (
+        <Stack gap="xs" data-testid="batch-decision">
+          <Text size="sm" c="orange" data-testid="batch-decision-text">
+            {undecided.summary}
+          </Text>
+          <Text size="xs" c="dimmed">
+            Nothing was sent online and everything the vendor already answered is kept. Choose how to go on.
+          </Text>
+          <Group gap="xs">
+            <Button
+              size="xs"
+              variant="default"
+              data-testid="batch-try-again"
+              loading={retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              Try the batch again
+            </Button>
+            <Button
+              size="xs"
+              color="orange"
+              variant="light"
+              data-testid="batch-finish-sync"
+              loading={switchMode.isPending}
+              onClick={() => switchMode.mutate('SYNC')}
+            >
+              Finish with synchronous indexing (full price)
+            </Button>
+          </Group>
+        </Stack>
+      )}
+      {indexingMode === 'BATCH' && !finished && undecided == null && (
         <Text size="xs" c="dimmed">
           Batch indexing is cheaper and can take up to a day. The book can be read and downloaded meanwhile; chat and
           discovery become available when the vendor has answered. Switching to synchronous indexing finishes the rest
@@ -85,7 +117,7 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
                   <Text size="sm" data-testid="stage-detail">
                     {stage.error && stage.status !== 'DONE' ? stage.error : (stage.summary ?? '')}
                   </Text>
-                  {stage.batch != null && (
+                  {stage.batch != null && stage.status === 'AWAITING_BATCH' && (
                     <Text size="xs" c="blue" data-testid="stage-batch">
                       {batchText(stage)}
                     </Text>

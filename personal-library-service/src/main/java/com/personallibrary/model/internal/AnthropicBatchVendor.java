@@ -98,9 +98,19 @@ final class AnthropicBatchVendor implements BatchVendor {
             }
             requests.add(Map.of("custom_id", spec.customId(), "params", params(spec.generation())));
         }
-        JsonNode created = http.json("POST", PATH, Map.of("requests", requests));
+        JsonNode created;
+        try {
+            created = http.json("POST", PATH, Map.of("requests", requests));
+        } catch (ModelException e) {
+            throw BatchHttp.refusal(KEY, "requests", e);
+        }
         return new Created(created.path("id").asString(), instant(created.path("created_at")),
                 instant(created.path("expires_at")));
+    }
+
+    @Override
+    public Object payload(Spec spec) {
+        return Map.of("custom_id", spec.customId(), "params", params(spec.generation()));
     }
 
     @Override
@@ -150,7 +160,7 @@ final class AnthropicBatchVendor implements BatchVendor {
                         new TokenUsage(optional(usage, "input_tokens"), optional(usage, "output_tokens"),
                                 optional(usage, "cache_read_input_tokens"),
                                 optional(usage, "cache_creation_input_tokens"), null),
-                        message.path("model").asString(null), null, null, null);
+                        message.path("model").asString(null), null, null, null, result);
             }
             case "errored" -> {
                 JsonNode error = result.path("error").path("error");
@@ -158,15 +168,16 @@ final class AnthropicBatchVendor implements BatchVendor {
                     error = result.path("error");
                 }
                 return new Result(customId, Outcome.ERRORED, null, null, TokenUsage.NONE, null, null,
-                        error.path("type").asString("error"), error.path("message").asString("The request failed"));
+                        error.path("type").asString("error"), error.path("message").asString("The request failed"),
+                        result);
             }
             case "canceled" -> {
                 return new Result(customId, Outcome.CANCELED, null, null, TokenUsage.NONE, null, null, "canceled",
-                        "The batch was cancelled before this request was sent to the model");
+                        "The batch was cancelled before this request was sent to the model", result);
             }
             default -> {
                 return new Result(customId, Outcome.EXPIRED, null, null, TokenUsage.NONE, null, null, "expired",
-                        "The request expired before the batch finished (24 hours)");
+                        "The request expired before the batch finished (24 hours)", result);
             }
         }
     }
@@ -194,8 +205,12 @@ final class AnthropicBatchVendor implements BatchVendor {
                     older = true;
                     continue;
                 }
+                JsonNode counts = batch.path("request_counts");
+                int total = counts.path("processing").asInt(0) + counts.path("succeeded").asInt(0)
+                        + counts.path("errored").asInt(0) + counts.path("canceled").asInt(0)
+                        + counts.path("expired").asInt(0);
                 found.add(new Candidate(batch.path("id").asString(), created, instant(batch.path("expires_at")),
-                        false));
+                        false, total));
             }
             if (older || !list.path("has_more").asBoolean(false)) {
                 break;
@@ -213,10 +228,12 @@ final class AnthropicBatchVendor implements BatchVendor {
         if (status(id).state() != State.ENDED) {
             return Optional.empty(); // the requests of a running batch cannot be read yet
         }
-        for (Result result : results(id, false)) {
-            return Optional.of(result.customId().startsWith(marker.toString()));
+        // every custom id of a batch of ours starts with its marker: the first line decides, the rest is not downloaded
+        String line = http.firstLine(PATH + "/" + id + "/results");
+        if (line == null) {
+            return Optional.of(false);
         }
-        return Optional.of(false);
+        return Optional.of(BatchHttp.JSON.readTree(line).path("custom_id").asString("").startsWith(marker.toString()));
     }
 
     private static Instant instant(JsonNode node) {

@@ -52,6 +52,15 @@ class LlmCallLogIT extends AbstractIntegrationTest {
     BatchGateway batches;
     @Autowired
     JdbcClient jdbc;
+    @Autowired
+    org.springframework.jdbc.core.JdbcTemplate template;
+    @Autowired
+    com.personallibrary.model.StubBatchControl stub;
+
+    @org.junit.jupiter.api.AfterEach
+    void resetStubBatch() {
+        stub.reset();
+    }
 
     private Map<String, Object> row(UUID id) {
         return jdbc.sql("SELECT * FROM llm_call WHERE id = :id").param("id", id).query().singleRow();
@@ -247,7 +256,7 @@ class LlmCallLogIT extends AbstractIntegrationTest {
 
     @Test
     void stubBatchRecordsOneRowPerRequestAndMatchesResultsByKey() {
-        UUID book = UUID.randomUUID();
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(template);
         var owner = new BatchGateway.Owner(book, "TEST_STAGE", TraceContext.newTraceId());
         List<UUID> ids = batches.submit(owner, List.of(
                 new BatchGateway.GenerationWork("b", PromptCall.of("test/echo", Map.of("text", "second"),
@@ -261,9 +270,24 @@ class LlmCallLogIT extends AbstractIntegrationTest {
         assertThat(jdbc.sql("SELECT status FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'")
                 .param("id", ids.get(0)).query(String.class).list()).containsOnly("SUBMITTED");
 
+        // the request is the vendor's own payload of that request, one per row
+        var logged = jdbc.sql("SELECT request::text FROM llm_call WHERE model_batch_id = :id AND batch_custom_id LIKE '%\\_1'")
+                .param("id", ids.get(0)).query(String.class).single();
+        var request = tools.jackson.databind.json.JsonMapper.builder().build().readTree(logged);
+        assertThat(request.path("vendorRequests")).hasSize(1);
+        assertThat(request.path("vendorRequests").path(0).path("custom_id").asString()).endsWith("_1");
+
         batches.pollDue();
 
         assertThat(batches.hasUnsettled(book, "TEST_STAGE")).isFalse();
+        // the response keeps the vendor's per-request result next to the mapped fields
+        var response = tools.jackson.databind.json.JsonMapper.builder().build().readTree(jdbc.sql(
+                "SELECT response::text FROM llm_call WHERE model_batch_id = :id AND status = 'SUCCEEDED' LIMIT 1")
+                .param("id", ids.get(0)).query(String.class).single());
+        assertThat(response.path("exchanges")).hasSize(1);
+        assertThat(response.path("exchanges").path(0).path("status").asInt()).isEqualTo(200);
+        assertThat(response.path("exchanges").path(0).has("body")).isTrue();
+        assertThat(response.path("batchId").asString()).isEqualTo(ids.get(0).toString());
         var items = batches.settled(book, "TEST_STAGE").get(0).items();
         assertThat(items).filteredOn(i -> i.key().equals("a")).singleElement().satisfies(i -> {
             assertThat(i.status()).isEqualTo(BatchGateway.ItemStatus.SUCCEEDED);
@@ -276,6 +300,32 @@ class LlmCallLogIT extends AbstractIntegrationTest {
         assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'"
                 + " AND status = 'ERROR' AND error LIKE '%STUB_RESPONDER_MISSING%'")
                 .param("id", ids.get(0)).query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void aSubmitThatReturnsAfterItsRowWasGivenUpIsCancelledAtTheVendor() {
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(template);
+        var owner = new BatchGateway.Owner(book, "TEST_STAGE", TraceContext.newTraceId());
+        java.util.concurrent.atomic.AtomicReference<String> duringSubmit = new java.util.concurrent.atomic.AtomicReference<>();
+        stub.hold().onSubmit(() -> {
+            batches.pollDue(); // the poller runs while the submit call is in flight in this process: it leaves the row alone
+            duringSubmit.set(jdbc.sql("SELECT status FROM model_batch WHERE book_id = :b").param("b", book)
+                    .query(String.class).single());
+            // meanwhile another process gave the row up (a reconciliation that did not find the batch yet)
+            jdbc.sql("UPDATE model_batch SET status = 'LOST', settled_at = now() WHERE book_id = :b").param("b", book)
+                    .update();
+        });
+
+        List<UUID> ids = batches.submit(owner, List.of(new BatchGateway.GenerationWork("a", PromptCall.of("test/echo",
+                Map.of("text", "first"), CallContext.of("test.batch")))));
+
+        assertThat(duringSubmit.get()).isEqualTo("PREPARED");
+        assertThat(stub.cancelledBatches()).hasSize(1); // the late vendor batch is not left running and billing
+        assertThat(jdbc.sql("SELECT status FROM model_batch WHERE id = :id").param("id", ids.get(0))
+                .query(String.class).single()).isEqualTo("CANCEL_PENDING");
+        batches.pollDue();
+        assertThat(jdbc.sql("SELECT status FROM model_batch WHERE id = :id").param("id", ids.get(0))
+                .query(String.class).single()).isEqualTo("CANCELLED");
     }
 
     private static double cosine(float[] a, float[] b) {

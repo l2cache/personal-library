@@ -253,6 +253,35 @@ class JobRepository {
                 .param("claims", job.claims()).update() > 0;
     }
 
+    /**
+     * Batch indexing cannot finish (the rounds are used up, or the vendor does not take batch requests): the job waits
+     * for the owner in BATCH_INCOMPLETE, with no attempt used and the lease released. Only while the book is still in
+     * BATCH mode and this execution owns the job; false otherwise.
+     */
+    boolean batchIncomplete(ClaimedJob job, String summary) {
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'BATCH_INCOMPLETE', summary = :summary, error = NULL,
+                    updated_at = now(), lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims
+                  AND (SELECT b.indexing_mode FROM book b WHERE b.id = book_id) = 'BATCH'""")
+                .param("summary", summary).param("id", job.id()).param("owner", job.owner())
+                .param("claims", job.claims()).update() > 0;
+    }
+
+    /** Releases the stages that wait for the owner's decision: they run again (the book is now synchronous). */
+    int wakeIncomplete(BookId bookId) {
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'PENDING', run_after = now(), updated_at = now(), error = NULL
+                WHERE book_id = :book AND status = 'BATCH_INCOMPLETE'""")
+                .param("book", bookId.value()).update();
+    }
+
+    /** The book's indexing mode now (the claimed job carries the mode it started with). */
+    IndexingMode currentMode(BookId bookId) {
+        return IndexingMode.valueOf(jdbc.sql("SELECT indexing_mode FROM book WHERE id = :id")
+                .param("id", bookId.value()).query(String.class).single());
+    }
+
     /** Batch rounds the job has used so far (a round is one submit of batches for it). */
     int batchRounds(ClaimedJob job) {
         return jdbc.sql("SELECT batch_rounds FROM processing_job WHERE id = :id").param("id", job.id())
@@ -316,7 +345,7 @@ class JobRepository {
         return jdbc.sql("""
                 UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL, waiting_since = NULL,
                     degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now(), batch_rounds = 0
-                WHERE book_id = :book AND (status IN ('FAILED', 'BLOCKED')
+                WHERE book_id = :book AND (status IN ('FAILED', 'BLOCKED', 'BATCH_INCOMPLETE')
                                            OR (status = 'DONE' AND degraded_reason IS NOT NULL))""")
                 .param("book", bookId.value()).update();
     }

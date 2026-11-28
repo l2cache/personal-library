@@ -47,6 +47,11 @@ final class RawExchange {
         maxBodyBytes = maxBody <= 0 ? DEFAULT_MAX_BODY : maxBody;
     }
 
+    /** The most bytes kept of one response body (property max-body). */
+    static long bodyCap() {
+        return maxBodyBytes;
+    }
+
     /** Registered exchanges; zero when no call is in flight. */
     static int openCount() {
         return OPEN.size();

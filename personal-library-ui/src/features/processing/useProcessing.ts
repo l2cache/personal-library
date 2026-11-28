@@ -6,8 +6,11 @@ import { isBookListKey, queryKeys } from '../../shared/queryKeys'
 const POLL_MS = 2000
 /** A model batch takes hours; asking every two seconds for that long helps nobody. */
 const SLOW_POLL_MS = 30_000
-/** The server reports these only when every stage has finished (or failed), so polling can stop. */
-const SETTLED: IndexingStatus[] = ['READY', 'FAILED', 'NO_TEXT_LAYER']
+/**
+ * The server reports these only when every stage has finished or failed, or one waits for the owner's decision on
+ * batch indexing (which does not change by itself), so polling can stop.
+ */
+const SETTLED: IndexingStatus[] = ['READY', 'FAILED', 'NO_TEXT_LAYER', 'BATCH_INCOMPLETE']
 
 /**
  * The processing state of a book, polled every two seconds (every 30 seconds while a model batch is awaited) until it

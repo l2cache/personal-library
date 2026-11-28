@@ -29,6 +29,22 @@ describe('ReadinessBadge', () => {
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Catalogued · processing')
   })
 
+  it('shows when the batch was submitted and how far it is while one is awaited', () => {
+    show({
+      indexingStatus: 'AWAITING_BATCH',
+      batch: { submittedAt: '2026-11-28T12:04:00Z', done: 2, requests: 5 },
+    })
+    expect(screen.getByTestId('readiness-badge')).toHaveTextContent('indexing pending (batch)')
+    expect(screen.getByTestId('batch-hint')).toHaveTextContent('Batch submitted')
+    expect(screen.getByTestId('batch-hint')).toHaveTextContent('2 of 5 requests done')
+  })
+
+  it('shows a distinct badge when batch indexing waits for the owner', () => {
+    show({ indexingStatus: 'BATCH_INCOMPLETE' })
+    expect(screen.getByTestId('readiness-badge')).toHaveTextContent('batch indexing needs your decision')
+    expect(screen.queryByTestId('batch-hint')).toBeNull()
+  })
+
   it('says that there is nothing to index for a book without any passage', () => {
     show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z', empty: true }, detail: true })
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('nothing to index')

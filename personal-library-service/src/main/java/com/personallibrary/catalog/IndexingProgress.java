@@ -92,6 +92,22 @@ public class IndexingProgress {
         }
     }
 
+    /**
+     * Records on the grid card that the book waits for a vendor batch: when it was submitted (null while unconfirmed)
+     * and how many of its requests are answered; null {@code requests} clears the hint. Nothing is written, and no
+     * event is published, when the card already says so.
+     */
+    @Transactional
+    public void setBatchHint(BookId id, java.time.Instant submittedAt, Integer done, Integer requests) {
+        jdbc.sql("""
+                UPDATE book_card SET batch_submitted_at = :at, batch_done = :done, batch_requests = :requests
+                WHERE book_id = :id AND (batch_submitted_at IS DISTINCT FROM :at OR batch_done IS DISTINCT FROM :done
+                                         OR batch_requests IS DISTINCT FROM :requests)""")
+                .param("id", id.value()).param("at", submittedAt == null ? null : java.sql.Timestamp.from(submittedAt),
+                        java.sql.Types.TIMESTAMP)
+                .param("done", done, java.sql.Types.INTEGER).param("requests", requests, java.sql.Types.INTEGER).update();
+    }
+
     /** The books that are catalog-ready, oldest first. */
     public List<CatalogedBook> catalogReadyBooks() {
         return jdbc.sql("SELECT id, indexing_mode FROM book WHERE catalog_ready_at IS NOT NULL ORDER BY created_at, id")

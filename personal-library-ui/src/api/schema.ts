@@ -763,7 +763,7 @@ export interface components {
             yearFrom?: number | null;
             /** Format: int32 */
             yearTo?: number | null;
-            indexingStatuses?: ("PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER")[] | null;
+            indexingStatuses?: ("PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER")[] | null;
         };
         CategoryParent: {
             /** Format: uuid */
@@ -896,7 +896,7 @@ export interface components {
             sizeBytes: number;
             sha256: string;
             /** @enum {string} */
-            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -957,7 +957,7 @@ export interface components {
         };
         ProcessingResponse: {
             /** @enum {string} */
-            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** @enum {string} */
             indexingMode: "SYNC" | "BATCH";
             stages: components["schemas"]["StageResponse"][];
@@ -1230,6 +1230,14 @@ export interface components {
         CollectionListResponse: {
             items: components["schemas"]["CollectionResponse"][];
         };
+        BatchHint: {
+            /** Format: date-time */
+            submittedAt: string;
+            /** Format: int32 */
+            done: number;
+            /** Format: int32 */
+            requests: number;
+        };
         BookCard: {
             /** Format: uuid */
             id: string;
@@ -1239,7 +1247,7 @@ export interface components {
             /** Format: int32 */
             pageCount: number;
             /** @enum {string} */
-            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** @enum {string} */
             identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
             /** Format: date-time */
@@ -1249,6 +1257,7 @@ export interface components {
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
             questions: components["schemas"]["QuestionReadiness"];
+            batch: components["schemas"]["BatchHint"];
         };
         CollectionBooksResponse: {
             items: components["schemas"]["BookCard"][];
@@ -1272,7 +1281,7 @@ export interface components {
             /** Format: int32 */
             pageCount: number;
             /** @enum {string} */
-            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** @enum {string} */
             identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
             /** Format: date-time */
@@ -1282,6 +1291,7 @@ export interface components {
             /** @enum {string} */
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
             questions?: components["schemas"]["QuestionReadiness"];
+            batch?: components["schemas"]["BatchHint"];
         };
         DanglingResponse: {
             authorIds: string[];
@@ -1772,7 +1782,7 @@ export interface operations {
                 language?: string[];
                 yearFrom?: number;
                 yearTo?: number;
-                indexingStatus?: ("PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER")[];
+                indexingStatus?: ("PENDING" | "RUNNING" | "AWAITING_BATCH" | "BATCH_INCOMPLETE" | "READY" | "FAILED" | "NO_TEXT_LAYER")[];
             };
             header?: never;
             path?: never;

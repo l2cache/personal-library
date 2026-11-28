@@ -35,7 +35,7 @@ class IndexingController {
     }
 
     /** The way the owner wants the book indexed from now on: {@code SYNC} (online calls now) or {@code BATCH}. */
-    record ModeRequest(IndexingMode mode) {
+    record ModeRequest(@Schema(implementation = IndexingMode.class) String mode) {
     }
 
     private final BookIndex index;
@@ -49,7 +49,7 @@ class IndexingController {
     /**
      * Chooses how the remaining model work of the book is done and returns the processing state. Switching to
      * {@code SYNC} releases a stage that waits for a vendor batch: the batch is given up (answers that arrived are
-     * kept) and the stage continues with online calls. {@code 404 BOOK_NOT_FOUND}, {@code 400 INDEXING_MODE_REQUIRED}.
+     * kept) and the stage continues with online calls. {@code 404 BOOK_NOT_FOUND}, {@code 400 INDEXING_MODE_REQUIRED}, {@code 400 INDEXING_MODE_INVALID}.
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     ProcessingResponse setMode(@PathVariable UUID id, @RequestBody ModeRequest request) {
@@ -57,7 +57,14 @@ class IndexingController {
             throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
                     "INDEXING_MODE_REQUIRED", "The indexing mode must be SYNC or BATCH");
         }
-        return ProcessingResponse.of(processing.switchMode(new BookId(id), request.mode()));
+        IndexingMode mode;
+        try {
+            mode = IndexingMode.valueOf(request.mode());
+        } catch (IllegalArgumentException e) {
+            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "INDEXING_MODE_INVALID", "The indexing mode must be SYNC or BATCH, not '" + request.mode() + "'");
+        }
+        return ProcessingResponse.of(processing.switchMode(new BookId(id), mode));
     }
 
     /** {@code 404 BOOK_NOT_FOUND} for an unknown book; {@code chunked} is false until the chunks exist. */
