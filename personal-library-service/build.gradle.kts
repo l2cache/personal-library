@@ -94,10 +94,6 @@ val timingTest = tasks.register<Test>("timingTest") {
     useJUnitPlatform {
         includeTags("timing")
     }
-    testLogging {
-        showStandardStreams = true
-        events("passed", "skipped", "failed")
-    }
     outputs.cacheIf { false }
     outputs.upToDateWhen { false }
 }
@@ -120,11 +116,28 @@ val liveTest = tasks.register<Test>("liveTest") {
     useJUnitPlatform {
         includeTags("live")
     }
-    testLogging {
-        showStandardStreams = true
-        events("passed", "skipped", "failed")
-    }
     // Never cached and never up to date: a live test must really call the vendor every time it is asked for.
     outputs.cacheIf { false }
     outputs.upToDateWhen { false }
+}
+
+// Every test task reports skipped and failed tests with the full exception and its causes. The tasks that are run for
+// their output (live calls, timings) also list passed tests and show what the tests print. Declared last: these
+// actions run after the ones in the registrations above.
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
+}
+
+listOf(liveTest, timingTest).forEach { task ->
+    task.configure {
+        testLogging {
+            events("passed", "skipped", "failed")
+            showStandardStreams = true
+        }
+    }
 }

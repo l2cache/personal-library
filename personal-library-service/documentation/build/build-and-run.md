@@ -92,6 +92,12 @@ database user must be allowed to create these extensions (the compose Postgres u
 
 `liveTest` runs the classes tagged `live` (`GenerationLiveTest`, `IdentifyBookLiveTest`, which uploads a generated PDF and lets the real model identify it, `TypeSafeDecisionLiveTest`, `OpenAiDecisionLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
 
+## Test output
+
+Every `Test` task logs skipped and failed tests with the full exception, its causes and the stack trace, so a failure is
+readable on the console without opening the report. `liveTest` and `timingTest` also list passed tests and show what the
+tests print: that output is why they are run.
+
 ## Timing test
 
 `timingTest` runs the classes tagged `timing` (`PassageSearchTimingIT`: 450,000 chunks and an HNSW build) in its own JVM. It is
