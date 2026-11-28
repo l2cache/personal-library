@@ -36,8 +36,14 @@ export const sampleBook: BookDetail = {
   isbn: null,
   language: 'en',
   description: null,
-  sources: { TITLE: 'MODEL', SUBTITLE: 'MODEL', AUTHORS: 'MODEL', PUBLISHER: 'MODEL', YEAR: 'MODEL', LANGUAGE: 'MODEL' },
-  tags: [{ id: '0196a000-0000-7000-8000-0000000000b1', name: 'architecture', source: 'USER' }],
+  sources: {
+    TITLE: 'MODEL',
+    SUBTITLE: 'MODEL',
+    AUTHORS: 'MODEL',
+    PUBLISHER: 'MODEL',
+    YEAR: 'MODEL',
+    LANGUAGE: 'MODEL',
+  },
   indexingMode: 'SYNC',
   tocPages: [],
   hasCover: true,
@@ -59,6 +65,8 @@ export function cardOf(book: BookDetail): BookCard {
     identificationState: book.identificationState,
     catalogReadyAt: book.catalogReadyAt ?? book.createdAt,
     hasCover: book.hasCover,
+    favorite: false,
+    readingStatus: 'UNREAD',
   }
 }
 
@@ -75,15 +83,22 @@ export function booksHandler(books: BookCard[] = [], pageSize = books.length || 
     const from = Number(url.searchParams.get('cursor') ?? 0)
     const items = books.slice(from, from + pageSize)
     const next = from + pageSize < books.length ? String(from + pageSize) : null
-    return HttpResponse.json({ items, nextCursor: next })
+    return HttpResponse.json({ items, nextCursor: next, dangling: noDangling })
   })
 }
+
+/** No reference of the search names something that was deleted. */
+export const noDangling = { authorIds: [], tagIds: [], categoryIds: [] }
+
 /** Answers `GET /api/books/{id}` and `GET /api/books/{id}/pages` (printed page labels) for the reader. */
 export function readerHandlers(book: BookDetail = sampleBook, labels: (string | null)[] = []) {
   return [
     http.get(`/api/books/${book.id}`, () => HttpResponse.json(book)),
     http.get(`/api/books/${book.id}/pages`, () =>
-      HttpResponse.json({ source: labels.some(Boolean) ? 'PDF_PAGE_LABELS' : 'NONE', labels }),
+      HttpResponse.json({
+        source: labels.some(Boolean) ? 'PDF_PAGE_LABELS' : 'NONE',
+        labels,
+      }),
     ),
   ]
 }
@@ -94,7 +109,10 @@ export function uploadHandler(result: BookDetail | { status: number; code: strin
     'code' in result
       ? HttpResponse.json(
           { status: result.status, code: result.code, detail: result.detail },
-          { status: result.status, headers: { 'Content-Type': 'application/problem+json' } },
+          {
+            status: result.status,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
         )
       : HttpResponse.json(result, { status: 201 }),
   )
@@ -141,7 +159,10 @@ export const sampleDetail: LlmCallDetail = {
   modelBatchId: null,
   batchCustomId: null,
   parameters: { effort: 'low', maxTokens: 400 },
-  request: { system: 'You are a connectivity probe.', user: 'Reply with the single word "pong".' },
+  request: {
+    system: 'You are a connectivity probe.',
+    user: 'Reply with the single word "pong".',
+  },
   response: { id: 'msg_1', finishReason: 'end_turn' },
   result: { finishReason: 'end_turn' },
   responseText: 'pong',
@@ -151,7 +172,11 @@ export const sampleOverview: ModelsOverview = {
   profile: 'default',
   strictVendors: false,
   vendors: [
-    { key: 'anthropic', credentialsPresent: true, roles: [{ role: 'generation', available: true }] },
+    {
+      key: 'anthropic',
+      credentialsPresent: true,
+      roles: [{ role: 'generation', available: true }],
+    },
     {
       key: 'openai',
       credentialsPresent: false,
@@ -171,7 +196,14 @@ export const sampleOverview: ModelsOverview = {
     source: 'prompt',
     problem: null,
   },
-  substitutions: [{ vendor: 'anthropic', substituteVendor: 'openai', substituteModel: 'gpt-5.5', active: false }],
+  substitutions: [
+    {
+      vendor: 'anthropic',
+      substituteVendor: 'openai',
+      substituteModel: 'gpt-5.5',
+      active: false,
+    },
+  ],
   models: [
     {
       vendor: 'anthropic',
@@ -231,6 +263,49 @@ export function promptsHandler(prompts: PromptInfo[] = samplePrompts) {
 
 export function modelTestHandler(result: ModelTestResult) {
   return http.post('/api/models/test', () => HttpResponse.json(result))
+}
+
+export type CategoryNode = components['schemas']['CategoryResponse']
+export type BookTag = components['schemas']['BookTagResponse']
+export type TagInfo = components['schemas']['TagResponse']
+export type AuthorInfo = components['schemas']['AuthorResponse']
+
+export const sampleTag: BookTag = {
+  id: '0196a000-0000-7000-8000-0000000000b1',
+  name: 'architecture',
+  source: 'USER',
+  confidence: null,
+}
+
+/** Empty organization state of the app: no tags, categories or authors; tests override what they need. */
+export function organizationHandlers() {
+  return [
+    http.get('/api/tags', () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get('/api/categories', () => HttpResponse.json({ items: [] })),
+    http.get('/api/authors', () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.get('/api/books/:id/reading-state', () => HttpResponse.json({ favorite: false, readingStatus: 'UNREAD' })),
+    http.get('/api/books/:id/tags', () => HttpResponse.json({ tags: [], rejected: [] })),
+    http.get('/api/books/:id/categories', () => HttpResponse.json({ categories: [], rejected: [] })),
+  ]
+}
+
+/** Answers the organization calls of one book page: reading state, tags and categories (all empty by default). */
+export function bookOrganizationHandlers(
+  bookId: string,
+  state: {
+    favorite: boolean
+    readingStatus: components['schemas']['ReadingStateResponse']['readingStatus']
+  } = {
+    favorite: false,
+    readingStatus: 'UNREAD',
+  },
+  tags: BookTag[] = [],
+) {
+  return [
+    http.get(`/api/books/${bookId}/reading-state`, () => HttpResponse.json(state)),
+    http.get(`/api/books/${bookId}/tags`, () => HttpResponse.json({ tags, rejected: [] })),
+    http.get(`/api/books/${bookId}/categories`, () => HttpResponse.json({ categories: [], rejected: [] })),
+  ]
 }
 
 export type ProcessingState = components['schemas']['ProcessingResponse']

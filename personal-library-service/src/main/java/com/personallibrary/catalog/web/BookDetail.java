@@ -7,7 +7,6 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.personallibrary.catalog.Book;
-import com.personallibrary.catalog.BookService.BookTagView;
 import com.personallibrary.catalog.BookService.BookView;
 import com.personallibrary.catalog.FieldSource;
 import com.personallibrary.catalog.IdentificationState;
@@ -15,7 +14,6 @@ import com.personallibrary.catalog.IdentField;
 import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.catalog.IndexingStatus;
 import com.personallibrary.catalog.PageRange;
-import com.personallibrary.catalog.TagSource;
 import com.personallibrary.storage.BlobInfo;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -35,15 +33,12 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
         @Schema(nullable = true) String subtitle, List<AuthorRef> authors, @Schema(nullable = true) String edition,
         @Schema(nullable = true) String publisher, @Schema(nullable = true) Integer publicationYear,
         @Schema(nullable = true) String isbn, @Schema(nullable = true) String language,
-        @Schema(nullable = true) String description, Map<String, FieldSource> sources, List<TagRef> tags,
+        @Schema(nullable = true) String description, Map<String, FieldSource> sources,
         IndexingMode indexingMode, List<PageRange> tocPages, boolean hasCover, long version,
         IdentificationState identificationState, @Schema(nullable = true) String identificationFailure,
         @Schema(nullable = true) UUID identificationCallId) {
 
     public record AuthorRef(UUID id, String name) {
-    }
-
-    public record TagRef(UUID id, String name, TagSource source) {
     }
 
     static BookDetail of(BookView view) {
@@ -63,14 +58,10 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
                 view.authors().stream().map(a -> new AuthorRef(a.id(), a.displayName())).toList(), identification.edition(),
                 identification.publisher(), identification.publicationYear(), identification.isbn(),
                 identification.language(), identification.description(), sources,
-                view.tags().stream().map(BookDetail::tag).toList(), book.indexingMode(),
+                book.indexingMode(),
                 PageRange.parse(book.tocPages()), view.hasCover(), book.version(),
                 book.identificationStatus().state(), book.identificationStatus().failure(),
                 book.identificationStatus().callId());
-    }
-
-    private static TagRef tag(BookTagView t) {
-        return new TagRef(t.id(), t.name(), t.source());
     }
 
     private static String key(IdentField field) {

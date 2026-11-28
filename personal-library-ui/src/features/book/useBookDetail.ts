@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryKeys } from '../../shared/queryKeys'
 import { api, type BookPatch } from '../../api/client'
 
 /** The book with its identification, authors and tags. Shares its cache key with the reader. */
 export function useBookDetail(bookId: string) {
-  return useQuery({ queryKey: ['books', bookId], queryFn: () => api.book(bookId) })
+  return useQuery({ queryKey: queryKeys.book(bookId), queryFn: () => api.book(bookId) })
 }
 
 /**
@@ -15,8 +16,8 @@ export function useUpdateBook(bookId: string, version: number) {
   return useMutation({
     mutationFn: (patch: BookPatch) => api.updateBook(bookId, patch, version),
     onSuccess: async (book) => {
-      queryClient.setQueryData(['books', bookId], book)
-      await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })
+      queryClient.setQueryData(queryKeys.book(bookId), book)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.bookLists })
     },
   })
 }
@@ -27,8 +28,8 @@ export function useRetryIdentification(bookId: string) {
   return useMutation({
     mutationFn: () => api.retryIdentification(bookId),
     onSuccess: async (book) => {
-      queryClient.setQueryData(['books', bookId], book)
-      await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })
+      queryClient.setQueryData(queryKeys.book(bookId), book)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.bookLists })
     },
   })
 }

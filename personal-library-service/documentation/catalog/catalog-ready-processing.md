@@ -35,7 +35,7 @@ which holds neither a transaction nor a pooled connection.
    `OutOfMemoryError` or a missing native library) never fails the upload: the text is empty or the book has no cover
    (`hasCover=false`, `GET .../cover` answers `404 COVER_NOT_FOUND`).
 3. The book row is written with the best local identification (`IdentificationMerge.merge` without the model: the owner's
-   values, the PDF properties, the file name), its authors, user tags, indexing plan and both images. Its
+   values, the PDF properties, the file name), its authors, indexing plan and both images; the owner's tags are announced with the synchronous event `BookStored`, which the organization module turns into book tags in the same transaction. Its
    `identification_state` is `PENDING` and `catalog_ready_at` is null, so it is not listed. When the owner supplied title
    and authors there is no model call: the state is `SUPPLIED`, the book is ready in this transaction and the events are
    published.
@@ -78,7 +78,7 @@ The request has the part `file` and an optional part `metadata` with content typ
 name with a comma ("Knuth, Donald") stays one name. Limits (`IdentificationRules`): title 500 characters, an author name
 200, a tag 64, at most 50 authors and 50 tags; a value over a limit, malformed `tocPages` or a page beyond the last page is
 `400 UPLOAD_INVALID_METADATA` (an unknown `indexingMode` is a plain `400 BAD_REQUEST`). Values are stored in the book
-(`indexing_mode`, `toc_page_ranges`, user tags); the indexing plan is carried by the `BookCatalogued` event.
+(`indexing_mode`, `toc_page_ranges`; tags through `BookStored`); the indexing plan is carried by the `BookCatalogued` event.
 
 Values from the model and the PDF properties are cleaned, not rejected: text is cut to the limits, a publication year
 outside 1000 to next year, an invalid ISBN (checksum) and a malformed language tag are dropped. An ISBN is stored without

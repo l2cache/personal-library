@@ -40,21 +40,19 @@ class IdentificationRecoveryIT extends AbstractIntegrationTest {
     @Autowired
     AuthorDirectory authors;
     @Autowired
-    TagDirectory tags;
-    @Autowired
     JdbcClient jdbc;
     @Autowired
     ApplicationEventPublisher events;
     @Autowired
     IdentificationRecovery recovery;
     @Autowired
-    BookService bookService;
+    CatalogSearch search;
 
     /** Stores a book the way the first transaction does and then "crashes": identification never runs. */
     private UUID uploadThatCrashes(String filename, byte[] pdf) throws Exception {
         IdentificationService crashing = mock(IdentificationService.class);
         UploadService service = new UploadService(policy, blobStore, cache, books, extractor, crashing, authors,
-                tags, jdbc, events, transactionManager);
+                jdbc, events, transactionManager);
         return service.upload(filename, "application/pdf", pdf.length, new ByteArrayInputStream(pdf)).id();
     }
 
@@ -68,7 +66,7 @@ class IdentificationRecoveryIT extends AbstractIntegrationTest {
                 .query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("SELECT count(*) FROM book_card WHERE book_id = :id").param("id", id)
                 .query(Integer.class).single()).isZero();
-        assertThat(bookService.cards(null, 200).items()).noneMatch(c -> c.id().equals(id));
+        assertThat(search.search(CatalogCriteria.NONE, null, null, 200).items()).noneMatch(c -> c.id().equals(id));
 
         recovery.recoverNow();
 
@@ -94,7 +92,7 @@ class IdentificationRecoveryIT extends AbstractIntegrationTest {
         byte[] pdf = TestPdfFactory.pdf(2, "crash-owner-" + System.nanoTime());
         IdentificationService crashing = mock(IdentificationService.class);
         UploadService service = new UploadService(policy, blobStore, cache, books, extractor, crashing, authors,
-                tags, jdbc, events, transactionManager);
+                jdbc, events, transactionManager);
         UUID id = service.upload("Owner.pdf", "application/pdf", pdf.length, new ByteArrayInputStream(pdf),
                 new UploadMetadata("Owner Title", java.util.List.of(), null, java.util.List.of(), null)).id();
 

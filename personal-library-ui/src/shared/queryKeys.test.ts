@@ -3,7 +3,9 @@ import { isBookListKey, queryKeys } from './queryKeys'
 
 describe('queryKeys', () => {
   it('recognises the library list and no other book data', () => {
-    expect(isBookListKey(queryKeys.bookList)).toBe(true)
+    expect(isBookListKey(queryKeys.books)).toBe(true)
+    expect(isBookListKey(queryKeys.bookLists)).toBe(true)
+    expect(isBookListKey(queryKeys.bookList('q=x'))).toBe(true)
     expect(isBookListKey(['books', 'list', { tag: 'x' }])).toBe(true)
     expect(isBookListKey(queryKeys.book('b1'))).toBe(false)
     expect(isBookListKey(queryKeys.bookProcessing('b1'))).toBe(false)

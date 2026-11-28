@@ -53,8 +53,6 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
     @Autowired
     AuthorDirectory authors;
     @Autowired
-    TagDirectory tags;
-    @Autowired
     org.springframework.jdbc.core.simple.JdbcClient jdbc;
     @Autowired
     org.springframework.context.ApplicationEventPublisher events;
@@ -118,7 +116,7 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
                 return realStore.findBySha256(s);
             }
         };
-        UploadService service = new UploadService(policy, racing, cache, books, extractor, identification, authors, tags, jdbc, events,
+        UploadService service = new UploadService(policy, racing, cache, books, extractor, identification, authors, jdbc, events,
                 transactionManager);
 
         assertThatThrownBy(() -> service.upload("second.pdf", "application/pdf", pdf.length,

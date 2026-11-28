@@ -16,6 +16,11 @@ import com.personallibrary.catalog.Book;
 import com.personallibrary.catalog.BookPatch;
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.BookService.BookWithFile;
+import com.personallibrary.catalog.CatalogCriteria;
+import com.personallibrary.catalog.CatalogSearch;
+import com.personallibrary.catalog.CatalogSort;
+import com.personallibrary.catalog.IndexingStatus;
+import com.personallibrary.catalog.ReadingStatus;
 import com.personallibrary.catalog.IdentificationService;
 import com.personallibrary.catalog.PageLabelService;
 import com.personallibrary.catalog.UploadRejectedException;
@@ -56,13 +61,15 @@ class BookController {
 
     private final UploadService uploads;
     private final BookService books;
+    private final CatalogSearch search;
     private final PageLabelService pageLabels;
     private final IdentificationService identification;
 
-    BookController(UploadService uploads, BookService books, PageLabelService pageLabels,
+    BookController(UploadService uploads, BookService books, CatalogSearch search, PageLabelService pageLabels,
             IdentificationService identification) {
         this.uploads = uploads;
         this.books = books;
+        this.search = search;
         this.pageLabels = pageLabels;
         this.identification = identification;
     }
@@ -88,11 +95,32 @@ class BookController {
                 .body(detail);
     }
 
-    @Operation(summary = "Catalog-ready books, newest first, one page at a time")
+    @Operation(summary = "Catalog-ready books that match the criteria, one page at a time",
+            description = "Every parameter narrows the result. q searches title, subtitle and authors (word"
+                    + " beginnings, typo-tolerant); author, category, readingStatus, language and indexingStatus"
+                    + " match any of the values given, tag requires all. sort defaults to RELEVANCE with q and"
+                    + " ADDED (newest first) without.")
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     BookCardPageResponse list(@RequestParam(name = "cursor", required = false) String cursor,
-            @RequestParam(name = "limit", defaultValue = "" + BookService.DEFAULT_PAGE_SIZE) int limit) {
-        return BookCardPageResponse.of(books.cards(cursor, limit));
+            @RequestParam(name = "limit", defaultValue = "" + CatalogSearch.DEFAULT_PAGE_SIZE) int limit,
+            @RequestParam(name = "sort", required = false) CatalogSort sort,
+            @RequestParam(name = "q", required = false) String text,
+            @RequestParam(name = "author", required = false) List<UUID> authors,
+            @RequestParam(name = "tag", required = false) List<UUID> tags,
+            @RequestParam(name = "category", required = false) List<UUID> categories,
+            @RequestParam(name = "readingStatus", required = false) List<ReadingStatus> readingStatuses,
+            @RequestParam(name = "favorite", required = false) Boolean favorite,
+            @RequestParam(name = "language", required = false) List<String> languages,
+            @RequestParam(name = "yearFrom", required = false) Integer yearFrom,
+            @RequestParam(name = "yearTo", required = false) Integer yearTo,
+            @RequestParam(name = "indexingStatus", required = false) List<IndexingStatus> indexingStatuses) {
+        CatalogCriteria criteria = new CatalogCriteria(text, set(authors), set(tags), set(categories),
+                set(readingStatuses), favorite, set(languages), yearFrom, yearTo, set(indexingStatuses));
+        return BookCardPageResponse.of(search.search(criteria, sort, cursor, limit));
+    }
+
+    private static <T> java.util.Set<T> set(List<T> values) {
+        return values == null ? null : new java.util.HashSet<>(values);
     }
 
     @GetMapping(path = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)

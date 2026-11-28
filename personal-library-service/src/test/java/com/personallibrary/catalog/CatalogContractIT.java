@@ -73,7 +73,8 @@ class CatalogContractIT extends AbstractIntegrationTest {
         assertThat(book.get("authors").get(0).get("name").asText()).isEqualTo("Knuth, Donald");
         assertThat(book.get("authors").get(1).get("name").asText()).isEqualTo("Graham, Ronald L.");
         List<String> tags = new ArrayList<>();
-        book.get("tags").forEach(t -> tags.add(t.get("name").asText()));
+        json.readTree(mvc.perform(get("/api/books/" + book.get("id").asText() + "/tags")).andReturn().getResponse()
+                .getContentAsString()).get("tags").forEach(t -> tags.add(t.get("name").asText()));
         assertThat(tags).containsExactlyInAnyOrder("Algorithms, Analysis", "Classic");
     }
 
@@ -183,7 +184,6 @@ class CatalogContractIT extends AbstractIntegrationTest {
         patchBook(id, "{\"publicationYear\": 3000}", null).andExpect(status().isBadRequest());
         patchBook(id, "{\"publicationYear\": 999}", null).andExpect(status().isBadRequest());
         patchBook(id, "{\"authors\": [\"" + "a".repeat(201) + "\"]}", null).andExpect(status().isBadRequest());
-        patchBook(id, "{\"tags\": [\"" + "g".repeat(65) + "\"]}", null).andExpect(status().isBadRequest());
         patchBook(id, "{\"isbn\": \"978-0-321-12521-7\", \"language\": \"PT-br\", \"publicationYear\": 2003}", null)
                 .andExpect(status().isOk()).andExpect(jsonPath("$.isbn").value("9780321125217"))
                 .andExpect(jsonPath("$.language").value("pt-BR"));

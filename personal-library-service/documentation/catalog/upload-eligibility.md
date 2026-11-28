@@ -58,7 +58,7 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/books?cursor=&limit=` | Catalog-ready books as grid lines, newest first, one page of `limit` (default 48, at most 200) as `{items, nextCursor}`; `nextCursor` (opaque, null on the last page) goes back as `cursor`; `400 CURSOR_INVALID`, `400 LIMIT_INVALID` |
+| `GET /api/books?cursor=&limit=&sort=&q=...` | Catalog-ready books as grid lines, one page of `limit` (default 48, at most 200) as `{items, nextCursor}`; `nextCursor` (opaque, null on the last page) goes back as `cursor`; criteria and sorting: [catalog-search.md](catalog-search.md); `400 CURSOR_INVALID`, `400 LIMIT_INVALID` |
 | `GET /api/books/{id}` | One book (`BookDetail`) with `Cache-Control: no-cache` and an `ETag` that validates the whole representation, so `If-None-Match` gives 304 only while nothing in the answer changed (the indexing status and the cover change without a new version); the ETag is `"<version>-<digest>"`, see [book-aggregate.md](book-aggregate.md); `404 BOOK_NOT_FOUND` |
 | `PATCH /api/books/{id}` | Metadata correction, see [book-aggregate.md](book-aggregate.md); optional `If-Match` with the `ETag` of the book |
 | `POST /api/books/{id}/identification` | Runs the identification again for a `FALLBACK` or `PENDING` book, see [catalog-ready-processing.md](catalog-ready-processing.md); `409 BOOK_IDENTIFICATION_NOT_RETRYABLE` |
@@ -69,7 +69,7 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 `BookDetail` fields: the file facts (id, originalFilename, pageCount, sizeBytes, sha256, createdAt), readiness
 (indexingStatus, catalogReadyAt, version), identification with provenance (title, subtitle, authors, edition, publisher,
 publicationYear, isbn, language, description, `sources`) and its outcome (identificationState `PENDING`, `IDENTIFIED`,
-`SUPPLIED` or `FALLBACK`, identificationFailure, identificationCallId), tags, the indexing plan (indexingMode, tocPages)
+`SUPPLIED` or `FALLBACK`, identificationFailure, identificationCallId), the indexing plan (indexingMode, tocPages)
 and hasCover.
 The OpenAPI
 convention (every field required unless `@Schema(nullable = true)`) applies; see

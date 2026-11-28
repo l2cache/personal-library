@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router'
 import { bookFeature } from '../features/book/routes'
 import { libraryFeature } from '../features/library/routes'
+import { organizationFeature } from '../features/organization/routes'
 import { readerFeature } from '../features/reader/routes'
 import { llmCallsFeature } from '../features/system/routes'
 import { settingsFeature } from '../features/settings/routes'
@@ -24,7 +25,14 @@ export interface Feature {
  * The features of the application, one line each. A feature owns its routes and nav items in
  * `features/<name>/routes.tsx`; nothing else in `app/` needs to change when a feature is added.
  */
-const features: Feature[] = [libraryFeature, bookFeature, readerFeature, llmCallsFeature, settingsFeature]
+const features: Feature[] = [
+  libraryFeature,
+  organizationFeature,
+  bookFeature,
+  readerFeature,
+  llmCallsFeature,
+  settingsFeature,
+]
 
 export const featureRoutes: RouteObject[] = features.flatMap((feature) => feature.routes)
 export const navItems: NavItem[] = features.flatMap((feature) => feature.nav)
