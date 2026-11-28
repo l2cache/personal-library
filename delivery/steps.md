@@ -108,24 +108,24 @@ could run in W2–W4; since 09 is off the critical path now, it is not planned.
 
 ### Mechanics
 
-- **Worktrees and branches.** Each parallel developer works in its own worktree on a branch from current `main`:
-  `git worktree add D:\projects\PERSONAL-LIBRARY\worktrees\step-07 -b step-07 main`. Before hand-off the developer
-  rebases onto the latest `main` and passes the full DoD in the worktree. The lead merges branches in ascending step
-  order (`03b` before `04`, `10b` after `10`), runs the DoD on `main` after each merge, then removes the worktree. Other
-  open branches of the wave rebase onto the new `main`.
+- **Worktrees and branches.** Each parallel developer works in its own worktree on a branch from the current default branch `master`:
+  `git worktree add D:\projects\PERSONAL-LIBRARY\worktrees\step-07 -b step-07 master`. Before hand-off the developer
+  rebases onto the latest `master` and passes the full DoD in the worktree. The lead merges branches in ascending step
+  order (`03b` before `04`, `10b` after `10`), runs the DoD on `master` after each merge, then removes the worktree. Other
+  open branches of the wave rebase onto the new `master`.
 - **Flyway numbering — reserved range per step.** Migration files are named `V<code>_<seq>__<description>.sql` with
   `code` = step number × 10, + 5 for a "b" step (Step 03 → `V030_1__…`, 03b → `V035_1__…`, 04 → `V040_1__…`,
   10b → `V105_1__…`, 22 → `V220_1__…`). Flyway reads this as version `30.1`, `35.1`, … — numeric, so versions sort in
   step order and two branches can never pick the same number. Steps 01–02 used `V1`–`V4`; any further migration from
   a Step 01/02 fix stays below 30. **Out-of-order stays disabled** (`spring.flyway.out-of-order=false`, the default),
-  everywhere. Consequence: `main` must only ever receive migrations in ascending order, which merging in step order
+  everywhere. Consequence: `master` must only ever receive migrations in ascending order, which merging in step order
   guarantees. If the lead needs to merge a higher step first (e.g. 10 is ready long before 05), the lower-numbered
-  branch, when it is merged later, first renames its unmerged migrations into a free code above `main`'s highest
+  branch, when it is merged later, first renames its unmerged migrations into a free code above `master`'s highest
   version — allowed only because unmerged migrations have never run against a persistent database. The owner's
-  **real database is migrated only from `main`**: a migration applied there is permanent; one that later disappears,
+  **real database is migrated only from `master`**: a migration applied there is permanent; one that later disappears,
   moves or changes checksum makes Flyway validation fail and the service refuse to start until the history is repaired
   by hand. Hence the script guard below. Testcontainers and e2e databases are throwaway, so branches never harm them.
-- **`schema.ts` is generated, never hand-merged.** On a conflict take `main`'s version, then run
+- **`schema.ts` is generated, never hand-merged.** On a conflict take `master`'s version, then run
   `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` and `npm run api:generate` and commit the result. After every
   merge the lead's DoD run includes `npm run api:check`, which fails if the committed file is stale.
 - **Append-only shared files** (`documentation/index.md` lists, repo `CLAUDE.md` command table,
@@ -139,12 +139,12 @@ could run in W2–W4; since 09 is off the critical path now, it is not planned.
     `<data root>\e2e-instances\<name>\e2e`, where `<data root>` is the `personal-library-data` directory next to the
     **main** checkout, resolved via `git rev-parse --path-format=absolute --git-common-dir` (so it is the same for every
     worktree). On a branch named `step-*` the instance defaults to the branch name, so a worktree cannot accidentally
-    use the shared `pl-e2e` stack. Without an instance (on `main`) everything stays as today (`pl-e2e`, 18080, 55433,
+    use the shared `pl-e2e` stack. Without an instance (on `master`) everything stays as today (`pl-e2e`, 18080, 55433,
     `personal-library-data\e2e`). The leaf-must-be-`e2e` wipe guard is kept.
-  - **Merge gate.** The authoritative e2e run is the lead's serialised run on `main` after each merge (default
+  - **Merge gate.** The authoritative e2e run is the lead's serialised run on `master` after each merge (default
     instance). Worktree runs are the developer's own check.
   - **No real-stack use from worktrees.** `up.ps1` and `recreate.ps1` refuse to run when the current branch is not
-    `main` (override `-AllowNonMain` for deliberate use with a non-real `PL_DATA_DIR`), because `compose.yaml` has a
+    `master` (override `-AllowNonMaster` for deliberate use with a non-real `PL_DATA_DIR`), because `compose.yaml` has a
     fixed project name `personal-library` and the real data directory — a worktree would replace the owner's
     containers and could migrate the real database with unmerged migrations. For a dev loop in a worktree, start an
     instance with `e2e.ps1 -Instance <name> -KeepRunning` and point `bootRun` at its Postgres port.
@@ -294,7 +294,7 @@ prompts, usable by later steps; tests use the stub. The classification role is d
 - **Parallel-execution tooling** (see "Parallel execution"): `e2e.ps1 -Instance <name>` (project `pl-e2e-<name>`,
   ports `18100 + code` / `55500 + code`, data dir `<data root>\e2e-instances\<name>\e2e` resolved from the main
   checkout via `git rev-parse --git-common-dir`; defaults to the branch name on `step-*` branches; unchanged
-  behaviour on `main`); `up.ps1` and `recreate.ps1` refuse to run off `main` unless `-AllowNonMain`. Flyway file naming
+  behaviour on `master`); `up.ps1` and `recreate.ps1` refuse to run off `master` unless `-AllowNonMaster`. Flyway file naming
   `V<code>_<seq>__…` documented; this step's migrations are `V030_*`.
 - Opt-in `liveTest` Gradle task (tag `live`): generation ping per configured vendor; skipped when keys are absent.
 
