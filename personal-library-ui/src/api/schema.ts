@@ -41,6 +41,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/processing/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/identification": {
         parameters: {
             query?: never;
@@ -193,6 +209,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/pages": {
         parameters: {
             query?: never;
@@ -299,7 +331,7 @@ export interface components {
             sizeBytes: number;
             sha256: string;
             /** @enum {string} */
-            indexingStatus: "PENDING";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -342,6 +374,26 @@ export interface components {
             name: string;
             /** @enum {string} */
             source: "USER" | "MODEL";
+        };
+        ProcessingResponse: {
+            /** @enum {string} */
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
+            /** @enum {string} */
+            indexingMode: "SYNC" | "BATCH";
+            stages: components["schemas"]["StageResponse"][];
+        };
+        StageResponse: {
+            stage: string;
+            after: string[];
+            status: string;
+            /** Format: int32 */
+            attempts: number;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            summary?: string | null;
+            error?: string | null;
         };
         BookPatch: {
             title?: string | null;
@@ -546,7 +598,7 @@ export interface components {
             /** Format: int32 */
             pageCount: number;
             /** @enum {string} */
-            indexingStatus: "PENDING";
+            indexingStatus: "PENDING" | "RUNNING" | "AWAITING_BATCH" | "READY" | "FAILED" | "NO_TEXT_LAYER";
             /** @enum {string} */
             identificationState: "PENDING" | "IDENTIFIED" | "SUPPLIED" | "FALLBACK";
             /** Format: date-time */
@@ -555,7 +607,7 @@ export interface components {
         };
         PageLabelsResponse: {
             /** @enum {string} */
-            source: "PDF_PAGE_LABELS" | "NONE";
+            source: "PDF_PAGE_LABELS" | "HEADER_FOOTER" | "NONE";
             labels: (string | null)[];
         };
     };
@@ -638,6 +690,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingResponse"];
                 };
             };
         };
@@ -870,6 +944,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmCallDetail"];
+                };
+            };
+        };
+    };
+    get_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingResponse"];
                 };
             };
         };

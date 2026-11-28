@@ -11,6 +11,7 @@ module.
 - `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
 - `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `Book`/`Author`/`Tag`, `PdfExtractor`, `BookIdentifier`, the `BookCatalogued` event, `internal/` repositories, `web/BookController` (see the catalog topics).
+- `processing/` - the stage API (`Stage`, `StageKey`, `ProcessingService`) in the root package; `internal/` holds the job engine and the local stages, `web/` the processing endpoints (see the processing topics). It reads catalog data only through the public `BookService`, `IndexingProgress`, `CoverService` and `PageLabelService`; the catalog reaches it only through the `BookCatalogued` event and the `PageLabelProvider` port it implements.
 - `model/` - public gateways, resolver, prompt repository, call types and the read ports `LlmCallQueries` and `ModelStatus` in the root package; `internal/` (all package-private) holds the vendors, gateways, `LlmCallLog`, `VendorRegistry` and prompt loading (see the model topics).
 - `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`), plus the controllers that show the model layer: `ModelsController`, `PromptsController`, `LlmCallsController`. They use only the public ports of `model`.
 
@@ -31,7 +32,7 @@ module.
 | `system` | application information, settings | shared, model |
 
 Modules without classes beyond `package-info.java` are declared so that the dependency rules apply from the first
-class written. `shared`, `storage`, `catalog`, `model` and `system` have code; `catalog` calls only the root package of `storage`. `model` depends only on `shared` and exposes read ports (query interfaces with record results) for the pages that browse its data, so nothing in `model.internal` has to be public.
+class written. `shared`, `storage`, `catalog`, `model`, `processing` and `system` have code; `catalog` calls only the root package of `storage`. `model` depends only on `shared` and exposes read ports (query interfaces with record results) for the pages that browse its data, so nothing in `model.internal` has to be public.
 
 ## Rules
 

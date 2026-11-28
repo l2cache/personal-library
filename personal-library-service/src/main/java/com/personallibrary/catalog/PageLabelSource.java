@@ -4,6 +4,8 @@ package com.personallibrary.catalog;
 public enum PageLabelSource {
     /** The PDF's own {@code /PageLabels} tree. */
     PDF_PAGE_LABELS,
-    /** The PDF defines no labels. */
+    /** Page numbers read from the headers and footers of the pages and fitted into runs. */
+    HEADER_FOOTER,
+    /** No labels are known. */
     NONE
 }

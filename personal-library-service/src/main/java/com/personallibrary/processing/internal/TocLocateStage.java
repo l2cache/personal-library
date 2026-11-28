@@ -1,0 +1,126 @@
+package com.personallibrary.processing.internal;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import com.personallibrary.catalog.Book;
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.catalog.PageRange;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.processing.TocLocation;
+import com.personallibrary.processing.TocLocation.Candidate;
+import com.personallibrary.processing.internal.TocPageScorer.Page;
+import com.personallibrary.storage.CacheDirectory;
+import com.personallibrary.storage.PdfLocalCopy;
+
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.IOUtils;
+import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+/**
+ * Locates the table of contents, in this order: the pages the owner gave at upload; the PDF outline when it has at
+ * least {@value #MIN_OUTLINE_ENTRIES} top-level entries (the outline then is the contents, no pages); otherwise the
+ * pages of the first and last {@value TocPageScorer#WINDOW} that {@link TocPageScorer} ranks best. The ranked
+ * candidates and the {@code ambiguous} flag are stored with the result, and the best run is the answer.
+ */
+@Component
+class TocLocateStage implements Stage {
+
+    static final int MIN_OUTLINE_ENTRIES = 3;
+
+    private static final Logger log = LoggerFactory.getLogger(TocLocateStage.class);
+
+    private final BookService books;
+    private final CacheDirectory cache;
+    private final JdbcTemplate jdbc;
+    private final TocLocations locations;
+
+    TocLocateStage(BookService books, CacheDirectory cache, JdbcTemplate jdbc, TocLocations locations) {
+        this.books = books;
+        this.cache = cache;
+        this.jdbc = jdbc;
+        this.locations = locations;
+    }
+
+    @Override
+    public StageKey key() {
+        return StageKey.TOC_LOCATE;
+    }
+
+    @Override
+    public Set<StageKey> after() {
+        return Set.of(StageKey.EXTRACT_TEXT);
+    }
+
+    @Override
+    public StageOutcome runOnline(StageContext context) throws IOException {
+        Book book = books.get(context.bookId()).book();
+        List<PageRange> user = PageRange.parse(book.tocPages());
+        if (!user.isEmpty()) {
+            locations.save(book.bookId(), TocLocation.Source.USER, user, false, List.of());
+            return StageOutcome.done("Contents on the pages you gave: " + book.tocPages());
+        }
+        int outline = outlineEntries(book);
+        if (outline >= MIN_OUTLINE_ENTRIES) {
+            locations.save(book.bookId(), TocLocation.Source.OUTLINE, List.of(), false, List.of());
+            return StageOutcome.done(outline + " entries in the PDF outline");
+        }
+        var result = TocPageScorer.score(pagesToScan(book));
+        if (result.ranked().isEmpty()) {
+            locations.save(book.bookId(), TocLocation.Source.NONE, List.of(), false, List.of());
+            return StageOutcome.done("No contents pages found");
+        }
+        Candidate best = result.best();
+        locations.save(book.bookId(), TocLocation.Source.SCORED, List.of(new PageRange(best.fromPage(), best.toPage())),
+                result.ambiguous(), result.ranked());
+        return StageOutcome.done(String.format(Locale.ROOT, "Contents on PDF pages %s (score %.2f%s)",
+                best.fromPage() == best.toPage() ? best.fromPage() : best.fromPage() + "-" + best.toPage(),
+                best.score(), result.ambiguous() ? ", not decisive" : ""));
+    }
+
+    /** Top-level entries of the PDF outline; 0 when there is none or it cannot be read. */
+    private int outlineEntries(Book book) throws IOException {
+        try (PdfLocalCopy copy = cache.openPdf(book.pdfBlobId());
+                PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(copy.path().toFile()), "", null,
+                        null, IOUtils.createTempFileOnlyStreamCache())) {
+            PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
+            if (outline == null) {
+                return 0;
+            }
+            int count = 0;
+            for (PDOutlineItem ignored : outline.children()) {
+                count++;
+            }
+            return count;
+        } catch (RuntimeException | StackOverflowError e) {
+            log.warn("The outline of book {} could not be read: {}", book.id(), e.toString());
+            return 0;
+        }
+    }
+
+    /** The stored text of the first and last pages of the book (all pages of a short book). */
+    private List<Page> pagesToScan(Book book) {
+        int window = TocPageScorer.WINDOW;
+        int pages = book.pageCount();
+        List<Page> result = new ArrayList<>();
+        jdbc.query("""
+                SELECT page_no, text FROM book_page WHERE book_id = ? AND (page_no <= ? OR page_no > ?)
+                ORDER BY page_no""", rs -> {
+                    result.add(new Page(rs.getInt(1), rs.getString(2)));
+                }, book.id(), window, pages - window);
+        return result;
+    }
+}

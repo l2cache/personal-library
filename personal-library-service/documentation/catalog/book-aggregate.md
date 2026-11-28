@@ -22,6 +22,10 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
   `Identification` and `IdentificationStatus`, the author list (`BookAuthor`, ordered by the `ordinal` column, with a
   `role`, always `AUTHOR`), user and model tags (`BookTag`), the indexing plan (`indexingMode`, `tocPages` stored in
   `toc_page_ranges` as text such as `5-8,12`, parsed by `PageRange`) and `catalogReadyAt`.
+- `indexingStatus` (`IndexingStatus`) is derived from the processing jobs and is read-only in the aggregate
+  (`@ReadOnlyProperty`): saving a book never writes it. `IndexingProgress.setStatus` changes it with a plain statement
+  (no version bump, so it cannot conflict with a metadata correction) and publishes `BookMetadataChanged`; see
+  [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md).
 - **Identification** is title, subtitle, edition, publisher, publication year (column `published_year`), ISBN, language
   and description. Every field has a provenance column (`title_source`, ...) of `FieldSource`: `USER`, `MODEL`,
   `PDF_METADATA`, or `FILENAME` (last resort for the title only). A field without a value has no source. The author list

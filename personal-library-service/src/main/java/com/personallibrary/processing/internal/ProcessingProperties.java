@@ -1,0 +1,26 @@
+package com.personallibrary.processing.internal;
+
+import java.time.Duration;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/**
+ * Job engine settings.
+ *
+ * @param workersEnabled whether this process polls for jobs (tests that drive the engine themselves turn it off)
+ * @param workers        number of worker threads
+ * @param pollInterval   pause of an idle worker
+ * @param lease          how long a claimed job stays reserved without a heartbeat before another worker may retake it
+ * @param maxAttempts    executions of one job before it is {@code FAILED}
+ * @param retryBackoff   base of the exponential delay between attempts (base, 2 x base, 4 x base, ...)
+ */
+@ConfigurationProperties("personal-library.processing")
+public record ProcessingProperties(
+        @DefaultValue("true") boolean workersEnabled,
+        @DefaultValue("2") int workers,
+        @DefaultValue("1s") Duration pollInterval,
+        @DefaultValue("60s") Duration lease,
+        @DefaultValue("3") int maxAttempts,
+        @DefaultValue("5s") Duration retryBackoff) {
+}

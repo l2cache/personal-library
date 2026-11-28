@@ -90,7 +90,8 @@ hyphens, a language as a BCP-47 style tag (`en`, `pt-BR`).
 book ready. Spring Modulith's JDBC event publication registry (`event_publication`) stores it in that transaction, so it
 exists exactly when the catalog-ready book exists; the `@ApplicationModuleListener` runs after commit and marks the
 publication complete. A listener that fails leaves the publication incomplete for resubmission. Other modules react
-through this event, not through calls into `catalog`.
+through this event, not through calls into `catalog`: the processing pipeline queues its stage jobs from it (see
+[../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md)), `BookCataloguedLogger` logs it.
 
 `BookMetadataChanged(bookId)` is published in every transaction that changes what the grid shows (identification applied,
 metadata corrected). `BookCardProjector` handles it synchronously in the same transaction and upserts the `book_card` row

@@ -13,10 +13,21 @@ export interface TestPdfOptions {
   paddingBytes?: number
   /** 1-based pages that carry /Rotate 90. */
   rotatedPages?: number[]
+  /** False leaves out the /PageLabels tree (default true). */
+  pageLabels?: boolean
+  /** When set, a printed page number is drawn in the footer: PDF page `n` shows `n - footerNumbersFrom + 1` from there on. */
+  footerNumbersFrom?: number
 }
 
 /** Builds a PDF of 300 x 450 pt pages whose page N shows the text "Page N" (standard Helvetica, not embedded). The random title makes every file (and its hash) unique. */
-function layout({ pages, romanPages, paddingBytes = 0, rotatedPages = [] }: TestPdfOptions) {
+function layout({
+  pages,
+  romanPages,
+  paddingBytes = 0,
+  rotatedPages = [],
+  pageLabels = true,
+  footerNumbersFrom,
+}: TestPdfOptions) {
   const padded = paddingBytes > 0
   const objectCount = 3 + 2 * pages + 1 + (padded ? 1 : 0) // catalog, pages node, font, page + content per page, info, padding
   const font = 3
@@ -31,7 +42,7 @@ function layout({ pages, romanPages, paddingBytes = 0, rotatedPages = [] }: Test
     head += `${number} 0 obj\n${body}\nendobj\n`
   }
   const labels = romanPages > 0 ? `0 << /S /r >> ${romanPages} << /S /D >>` : `0 << /S /D >>`
-  add(1, `<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [${labels}] >> >>`)
+  add(1, `<< /Type /Catalog /Pages 2 0 R${pageLabels ? ` /PageLabels << /Nums [${labels}] >>` : ''} >>`)
   const kids = Array.from({ length: pages }, (_, i) => `${firstPage + 2 * i} 0 R`).join(' ')
   add(2, `<< /Type /Pages /Count ${pages} /Kids [${kids}] >>`)
   add(font, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
@@ -41,7 +52,11 @@ function layout({ pages, romanPages, paddingBytes = 0, rotatedPages = [] }: Test
       page,
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 450]${rotatedPages.includes(i + 1) ? ' /Rotate 90' : ''} /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${page + 1} 0 R >>`,
     )
-    const content = `BT /F1 24 Tf 40 150 Td (Page ${i + 1}) Tj ET`
+    const footer =
+      footerNumbersFrom !== undefined && i + 1 >= footerNumbersFrom
+        ? ` BT /F1 10 Tf 145 15 Td (${i + 1 - footerNumbersFrom + 1}) Tj ET`
+        : ''
+    const content = `BT /F1 24 Tf 40 150 Td (Page ${i + 1}) Tj ET${footer}`
     add(page + 1, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
   }
   add(info, `<< /Title (${randomUUID()}) >>`)

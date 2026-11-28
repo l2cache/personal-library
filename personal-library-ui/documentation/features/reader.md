@@ -14,8 +14,8 @@ The integrated PDF reader. Code in `src/features/reader`.
 - `OutlineSidebar.tsx` - PDF outline tree and destination resolution.
 - `HighlightOverlay.tsx` - highlight rectangles and `rectToPixels`.
 - `useBookData.ts` - queries for the book and its page labels (`GET /api/books/{id}`, `GET /api/books/{id}/pages`;
-  labels use `staleTime: Infinity` because they never change for a stored PDF and the service has to open the PDF to
-  read them).
+  labels use `staleTime: 30_000`: they change once, when the processing pipeline finishes inferring them, and the
+  processing panel refreshes them then).
 - `vite.config.ts` (`pdfjsAssets` plugin) - publishes the pdf.js support files under `/pdfjs/`.
 - Tests: `ReaderPageIndicator.test.tsx`, `HighlightOverlay.test.tsx`, `ReaderPage.test.tsx` (deep link, history,
   keyboard, page box, outline, zoom; `./pdfjs` mocked), `usePdf.test.tsx`, Playwright `e2e/reader.spec.ts` (generated

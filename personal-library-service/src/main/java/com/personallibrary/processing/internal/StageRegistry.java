@@ -1,0 +1,87 @@
+package com.personallibrary.processing.internal;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageKey;
+
+import org.springframework.stereotype.Component;
+
+/**
+ * All stage beans of the application. The graph is validated when the registry is built (so at startup): duplicate
+ * keys, unknown predecessors and cycles stop the application from starting.
+ */
+@Component
+public class StageRegistry {
+
+    private final Map<StageKey, Stage> stages;
+    private final List<StageKey> order;
+
+    public StageRegistry(List<Stage> beans) {
+        Map<StageKey, Stage> byKey = new LinkedHashMap<>();
+        for (Stage stage : beans) {
+            if (byKey.put(stage.key(), stage) != null) {
+                throw new IllegalStateException("Two stages have the key " + stage.key());
+            }
+        }
+        this.order = topologicalOrder(byKey);
+        this.stages = Collections.unmodifiableMap(byKey);
+    }
+
+    public Stage get(StageKey key) {
+        Stage stage = stages.get(key);
+        if (stage == null) {
+            throw new IllegalArgumentException("No stage " + key);
+        }
+        return stage;
+    }
+
+    public boolean contains(StageKey key) {
+        return stages.containsKey(key);
+    }
+
+    /** Every stage key, predecessors before successors (ties in registration order). */
+    public List<StageKey> order() {
+        return order;
+    }
+
+    Map<StageKey, Set<StageKey>> predecessors() {
+        Map<StageKey, Set<StageKey>> result = new LinkedHashMap<>();
+        stages.forEach((key, stage) -> result.put(key, stage.after()));
+        return result;
+    }
+
+    private static List<StageKey> topologicalOrder(Map<StageKey, Stage> byKey) {
+        for (Stage stage : byKey.values()) {
+            for (StageKey predecessor : stage.after()) {
+                if (!byKey.containsKey(predecessor)) {
+                    throw new IllegalStateException("Stage " + stage.key() + " runs after unknown stage " + predecessor);
+                }
+            }
+        }
+        List<StageKey> sorted = new ArrayList<>();
+        Set<StageKey> placed = new LinkedHashSet<>();
+        while (placed.size() < byKey.size()) {
+            boolean progressed = false;
+            for (Stage stage : byKey.values()) {
+                if (!placed.contains(stage.key()) && placed.containsAll(stage.after())) {
+                    placed.add(stage.key());
+                    sorted.add(stage.key());
+                    progressed = true;
+                }
+            }
+            if (!progressed) {
+                Set<StageKey> rest = new LinkedHashSet<>(byKey.keySet());
+                rest.removeAll(placed);
+                throw new IllegalStateException("The stage graph has a cycle among " + rest);
+            }
+        }
+        return List.copyOf(sorted);
+    }
+}

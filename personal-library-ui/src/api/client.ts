@@ -8,6 +8,9 @@ export type IdentificationState = BookDetail['identificationState']
 export type BookPatch = components['schemas']['BookPatch']
 export type FieldSource = BookDetail['sources'][string]
 export type PageLabels = components['schemas']['PageLabelsResponse']
+export type ProcessingState = components['schemas']['ProcessingResponse']
+export type ProcessingStage = ProcessingState['stages'][number]
+export type IndexingStatus = ProcessingState['indexingStatus']
 export type ModelsOverview = components['schemas']['ModelsOverview']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
 export type ModelTestResult = components['schemas']['ModelTestResult']
@@ -202,6 +205,8 @@ export const api = {
   systemInfo: () => getJson<SystemInfo>('/api/system/info'),
   books: (cursor: string | null = null, limit = BOOKS_PAGE_SIZE) => getJson<BookCardPage>(booksUrl(cursor, limit)),
   book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
+  processing: (id: string) => getJson<ProcessingState>(`/api/books/${id}/processing`),
+  retryProcessing: (id: string) => sendJson<ProcessingState>('POST', `/api/books/${id}/processing/retry`, {}),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   uploadBook,
   /** `version` is the version of the book the correction is based on; the service refuses it when the book moved on. */

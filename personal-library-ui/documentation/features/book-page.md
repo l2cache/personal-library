@@ -14,7 +14,8 @@
 - `provenance.ts` - the text under each field: "Entered by you", "Identified by the model", "From the PDF properties",
   "From the file name".
 - `bookPageSections.ts` - the registry of sections other features contribute; `features/reader/bookPageSection.tsx`
-  contributes the "Read" button.
+  contributes the "Read" button, `features/processing/bookPageSection.tsx` the Processing panel (see
+  [book-processing.md](book-processing.md)).
 - Tests: `BookPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
 
 ## Behaviour

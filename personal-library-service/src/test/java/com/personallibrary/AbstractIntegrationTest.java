@@ -42,5 +42,8 @@ public abstract class AbstractIntegrationTest {
     @DynamicPropertySource
     static void cacheDirectory(DynamicPropertyRegistry registry) {
         registry.add("personal-library.cache.directory", CACHE_DIR::toString);
+        // The job engine is driven by the tests that need it (JobEngine.runUntilIdle); no polling threads in the
+        // many cached application contexts that share the database.
+        registry.add("personal-library.processing.workers-enabled", () -> "false");
     }
 }
