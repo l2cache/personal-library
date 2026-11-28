@@ -76,6 +76,13 @@ public class BookService {
         return new BookWithFile(book, file);
     }
 
+    /** The view of a book that was just read or written, with its file. */
+    public BookView view(Book book) {
+        BlobInfo file = blobStore.find(book.pdfBlobId())
+                .orElseThrow(() -> new IllegalStateException("Book " + book.id() + " has no stored PDF"));
+        return view(new BookWithFile(book, file));
+    }
+
     /** @throws ApiException {@code BOOK_NOT_FOUND} (404) */
     public BookView view(BookId id) {
         return view(get(id));

@@ -169,7 +169,7 @@ class ReidentificationIT extends AbstractIntegrationTest {
         doReturn(EMPTY).when(responder).respond(any());
         mvc.perform(post("/api/books/" + id + "/identification")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("KEPT"))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("no title")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("nothing")))
                 .andExpect(jsonPath("$.book.identificationState").value("IDENTIFIED"))
                 .andExpect(jsonPath("$.book.title").value("keep"))
                 .andExpect(jsonPath("$.book.sources.TITLE").value("MODEL"))

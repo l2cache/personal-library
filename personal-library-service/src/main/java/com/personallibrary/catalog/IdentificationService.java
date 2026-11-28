@@ -22,6 +22,7 @@ import com.personallibrary.storage.PdfLocalCopy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -76,7 +77,7 @@ public class IdentificationService {
     }
 
     /** What the model said (or why it said nothing) in one run. */
-    private record Attempt(IdentificationCandidate candidate, String failure, UUID callId) {
+    private record Attempt(IdentificationCandidate candidate, String failure, String emptyDetail, UUID callId) {
         boolean failed() {
             return failure != null;
         }
@@ -138,9 +139,20 @@ public class IdentificationService {
         LocalExtraction local = known != null ? known : extractAgain(book);
         IdentificationCandidate supplied = suppliedBy(book);
         Attempt attempt = !force && !IdentificationMerge.needsModel(supplied)
-                ? new Attempt(IdentificationCandidate.NONE, null, null)
+                ? new Attempt(IdentificationCandidate.NONE, null, null, null)
                 : ask(book, local, supplied, trace);
-        return transaction.execute(tx -> apply(bookId, local, attempt, force));
+        // A concurrent change of the book (an owner correction) makes the save fail its version check; the model
+        // answer is already paid for, so the transaction is repeated with a fresh read, never the model call.
+        for (int tries = 1;; tries++) {
+            try {
+                return transaction.execute(tx -> apply(bookId, local, attempt, force));
+            } catch (OptimisticLockingFailureException e) {
+                if (tries >= 3) {
+                    throw e;
+                }
+                log.info("Book {} changed while its identification was applied, applying again", bookId);
+            }
+        }
     }
 
     /**
@@ -154,17 +166,18 @@ public class IdentificationService {
                 IdentificationCandidate answer = identifier.identify(book.id(), book.originalFilename(),
                         book.pageCount(), local, supplied);
                 if (!answer.isEmpty()) {
-                    return new Attempt(answer, null, lastCall(book.id(), trace));
+                    return new Attempt(answer, null, null, lastCall(book.id(), trace));
                 }
                 log.warn("The model returned an empty identification of book {} (attempt {} of {})", book.id(), i,
                         attempts);
             } catch (RuntimeException e) {
                 log.warn("Identification of book {} failed: {}", book.id(), e.toString());
-                return new Attempt(IdentificationCandidate.NONE, failure(e), lastCall(book.id(), trace));
+                return new Attempt(IdentificationCandidate.NONE, failure(e), null, lastCall(book.id(), trace));
             }
         }
-        return new Attempt(IdentificationCandidate.NONE, NO_TITLE + ": its answer was empty"
-                + (attempts > 1 ? " in " + attempts + " attempts" : ""), lastCall(book.id(), trace));
+        String detail = "its answer was empty" + (attempts > 1 ? " in " + attempts + " attempts" : "");
+        return new Attempt(IdentificationCandidate.NONE, "The model returned nothing: " + detail, detail,
+                lastCall(book.id(), trace));
     }
 
     /**
@@ -202,7 +215,8 @@ public class IdentificationService {
         IdentificationOutcome.Result result;
         String message = null;
         if (ownerComplete) {
-            status = new IdentificationStatus(IdentificationState.SUPPLIED, null, current.identificationStatus().callId());
+            status = new IdentificationStatus(IdentificationState.SUPPLIED, null,
+                    attempt.callId() != null ? attempt.callId() : current.identificationStatus().callId());
             result = attempt.failed() ? IdentificationOutcome.Result.KEPT : IdentificationOutcome.Result.IDENTIFIED;
             message = attempt.failure();
         } else if (!attempt.failed() && merged.identification().hasIdentifiedTitle()) {
@@ -213,7 +227,8 @@ public class IdentificationService {
             result = IdentificationOutcome.Result.KEPT;
             message = attempt.failure();
         } else {
-            message = attempt.failed() ? attempt.failure() : NO_TITLE;
+            message = attempt.emptyDetail() != null ? NO_TITLE + ": " + attempt.emptyDetail()
+                    : attempt.failed() ? attempt.failure() : NO_TITLE;
             status = new IdentificationStatus(IdentificationState.FALLBACK, message, attempt.callId());
             result = IdentificationOutcome.Result.FALLBACK;
         }
@@ -221,7 +236,9 @@ public class IdentificationService {
         Book updated = current.withIdentification(merged.identification())
                 .withAuthors(authors.resolve(merged.authors()), merged.authorsSource())
                 .identified(status, Instant.now());
-        Book saved = books.save(updated);
+        books.save(updated);
+        // save() returns the entity as it was built, with the indexing status read earlier; the row has the current one
+        Book saved = books.findById(bookId).orElseThrow();
         events.publishEvent(new BookMetadataChanged(saved.bookId()));
         if (firstTime) {
             events.publishEvent(new BookCatalogued(saved.bookId(), saved.indexingMode()));
