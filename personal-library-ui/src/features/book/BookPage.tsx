@@ -6,12 +6,13 @@ import { formatBytes, formatInstant } from '../../shared/format'
 import { ReadinessBadge } from '../../shared/ReadinessBadge'
 import { bookPageSections } from './bookPageSections'
 import { MetadataForm } from './MetadataForm'
-import { useBookDetail } from './useBookDetail'
+import { useBookDetail, useRetryIdentification } from './useBookDetail'
 
 /** `/books/:bookId`: the cover, the editable identification, readiness, tags and the actions features contribute. */
 export function BookPage() {
   const { bookId = '' } = useParams()
   const query = useBookDetail(bookId)
+  const retry = useRetryIdentification(bookId)
 
   if (query.isPending) {
     return (
@@ -44,7 +45,11 @@ export function BookPage() {
         <Grid.Col span={{ base: 12, sm: 4, md: 3 }}>
           <Stack>
             <BookCover bookId={book.id} title={book.title} hasCover={book.hasCover} />
-            <ReadinessBadge catalogReadyAt={book.catalogReadyAt} indexingStatus={book.indexingStatus} />
+            <ReadinessBadge
+              catalogReadyAt={book.catalogReadyAt}
+              indexingStatus={book.indexingStatus}
+              identificationState={book.identificationState}
+            />
           </Stack>
         </Grid.Col>
         <Grid.Col span={{ base: 12, sm: 8, md: 9 }}>
@@ -55,6 +60,36 @@ export function BookPage() {
             <Text c="dimmed" data-testid="book-page-authors">
               {book.authors.length > 0 ? book.authors.map((a) => a.name).join(', ') : 'Author unknown'}
             </Text>
+            {book.identificationState === 'FALLBACK' && (
+              <Alert color="orange" title="This book was not identified" data-testid="identification-alert">
+                <Stack gap="xs">
+                  <Text size="sm">
+                    The model could not identify the book, so the title and authors come from your input, the PDF
+                    properties or the file name. Correct them below, or try the identification again.
+                  </Text>
+                  {book.identificationFailure && (
+                    <Text size="xs" c="dimmed" data-testid="identification-failure">
+                      {book.identificationFailure}
+                    </Text>
+                  )}
+                  {retry.isError && (
+                    <Text size="sm" c="red" data-testid="identification-retry-error">
+                      {retry.error.message}
+                    </Text>
+                  )}
+                  <Group>
+                    <Button size="xs" variant="default" onClick={() => retry.mutate()} loading={retry.isPending}>
+                      Retry identification
+                    </Button>
+                    {book.identificationCallId && (
+                      <Anchor component={Link} to={`/system/llm-calls/${book.identificationCallId}`} size="xs">
+                        Failed call
+                      </Anchor>
+                    )}
+                  </Group>
+                </Stack>
+              </Alert>
+            )}
             <Group>
               {actions.map(({ id, component: Section }) => (
                 <Section key={id} book={book} />

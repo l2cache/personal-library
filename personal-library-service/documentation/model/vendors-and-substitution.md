@@ -46,7 +46,9 @@ call log stores both pairs ([llm-call-log.md](llm-call-log.md)).
 ## Capabilities and parameters
 
 The catalog lists per model: roles, effort levels, whether temperature is accepted, context window, structured output,
-tools and embedding dimensions. `ParameterMapper.apply` clamps an unsupported effort level to a supported one and drops
+tools, image input (`vision`) and embedding dimensions. A call with `PromptCall.attachments` to a model without `vision`
+is made without the images (text-only fallback) and says so under `parameters.ignored`; the adapters of Anthropic and
+OpenAI pass images as Spring AI media of the user message, the stub accepts and records them. `ParameterMapper.apply` clamps an unsupported effort level to a supported one and drops
 temperature for models that reject it; whatever was changed is recorded under `parameters.ignored` of the call row.
 Callers therefore never need to know vendor quirks.
 

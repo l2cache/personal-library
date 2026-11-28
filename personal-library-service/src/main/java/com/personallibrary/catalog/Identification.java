@@ -3,6 +3,8 @@ package com.personallibrary.catalog;
 import java.util.EnumMap;
 import java.util.Map;
 
+import org.springframework.data.relational.core.mapping.Column;
+
 /**
  * What identifies a book besides its authors, each field with its provenance. Embedded in {@link Book} (columns
  * {@code title}, {@code title_source}, ...). A null value has a null source. Use {@link #toMap()} and {@link #of}
@@ -13,7 +15,7 @@ public record Identification(
         String subtitle, FieldSource subtitleSource,
         String edition, FieldSource editionSource,
         String publisher, FieldSource publisherSource,
-        Integer publicationYear, FieldSource yearSource,
+        @Column("published_year") Integer publicationYear, FieldSource yearSource,
         String isbn, FieldSource isbnSource,
         String language, FieldSource languageSource,
         String description, FieldSource descriptionSource) {

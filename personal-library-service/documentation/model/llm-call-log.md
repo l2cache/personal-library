@@ -25,14 +25,18 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
 - **Status**: `SUCCEEDED`, `ERROR`, or `CANCELLED` (the consumer of a stream threw, for example the client went away).
   A stream that ends early, by either cause, keeps the text delivered so far in `response_text` and the tokens the vendor
   had reported.
-- `request` is what was sent: for generation the rendered system and user text, the output schema and the tools; for
-  embeddings every input text. `response` is the vendor response as returned: one entry per vendor request under
+- `request` is what was sent: for generation the rendered system and user text, the output schema, the tools and the
+  attachments; for embeddings every input text. An attachment (an image sent with the user message) is recorded by
+  description only, never as bytes or base64: `request.attachments[]` holds `mediaType`, `bytes` (size), `sha256` of the
+  content and `source`, a reference to where the bytes come from (for example `book:<id>/COVER`, the book and the image
+  kind), so the exact image can be found again and compared by hash. `response` is the vendor response as returned: one entry per vendor request under
   `responses` (content blocks including thinking and tool use, ids, model, usage with the native usage object), the
   tool invocations with their results, the stop reason. Payloads are never capped or truncated.
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.
-- `parameters.ignored` lists parameters the capability mapping dropped.
+- `parameters.ignored` lists parameters the capability mapping dropped, including attachments sent to a model without
+  `vision` (the call is made without them; `request.attachments` still says what was meant to be sent).
 - `model_batch_id` and `batch_custom_id` have no foreign key; batches are in memory.
 
 ## Rules

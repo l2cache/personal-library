@@ -14,4 +14,7 @@ public interface BookRepository extends ListCrudRepository<Book, UUID> {
     Optional<Book> findByPdfBlobId(UUID pdfBlobId);
 
     List<Book> findAllByOrderByCreatedAtDescIdDesc();
+
+    /** Stored books whose identification was never applied. */
+    List<Book> findAllByCatalogReadyAtIsNullOrderByCreatedAtAsc();
 }

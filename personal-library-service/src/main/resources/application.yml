@@ -74,18 +74,18 @@ personal-library:
     catalog:
       - { vendor: anthropic, model: claude-haiku-5-5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: false, context-window: 1000000,
-          structured-output: true, tools: true }
+          structured-output: true, tools: true, vision: true }
       - { vendor: anthropic, model: claude-sonnet-5-5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: false, context-window: 1000000,
-          structured-output: true, tools: true }
+          structured-output: true, tools: true, vision: true }
       - { vendor: anthropic, model: claude-opus-5-5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: false, context-window: 1000000,
-          structured-output: true, tools: true }
+          structured-output: true, tools: true, vision: true }
       - { vendor: openai, model: gpt-5.5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh], supports-temperature: false, structured-output: true,
-          tools: true }
+          tools: true, vision: true }
       - { vendor: openai, model: text-embedding-3-small, roles: [embeddings], dimensions: 1536 }
       - { vendor: openai, model: text-embedding-3-large, roles: [embeddings], dimensions: 3072 }
       - { vendor: stub, model: stub, roles: [generation, embeddings], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: true, structured-output: true,
-          tools: true, dimensions: 1024 }
+          tools: true, dimensions: 1024, vision: true }

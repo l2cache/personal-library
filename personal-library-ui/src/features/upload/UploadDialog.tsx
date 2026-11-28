@@ -1,6 +1,7 @@
-import { Alert, Button, FileInput, Group, Modal, NativeSelect, Progress, Stack, TagsInput, Text, TextInput } from '@mantine/core'
+import { Alert, Anchor, Button, FileInput, Group, Loader, Modal, NativeSelect, Progress, Stack, TagsInput, Text, TextInput } from '@mantine/core'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { api, type UploadMetadata } from '../../api/client'
 import { uploadErrorMessage } from './uploadMessages'
 
@@ -18,23 +19,35 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
   const [tags, setTags] = useState<string[]>([])
   const [indexingMode, setIndexingMode] = useState<'SYNC' | 'BATCH'>('SYNC')
   const [progress, setProgress] = useState(0)
+  /** All bytes have been sent: the book is stored and the service is identifying it. */
+  const [identifying, setIdentifying] = useState(false)
   const controller = useRef<AbortController | null>(null)
 
   const upload = useMutation({
     mutationFn: (selected: File) => {
       controller.current = new AbortController()
+      setIdentifying(false)
       const metadata: UploadMetadata = { title, authors, tocPages, tags, indexingMode }
-      return api.uploadBook(selected, metadata, setProgress, controller.current.signal)
+      return api.uploadBook(selected, metadata, {
+        onProgress: setProgress,
+        onSent: () => setIdentifying(true),
+        signal: controller.current.signal,
+      })
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['books'] })
     },
+    onSettled: () => setIdentifying(false),
   })
 
   function close() {
-    // Closing while an upload runs cancels it.
-    controller.current?.abort()
+    // Closing while the bytes are still being sent cancels the upload and nothing is kept. Once they are sent the
+    // book is stored and the service goes on identifying it, so the request is left to finish.
+    if (!identifying) {
+      controller.current?.abort()
+    }
     controller.current = null
+    setIdentifying(false)
     setFile(null)
     setTitle('')
     setAuthors([])
@@ -58,6 +71,17 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
                 {upload.data.authors.length > 0 ? ` by ${upload.data.authors.map((a) => a.name).join(', ')}` : ''}.
               </Text>
             </Alert>
+            {upload.data.identificationState === 'FALLBACK' && (
+              <Alert color="orange" title="The book could not be identified" data-testid="upload-fallback">
+                <Text size="sm">
+                  The book is stored and listed with the title and authors found locally. Open it to correct them or to
+                  retry the identification.
+                </Text>
+                <Anchor component={Link} to={`/books/${upload.data.id}`} size="sm" onClick={close}>
+                  Open the book
+                </Anchor>
+              </Alert>
+            )}
             <Group justify="flex-end">
               <Button onClick={close}>Close</Button>
             </Group>
@@ -93,6 +117,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               placeholder="Type a name and press Enter"
               value={authors}
               onChange={setAuthors}
+              splitChars={[]}
               disabled={upload.isPending}
             />
             <TextInput
@@ -107,6 +132,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               placeholder="Type a tag and press Enter"
               value={tags}
               onChange={setTags}
+              splitChars={[]}
               disabled={upload.isPending}
             />
             <NativeSelect
@@ -120,8 +146,17 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
               ]}
               disabled={upload.isPending}
             />
-            {upload.isPending && (
+            {upload.isPending && !identifying && (
               <Progress value={Math.round(progress * 100)} aria-label="Upload progress" animated />
+            )}
+            {upload.isPending && identifying && (
+              <Group gap="xs" wrap="nowrap" data-testid="upload-identifying">
+                <Loader size="xs" />
+                <Text size="sm">
+                  Identifying the book from its first and last pages… The PDF is already stored. Closing now does not
+                  undo the upload; the book appears in your library when identification ends.
+                </Text>
+              </Group>
             )}
             {upload.isError && (
               <Alert color="red" title="The book was not added" data-testid="upload-error">
@@ -130,7 +165,7 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
             )}
             <Group justify="flex-end">
               <Button variant="default" onClick={close}>
-                Cancel
+                {identifying ? 'Close' : 'Cancel'}
               </Button>
               <Button
                 disabled={file === null}

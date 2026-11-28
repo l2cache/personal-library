@@ -41,6 +41,10 @@ export const sampleBook: BookDetail = {
   indexingMode: 'SYNC',
   tocPages: [],
   hasCover: true,
+  version: 1,
+  identificationState: 'IDENTIFIED',
+  identificationFailure: null,
+  identificationCallId: '0196a000-0000-7000-8000-0000000000c9',
 }
 
 /** The grid line of a book, as `GET /api/books` returns it. */
@@ -52,15 +56,27 @@ export function cardOf(book: BookDetail): BookCard {
     originalFilename: book.originalFilename,
     pageCount: book.pageCount,
     indexingStatus: book.indexingStatus,
-    catalogReadyAt: book.catalogReadyAt,
+    identificationState: book.identificationState,
+    catalogReadyAt: book.catalogReadyAt ?? book.createdAt,
     hasCover: book.hasCover,
   }
 }
 
 export const sampleCard: BookCard = cardOf(sampleBook)
 
-export function booksHandler(books: BookCard[] = []) {
-  return http.get('/api/books', () => HttpResponse.json(books))
+/**
+ * Answers `GET /api/books`. With `pageSize` the cards are served page by page (cursor = index of the next card) and
+ * `onRequest` sees every request URL.
+ */
+export function booksHandler(books: BookCard[] = [], pageSize = books.length || 1, onRequest?: (url: URL) => void) {
+  return http.get('/api/books', ({ request }) => {
+    const url = new URL(request.url)
+    onRequest?.(url)
+    const from = Number(url.searchParams.get('cursor') ?? 0)
+    const items = books.slice(from, from + pageSize)
+    const next = from + pageSize < books.length ? String(from + pageSize) : null
+    return HttpResponse.json({ items, nextCursor: next })
+  })
 }
 /** Answers `GET /api/books/{id}` and `GET /api/books/{id}/pages` (printed page labels) for the reader. */
 export function readerHandlers(book: BookDetail = sampleBook, labels: (string | null)[] = []) {

@@ -10,21 +10,23 @@ How a PDF becomes a book, which files are rejected, and the API around it. Modul
   `catalog/internal/BookRepository` (Spring Data JDBC), `catalog/BookService` (queries).
 - `catalog/web/BookController` - the endpoints; `catalog/web/BookDetail` - the response.
 
-## Flow of `POST /api/books` (multipart part `file`, optional form fields for metadata)
+## Flow of `POST /api/books` (multipart part `file`, optional JSON part `metadata`)
 
-One transaction (`TransactionTemplate` in `UploadService`):
+The first transaction (`TransactionTemplate` in `UploadService`):
 
 1. Declared content type and declared size are checked; the first 5 bytes must be `%PDF-`.
 2. The stream is copied into a large object with SHA-256 and byte counting (`PdfBlobStore.store`, see
    [../storage/pdf-large-objects.md](../storage/pdf-large-objects.md)); exceeding the limit aborts the copy.
 3. A local copy is materialised from the large object ([../storage/cache.md](../storage/cache.md)) and PDFBox opens
    it with a temp-file-only stream cache (`EligibilityPolicy.inspect`): page count, password check.
-4. Local extraction, cover and identification make the book catalog-ready, the `book` row is inserted
-   (`indexing_status = PENDING`, `catalog_ready_at` set) and the transaction commits; see
+4. Local extraction and cover; the `book` row is inserted with the best local identification
+   (`indexing_status = PENDING`, state `PENDING`, `catalog_ready_at` null) and the transaction commits. The model step
+   and a second transaction then make the book catalog-ready; see
    [catalog-ready-processing.md](catalog-ready-processing.md).
 
 Any rejection throws before the commit, so the large object disappears with the rollback and the cached copy is
-discarded. The response is `201` with `BookDetail` and a `Location` header. The multipart parser spools the part to a
+discarded. A failure of the model does not reject the upload (the book is catalog-ready with `FALLBACK`). The response is
+`201` with `BookDetail`, an `ETag` (the book version) and a `Location` header. The multipart parser spools the part to a
 temporary file (threshold 64 KB), so the request itself is not held in memory either.
 
 ## Eligibility
@@ -56,16 +58,19 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/books` | Catalog-ready books as grid lines (`BookCardResponse`), newest first |
-| `GET /api/books/{id}` | One book (`BookDetail`); `404 BOOK_NOT_FOUND` |
-| `PATCH /api/books/{id}` | Metadata correction, see [book-aggregate.md](book-aggregate.md) |
-| `GET /api/books/{id}/cover?size=cover\|thumbnail` | The PNG cover (600 px wide, default) or thumbnail (200 px), read from PostgreSQL; `400 COVER_SIZE_INVALID`, `404 COVER_NOT_FOUND` (no cover could be rendered); `Cache-Control: public, max-age=3600` |
+| `GET /api/books?cursor=&limit=` | Catalog-ready books as grid lines, newest first, one page of `limit` (default 48, at most 200) as `{items, nextCursor}`; `nextCursor` (opaque, null on the last page) goes back as `cursor`; `400 CURSOR_INVALID`, `400 LIMIT_INVALID` |
+| `GET /api/books/{id}` | One book (`BookDetail`) with `ETag` = its version; `404 BOOK_NOT_FOUND` |
+| `PATCH /api/books/{id}` | Metadata correction, see [book-aggregate.md](book-aggregate.md); optional `If-Match` with the `ETag` of the book |
+| `POST /api/books/{id}/identification` | Runs the identification again for a `FALLBACK` or `PENDING` book, see [catalog-ready-processing.md](catalog-ready-processing.md); `409 BOOK_IDENTIFICATION_NOT_RETRYABLE` |
+| `GET /api/books/{id}/cover?size=full\|thumb` | The PNG cover (fitted into 600 x 1200 px, default `full`) or thumbnail (200 x 400 px), read from PostgreSQL; `400 COVER_SIZE_INVALID`, `404 COVER_NOT_FOUND` (no cover could be rendered). Covers never change: the `ETag` is the id of the stored image, `If-None-Match` gives 304, `Cache-Control: public, max-age=31536000, immutable` |
 | `GET /api/books/{id}/pages` | Printed page labels, see [file-streaming.md](file-streaming.md) |
 | `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file (details: [file-streaming.md](file-streaming.md)) |
 
 `BookDetail` fields: the file facts (id, originalFilename, pageCount, sizeBytes, sha256, createdAt), readiness
-(indexingStatus, catalogReadyAt), identification with provenance (title, subtitle, authors, edition, publisher,
-publicationYear, isbn, language, description, `sources`), tags, the indexing plan (indexingMode, tocPages) and hasCover.
+(indexingStatus, catalogReadyAt, version), identification with provenance (title, subtitle, authors, edition, publisher,
+publicationYear, isbn, language, description, `sources`) and its outcome (identificationState `PENDING`, `IDENTIFIED`,
+`SUPPLIED` or `FALLBACK`, identificationFailure, identificationCallId), tags, the indexing plan (indexingMode, tocPages)
+and hasCover.
 The OpenAPI
 convention (every field required unless `@Schema(nullable = true)`) applies; see
 [../architecture/modules.md](../architecture/modules.md).

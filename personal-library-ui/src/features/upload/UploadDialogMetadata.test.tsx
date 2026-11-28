@@ -3,16 +3,24 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
+import type { UploadMetadata } from '../../api/client'
 import { sampleBook } from '../../test/handlers'
 import { server } from '../../test/server'
 import { UploadDialog } from './UploadDialog'
+
+// Typing into the dialog is slow when several test runs share the CPU; a test that ran out of time must not go on
+// typing into the next test's dialog, so the limit is generous and long values are pasted rather than typed.
+vi.setConfig({ testTimeout: 30_000 })
 
 function renderDialog() {
   render(
     <MantineProvider>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <UploadDialog opened onClose={vi.fn()} />
+        <MemoryRouter>
+          <UploadDialog opened onClose={vi.fn()} />
+        </MemoryRouter>
       </QueryClientProvider>
     </MantineProvider>,
   )
@@ -25,14 +33,35 @@ function tagsInput(label: string): HTMLElement {
   return box
 }
 
-/** The text fields of a multipart body (file parts are skipped); a name may repeat. */
-async function textFields(request: Request): Promise<Map<string, string[]>> {
-  const fields = new Map<string, string[]>()
-  const body = await request.text()
-  for (const match of body.matchAll(/Content-Disposition: form-data; name="([^"]+)"\r\n\r\n([\s\S]*?)\r\n--/g)) {
-    fields.set(match[1]!, [...(fields.get(match[1]!) ?? []), match[2]!])
+interface Part {
+  filename: string | undefined
+  body: string
+}
+
+/** The parts of a multipart body by name. */
+async function partsOf(request: Request): Promise<Map<string, Part>> {
+  const boundary = request.headers.get('content-type')?.match(/boundary=([^;]+)/)?.[1]
+  if (!boundary) throw new Error('Not a multipart request')
+  const parts = new Map<string, Part>()
+  for (const raw of (await request.text()).split('--' + boundary).slice(1)) {
+    if (raw.startsWith('--')) break
+    const separator = raw.indexOf('\r\n\r\n')
+    const head = raw.slice(0, separator)
+    const name = head.match(/name="([^"]+)"/)?.[1]
+    if (name) {
+      parts.set(name, {
+        filename: head.match(/filename="([^"]*)"/)?.[1],
+        body: raw.slice(separator + 4).replace(/\r\n$/, ''),
+      })
+    }
   }
-  return fields
+  return parts
+}
+
+async function metadataOf(request: Request): Promise<{ names: string[]; metadata: UploadMetadata | undefined }> {
+  const parts = await partsOf(request)
+  const metadata = parts.get('metadata')
+  return { names: [...parts.keys()], metadata: metadata ? (JSON.parse(metadata.body) as UploadMetadata) : undefined }
 }
 
 async function choose(user: ReturnType<typeof userEvent.setup>) {
@@ -40,12 +69,18 @@ async function choose(user: ReturnType<typeof userEvent.setup>) {
   await user.upload(input, new File(['%PDF-1.4'], 'ddd.pdf', { type: 'application/pdf' }))
 }
 
+/** Puts text into a field at once, as a paste would. */
+async function paste(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) {
+  await user.click(field)
+  await user.paste(text)
+}
+
 describe('UploadDialog metadata', () => {
-  it('sends title, authors, table of contents pages, tags and indexing mode as form fields', async () => {
-    let form: Map<string, string[]> | undefined
+  it('sends title, authors, table of contents pages, tags and indexing mode as the JSON part metadata', async () => {
+    let sent: Awaited<ReturnType<typeof metadataOf>> | undefined
     server.use(
       http.post('/api/books', async ({ request }) => {
-        form = await textFields(request)
+        sent = await metadataOf(request)
         return HttpResponse.json(sampleBook, { status: 201 })
       }),
     )
@@ -53,26 +88,54 @@ describe('UploadDialog metadata', () => {
     const user = userEvent.setup()
 
     await choose(user)
-    await user.type(screen.getByLabelText('Title'), 'Domain-Driven Design')
-    await user.type(tagsInput('Authors'), 'Eric Evans{Enter}')
-    await user.type(screen.getByLabelText('Table of contents pages'), '5-8, 12')
-    await user.type(tagsInput('Tags'), 'architecture{Enter}design{Enter}')
+    await paste(user, screen.getByLabelText('Title'), 'Domain-Driven Design')
+    await paste(user, tagsInput('Authors'), 'Eric Evans')
+    await user.keyboard('{Enter}')
+    await paste(user, screen.getByLabelText('Table of contents pages'), '5-8, 12')
+    await paste(user, tagsInput('Tags'), 'architecture')
+    await user.keyboard('{Enter}')
+    await paste(user, tagsInput('Tags'), 'design')
+    await user.keyboard('{Enter}')
     await user.selectOptions(screen.getByLabelText('Indexing mode'), 'BATCH')
     await user.click(screen.getByRole('button', { name: 'Upload' }))
 
     expect(await screen.findByTestId('upload-success')).toBeInTheDocument()
-    expect(form?.get('title')?.[0]).toBe('Domain-Driven Design')
-    expect(form?.get('authors')).toEqual(['Eric Evans'])
-    expect(form?.get('tocPages')?.[0]).toBe('5-8, 12')
-    expect(form?.get('tags')).toEqual(['architecture', 'design'])
-    expect(form?.get('indexingMode')?.[0]).toBe('BATCH')
+    expect(sent?.names).toEqual(['file', 'metadata'])
+    expect(sent?.metadata).toEqual({
+      title: 'Domain-Driven Design',
+      authors: ['Eric Evans'],
+      tocPages: '5-8, 12',
+      tags: ['architecture', 'design'],
+      indexingMode: 'BATCH',
+    })
   })
 
-  it('sends only the file and the default mode when nothing else is filled in', async () => {
-    let form: Map<string, string[]> | undefined
+  it('keeps a name with a comma as one author and one tag', async () => {
+    let sent: Awaited<ReturnType<typeof metadataOf>> | undefined
     server.use(
       http.post('/api/books', async ({ request }) => {
-        form = await textFields(request)
+        sent = await metadataOf(request)
+        return HttpResponse.json(sampleBook, { status: 201 })
+      }),
+    )
+    renderDialog()
+    const user = userEvent.setup()
+
+    await choose(user)
+    await user.type(tagsInput('Authors'), 'Knuth, Donald{Enter}')
+    await user.type(tagsInput('Tags'), 'Algorithms, Analysis{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Upload' }))
+
+    await screen.findByTestId('upload-success')
+    expect(sent?.metadata?.authors).toEqual(['Knuth, Donald'])
+    expect(sent?.metadata?.tags).toEqual(['Algorithms, Analysis'])
+  })
+
+  it('sends the file and only the default mode when nothing else is filled in', async () => {
+    let sent: Awaited<ReturnType<typeof metadataOf>> | undefined
+    server.use(
+      http.post('/api/books', async ({ request }) => {
+        sent = await metadataOf(request)
         return HttpResponse.json(sampleBook, { status: 201 })
       }),
     )
@@ -83,8 +146,7 @@ describe('UploadDialog metadata', () => {
     await user.click(screen.getByRole('button', { name: 'Upload' }))
 
     await screen.findByTestId('upload-success')
-    expect([...form!.keys()]).toEqual(['indexingMode']) // the file part is not a text field
-    expect(form?.get('indexingMode')?.[0]).toBe('SYNC')
+    expect(sent?.metadata).toEqual({ indexingMode: 'SYNC' })
   })
 
   it('shows what the library identified after the upload', async () => {
@@ -98,6 +160,27 @@ describe('UploadDialog metadata', () => {
     expect(await screen.findByTestId('upload-identified')).toHaveTextContent(
       'Catalogued as “Domain-Driven Design” by Eric Evans.',
     )
+    expect(screen.queryByTestId('upload-fallback')).not.toBeInTheDocument()
+  })
+
+  it('says so when the book was added but could not be identified', async () => {
+    server.use(
+      http.post('/api/books', () =>
+        HttpResponse.json(
+          { ...sampleBook, identificationState: 'FALLBACK', identificationFailure: 'MODEL_VENDOR_UNAVAILABLE: down' },
+          { status: 201 },
+        ),
+      ),
+    )
+    renderDialog()
+    const user = userEvent.setup()
+
+    await choose(user)
+    await user.click(screen.getByRole('button', { name: 'Upload' }))
+
+    expect(await screen.findByTestId('upload-success')).toBeInTheDocument()
+    expect(screen.getByTestId('upload-fallback')).toHaveTextContent('could not be identified')
+    expect(screen.getByRole('link', { name: 'Open the book' })).toHaveAttribute('href', `/books/${sampleBook.id}`)
   })
 
   it('shows the service detail when the details are rejected', async () => {
@@ -113,7 +196,7 @@ describe('UploadDialog metadata', () => {
     const user = userEvent.setup()
 
     await choose(user)
-    await user.type(screen.getByLabelText('Table of contents pages'), '2-9')
+    await paste(user, screen.getByLabelText('Table of contents pages'), '2-9')
     await user.click(screen.getByRole('button', { name: 'Upload' }))
 
     expect(await screen.findByTestId('upload-error')).toHaveTextContent(

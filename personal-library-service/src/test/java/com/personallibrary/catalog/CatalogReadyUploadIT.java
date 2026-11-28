@@ -1,5 +1,6 @@
 package com.personallibrary.catalog;
 
+import static com.personallibrary.UploadRequests.metadata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -51,6 +52,9 @@ class CatalogReadyUploadIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.catalogReadyAt").isNotEmpty())
                 .andExpect(jsonPath("$.indexingStatus").value("PENDING"))
                 .andExpect(jsonPath("$.indexingMode").value("SYNC"))
+                .andExpect(jsonPath("$.identificationState").value("IDENTIFIED"))
+                .andExpect(jsonPath("$.identificationFailure").doesNotExist())
+                .andExpect(jsonPath("$.identificationCallId").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
         UUID id = UUID.fromString(json.readTree(body).get("id").asText());
 
@@ -63,12 +67,12 @@ class CatalogReadyUploadIT extends AbstractIntegrationTest {
                 .containsEntry("prompt_id", "catalog/identify-book").containsEntry("status", "SUCCEEDED");
 
         // Both cover images are stored in PostgreSQL.
-        assertThat(jdbc.sql("SELECT count(*) FROM book_image WHERE book_id = :id AND length(data) > 0")
+        assertThat(jdbc.sql("SELECT count(*) FROM book_image WHERE book_id = :id AND length(bytes) > 0")
                 .param("id", id).query(Integer.class).single()).isEqualTo(2);
 
         // The grid lists it with title and authors.
         JsonNode cards = json.readTree(mvc.perform(get("/api/books")).andExpect(status().isOk()).andReturn()
-                .getResponse().getContentAsString());
+                .getResponse().getContentAsString()).get("items");
         JsonNode card = null;
         for (JsonNode c : cards) {
             if (c.get("id").asText().equals(id.toString())) {
@@ -88,7 +92,8 @@ class CatalogReadyUploadIT extends AbstractIntegrationTest {
         byte[] second = TestPdfFactory.withText("shared-2-" + System.nanoTime(), "T2", author, "two");
         for (byte[] pdf : List.of(first, second)) {
             mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "x.pdf", "application/pdf", pdf))
-                            .param("title", "Given Title").param("authors", author))
+                            .file(metadata(json.writeValueAsString(Map.of("title", "Given Title", "authors",
+                                    List.of(author))))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.authors[0].name").value(author));
         }

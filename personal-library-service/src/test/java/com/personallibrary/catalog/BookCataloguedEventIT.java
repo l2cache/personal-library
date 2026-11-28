@@ -1,5 +1,6 @@
 package com.personallibrary.catalog;
 
+import static com.personallibrary.UploadRequests.metadata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -33,7 +34,7 @@ class BookCataloguedEventIT extends AbstractIntegrationTest {
     void theEventIsPublishedWithTheBookAndItsPublicationCompletes() throws Exception {
         String body = mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "event.pdf",
                         "application/pdf", TestPdfFactory.pdf(1, "event-" + System.nanoTime())))
-                        .param("indexingMode", "BATCH"))
+                        .file(metadata("{\"indexingMode\": \"BATCH\"}")))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         UUID id = UUID.fromString(json.readTree(body).get("id").asText());
 
@@ -51,7 +52,8 @@ class BookCataloguedEventIT extends AbstractIntegrationTest {
         String marker = "rejected-event-" + System.nanoTime();
         int before = jdbc.sql("SELECT count(*) FROM event_publication").query(Integer.class).single();
         mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "event.pdf", "application/pdf",
-                        TestPdfFactory.pdf(1, marker))).param("tocPages", "4-9"))
+                        TestPdfFactory.pdf(1, marker)))
+                        .file(metadata("{\"tocPages\": \"4-9\"}")))
                 .andExpect(status().isBadRequest());
         assertThat(jdbc.sql("SELECT count(*) FROM event_publication").query(Integer.class).single())
                 .isEqualTo(before);

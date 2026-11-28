@@ -259,7 +259,16 @@ abstract class SpringAiGenerationVendor implements GenerationVendor {
         if (request.system() != null && !request.system().isEmpty()) {
             messages.add(new SystemMessage(request.system()));
         }
-        messages.add(new UserMessage(request.user()));
+        if (request.attachments().isEmpty()) {
+            messages.add(new UserMessage(request.user()));
+        } else {
+            List<org.springframework.ai.content.Media> media = request.attachments().stream()
+                    .map(a -> new org.springframework.ai.content.Media(
+                            org.springframework.util.MimeTypeUtils.parseMimeType(a.mediaType()),
+                            new org.springframework.core.io.ByteArrayResource(a.data())))
+                    .toList();
+            messages.add(UserMessage.builder().text(request.user()).media(media).build());
+        }
         return messages;
     }
 

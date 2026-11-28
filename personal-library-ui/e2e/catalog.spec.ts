@@ -26,7 +26,8 @@ const cardOf = (page: Page, text: string) => page.getByTestId('book-card').filte
 
 test('a book uploaded with title, author and details appears in the grid with its cover', async ({ page }) => {
   const title = unique('Catalogued Book')
-  const author = `Author ${unique('a')}`
+  // A comma belongs to the name: it is one author, not two.
+  const author = `${unique('Author')}, Jr.`
   await openUpload(page, `${unique('catalog')}.pdf`)
   await page.getByLabel('Title', { exact: true }).fill(title)
   await addTags(page, 'Authors', [author])

@@ -1,8 +1,11 @@
 package com.personallibrary.catalog;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import com.personallibrary.catalog.internal.TagRepository;
@@ -10,7 +13,7 @@ import com.personallibrary.catalog.internal.TagRepository;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** Finds or creates tags by normalised (case-insensitive) name. Safe under concurrent uploads. */
+/** Finds or creates tags by normalised (case-insensitive) name; upserts in name order like {@link AuthorDirectory}. */
 @Component
 class TagDirectory {
 
@@ -22,12 +25,19 @@ class TagDirectory {
         this.tags = tags;
     }
 
-    /** The tag ids for {@code names} (no repeats); unknown names create tags with the given origin. */
+    /** The tag ids for {@code names} (no repeats, in the order of the names); unknown names create tags. */
     Set<UUID> resolve(List<String> names, TagSource origin) {
-        Set<UUID> ids = new LinkedHashSet<>();
+        Map<String, Tag> byKey = new TreeMap<>();
+        List<String> order = new java.util.ArrayList<>();
         for (String name : names) {
             Tag candidate = Tag.create(name, origin);
-            ids.add(jdbc.sql("""
+            if (byKey.putIfAbsent(candidate.normalizedName(), candidate) == null) {
+                order.add(candidate.normalizedName());
+            }
+        }
+        Map<String, UUID> ids = new HashMap<>();
+        for (Tag candidate : byKey.values()) {
+            ids.put(candidate.normalizedName(), jdbc.sql("""
                     INSERT INTO tag (id, name, normalized_name, origin)
                     VALUES (:id, :name, :normalized, :origin)
                     ON CONFLICT (normalized_name) DO UPDATE SET normalized_name = EXCLUDED.normalized_name
@@ -36,7 +46,9 @@ class TagDirectory {
                     .param("normalized", candidate.normalizedName()).param("origin", origin.name())
                     .query(UUID.class).single());
         }
-        return ids;
+        Set<UUID> result = new LinkedHashSet<>();
+        order.forEach(key -> result.add(ids.get(key)));
+        return result;
     }
 
     List<Tag> find(Iterable<UUID> ids) {

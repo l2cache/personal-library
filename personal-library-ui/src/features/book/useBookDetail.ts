@@ -6,11 +6,26 @@ export function useBookDetail(bookId: string) {
   return useQuery({ queryKey: ['books', bookId], queryFn: () => api.book(bookId) })
 }
 
-/** Corrects metadata; the answer replaces the cached book and the library grid is refreshed. */
-export function useUpdateBook(bookId: string) {
+/**
+ * Corrects metadata; the answer replaces the cached book and the library grid is refreshed. The correction names the
+ * version of the book it was made on, so one made on a stale page is refused instead of overwriting a newer one.
+ */
+export function useUpdateBook(bookId: string, version: number) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (patch: BookPatch) => api.updateBook(bookId, patch),
+    mutationFn: (patch: BookPatch) => api.updateBook(bookId, patch, version),
+    onSuccess: async (book) => {
+      queryClient.setQueryData(['books', bookId], book)
+      await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })
+    },
+  })
+}
+
+/** Runs the identification again for a book the model could not identify; the answer replaces the cached book. */
+export function useRetryIdentification(bookId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.retryIdentification(bookId),
     onSuccess: async (book) => {
       queryClient.setQueryData(['books', bookId], book)
       await queryClient.invalidateQueries({ queryKey: ['books'], exact: true })

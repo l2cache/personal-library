@@ -37,7 +37,10 @@ class PdfExtractor {
     static final int FIRST_PAGES = 6;
     static final int LAST_PAGES = 4;
     static final int COVER_WIDTH = 600;
+    /** A page is rendered into at most {@value #COVER_WIDTH} x {@value #COVER_MAX_HEIGHT} px, whatever its shape. */
+    static final int COVER_MAX_HEIGHT = 1200;
     static final int THUMBNAIL_WIDTH = 200;
+    static final int THUMBNAIL_MAX_HEIGHT = 400;
     /** Upper bound of the text kept per block; enough for a title page, copyright page and contents. */
     static final int MAX_TEXT_CHARS = 12_000;
 
@@ -65,8 +68,9 @@ class PdfExtractor {
             try {
                 BufferedImage page = render(document);
                 cover = encode(page);
-                thumbnail = encode(scaleTo(page, THUMBNAIL_WIDTH));
-            } catch (IOException | RuntimeException e) {
+                thumbnail = encode(fit(page, THUMBNAIL_WIDTH, THUMBNAIL_MAX_HEIGHT));
+            } catch (IOException | RuntimeException | OutOfMemoryError | LinkageError e) {
+                // A page that cannot be rendered (no fonts, pathological size, broken content) only costs the cover.
                 log.warn("The first page of {} could not be rendered, the book gets no cover: {}", pdf.getFileName(),
                         e.toString());
             }
@@ -87,18 +91,33 @@ class PdfExtractor {
         }
     }
 
-    /** Page 1 at {@value #COVER_WIDTH} px wide (the crop box decides the width, rotation included). */
+    /**
+     * Page 1 scaled to fit {@value #COVER_WIDTH} x {@value #COVER_MAX_HEIGHT} px, keeping the aspect ratio (the crop
+     * box decides the size, rotation included). The scale is computed before anything is allocated, so the image never
+     * exceeds that bound, however long or wide the page is.
+     */
     private static BufferedImage render(PDDocument document) throws IOException {
         PDPage page = document.getPage(0);
         PDRectangle box = page.getCropBox();
         int rotation = Math.floorMod(page.getRotation(), 360);
         float width = rotation == 90 || rotation == 270 ? box.getHeight() : box.getWidth();
-        float scale = width > 0 ? COVER_WIDTH / width : 1f;
+        float height = rotation == 90 || rotation == 270 ? box.getWidth() : box.getHeight();
+        if (!(width > 0) || !(height > 0) || Float.isInfinite(width) || Float.isInfinite(height)) {
+            throw new IOException("The first page has no usable size: " + width + " x " + height + " pt");
+        }
+        float scale = Math.min(COVER_WIDTH / width, COVER_MAX_HEIGHT / height);
         return new PDFRenderer(document).renderImage(0, scale, ImageType.RGB);
     }
 
-    private static BufferedImage scaleTo(BufferedImage source, int width) {
-        int height = Math.max(1, Math.round(source.getHeight() * (width / (float) source.getWidth())));
+    /** The image scaled down (never up) to fit the box, aspect ratio kept, at least 1 px each way. */
+    private static BufferedImage fit(BufferedImage source, int maxWidth, int maxHeight) {
+        double factor = Math.min(1.0, Math.min(maxWidth / (double) source.getWidth(),
+                maxHeight / (double) source.getHeight()));
+        if (factor >= 1.0) {
+            return source;
+        }
+        int width = Math.max(1, (int) Math.round(source.getWidth() * factor));
+        int height = Math.max(1, (int) Math.round(source.getHeight() * factor));
         BufferedImage target = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
         var g = target.createGraphics();
         try {

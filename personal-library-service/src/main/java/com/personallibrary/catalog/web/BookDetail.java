@@ -10,6 +10,7 @@ import com.personallibrary.catalog.Book;
 import com.personallibrary.catalog.BookService.BookTagView;
 import com.personallibrary.catalog.BookService.BookView;
 import com.personallibrary.catalog.FieldSource;
+import com.personallibrary.catalog.IdentificationState;
 import com.personallibrary.catalog.IdentField;
 import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.catalog.IndexingStatus;
@@ -22,14 +23,22 @@ import io.swagger.v3.oas.annotations.media.Schema;
 /**
  * A book as the API presents it. {@code sources} names the provenance of each identification field that has a value
  * (keys: TITLE, SUBTITLE, AUTHORS, EDITION, PUBLISHER, YEAR, ISBN, LANGUAGE, DESCRIPTION).
+ *
+ * @param version               the optimistic-locking version; send it back as {@code If-Match} when correcting
+ * @param catalogReadyAt        null while the identification is pending
+ * @param identificationState   how identification ended; {@code FALLBACK} means the model could not identify the book
+ * @param identificationFailure why the model could not identify the book, set for {@code FALLBACK}
+ * @param identificationCallId  the {@code llm_call} of the last identification attempt
  */
 public record BookDetail(UUID id, String originalFilename, int pageCount, long sizeBytes, String sha256,
-        IndexingStatus indexingStatus, Instant createdAt, Instant catalogReadyAt, String title,
+        IndexingStatus indexingStatus, Instant createdAt, @Schema(nullable = true) Instant catalogReadyAt, String title,
         @Schema(nullable = true) String subtitle, List<AuthorRef> authors, @Schema(nullable = true) String edition,
         @Schema(nullable = true) String publisher, @Schema(nullable = true) Integer publicationYear,
         @Schema(nullable = true) String isbn, @Schema(nullable = true) String language,
         @Schema(nullable = true) String description, Map<String, FieldSource> sources, List<TagRef> tags,
-        IndexingMode indexingMode, List<PageRange> tocPages, boolean hasCover) {
+        IndexingMode indexingMode, List<PageRange> tocPages, boolean hasCover, long version,
+        IdentificationState identificationState, @Schema(nullable = true) String identificationFailure,
+        @Schema(nullable = true) UUID identificationCallId) {
 
     public record AuthorRef(UUID id, String name) {
     }
@@ -51,11 +60,13 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
         return new BookDetail(book.id(), book.originalFilename(), book.pageCount(), file.sizeBytes(),
                 file.sha256(), book.indexingStatus(), book.createdAt(), book.catalogReadyAt(),
                 identification.title(), identification.subtitle(),
-                view.authors().stream().map(a -> new AuthorRef(a.id(), a.name())).toList(), identification.edition(),
+                view.authors().stream().map(a -> new AuthorRef(a.id(), a.displayName())).toList(), identification.edition(),
                 identification.publisher(), identification.publicationYear(), identification.isbn(),
                 identification.language(), identification.description(), sources,
                 view.tags().stream().map(BookDetail::tag).toList(), book.indexingMode(),
-                PageRange.parse(book.tocPages()), view.hasCover());
+                PageRange.parse(book.tocPages()), view.hasCover(), book.version(),
+                book.identificationStatus().state(), book.identificationStatus().failure(),
+                book.identificationStatus().callId());
     }
 
     private static TagRef tag(BookTagView t) {

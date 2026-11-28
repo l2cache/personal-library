@@ -3,6 +3,8 @@ import type { components } from './schema'
 export type SystemInfo = components['schemas']['SystemInfo']
 export type BookDetail = components['schemas']['BookDetail']
 export type BookCard = components['schemas']['BookCardResponse']
+export type BookCardPage = components['schemas']['BookCardPageResponse']
+export type IdentificationState = BookDetail['identificationState']
 export type BookPatch = components['schemas']['BookPatch']
 export type FieldSource = BookDetail['sources'][string]
 export type PageLabels = components['schemas']['PageLabelsResponse']
@@ -15,14 +17,17 @@ export type LlmCallPage = components['schemas']['LlmCallPage']
 export type LlmCallSummary = components['schemas']['LlmCallSummary']
 export type LlmCallDetail = components['schemas']['LlmCallDetail']
 
-/** What the owner can supply with an upload besides the file; empty values are not sent. */
-export interface UploadMetadata {
-  title?: string
-  authors?: string[]
-  /** PDF page ranges of the table of contents, for example "5-8, 12". */
-  tocPages?: string
-  tags?: string[]
-  indexingMode?: 'SYNC' | 'BATCH'
+/**
+ * What the owner can supply with an upload besides the file (the JSON part `metadata`); empty values are not sent.
+ * `tocPages` are PDF page ranges of the table of contents, for example "5-8, 12".
+ */
+export type UploadMetadata = components['schemas']['UploadMetadata']
+
+/** Callbacks of an upload: bytes sent (0 to 1), all bytes sent (the service now identifies the book), cancellation. */
+export interface UploadCallbacks {
+  onProgress?: (fraction: number) => void
+  onSent?: () => void
+  signal?: AbortSignal
 }
 
 /** Filters of the call-log list; empty values are not sent. */
@@ -85,16 +90,14 @@ async function getJson<T>(path: string): Promise<T> {
 }
 
 /**
- * Uploads a PDF as multipart form data. XMLHttpRequest is used instead of fetch because it reports upload progress
- * (a fraction between 0 and 1). Aborting `signal` cancels the request (rejects with code `UPLOAD_CANCELLED`); the
- * service then rolls its transaction back and keeps nothing.
+ * Uploads a PDF as multipart form data: the part `file` and, when there is anything to say, the JSON part `metadata`.
+ * XMLHttpRequest is used instead of fetch because it reports upload progress. Aborting `signal` cancels the request
+ * (rejects with code `UPLOAD_CANCELLED`); while the bytes are still being sent the service keeps nothing. Once
+ * `onSent` has been called the book is stored and identification runs on the service: cancelling then does not undo
+ * the upload.
  */
-function uploadBook(
-  file: File,
-  metadata: UploadMetadata = {},
-  onProgress?: (fraction: number) => void,
-  signal?: AbortSignal,
-): Promise<BookDetail> {
+function uploadBook(file: File, metadata: UploadMetadata = {}, callbacks: UploadCallbacks = {}): Promise<BookDetail> {
+  const { onProgress, onSent, signal } = callbacks
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     const cancelled = () => new ApiProblem(0, 'UPLOAD_CANCELLED', 'The upload was cancelled')
@@ -111,6 +114,7 @@ function uploadBook(
         onProgress?.(event.loaded / event.total)
       }
     }
+    request.upload.onload = () => onSent?.()
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) {
         resolve(JSON.parse(request.responseText) as BookDetail)
@@ -121,19 +125,31 @@ function uploadBook(
     request.onerror = () => reject(new ApiProblem(0, 'NETWORK_ERROR', 'The service could not be reached'))
     const form = new FormData()
     form.append('file', file)
-    if (metadata.title?.trim()) form.append('title', metadata.title.trim())
-    for (const author of metadata.authors ?? []) form.append('authors', author)
-    if (metadata.tocPages?.trim()) form.append('tocPages', metadata.tocPages.trim())
-    for (const tag of metadata.tags ?? []) form.append('tags', tag)
-    if (metadata.indexingMode) form.append('indexingMode', metadata.indexingMode)
+    const supplied = cleanMetadata(metadata)
+    if (Object.keys(supplied).length > 0) {
+      form.append('metadata', new Blob([JSON.stringify(supplied)], { type: 'application/json' }), 'metadata.json')
+    }
     request.send(form)
   })
 }
 
-async function sendJson<T>(method: string, path: string, body: unknown): Promise<T> {
+/** The metadata without blank values; names are kept as typed (a comma does not split them). */
+function cleanMetadata(metadata: UploadMetadata): UploadMetadata {
+  const supplied: UploadMetadata = {}
+  if (metadata.title?.trim()) supplied.title = metadata.title.trim()
+  const authors = (metadata.authors ?? []).map((a) => a.trim()).filter(Boolean)
+  if (authors.length > 0) supplied.authors = authors
+  if (metadata.tocPages?.trim()) supplied.tocPages = metadata.tocPages.trim()
+  const tags = (metadata.tags ?? []).map((t) => t.trim()).filter(Boolean)
+  if (tags.length > 0) supplied.tags = tags
+  if (metadata.indexingMode) supplied.indexingMode = metadata.indexingMode
+  return supplied
+}
+
+async function sendJson<T>(method: string, path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   })
   if (!response.ok) {
@@ -168,18 +184,31 @@ export function bookFileUrl(id: string, download = false): string {
   return `/api/books/${id}/file${download ? '?download=true' : ''}`
 }
 
-/** The cover (600 px wide) or its thumbnail (200 px wide) of a book. */
-export function bookCoverUrl(id: string, size: 'cover' | 'thumbnail' = 'cover'): string {
+/** The cover (at most 600 x 1200 px) or its thumbnail (at most 200 x 400 px) of a book; both never change. */
+export function bookCoverUrl(id: string, size: 'full' | 'thumb' = 'full'): string {
   return `/api/books/${id}/cover?size=${size}`
 }
 
+function booksUrl(cursor: string | null, limit: number): string {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (cursor) params.set('cursor', cursor)
+  return `/api/books?${params.toString()}`
+}
+
+/** How many books the grid loads at a time. */
+export const BOOKS_PAGE_SIZE = 48
+
 export const api = {
   systemInfo: () => getJson<SystemInfo>('/api/system/info'),
-  books: () => getJson<BookCard[]>('/api/books'),
+  books: (cursor: string | null = null, limit = BOOKS_PAGE_SIZE) => getJson<BookCardPage>(booksUrl(cursor, limit)),
   book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   uploadBook,
-  updateBook: (id: string, patch: BookPatch) => sendJson<BookDetail>('PATCH', `/api/books/${id}`, patch),
+  /** `version` is the version of the book the correction is based on; the service refuses it when the book moved on. */
+  updateBook: (id: string, patch: BookPatch, version?: number) =>
+    sendJson<BookDetail>('PATCH', `/api/books/${id}`, patch, version === undefined ? {} : { 'If-Match': `"${version}"` }),
+  /** Runs the identification again for a book whose last attempt fell back. */
+  retryIdentification: (id: string) => sendJson<BookDetail>('POST', `/api/books/${id}/identification`, {}),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),

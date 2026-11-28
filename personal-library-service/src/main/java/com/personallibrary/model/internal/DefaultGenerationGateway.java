@@ -19,6 +19,7 @@ import com.personallibrary.model.Effort;
 import com.personallibrary.model.GenerationGateway;
 import com.personallibrary.model.GenerationResult;
 import com.personallibrary.model.GenerationTool;
+import com.personallibrary.model.MediaAttachment;
 import com.personallibrary.model.ModelCapabilities;
 import com.personallibrary.model.ModelCatalog;
 import com.personallibrary.model.ModelException;
@@ -169,10 +170,24 @@ class DefaultGenerationGateway implements GenerationGateway {
             throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_CAPABILITY_MISSING",
                     resolved.model() + " does not support tools");
         }
+        List<MediaAttachment> attachments = call.attachments();
+        if (!attachments.isEmpty()) {
+            // The log keeps what was attached (type, size, SHA-256, source), never the bytes.
+            entry.request.put("attachments", attachments.stream().map(MediaAttachment::describe).toList());
+            if (!caps.vision()) {
+                List<Object> ignored = new ArrayList<>();
+                if (entry.parameters.get("ignored") instanceof List<?> previous) {
+                    ignored.addAll(previous);
+                }
+                ignored.add("attachments: " + resolved.model() + " has no image input");
+                entry.parameter("ignored", ignored);
+                attachments = List.of();
+            }
+        }
         GenerationVendor vendor = vendors.generation(resolved.vendor());
         GenerationVendor.Request vendorRequest = new GenerationVendor.Request(doc.id(), call.variables(),
                 resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema, tools,
-                maxRounds);
+                maxRounds, attachments);
 
         Instant vendorStarted = Instant.now();
         GenerationVendor.Response response = callVendor(vendor, vendorRequest, sink, entry, started);

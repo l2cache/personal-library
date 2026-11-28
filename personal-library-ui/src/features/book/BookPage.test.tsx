@@ -33,7 +33,7 @@ describe('BookPage', () => {
     expect(screen.getByTestId('book-page-authors')).toHaveTextContent('Eric Evans')
     expect(screen.getByRole('img', { name: 'Cover of Domain-Driven Design' })).toHaveAttribute(
       'src',
-      `/api/books/${sampleBook.id}/cover?size=cover`,
+      `/api/books/${sampleBook.id}/cover?size=full`,
     )
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Catalogued · indexing pending')
     expect(screen.getByLabelText(/^Title/)).toHaveValue('Domain-Driven Design')
@@ -74,6 +74,71 @@ describe('BookPage', () => {
     expect(sent).toEqual({ title: 'DDD' })
     await waitFor(() => expect(screen.getByTestId('book-page-title')).toHaveTextContent('DDD'))
     expect(within(screen.getByTestId('metadata-form')).getByText('Entered by you')).toBeInTheDocument()
+  })
+
+  it('sends the version of the book it loaded as If-Match', async () => {
+    let ifMatch: string | null = null
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json({ ...sampleBook, version: 7 })),
+      http.patch(`/api/books/${sampleBook.id}`, ({ request }) => {
+        ifMatch = request.headers.get('If-Match')
+        return HttpResponse.json({ ...sampleBook, version: 8 })
+      }),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Publisher'), '!')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await screen.findByTestId('metadata-saved')
+    expect(ifMatch).toBe('"7"')
+  })
+
+  it('tells the owner when the book changed since the page was loaded', async () => {
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(sampleBook)),
+      http.patch(`/api/books/${sampleBook.id}`, () =>
+        HttpResponse.json(
+          { status: 412, code: 'BOOK_VERSION_CONFLICT', detail: 'The book was changed since you loaded it' },
+          { status: 412, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('Publisher'), '!')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByTestId('metadata-error')).toHaveTextContent('changed since you loaded it')
+  })
+
+  it('offers a retry for a book the model could not identify and shows the result', async () => {
+    const fallback = {
+      ...sampleBook,
+      identificationState: 'FALLBACK' as const,
+      identificationFailure: 'MODEL_VENDOR_UNAVAILABLE: The vendor is down',
+      sources: { TITLE: 'FILENAME' as const },
+    }
+    server.use(
+      http.get(`/api/books/${sampleBook.id}`, () => HttpResponse.json(fallback)),
+      http.post(`/api/books/${sampleBook.id}/identification`, () => HttpResponse.json(sampleBook)),
+    )
+    renderPage()
+    const user = userEvent.setup()
+
+    expect(await screen.findByTestId('identification-alert')).toHaveTextContent('was not identified')
+    expect(screen.getByTestId('identification-failure')).toHaveTextContent('The vendor is down')
+    expect(screen.getByTestId('identification-badge')).toHaveTextContent('Not identified')
+    expect(screen.getByRole('link', { name: 'Failed call' })).toHaveAttribute(
+      'href',
+      `/system/llm-calls/${sampleBook.identificationCallId}`,
+    )
+    await user.click(screen.getByRole('button', { name: 'Retry identification' }))
+
+    await waitFor(() => expect(screen.queryByTestId('identification-alert')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('identification-badge')).not.toBeInTheDocument()
   })
 
   it('does not allow saving an empty title', async () => {

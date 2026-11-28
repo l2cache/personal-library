@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
-/** Logs {@link BookCatalogued}; the processing pipeline will react to the same event. */
+/** Logs {@link BookCatalogued}. */
 @Component
 class BookCataloguedLogger {
 

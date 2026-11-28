@@ -5,17 +5,20 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
 ## Code locations
 
 - `features/library/LibraryPage.tsx` - "Add book" button, loading/error/empty states ("No books yet"), the grid;
-  `LibraryGrid.tsx` - the cards; `useBooks.ts` - query `['books']` (`GET /api/books`).
-- `shared/BookCover.tsx` - the cover image from `/api/books/{id}/cover?size=` (`thumbnail` in the grid, `cover` on the
-  book page) or, when the service has no cover (`hasCover=false`), a placeholder showing the title.
+  `LibraryGrid.tsx` - the cards; `useBooks.ts` - infinite query `['books']` (`GET /api/books?cursor=&limit=48`, pages of
+  `{items, nextCursor}`).
+- `shared/BookCover.tsx` - the cover image from `/api/books/{id}/cover?size=` (`thumb` in the grid, `full` on the
+  book page; covers never change, so the browser caches them) or, when the service has no cover (`hasCover=false`), a placeholder showing the title.
 - `shared/ReadinessBadge.tsx` - "Catalogued · indexing pending" (yellow) for a catalogued book whose indexing status is
-  `PENDING`, "Processing" when it is not catalog-ready.
+  `PENDING`, "Processing" when it is not catalog-ready, plus "Not identified" (orange) when the model could not identify
+  the book (`identificationState` `FALLBACK`).
 - Tests: `LibraryGrid.test.tsx`, `LibraryPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
 
 ## Behaviour
 
 - The page shows what `GET /api/books` returns: the service lists only catalog-ready books, so there is no "processing"
-  card; the badge handles the state anyway.
+  card; the badge handles the state anyway. It loads 48 books and a "Load more" button appears while the service reports a
+  `nextCursor`; the pages are flattened into one grid.
 - A card (`data-testid="book-card"`, grid `data-testid="book-grid"`) has the cover and the title (both link to
   `/books/:id`, the book page), the authors (`data-testid="book-authors"`, "Author unknown" when none), the readiness
   badge and the links "Read" (`/books/:id/read`, see [reader.md](reader.md)) and "Download"

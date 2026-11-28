@@ -54,7 +54,8 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
                     "No stub responder for prompt " + request.promptId());
         }
         String text = responder.respond(new StubResponder.Request(request.promptId(), request.variables(),
-                request.system(), request.user(), request.outputSchemaJson(), request.tools()));
+                request.system(), request.user(), request.outputSchemaJson(), request.tools(),
+                request.attachments()));
         int in = estimateTokens(request.system()) + estimateTokens(request.user());
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("model", MODEL);

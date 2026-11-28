@@ -66,4 +66,32 @@ class IdentifyBookLiveTest extends AbstractIntegrationTest {
         assertThat(book.get("authors").get(0).get("name").asText()).contains("Evans");
         assertThat(book.get("sources").get("TITLE").asText()).isEqualTo("MODEL");
     }
+
+    @Test
+    void theRealModelReadsTheTitleFromTheCoverImageOfAPdfWithoutText() throws Exception {
+        byte[] pdf = TestPdfFactory.scanned("live-scan-" + System.nanoTime(), "Domain-Driven Design",
+                "Tackling Complexity in the Heart of Software", "Eric Evans");
+
+        String body = mvc.perform(multipart("/api/books").file(new MockMultipartFile("file", "scan0043.pdf",
+                        "application/pdf", pdf)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        JsonNode book = json.readTree(body);
+        UUID id = UUID.fromString(book.get("id").asText());
+
+        Map<String, Object> call = jdbc.sql("""
+                SELECT vendor, model, status, input_tokens, output_tokens,
+                       request -> 'attachments' -> 0 ->> 'mediaType' AS media_type,
+                       request -> 'attachments' -> 0 ->> 'source' AS source
+                FROM llm_call WHERE book_id = :id""").param("id", id).query().singleRow();
+        System.out.println("LIVE identify (image only): state=" + book.get("identificationState") + " title='"
+                + book.get("title").asText() + "' authors=" + book.get("authors") + " sources="
+                + book.get("sources") + " call=" + call);
+
+        assertThat(call).containsEntry("status", "SUCCEEDED").containsEntry("vendor", "anthropic")
+                .containsEntry("media_type", "image/png").containsEntry("source", "book:" + id + "/COVER");
+        assertThat(book.get("identificationState").asText()).isEqualTo("IDENTIFIED");
+        assertThat(book.get("title").asText().toLowerCase()).contains("domain");
+        assertThat(book.get("authors").get(0).get("name").asText()).contains("Evans");
+        assertThat(book.get("sources").get("TITLE").asText()).isEqualTo("MODEL");
+    }
 }

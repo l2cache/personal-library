@@ -12,7 +12,7 @@ export function LibraryGrid({ books }: { books: BookCard[] }) {
         <Card key={book.id} withBorder padding="sm" data-testid="book-card">
           <Stack gap="xs" h="100%">
             <Link to={`/books/${book.id}`} aria-label={`Open ${book.title}`}>
-              <BookCover bookId={book.id} title={book.title} hasCover={book.hasCover} size="thumbnail" />
+              <BookCover bookId={book.id} title={book.title} hasCover={book.hasCover} size="thumb" />
             </Link>
             <Anchor component={Link} to={`/books/${book.id}`} fw={600} lineClamp={2} data-testid="book-title">
               {book.title}
@@ -20,7 +20,11 @@ export function LibraryGrid({ books }: { books: BookCard[] }) {
             <Text size="sm" c="dimmed" lineClamp={2} data-testid="book-authors">
               {book.authors.length > 0 ? book.authors.join(', ') : 'Author unknown'}
             </Text>
-            <ReadinessBadge catalogReadyAt={book.catalogReadyAt} indexingStatus={book.indexingStatus} />
+            <ReadinessBadge
+              catalogReadyAt={book.catalogReadyAt}
+              indexingStatus={book.indexingStatus}
+              identificationState={book.identificationState}
+            />
             <Group gap="md" mt="auto" wrap="nowrap">
               <Anchor component={Link} to={`/books/${book.id}/read`} size="sm" aria-label={`Read ${book.title}`}>
                 Read

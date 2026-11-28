@@ -6,11 +6,11 @@ interface BookCoverProps {
   title: string
   /** False when the service could not render the first page; a placeholder with the title is shown instead. */
   hasCover: boolean
-  size?: 'cover' | 'thumbnail'
+  size?: 'full' | 'thumb'
 }
 
 /** The cover image of a book (page 1 of its PDF), or a placeholder bearing the title. */
-export function BookCover({ bookId, title, hasCover, size = 'cover' }: BookCoverProps) {
+export function BookCover({ bookId, title, hasCover, size = 'full' }: BookCoverProps) {
   if (!hasCover) {
     return (
       <Paper withBorder radius="sm" p="sm" style={{ aspectRatio: '3 / 4' }} data-testid="book-cover-placeholder">

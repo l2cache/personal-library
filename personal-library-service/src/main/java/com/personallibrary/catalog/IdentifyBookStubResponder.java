@@ -27,7 +27,8 @@ class IdentifyBookStubResponder implements StubResponder {
 
     @Override
     public String respond(Request request) {
-        String filename = String.valueOf(request.variables().get("filename"));
+        // the prompt variable is a JSON string literal
+        String filename = literal(String.valueOf(request.variables().get("filename")));
         String stem = filename.replaceFirst("(?i)\\.pdf$", "");
         Map<String, Object> answer = new java.util.LinkedHashMap<>();
         answer.put("title", stem);
@@ -38,7 +39,16 @@ class IdentifyBookStubResponder implements StubResponder {
         answer.put("year", 2020);
         answer.put("isbn", null);
         answer.put("language", "en");
-        answer.put("description", "A book identified by the stub model from " + filename + ".");
+        String source = request.attachments().isEmpty() ? filename : "the cover image of " + filename;
+        answer.put("description", "A book identified by the stub model from " + source + ".");
         return json.writeValueAsString(answer);
+    }
+
+    private String literal(String value) {
+        try {
+            return json.readValue(value, String.class);
+        } catch (RuntimeException e) {
+            return value;
+        }
     }
 }

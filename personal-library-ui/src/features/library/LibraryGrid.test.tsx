@@ -22,7 +22,7 @@ describe('LibraryGrid', () => {
     const card = screen.getByTestId('book-card')
     expect(within(card).getByRole('img', { name: 'Cover of Domain-Driven Design' })).toHaveAttribute(
       'src',
-      `/api/books/${sampleCard.id}/cover?size=thumbnail`,
+      `/api/books/${sampleCard.id}/cover?size=thumb`,
     )
     expect(within(card).getByRole('link', { name: 'Domain-Driven Design' })).toHaveAttribute(
       'href',
@@ -47,6 +47,14 @@ describe('LibraryGrid', () => {
     expect(within(card).getByTestId('book-cover-placeholder')).toHaveTextContent('Domain-Driven Design')
     expect(within(card).queryByRole('img')).not.toBeInTheDocument()
     expect(within(card).getByTestId('book-authors')).toHaveTextContent('Author unknown')
+  })
+
+  it('flags a book the model could not identify', () => {
+    renderGrid([{ ...sampleCard, identificationState: 'FALLBACK' }, { ...sampleCard, id: 'other' }])
+
+    const [fallback, identified] = screen.getAllByTestId('book-card')
+    expect(within(fallback!).getByTestId('identification-badge')).toHaveTextContent('Not identified')
+    expect(within(identified!).queryByTestId('identification-badge')).not.toBeInTheDocument()
   })
 
   it('renders one card per book', () => {

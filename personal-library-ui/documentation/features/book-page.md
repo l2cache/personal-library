@@ -8,8 +8,9 @@
 - `BookPage.tsx` - layout, loading and "Book not found" states; `routes.tsx` - the route (a `Feature`, registered in
   `app/routes.tsx`).
 - `MetadataForm.tsx` - the editable fields and the Save button; `patchOf` builds the PATCH body from what changed.
-- `useBookDetail.ts` - `useBookDetail` (query `['books', bookId]`, shared with the reader) and `useUpdateBook`
-  (`PATCH /api/books/{id}`; the answer replaces the cached book and refreshes the grid).
+- `useBookDetail.ts` - `useBookDetail` (query `['books', bookId]`, shared with the reader), `useUpdateBook`
+  (`PATCH /api/books/{id}` with `If-Match` = the version of the loaded book; the answer replaces the cached book and
+  refreshes the grid) and `useRetryIdentification` (`POST /api/books/{id}/identification`).
 - `provenance.ts` - the text under each field: "Entered by you", "Identified by the model", "From the PDF properties",
   "From the file name".
 - `bookPageSections.ts` - the registry of sections other features contribute; `features/reader/bookPageSection.tsx`
@@ -24,7 +25,11 @@
 - The form edits title, subtitle, authors, edition, publisher, year, ISBN, language, description and the owner's tags.
   Save is enabled only when something changed and the title is not empty; it sends only the changed fields. An emptied
   optional field is sent as an empty string and the service clears it. After saving, the fields show "Entered by you".
-  Model tags are not shown in the editable tag list.
+  Model tags are not shown in the editable tag list. Authors and Tags are added with Enter only (a comma is part of the
+  name). A correction made on a stale page is refused by the service (`412`) and the form shows its message.
+- A book with `identificationState` `FALLBACK` shows an orange alert (`data-testid="identification-alert"`) with the
+  failure reason, a link to the failed model call and the button "Retry identification"; a successful retry replaces the
+  book (values with provenance "Entered by you" are kept) and the alert disappears.
 
 ## Rules
 

@@ -11,8 +11,8 @@ repository `CLAUDE.md`.
 | [storage/pdf-large-objects.md](storage/pdf-large-objects.md) | Storing, reading or range-reading PDFs; changing `pdf_blob`; anything that touches PostgreSQL large objects |
 | [storage/cache.md](storage/cache.md) | Needing a local file of a PDF (PDFBox); the cache directory, its budget and eviction; the rule that the cache is disposable |
 | [catalog/file-streaming.md](catalog/file-streaming.md) | Changing how the reader gets the PDF (Range semantics) or `GET /api/books/{id}/pages` (printed page labels) |
-| [catalog/book-aggregate.md](catalog/book-aggregate.md) | Changing the Book, Author or Tag aggregates, identification fields and their provenance, the `book_card` view or `PATCH /api/books/{id}` |
-| [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification, the `BookCatalogued` event |
+| [catalog/book-aggregate.md](catalog/book-aggregate.md) | Changing the Book, Author or Tag aggregates, identification fields and their provenance, the `book_card` table or `PATCH /api/books/{id}` |
+| [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/prompts.md](model/prompts.md) | Writing or editing a prompt file; hot reload, revisions, validation; adding a prompt validator |

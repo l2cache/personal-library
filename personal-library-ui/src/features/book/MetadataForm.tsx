@@ -50,7 +50,7 @@ export function patchOf(book: BookDetail, draft: Draft): BookPatch {
 /** Editable identification of a book; saving marks the changed fields as entered by the owner. */
 export function MetadataForm({ book }: { book: BookDetail }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(book))
-  const update = useUpdateBook(book.id)
+  const update = useUpdateBook(book.id, book.version)
   const patch = patchOf(book, draft)
   const changed = Object.keys(patch).length > 0
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
@@ -85,6 +85,7 @@ export function MetadataForm({ book }: { book: BookDetail }) {
         onChange={(value) => set('authors', value)}
         description={provenanceLabel(book.sources.AUTHORS)}
         placeholder="Type a name and press Enter"
+        splitChars={[]}
       />
       <Group grow align="flex-start">
         <TextInput
@@ -106,7 +107,7 @@ export function MetadataForm({ book }: { book: BookDetail }) {
           value={draft.publicationYear}
           onChange={(value) => set('publicationYear', typeof value === 'number' ? value : '')}
           min={0}
-          max={2999}
+          max={new Date().getFullYear() + 1}
           allowDecimal={false}
           allowNegative={false}
           thousandSeparator=""
@@ -138,6 +139,7 @@ export function MetadataForm({ book }: { book: BookDetail }) {
         onChange={(value) => set('tags', value)}
         description="Your own labels for this book"
         placeholder="Type a tag and press Enter"
+        splitChars={[]}
       />
       {update.isError && (
         <Alert color="red" title="The changes were not saved" data-testid="metadata-error">

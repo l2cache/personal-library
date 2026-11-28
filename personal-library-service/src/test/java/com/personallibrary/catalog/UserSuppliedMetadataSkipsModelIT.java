@@ -1,5 +1,6 @@
 package com.personallibrary.catalog;
 
+import static com.personallibrary.UploadRequests.metadata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -41,15 +42,17 @@ class UserSuppliedMetadataSkipsModelIT extends AbstractIntegrationTest {
     @Test
     void titleAndAuthorsSkipTheModelAndEveryFieldIsUserSourced() throws Exception {
         String body = mvc.perform(multipart("/api/books").file(file("skip.pdf", 12))
-                        .param("title", "Refactoring").param("authors", "Martin Fowler", "Kent Beck")
-                        .param("tocPages", "3-5, 9").param("tags", "Design", "design", "Patterns")
-                        .param("indexingMode", "BATCH"))
+                        .file(metadata("""
+                                {"title": "Refactoring", "authors": ["Martin Fowler", "Kent Beck"],
+                                 "tocPages": "3-5, 9", "tags": ["Design", "design", "Patterns"],
+                                 "indexingMode": "BATCH"}""")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.title").value("Refactoring"))
                 .andExpect(jsonPath("$.authors[0].name").value("Martin Fowler"))
                 .andExpect(jsonPath("$.authors[1].name").value("Kent Beck"))
                 .andExpect(jsonPath("$.sources.TITLE").value("USER"))
                 .andExpect(jsonPath("$.sources.AUTHORS").value("USER"))
+                .andExpect(jsonPath("$.identificationState").value("SUPPLIED"))
                 .andExpect(jsonPath("$.indexingMode").value("BATCH"))
                 .andExpect(jsonPath("$.tocPages[0].from").value(3))
                 .andExpect(jsonPath("$.tocPages[0].to").value(5))
@@ -70,7 +73,7 @@ class UserSuppliedMetadataSkipsModelIT extends AbstractIntegrationTest {
     @Test
     void onlyATitleStillAsksTheModelButKeepsTheTitle() throws Exception {
         String body = mvc.perform(multipart("/api/books").file(file("only-title.pdf", 2))
-                        .param("title", "My Own Title"))
+                        .file(metadata("{\"title\": \"My Own Title\"}")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.title").value("My Own Title"))
                 .andExpect(jsonPath("$.sources.TITLE").value("USER"))
@@ -86,13 +89,23 @@ class UserSuppliedMetadataSkipsModelIT extends AbstractIntegrationTest {
     void invalidMetadataIsRejectedAndLeavesNothingBehind() throws Exception {
         int before = jdbc.sql("SELECT count(*) FROM pg_largeobject_metadata").query(Integer.class).single();
 
-        mvc.perform(multipart("/api/books").file(file("bad1.pdf", 3)).param("tocPages", "two-five"))
+        mvc.perform(multipart("/api/books").file(file("bad1.pdf", 3))
+                        .file(metadata("{\"tocPages\": \"two-five\"}")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UPLOAD_INVALID_METADATA"));
-        mvc.perform(multipart("/api/books").file(file("bad2.pdf", 3)).param("tocPages", "2-9"))
+        mvc.perform(multipart("/api/books").file(file("bad2.pdf", 3))
+                        .file(metadata("{\"tocPages\": \"2-9\"}")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UPLOAD_INVALID_METADATA"));
-        mvc.perform(multipart("/api/books").file(file("bad3.pdf", 3)).param("indexingMode", "SOMETIMES"))
+        mvc.perform(multipart("/api/books").file(file("bad3.pdf", 3))
+                        .file(metadata("{\"indexingMode\": \"SOMETIMES\"}")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart("/api/books").file(file("bad4.pdf", 3))
+                        .file(metadata("{\"title\": \"" + "x".repeat(501) + "\"}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("UPLOAD_INVALID_METADATA"));
+        mvc.perform(multipart("/api/books").file(file("bad5.pdf", 3))
+                        .file(metadata("{\"tags\": [\"" + "t".repeat(65) + "\"]}")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UPLOAD_INVALID_METADATA"));
 

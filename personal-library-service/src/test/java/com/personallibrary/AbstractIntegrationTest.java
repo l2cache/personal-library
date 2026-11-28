@@ -23,7 +23,9 @@ public abstract class AbstractIntegrationTest {
 
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
-            DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"));
+            DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"))
+            // many application contexts stay cached at once, each with its own connection pool
+            .withCommand("postgres", "-c", "max_connections=500");
 
     /** Cache directory of the application under test; tests may delete it, it is recreated on demand. */
     protected static final Path CACHE_DIR;

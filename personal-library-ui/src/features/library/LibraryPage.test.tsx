@@ -25,7 +25,7 @@ describe('LibraryPage', () => {
   it('shows the new book after a successful upload without a reload', async () => {
     let stored: BookCard[] = []
     server.use(
-      http.get('/api/books', () => HttpResponse.json(stored)),
+      http.get('/api/books', () => HttpResponse.json({ items: stored, nextCursor: null })),
       uploadHandler(sampleBook),
     )
     renderPage()
@@ -43,6 +43,30 @@ describe('LibraryPage', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('book-grid')).getByText('Domain-Driven Design')).toBeInTheDocument(),
     )
+  })
+
+  it('loads the next page of the catalog on demand', async () => {
+    const cards: BookCard[] = Array.from({ length: 5 }, (_, i) => ({
+      ...sampleCard,
+      id: `0196a000-0000-7000-8000-00000000010${i}`,
+      title: `Book ${i}`,
+    }))
+    const requests: URL[] = []
+    server.use(booksHandler(cards, 2, (url) => requests.push(url)))
+    renderPage()
+    const user = userEvent.setup()
+
+    await screen.findByText('Book 1')
+    expect(screen.queryByText('Book 2')).not.toBeInTheDocument()
+    expect(requests[0]!.searchParams.get('limit')).toBe('48')
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Book 3')
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Book 4')
+
+    expect(screen.getAllByTestId('book-card')).toHaveLength(5)
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+    expect(requests.map((u) => u.searchParams.get('cursor'))).toEqual([null, '2', '4'])
   })
 
   it('does not list a book that is not catalog-ready (the service omits it)', async () => {

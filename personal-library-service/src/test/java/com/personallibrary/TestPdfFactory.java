@@ -175,6 +175,59 @@ public final class TestPdfFactory {
             throw new IllegalStateException(e);
         }
     }
+
+    /** A one-page PDF whose page is {@code width} x {@code height} points (a sliver for the extremes). */
+    public static byte[] withPageSize(String marker, float width, float height) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage(new org.apache.pdfbox.pdmodel.common.PDRectangle(width, height)));
+            document.getDocumentInformation().setSubject(marker);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * A scan: one page that is a single raster image of a title page ({@code lines} drawn large), with no text
+     * layer and no document properties besides the marker.
+     */
+    public static byte[] scanned(String marker, String... lines) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(850, 1100,
+                    java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g = image.createGraphics();
+            try {
+                g.setColor(java.awt.Color.WHITE);
+                g.fillRect(0, 0, image.getWidth(), image.getHeight());
+                g.setColor(java.awt.Color.BLACK);
+                g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                        java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setFont(new java.awt.Font(java.awt.Font.SERIF, java.awt.Font.BOLD, 56));
+                int y = 300;
+                for (String line : lines) {
+                    g.drawString(line, 60, y);
+                    y += 110;
+                }
+            } finally {
+                g.dispose();
+            }
+            PDPage page = new PDPage(new org.apache.pdfbox.pdmodel.common.PDRectangle(425, 550));
+            document.addPage(page);
+            org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject xobject =
+                    org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(document, image);
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream content =
+                    new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
+                content.drawImage(xobject, 0, 0, 425, 550);
+            }
+            document.getDocumentInformation().setSubject(marker);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static byte[] withRawPageLabels(String marker, COSDictionary labels) {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             document.addPage(new PDPage());

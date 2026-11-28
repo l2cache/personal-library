@@ -49,7 +49,7 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
     @Autowired
     PdfExtractor extractor;
     @Autowired
-    BookIdentifier identifier;
+    IdentificationService identification;
     @Autowired
     AuthorDirectory authors;
     @Autowired
@@ -118,7 +118,7 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
                 return realStore.findBySha256(s);
             }
         };
-        UploadService service = new UploadService(policy, racing, cache, books, extractor, identifier, authors, tags, jdbc, events,
+        UploadService service = new UploadService(policy, racing, cache, books, extractor, identification, authors, tags, jdbc, events,
                 transactionManager);
 
         assertThatThrownBy(() -> service.upload("second.pdf", "application/pdf", pdf.length,

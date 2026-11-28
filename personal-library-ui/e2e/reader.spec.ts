@@ -19,8 +19,10 @@ async function uploadSample(page: Page, options: Parameters<typeof testPdf>[0]) 
 }
 
 async function bookIdByName(page: Page, name: string): Promise<string> {
-  const books = (await (await page.request.get('/api/books')).json()) as { id: string; originalFilename: string }[]
-  const book = books.find((b) => b.originalFilename === name)
+  const { items } = (await (await page.request.get('/api/books?limit=200')).json()) as {
+    items: { id: string; originalFilename: string }[]
+  }
+  const book = items.find((b) => b.originalFilename === name)
   if (!book) throw new Error(`Book ${name} not found`)
   return book.id
 }

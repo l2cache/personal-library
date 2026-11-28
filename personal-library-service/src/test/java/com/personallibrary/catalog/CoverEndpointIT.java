@@ -54,8 +54,8 @@ class CoverEndpointIT extends AbstractIntegrationTest {
         BufferedImage cover = image(id, "");
         assertThat(cover.getWidth()).isEqualTo(600);
         assertThat(cover.getHeight()).isBetween(770, 790); // US Letter 612 x 792 pt
-        assertThat(image(id, "?size=cover").getWidth()).isEqualTo(600);
-        BufferedImage thumbnail = image(id, "?size=thumbnail");
+        assertThat(image(id, "?size=full").getWidth()).isEqualTo(600);
+        BufferedImage thumbnail = image(id, "?size=thumb");
         assertThat(thumbnail.getWidth()).isEqualTo(200);
         assertThat(thumbnail.getHeight()).isBetween(255, 265);
 
@@ -81,8 +81,9 @@ class CoverEndpointIT extends AbstractIntegrationTest {
         String id = upload(TestPdfFactory.rotated("rotated-" + System.nanoTime(), 90));
 
         BufferedImage cover = image(id, "");
-        assertThat(cover.getWidth()).isEqualTo(600);
-        assertThat(cover.getHeight()).isBetween(1795, 1805);
+        // 200 x 600 pt is bounded by the height: 400 x 1200 px, never wider than the page's own aspect ratio.
+        assertThat(cover.getWidth()).isEqualTo(400);
+        assertThat(cover.getHeight()).isEqualTo(1200);
     }
 
     @Test
