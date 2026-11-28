@@ -128,6 +128,53 @@ public final class TestPdfFactory {
         return withRawPageLabels(marker, node);
     }
 
+    /**
+     * A PDF with one page per text (drawn in Helvetica, so it has a text layer), the given document properties
+     * (null: not set) and a marker that makes the content unique.
+     */
+    public static byte[] withText(String marker, String title, String author, String... pageTexts) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            org.apache.pdfbox.pdmodel.font.PDType1Font font = new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                    org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA);
+            for (String text : pageTexts) {
+                PDPage page = new PDPage();
+                document.addPage(page);
+                try (org.apache.pdfbox.pdmodel.PDPageContentStream content =
+                        new org.apache.pdfbox.pdmodel.PDPageContentStream(document, page)) {
+                    content.beginText();
+                    content.setFont(font, 18);
+                    content.newLineAtOffset(72, 700);
+                    content.showText(text);
+                    content.endText();
+                }
+            }
+            document.getDocumentInformation().setSubject(marker);
+            if (title != null) {
+                document.getDocumentInformation().setTitle(title);
+            }
+            if (author != null) {
+                document.getDocumentInformation().setAuthor(author);
+            }
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A PDF whose single page is rotated by {@code rotation} degrees (landscape media box 600 x 200 before rotating). */
+    public static byte[] rotated(String marker, int rotation) {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage(new org.apache.pdfbox.pdmodel.common.PDRectangle(600, 200));
+            page.setRotation(rotation);
+            document.addPage(page);
+            document.getDocumentInformation().setSubject(marker);
+            document.save(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
     private static byte[] withRawPageLabels(String marker, COSDictionary labels) {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             document.addPage(new PDPage());

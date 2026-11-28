@@ -44,4 +44,6 @@ their own validator bean.
    answer ([stub-vendor.md](stub-vendor.md)).
 4. Every later edit bumps `version`.
 
-The only shipped prompt is `system/ping`, used by the Settings "Test model" button.
+Shipped prompts: `system/ping` (the Settings "Test model" button) and `catalog/identify-book` (book identification at
+upload, with the structured-output schema `schemas/identify-book.json` named by `output-schema`; see
+[../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md)).

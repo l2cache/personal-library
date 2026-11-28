@@ -32,7 +32,11 @@ test('opens a book at ?page=5 and shows the printed label next to the PDF page',
   await page.goto('/')
 
   // The Read action of the library opens the reader on the first page.
-  await page.getByTestId('book-list').getByRole('row', { name: new RegExp(name) }).getByRole('link', { name: /Read/ }).click()
+  await page
+    .getByTestId('book-card')
+    .filter({ hasText: name.replace(/\.pdf$/, '') })
+    .getByRole('link', { name: /^Read/ })
+    .click()
   await expect(page).toHaveURL(/\/books\/[^/]+\/read\?page=1$/)
   await expect(renderedPage(page)).toHaveAttribute('data-rendered', 'true')
   await expect(page.getByTestId('page-indicator')).toHaveText('p. i · PDF 1')

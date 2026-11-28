@@ -1,21 +1,68 @@
 package com.personallibrary.catalog.web;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.personallibrary.catalog.Book;
-import com.personallibrary.catalog.BookService.BookWithFile;
+import com.personallibrary.catalog.BookService.BookTagView;
+import com.personallibrary.catalog.BookService.BookView;
+import com.personallibrary.catalog.FieldSource;
+import com.personallibrary.catalog.IdentField;
+import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.catalog.IndexingStatus;
+import com.personallibrary.catalog.PageRange;
+import com.personallibrary.catalog.TagSource;
 import com.personallibrary.storage.BlobInfo;
 
-/** A book as the API presents it. */
-public record BookDetail(UUID id, String originalFilename, int pageCount, long sizeBytes, String sha256,
-        IndexingStatus indexingStatus, Instant createdAt) {
+import io.swagger.v3.oas.annotations.media.Schema;
 
-    static BookDetail of(BookWithFile entry) {
-        Book book = entry.book();
-        BlobInfo file = entry.file();
+/**
+ * A book as the API presents it. {@code sources} names the provenance of each identification field that has a value
+ * (keys: TITLE, SUBTITLE, AUTHORS, EDITION, PUBLISHER, YEAR, ISBN, LANGUAGE, DESCRIPTION).
+ */
+public record BookDetail(UUID id, String originalFilename, int pageCount, long sizeBytes, String sha256,
+        IndexingStatus indexingStatus, Instant createdAt, Instant catalogReadyAt, String title,
+        @Schema(nullable = true) String subtitle, List<AuthorRef> authors, @Schema(nullable = true) String edition,
+        @Schema(nullable = true) String publisher, @Schema(nullable = true) Integer publicationYear,
+        @Schema(nullable = true) String isbn, @Schema(nullable = true) String language,
+        @Schema(nullable = true) String description, Map<String, FieldSource> sources, List<TagRef> tags,
+        IndexingMode indexingMode, List<PageRange> tocPages, boolean hasCover) {
+
+    public record AuthorRef(UUID id, String name) {
+    }
+
+    public record TagRef(UUID id, String name, TagSource source) {
+    }
+
+    static BookDetail of(BookView view) {
+        Book book = view.book();
+        BlobInfo file = view.file();
+        var identification = book.identification();
+        Map<String, FieldSource> sources = identification.toMap().entrySet().stream()
+                .filter(e -> e.getValue().value() != null)
+                .collect(Collectors.toMap(e -> key(e.getKey()), e -> e.getValue().source(),
+                        (a, b) -> a, java.util.LinkedHashMap::new));
+        if (book.authorsSource() != null) {
+            sources.put("AUTHORS", book.authorsSource());
+        }
         return new BookDetail(book.id(), book.originalFilename(), book.pageCount(), file.sizeBytes(),
-                file.sha256(), book.indexingStatus(), book.createdAt());
+                file.sha256(), book.indexingStatus(), book.createdAt(), book.catalogReadyAt(),
+                identification.title(), identification.subtitle(),
+                view.authors().stream().map(a -> new AuthorRef(a.id(), a.name())).toList(), identification.edition(),
+                identification.publisher(), identification.publicationYear(), identification.isbn(),
+                identification.language(), identification.description(), sources,
+                view.tags().stream().map(BookDetail::tag).toList(), book.indexingMode(),
+                PageRange.parse(book.tocPages()), view.hasCover());
+    }
+
+    private static TagRef tag(BookTagView t) {
+        return new TagRef(t.id(), t.name(), t.source());
+    }
+
+    private static String key(IdentField field) {
+        return field.name();
     }
 }

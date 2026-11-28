@@ -1,35 +1,38 @@
-# Upload and book list
+# Upload
 
-Adding PDFs and the plain list of uploaded books. Code in `src/features/upload` and `src/features/library`.
+Adding PDFs, with optional details. Code in `src/features/upload`; the library page that hosts the dialog is described
+in [library-grid.md](library-grid.md).
 
 ## Code locations
 
-- `features/upload/UploadDialog.tsx` - modal: file input, progress bar, success and error alerts.
+- `features/upload/UploadDialog.tsx` - modal: file input, optional details, progress bar, success and error alerts.
 - `features/upload/uploadMessages.ts` - problem code to readable message.
-- `features/library/LibraryPage.tsx` - "Add book" button, empty state, table of books, Download links;
-  `features/library/useBooks.ts` - query `['books']`.
-- `api/client.ts` - `api.uploadBook`, `api.books`, `bookFileUrl`, `ApiProblem`; `shared/format.ts` - `formatBytes`.
-- Tests: `UploadDialog.test.tsx`, `LibraryPage.test.tsx`, Playwright `e2e/upload.spec.ts`.
+- `api/client.ts` - `api.uploadBook(file, metadata, onProgress, signal)`, `UploadMetadata`, `bookFileUrl`,
+  `ApiProblem`; `shared/format.ts` - `formatBytes`.
+- Tests: `UploadDialog.test.tsx`, `UploadDialogMetadata.test.tsx`, Playwright `e2e/upload.spec.ts`,
+  `e2e/catalog.spec.ts`.
 
 ## Behaviour
 
-- `LibraryPage` opens the dialog from "Add book". It shows "No books yet" for an empty library, otherwise a table
-  (`data-testid="book-list"`) with file name, pages, size and a Read link (opens the reader, see
-  [reader.md](reader.md)) and a Download link
-  (`/api/books/{id}/file?download=true`, the browser saves the original PDF).
-- `UploadDialog` enables Upload once a file is chosen. The upload is `multipart/form-data` with the single part
-  `file`, sent with `XMLHttpRequest` (not `fetch`) because only XHR reports upload progress. On success the `books`
-  query is invalidated and the dialog shows `data-testid="upload-success"`; on failure it shows
-  `data-testid="upload-error"` and stays open so another file can be chosen.
+- `LibraryPage` opens the dialog from "Add book".
+- `UploadDialog` enables Upload once a file is chosen. Besides the file it has optional fields: Title, Authors (tags
+  input, Enter adds a name), Table of contents pages (PDF pages such as `5-8, 12`), Tags (tags input) and Indexing mode
+  (synchronous by default, or batch). The upload is `multipart/form-data`: the part `file` plus the form fields
+  `title`, `authors` (repeated), `tocPages`, `tags` (repeated) and `indexingMode`; empty ones are not sent. It is sent
+  with `XMLHttpRequest` (not `fetch`) because only XHR reports upload progress. Leaving title and authors empty lets
+  the service identify the book with the model; supplying both makes it use them as typed.
+- On success the `books` query is invalidated and the dialog shows `data-testid="upload-success"` (file name, pages)
+  and `data-testid="upload-identified"` ("Catalogued as “title” by authors"); on failure it shows
+  `data-testid="upload-error"` and stays open so another file can be chosen. The response arrives after the book is
+  catalogued, so with model identification the progress bar can sit at 100 % for a few seconds.
 - Cancel is enabled while an upload runs: it aborts the request (`AbortController` to `XMLHttpRequest.abort()`),
   clears the dialog and closes it; closing the dialog any other way (Escape, the close icon) does the same. The
   service then loses the connection, rolls its upload transaction back and keeps no large object.
 - Rejections arrive as `application/problem+json`; `api/client.ts` turns them into `ApiProblem` (status, `code`,
   detail, all properties). `uploadErrorMessage` maps the codes `UPLOAD_NOT_PDF`, `UPLOAD_TOO_LARGE`,
-  `UPLOAD_TOO_MANY_PAGES`, `UPLOAD_ENCRYPTED`, `UPLOAD_DUPLICATE`, `UPLOAD_MISSING_FILE` and `NETWORK_ERROR` to text
-  and falls back to the
+  `UPLOAD_TOO_MANY_PAGES`, `UPLOAD_ENCRYPTED`, `UPLOAD_DUPLICATE`, `UPLOAD_MISSING_FILE` and `NETWORK_ERROR` to text,
+  adds the service detail to `UPLOAD_INVALID_METADATA` (for example which page is out of range) and falls back to the
   service detail for any other code.
-
 ## Rules
 
 - A new service rejection code MUST get a message in `uploadMessages.ts` and a row in `UploadDialog.test.tsx`.

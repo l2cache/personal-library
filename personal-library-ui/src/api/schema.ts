@@ -27,6 +27,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Catalog-ready books, newest first */
         get: operations["list"];
         put?: never;
         /** Uploads a PDF */
@@ -35,6 +36,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Corrects metadata; the fields that are set get the provenance USER */
+        patch: operations["patch"];
         trace?: never;
     };
     "/api/system/info": {
@@ -140,22 +158,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/books/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
         get: operations["get_1"];
         put?: never;
         post?: never;
@@ -198,6 +200,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cover (page 1 rendered 600 px wide) or its 200 px thumbnail */
+        get: operations["cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -228,6 +247,11 @@ export interface components {
             errorCode?: string | null;
             error?: string | null;
         };
+        AuthorRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         BookDetail: {
             /** Format: uuid */
             id: string;
@@ -241,6 +265,52 @@ export interface components {
             indexingStatus: "PENDING";
             /** Format: date-time */
             createdAt: string;
+            /** Format: date-time */
+            catalogReadyAt: string;
+            title: string;
+            subtitle?: string | null;
+            authors: components["schemas"]["AuthorRef"][];
+            edition?: string | null;
+            publisher?: string | null;
+            /** Format: int32 */
+            publicationYear?: number | null;
+            isbn?: string | null;
+            language?: string | null;
+            description?: string | null;
+            sources: {
+                [key: string]: "USER" | "PDF_METADATA" | "MODEL" | "FILENAME";
+            };
+            tags: components["schemas"]["TagRef"][];
+            /** @enum {string} */
+            indexingMode: "SYNC" | "BATCH";
+            tocPages: components["schemas"]["PageRange"][];
+            hasCover: boolean;
+        };
+        PageRange: {
+            /** Format: int32 */
+            from: number;
+            /** Format: int32 */
+            to: number;
+        };
+        TagRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            source: "USER" | "MODEL";
+        };
+        BookPatch: {
+            title?: string | null;
+            subtitle?: string | null;
+            authors?: string[] | null;
+            edition?: string | null;
+            publisher?: string | null;
+            /** Format: int32 */
+            publicationYear?: number | null;
+            isbn?: string | null;
+            language?: string | null;
+            description?: string | null;
+            tags?: string[] | null;
         };
         SystemInfo: {
             applicationName: string;
@@ -416,6 +486,20 @@ export interface components {
             } | null;
             responseText?: string | null;
         };
+        BookCardResponse: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            originalFilename: string;
+            /** Format: int32 */
+            pageCount: number;
+            /** @enum {string} */
+            indexingStatus: "PENDING";
+            /** Format: date-time */
+            catalogReadyAt: string;
+            hasCover: boolean;
+        };
         PageLabelsResponse: {
             /** @enum {string} */
             source: "PDF_PAGE_LABELS" | "NONE";
@@ -469,14 +553,20 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookDetail"][];
+                    "application/json": components["schemas"]["BookCardResponse"][];
                 };
             };
         };
     };
     upload: {
         parameters: {
-            query?: never;
+            query?: {
+                title?: string;
+                authors?: string[];
+                tocPages?: string;
+                tags?: string[];
+                indexingMode?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -492,6 +582,54 @@ export interface operations {
         responses: {
             /** @description Created */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+        };
+    };
+    patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -641,28 +779,6 @@ export interface operations {
             };
         };
     };
-    get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LlmCallDetail"];
-                };
-            };
-        };
-    };
     get_1: {
         parameters: {
             query?: never;
@@ -680,7 +796,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BookDetail"];
+                    "application/json": components["schemas"]["LlmCallDetail"];
                 };
             };
         };
@@ -726,6 +842,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cover: {
+        parameters: {
+            query?: {
+                size?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
             };
         };
     };

@@ -16,6 +16,7 @@ export function systemInfoHandler(info: SystemInfo = sampleSystemInfo) {
   return http.get('/api/system/info', () => HttpResponse.json(info))
 }
 export type BookDetail = components['schemas']['BookDetail']
+export type BookCard = components['schemas']['BookCardResponse']
 
 export const sampleBook: BookDetail = {
   id: '0196a000-0000-7000-8000-000000000001',
@@ -25,12 +26,42 @@ export const sampleBook: BookDetail = {
   sha256: 'a'.repeat(64),
   indexingStatus: 'PENDING',
   createdAt: '2026-11-28T10:00:00Z',
+  catalogReadyAt: '2026-11-28T10:00:02Z',
+  title: 'Domain-Driven Design',
+  subtitle: 'Tackling Complexity in the Heart of Software',
+  authors: [{ id: '0196a000-0000-7000-8000-0000000000a1', name: 'Eric Evans' }],
+  edition: null,
+  publisher: 'Addison-Wesley',
+  publicationYear: 2003,
+  isbn: null,
+  language: 'en',
+  description: null,
+  sources: { TITLE: 'MODEL', SUBTITLE: 'MODEL', AUTHORS: 'MODEL', PUBLISHER: 'MODEL', YEAR: 'MODEL', LANGUAGE: 'MODEL' },
+  tags: [{ id: '0196a000-0000-7000-8000-0000000000b1', name: 'architecture', source: 'USER' }],
+  indexingMode: 'SYNC',
+  tocPages: [],
+  hasCover: true,
 }
 
-export function booksHandler(books: BookDetail[] = []) {
+/** The grid line of a book, as `GET /api/books` returns it. */
+export function cardOf(book: BookDetail): BookCard {
+  return {
+    id: book.id,
+    title: book.title,
+    authors: book.authors.map((a) => a.name),
+    originalFilename: book.originalFilename,
+    pageCount: book.pageCount,
+    indexingStatus: book.indexingStatus,
+    catalogReadyAt: book.catalogReadyAt,
+    hasCover: book.hasCover,
+  }
+}
+
+export const sampleCard: BookCard = cardOf(sampleBook)
+
+export function booksHandler(books: BookCard[] = []) {
   return http.get('/api/books', () => HttpResponse.json(books))
 }
-
 /** Answers `GET /api/books/{id}` and `GET /api/books/{id}/pages` (printed page labels) for the reader. */
 export function readerHandlers(book: BookDetail = sampleBook, labels: (string | null)[] = []) {
   return [

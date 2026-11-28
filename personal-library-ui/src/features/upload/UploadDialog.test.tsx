@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
-import { booksHandler, sampleBook, uploadHandler } from '../../test/handlers'
+import { booksHandler, sampleBook, sampleCard, uploadHandler } from '../../test/handlers'
 import { server } from '../../test/server'
 import { UploadDialog } from './UploadDialog'
 
@@ -34,7 +34,7 @@ describe('UploadDialog', () => {
   })
 
   it('uploads the file and reports success', async () => {
-    server.use(uploadHandler(sampleBook), booksHandler([sampleBook]))
+    server.use(uploadHandler(sampleBook), booksHandler([sampleCard]))
     renderDialog()
 
     await chooseAndUpload()

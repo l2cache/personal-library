@@ -10,7 +10,7 @@ How a PDF becomes a book, which files are rejected, and the API around it. Modul
   `catalog/internal/BookRepository` (Spring Data JDBC), `catalog/BookService` (queries).
 - `catalog/web/BookController` - the endpoints; `catalog/web/BookDetail` - the response.
 
-## Flow of `POST /api/books` (multipart part `file`)
+## Flow of `POST /api/books` (multipart part `file`, optional form fields for metadata)
 
 One transaction (`TransactionTemplate` in `UploadService`):
 
@@ -19,7 +19,9 @@ One transaction (`TransactionTemplate` in `UploadService`):
    [../storage/pdf-large-objects.md](../storage/pdf-large-objects.md)); exceeding the limit aborts the copy.
 3. A local copy is materialised from the large object ([../storage/cache.md](../storage/cache.md)) and PDFBox opens
    it with a temp-file-only stream cache (`EligibilityPolicy.inspect`): page count, password check.
-4. The `book` row is inserted (`indexing_status = PENDING`) and the transaction commits.
+4. Local extraction, cover and identification make the book catalog-ready, the `book` row is inserted
+   (`indexing_status = PENDING`, `catalog_ready_at` set) and the transaction commits; see
+   [catalog-ready-processing.md](catalog-ready-processing.md).
 
 Any rejection throws before the commit, so the large object disappears with the rollback and the cached copy is
 discarded. The response is `201` with `BookDetail` and a `Location` header. The multipart parser spools the part to a
@@ -33,6 +35,7 @@ temporary file (threshold 64 KB), so the request itself is not held in memory ei
 | Size in bytes | `personal-library.upload.max-bytes`, default 209,715,200 (200 MiB), inclusive | `UPLOAD_TOO_LARGE` (413) |
 | Page count | `personal-library.upload.max-pages`, default 2000, inclusive | `UPLOAD_TOO_MANY_PAGES` (422) |
 | Needs a user password to open | - | `UPLOAD_ENCRYPTED` (422) |
+| Metadata the service cannot use: malformed or out-of-range `tocPages`, unknown `indexingMode` | - | `UPLOAD_INVALID_METADATA` (400) |
 | SHA-256 already stored | - | `UPLOAD_DUPLICATE` (409), problem property `existingBookId` (also when a concurrent identical upload wins the race: the loser is looked up after its rollback) |
 
 A PDF protected only by an owner password (permissions) opens with an empty password and is accepted.
@@ -53,12 +56,17 @@ service normally answers with its own code; if the parser limit trips anyway, `P
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /api/books` | Every book, newest first |
-| `GET /api/books/{id}` | One book; `404 BOOK_NOT_FOUND` |
+| `GET /api/books` | Catalog-ready books as grid lines (`BookCardResponse`), newest first |
+| `GET /api/books/{id}` | One book (`BookDetail`); `404 BOOK_NOT_FOUND` |
+| `PATCH /api/books/{id}` | Metadata correction, see [book-aggregate.md](book-aggregate.md) |
+| `GET /api/books/{id}/cover?size=cover\|thumbnail` | The PNG cover (600 px wide, default) or thumbnail (200 px), read from PostgreSQL; `400 COVER_SIZE_INVALID`, `404 COVER_NOT_FOUND` (no cover could be rendered); `Cache-Control: public, max-age=3600` |
 | `GET /api/books/{id}/pages` | Printed page labels, see [file-streaming.md](file-streaming.md) |
 | `GET /api/books/{id}/file[?download=true]` | The original PDF streamed from the large object, never through the cache. `inline` disposition by default, `attachment` with `download=true`. `ETag` is the quoted SHA-256 (`If-None-Match` gives 304). `Accept-Ranges: bytes`; one `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, an unsatisfiable range gives `416 RANGE_NOT_SATISFIABLE` with `Content-Range: bytes */size`; several ranges, or an `If-Range` that does not match the ETag, return the whole file (details: [file-streaming.md](file-streaming.md)) |
 
-`BookDetail` fields: id, originalFilename, pageCount, sizeBytes, sha256, indexingStatus, createdAt. The OpenAPI
+`BookDetail` fields: the file facts (id, originalFilename, pageCount, sizeBytes, sha256, createdAt), readiness
+(indexingStatus, catalogReadyAt), identification with provenance (title, subtitle, authors, edition, publisher,
+publicationYear, isbn, language, description, `sources`), tags, the indexing plan (indexingMode, tocPages) and hasCover.
+The OpenAPI
 convention (every field required unless `@Schema(nullable = true)`) applies; see
 [../architecture/modules.md](../architecture/modules.md).
 

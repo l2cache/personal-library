@@ -23,7 +23,7 @@ The integrated PDF reader. Code in `src/features/reader`.
 
 ## Behaviour
 
-- The library table has a "Read" link per book (`/books/{id}/read`). The reader shows one page at a time.
+- Each library card and the book page have a "Read" link per book (`/books/{id}/read`). The reader shows one page at a time.
 - The page number lives in the URL (`?page=N`). Moving to another page (Previous/Next, page box, keys, outline entry)
   adds a history entry, so browser Back and Forward step through the visited pages. A missing, non-numeric or
   out-of-range `page` is replaced (no history entry) by the page that is shown: page 1. Zoom is not in the URL.

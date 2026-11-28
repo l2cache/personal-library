@@ -23,6 +23,10 @@ the reference implementation is `catalog/Book` with `catalog/internal/BookReposi
 - Saving returns the persisted instance (records are immutable): use the return value of `save`.
 - Repositories are interfaces extending `ListCrudRepository<Root, UUID>` in the module `internal` package. Enum
   components are stored as their name in a `text` column.
+- An embedded value object is a record component annotated `@Embedded.Nullable` (`Book.identification`, columns
+  named after the record components); child rows are `@MappedCollection(idColumn = "book_id")` of records, a `List`
+  with `keyColumn` for order (`Book.authors`) or a `Set` (`Book.tags`). Children are deleted and re-inserted on every
+  save of the root.
 - Read models, joins, full-text and vector queries use `JdbcClient` with hand-written SQL, not repositories.
 - Another module refers to an aggregate by id only.
 

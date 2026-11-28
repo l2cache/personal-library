@@ -20,5 +20,6 @@ An offline vendor that serves every role. Integration tests, the e2e stack and a
 
 ## How to add a responder
 
-Create a `@Component` implementing `StubResponder` in the module that owns the prompt; component scanning finds it,
+Create a `@Component` implementing `StubResponder` in the module that owns the prompt (`catalog` owns
+`IdentifyBookStubResponder`, which answers `catalog/identify-book` with the file name as title and "Stub Author"); component scanning finds it,
 there is no registry. Tests can add responders as beans in a `@TestConfiguration`.

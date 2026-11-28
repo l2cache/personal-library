@@ -27,6 +27,8 @@ import com.personallibrary.storage.PdfBlobStore;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /** A lost race between two identical uploads is reported like any other duplicate, with the existing book. */
@@ -44,6 +46,18 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
     PdfBlobStore realStore;
     @Autowired
     PlatformTransactionManager transactionManager;
+    @Autowired
+    PdfExtractor extractor;
+    @Autowired
+    BookIdentifier identifier;
+    @Autowired
+    AuthorDirectory authors;
+    @Autowired
+    TagDirectory tags;
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbc;
+    @Autowired
+    org.springframework.context.ApplicationEventPublisher events;
 
     @Test
     void identicalUploadsAtTheSameTimeYieldOneBookAndDuplicatesWithTheExistingId() throws Exception {
@@ -104,7 +118,8 @@ class ConcurrentDuplicateUploadIT extends AbstractIntegrationTest {
                 return realStore.findBySha256(s);
             }
         };
-        UploadService service = new UploadService(policy, racing, cache, books, transactionManager);
+        UploadService service = new UploadService(policy, racing, cache, books, extractor, identifier, authors, tags, jdbc, events,
+                transactionManager);
 
         assertThatThrownBy(() -> service.upload("second.pdf", "application/pdf", pdf.length,
                 new ByteArrayInputStream(pdf)))

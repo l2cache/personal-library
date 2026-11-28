@@ -10,7 +10,7 @@ module.
 - `src/test/java/com/personallibrary/ModularityTest.java` - runs `ApplicationModules.verify()`.
 - `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
-- `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `internal/BookRepository`, `web/BookController`.
+- `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `Book`/`Author`/`Tag`, `PdfExtractor`, `BookIdentifier`, the `BookCatalogued` event, `internal/` repositories, `web/BookController` (see the catalog topics).
 - `model/` - public gateways, resolver, prompt repository and call types in the root package; `internal/` holds the vendors, gateways, `LlmCallLog` and prompt loading; `web/` holds `ModelsController`, `PromptsController` and `LlmCallsController` (see the model topics).
 - `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`).
 

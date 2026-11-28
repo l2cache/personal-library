@@ -2,6 +2,9 @@ import type { components } from './schema'
 
 export type SystemInfo = components['schemas']['SystemInfo']
 export type BookDetail = components['schemas']['BookDetail']
+export type BookCard = components['schemas']['BookCardResponse']
+export type BookPatch = components['schemas']['BookPatch']
+export type FieldSource = BookDetail['sources'][string]
 export type PageLabels = components['schemas']['PageLabelsResponse']
 export type ModelsOverview = components['schemas']['ModelsOverview']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
@@ -11,6 +14,16 @@ export type PromptRevisionInfo = components['schemas']['PromptRevisionInfo']
 export type LlmCallPage = components['schemas']['LlmCallPage']
 export type LlmCallSummary = components['schemas']['LlmCallSummary']
 export type LlmCallDetail = components['schemas']['LlmCallDetail']
+
+/** What the owner can supply with an upload besides the file; empty values are not sent. */
+export interface UploadMetadata {
+  title?: string
+  authors?: string[]
+  /** PDF page ranges of the table of contents, for example "5-8, 12". */
+  tocPages?: string
+  tags?: string[]
+  indexingMode?: 'SYNC' | 'BATCH'
+}
 
 /** Filters of the call-log list; empty values are not sent. */
 export interface LlmCallFilter {
@@ -73,7 +86,12 @@ async function getJson<T>(path: string): Promise<T> {
  * (a fraction between 0 and 1). Aborting `signal` cancels the request (rejects with code `UPLOAD_CANCELLED`); the
  * service then rolls its transaction back and keeps nothing.
  */
-function uploadBook(file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<BookDetail> {
+function uploadBook(
+  file: File,
+  metadata: UploadMetadata = {},
+  onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<BookDetail> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     const cancelled = () => new ApiProblem(0, 'UPLOAD_CANCELLED', 'The upload was cancelled')
@@ -100,8 +118,25 @@ function uploadBook(file: File, onProgress?: (fraction: number) => void, signal?
     request.onerror = () => reject(new ApiProblem(0, 'NETWORK_ERROR', 'The service could not be reached'))
     const form = new FormData()
     form.append('file', file)
+    if (metadata.title?.trim()) form.append('title', metadata.title.trim())
+    for (const author of metadata.authors ?? []) form.append('authors', author)
+    if (metadata.tocPages?.trim()) form.append('tocPages', metadata.tocPages.trim())
+    for (const tag of metadata.tags ?? []) form.append('tags', tag)
+    if (metadata.indexingMode) form.append('indexingMode', metadata.indexingMode)
     request.send(form)
   })
+}
+
+async function sendJson<T>(method: string, path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw problemFrom(response.status, await response.text())
+  }
+  return (await response.json()) as T
 }
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -130,12 +165,18 @@ export function bookFileUrl(id: string, download = false): string {
   return `/api/books/${id}/file${download ? '?download=true' : ''}`
 }
 
+/** The cover (600 px wide) or its thumbnail (200 px wide) of a book. */
+export function bookCoverUrl(id: string, size: 'cover' | 'thumbnail' = 'cover'): string {
+  return `/api/books/${id}/cover?size=${size}`
+}
+
 export const api = {
   systemInfo: () => getJson<SystemInfo>('/api/system/info'),
-  books: () => getJson<BookDetail[]>('/api/books'),
+  books: () => getJson<BookCard[]>('/api/books'),
   book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   uploadBook,
+  updateBook: (id: string, patch: BookPatch) => sendJson<BookDetail>('PATCH', `/api/books/${id}`, patch),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),
