@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import com.personallibrary.catalog.PageRange;
+import com.personallibrary.model.BatchGateway;
 import com.personallibrary.processing.Stage;
 import com.personallibrary.processing.StageContext;
 import com.personallibrary.processing.StageKey;
@@ -15,6 +16,7 @@ import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.processing.TocLocation;
 import com.personallibrary.shared.BookId;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,8 +53,11 @@ class TocParseStage implements Stage {
     private final TocParser parser;
     private final StageResults results;
     private final JsonMapper json;
+    private final JdbcTemplate jdbc;
 
-    TocParseStage(TocLocations locations, TocParser parser, StageResults results, JsonMapper json) {
+    TocParseStage(TocLocations locations, TocParser parser, StageResults results, JsonMapper json,
+            JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
         this.locations = locations;
         this.parser = parser;
         this.results = results;
@@ -77,6 +82,30 @@ class TocParseStage implements Stage {
     @Override
     public boolean requiresTextLayer() {
         return true;
+    }
+
+    @Override
+    public boolean supportsBatch() {
+        return true;
+    }
+
+    /** The windows of the contents that have no stored answer yet; none when the contents need no model. */
+    @Override
+    public List<BatchGateway.Work> toBatchRequests(StageContext context) {
+        BookId bookId = context.bookId();
+        TocLocation location = locations.find(bookId).orElse(null);
+        if (location == null || location.source() == TocLocation.Source.OUTLINE || location.ranges().isEmpty()) {
+            return List.of();
+        }
+        List<TocParser.Missing> missing = new ArrayList<>();
+        parser.parse(context, bookId, location.ranges(), missing);
+        return missing.stream().<BatchGateway.Work>map(m -> new BatchGateway.GenerationWork(m.key(), m.call()))
+                .toList();
+    }
+
+    @Override
+    public void applyBatchResults(StageContext context, List<BatchGateway.Item> items) {
+        parser.apply(context, context.bookId(), items);
     }
 
     @Override
@@ -107,6 +136,9 @@ class TocParseStage implements Stage {
         int levels = entries.stream().mapToInt(Entry::level).max().orElse(0);
         String effort = (parsed.calls() > 0 ? parsed.calls() + " model call" + (parsed.calls() == 1 ? "" : "s") : "no model call")
                 + (parsed.reused() > 0 ? ", " + parsed.reused() + " batch" + (parsed.reused() == 1 ? "" : "es") + " reused" : "");
+        if (parsed.calls() == 0 && parsed.reused() > 0 && viaVendorBatch(bookId)) {
+            effort = parsed.reused() + " answer" + (parsed.reused() == 1 ? "" : "s") + " through the vendor's batch API";
+        }
         String summary = entries.isEmpty() ? "No entries found on the contents pages"
                 : String.format(Locale.ROOT, "%d entries in %d level%s from PDF pages %s (%s)", entries.size(), levels,
                         levels == 1 ? "" : "s", pagesLabel, effort);
@@ -120,6 +152,13 @@ class TocParseStage implements Stage {
                     null);
             return StageOutcome.done(finalSummary);
         });
+    }
+
+    /** Whether the stored answers of this stage were obtained through vendor batches. */
+    private boolean viaVendorBatch(BookId bookId) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM llm_call WHERE book_id = ? AND purpose = 'TOC_PARSE' AND mode = 'BATCH'
+                    AND status = 'SUCCEEDED'""", Integer.class, bookId.value()) > 0;
     }
 
     private StageOutcome skip(StageContext context, String reason) {

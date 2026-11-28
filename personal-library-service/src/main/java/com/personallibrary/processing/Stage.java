@@ -3,8 +3,7 @@ package com.personallibrary.processing;
 import java.util.List;
 import java.util.Set;
 
-import com.personallibrary.model.BatchGateway.BatchItem;
-import com.personallibrary.model.BatchGateway.BatchItemResult;
+import com.personallibrary.model.BatchGateway;
 
 /**
  * One step of the per-book pipeline. A stage is a Spring bean that declares its own predecessors; the engine collects
@@ -67,18 +66,34 @@ public interface Stage {
     /** Does the work now, with online calls. A thrown exception fails the attempt (retried with backoff). */
     StageOutcome runOnline(StageContext context) throws Exception;
 
-    /** Whether the stage can run in batch mode through {@link #toBatchRequests} / {@link #applyBatchResults}. */
+    /**
+     * Whether the stage can send model work to vendor batch APIs when the book is indexed in {@code BATCH} mode. A
+     * stage that does not runs online in either mode. The engine then runs the stage in rounds: it applies the results
+     * of the batches that ended ({@link #applyBatchResults}), asks what is still missing ({@link #toBatchRequests}) and
+     * submits it, and suspends the job ({@code AWAITING_BATCH}, no attempt used) until the batches end. When nothing is
+     * missing, or the vendor cannot batch it, or the rounds are used up, {@link #runOnline} finishes the work and
+     * completes the stage, so {@code runOnline} MUST do only what is still missing (it already does: a stage reuses
+     * its stored answers).
+     */
     default boolean supportsBatch() {
         return false;
     }
 
-    /** The requests to submit as a vendor batch. Only called when {@link #supportsBatch()}. */
-    default List<BatchItem> toBatchRequests(StageContext context) throws Exception {
+    /**
+     * The requests that are still missing, as work for a vendor batch. Called in {@code BATCH} mode before every
+     * submit; it MUST NOT write and MUST be derived from what is stored (so that a run that repeats asks for the
+     * same, and nothing that was already answered). An empty list means that nothing needs a batch.
+     */
+    default List<BatchGateway.Work> toBatchRequests(StageContext context) throws Exception {
         throw new UnsupportedOperationException(key() + " does not support batch mode");
     }
 
-    /** Applies the results of the submitted batch. Only called when {@link #supportsBatch()}. */
-    default StageOutcome applyBatchResults(StageContext context, List<BatchItemResult> results) throws Exception {
+    /**
+     * Applies the results of ended batches (answers matched to the work by {@code key}, never by position; failed,
+     * expired and cancelled requests have no answer and are asked again). MUST write through the context and MUST be
+     * idempotent: the same item applied twice changes nothing.
+     */
+    default void applyBatchResults(StageContext context, List<BatchGateway.Item> items) throws Exception {
         throw new UnsupportedOperationException(key() + " does not support batch mode");
     }
 }

@@ -31,4 +31,5 @@ repository `CLAUDE.md`.
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |
 | [model/prompts.md](model/prompts.md) | Writing or editing a prompt file; hot reload, revisions, validation; adding a prompt validator |
 | [model/llm-call-log.md](model/llm-call-log.md) | Reading or changing the `llm_call` table, the call-log endpoints or what a call row records |
+| [model/batch.md](model/batch.md) | Vendor batch APIs (Anthropic, OpenAI, Voyage): submitting, polling, partial results, expiry, cancellation, recovery of a lost submit; making a stage batch-capable |
 | [model/stub-vendor.md](model/stub-vendor.md) | Writing offline tests or e2e flows that need model answers; adding a `StubResponder` |

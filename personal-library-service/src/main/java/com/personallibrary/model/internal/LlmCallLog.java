@@ -29,6 +29,7 @@ import com.personallibrary.model.LlmCallPage;
 import com.personallibrary.model.LlmCallQueries;
 import com.personallibrary.model.LlmCallSummary;
 import com.personallibrary.model.ModelException;
+import com.personallibrary.model.TokenUsage;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -72,7 +73,7 @@ class LlmCallLog implements LlmCallQueries {
 
     /** Stores the entry and returns its id. */
     UUID write(LlmCallEntry e) {
-        if (e.finishedAt == null) {
+        if (e.finishedAt == null && !"SUBMITTED".equals(e.status)) {
             e.timing(e.startedAt, Instant.now());
         }
         e.logged = true;
@@ -106,8 +107,32 @@ class LlmCallLog implements LlmCallQueries {
                 .param("book", e.context.bookId()).param("conversation", e.context.conversationId())
                 .param("message", e.context.messageId())
                 .param("started", OffsetDateTime.ofInstant(e.startedAt, ZoneOffset.UTC))
-                .param("finished", OffsetDateTime.ofInstant(e.finishedAt, ZoneOffset.UTC)).update());
+                .param("finished", e.finishedAt == null ? null : OffsetDateTime.ofInstant(e.finishedAt, ZoneOffset.UTC))
+                .update());
         return e.id;
+    }
+
+    /**
+     * Closes the row of a batch request that was logged as {@code SUBMITTED}: the vendor's answer (or why there is
+     * none), the tokens from the batch result and the time it took from the submit. Idempotent: a row that is no longer
+     * {@code SUBMITTED} is left alone.
+     */
+    void settleBatchRow(UUID id, String status, String error, TokenUsage usage, String answeringModel,
+            String responseText, Object response, Object result) {
+        TokenUsage tokens = usage == null ? TokenUsage.NONE : usage;
+        requiresNew.executeWithoutResult(t -> jdbc.sql("""
+                UPDATE llm_call SET status = :status, error = :error, input_tokens = :in, output_tokens = :out,
+                    cache_read_tokens = :cacheRead, cache_write_tokens = :cacheWrite, reasoning_tokens = :reasoning,
+                    model = coalesce(:model, model), response_text = :text,
+                    response = CAST(:response AS jsonb), result = CAST(:result AS jsonb), finished_at = now(),
+                    latency_ms = (extract(epoch FROM now() - started_at) * 1000)::bigint
+                WHERE id = :id AND status = 'SUBMITTED'""")
+                .param("status", status).param("error", PayloadText.escape(error)).param("in", tokens.input())
+                .param("out", tokens.output()).param("cacheRead", tokens.cacheRead())
+                .param("cacheWrite", tokens.cacheWrite()).param("reasoning", tokens.reasoning())
+                .param("model", answeringModel).param("text", PayloadText.escape(responseText))
+                .param("response", response == null ? null : toJson(response))
+                .param("result", result == null ? null : toJson(result)).param("id", id).update());
     }
 
     private String toJson(Object value) {

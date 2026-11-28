@@ -4,13 +4,17 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.processing.BookIndex;
+import com.personallibrary.processing.ProcessingService;
 import com.personallibrary.shared.BookId;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,10 +34,30 @@ class IndexingController {
             int totalChunks, boolean ready, @Schema(nullable = true) Instant readyAt) {
     }
 
-    private final BookIndex index;
+    /** The way the owner wants the book indexed from now on: {@code SYNC} (online calls now) or {@code BATCH}. */
+    record ModeRequest(IndexingMode mode) {
+    }
 
-    IndexingController(BookIndex index) {
+    private final BookIndex index;
+    private final ProcessingService processing;
+
+    IndexingController(BookIndex index, ProcessingService processing) {
         this.index = index;
+        this.processing = processing;
+    }
+
+    /**
+     * Chooses how the remaining model work of the book is done and returns the processing state. Switching to
+     * {@code SYNC} releases a stage that waits for a vendor batch: the batch is given up (answers that arrived are
+     * kept) and the stage continues with online calls. {@code 404 BOOK_NOT_FOUND}, {@code 400 INDEXING_MODE_REQUIRED}.
+     */
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    ProcessingResponse setMode(@PathVariable UUID id, @RequestBody ModeRequest request) {
+        if (request == null || request.mode() == null) {
+            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "INDEXING_MODE_REQUIRED", "The indexing mode must be SYNC or BATCH");
+        }
+        return ProcessingResponse.of(processing.switchMode(new BookId(id), request.mode()));
     }
 
     /** {@code 404 BOOK_NOT_FOUND} for an unknown book; {@code chunked} is false until the chunks exist. */

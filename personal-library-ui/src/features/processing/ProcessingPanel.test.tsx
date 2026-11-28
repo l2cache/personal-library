@@ -161,6 +161,71 @@ describe('ProcessingPanel', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry degraded stages' })).not.toBeInTheDocument())
   })
 
+  const awaiting: ProcessingState = {
+    ...running,
+    indexingStatus: 'AWAITING_BATCH',
+    indexingMode: 'BATCH',
+    stages: running.stages.map((s) =>
+      s.stage === 'EXTRACT_TEXT'
+        ? {
+            ...s,
+            status: 'AWAITING_BATCH',
+            summary: "Waiting for the vendor's batch results",
+            batch: {
+              vendor: 'anthropic',
+              submittedAt: '2026-11-28T12:04:00Z',
+              expiresAt: '2026-11-29T12:04:00Z',
+              batches: 1,
+              requests: 5,
+              done: 2,
+              failed: 1,
+              detail: 'The last status check failed: MODEL_CALL_FAILED',
+            },
+          }
+        : s,
+    ),
+  }
+
+  it('says when the batch was submitted and how many requests the vendor has answered', async () => {
+    server.use(processingHandler(awaiting))
+    renderPanel()
+
+    const row = await screen.findByTestId('stage-EXTRACT_TEXT')
+    expect(within(row).getByTestId('stage-status')).toHaveTextContent('Awaiting batch')
+    const text = within(row).getByTestId('stage-batch')
+    expect(text).toHaveTextContent('Indexing pending: batch submitted')
+    expect(text).toHaveTextContent('at anthropic, 2 of 5 requests done, 1 to be asked again')
+    expect(within(row).getByTestId('stage-batch-detail')).toHaveTextContent('status check failed')
+    expect(screen.getByTestId('indexing-mode-value')).toHaveTextContent('batch')
+  })
+
+  it('switches a waiting batch book to synchronous indexing', async () => {
+    let body: unknown = null
+    server.use(
+      processingHandler(awaiting),
+      http.post('/api/books/:id/indexing', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ ...running, indexingMode: 'SYNC' })
+      }),
+    )
+    renderPanel()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Switch to synchronous indexing' }))
+
+    await waitFor(() => expect(body).toEqual({ mode: 'SYNC' }))
+    await waitFor(() => expect(screen.getByTestId('indexing-mode-value')).toHaveTextContent('synchronous'))
+    expect(screen.getByRole('button', { name: 'Switch to batch indexing' })).toBeInTheDocument()
+  })
+
+  it('offers no switch once indexing has finished', async () => {
+    server.use(processingHandler())
+    renderPanel()
+
+    expect(await screen.findByTestId('indexing-mode-value')).toHaveTextContent('synchronous')
+    expect(screen.queryByTestId('switch-indexing-mode')).not.toBeInTheDocument()
+  })
+
   it('explains a PDF without a text layer', async () => {
     server.use(processingHandler({ ...sampleProcessing, indexingStatus: 'NO_TEXT_LAYER' }))
     renderPanel()

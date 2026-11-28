@@ -1,4 +1,5 @@
 import type { ProcessingStage } from '../../api/client'
+import { formatInstant } from '../../shared/format'
 
 /** Owner-facing names of the pipeline stages; an unknown stage shows its key. */
 const LABELS: Record<string, string> = {
@@ -63,4 +64,17 @@ export function duration(stage: ProcessingStage): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
   const seconds = Math.round(ms / 1000)
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+}
+
+/**
+ * What a stage that waits for a vendor batch tells the owner: when the batch was submitted and how far the vendor is.
+ * Empty for a stage without a pending batch.
+ */
+export function batchText(stage: ProcessingStage): string {
+  const batch = stage.batch
+  if (!batch) return ''
+  const when = batch.submittedAt ? `submitted ${formatInstant(batch.submittedAt)}` : 'submit not yet confirmed'
+  const progress = `${batch.done} of ${batch.requests} request${batch.requests === 1 ? '' : 's'} done`
+  const failed = batch.failed > 0 ? `, ${batch.failed} to be asked again` : ''
+  return `Indexing pending: batch ${when} at ${batch.vendor}, ${progress}${failed}`
 }

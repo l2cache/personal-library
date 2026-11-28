@@ -80,7 +80,10 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   catalog name even when nothing was substituted.
 - `parameters.ignored` lists parameters the capability mapping dropped, including attachments sent to a model without
   `vision` (the call is made without them; `request.attachments` still says what was meant to be sent).
-- `model_batch_id` and `batch_custom_id` have no foreign key; batches are in memory.
+- `model_batch_id` and `batch_custom_id` have no foreign key. A batch request is logged as one row at submit (status
+  `SUBMITTED`, mode `BATCH`, no finish time, the batch id and custom id as trace information) and closed when the batch ends
+  or is given up: `SUCCEEDED` with the token usage of the batch result, `ERROR` (an errored, expired or invalid request, with
+  the vendor's reason) or `CANCELLED` ([batch.md](batch.md)). A `SUBMITTED` row that is still there is a request in flight.
 
 ## Rules
 

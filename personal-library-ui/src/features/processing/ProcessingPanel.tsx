@@ -1,11 +1,12 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
-import { duration, isDegraded, stageLabel, statusColor, statusText } from './stages'
-import { useProcessing, useRetryProcessing } from './useProcessing'
+import { batchText, duration, isDegraded, stageLabel, statusColor, statusText } from './stages'
+import { useProcessing, useRetryProcessing, useSwitchIndexingMode } from './useProcessing'
 
 /** The stage list of one book: status, what each finished stage found, timings and errors. Updates while running. */
 export function ProcessingPanel({ bookId }: { bookId: string }) {
   const query = useProcessing(bookId)
   const retry = useRetryProcessing(bookId)
+  const switchMode = useSwitchIndexingMode(bookId)
 
   if (query.isPending) {
     return <Loader size="sm" />
@@ -17,7 +18,8 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
       </Alert>
     )
   }
-  const { indexingStatus, stages } = query.data
+  const { indexingStatus, indexingMode, stages } = query.data
+  const finished = indexingStatus === 'READY' || indexingStatus === 'NO_TEXT_LAYER'
   const failed = stages.some((s) => s.status === 'FAILED')
   const degraded = stages.some(isDegraded)
   const done = stages.filter((s) => s.status === 'DONE' || s.status === 'SKIPPED').length
@@ -29,6 +31,37 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
           {stages.length === 0 ? 'Not started' : `${done} of ${stages.length} stages finished`}
         </Text>
       </Group>
+      <Group gap="xs" data-testid="indexing-mode">
+        <Text size="sm">
+          Indexing:{' '}
+          <Text span fw={600} data-testid="indexing-mode-value">
+            {indexingMode === 'BATCH' ? 'batch' : 'synchronous'}
+          </Text>
+        </Text>
+        {!finished && (
+          <Button
+            size="compact-xs"
+            variant="default"
+            data-testid="switch-indexing-mode"
+            loading={switchMode.isPending}
+            onClick={() => switchMode.mutate(indexingMode === 'BATCH' ? 'SYNC' : 'BATCH')}
+          >
+            {indexingMode === 'BATCH' ? 'Switch to synchronous indexing' : 'Switch to batch indexing'}
+          </Button>
+        )}
+        {switchMode.isError && (
+          <Text size="sm" c="red">
+            {switchMode.error.message}
+          </Text>
+        )}
+      </Group>
+      {indexingMode === 'BATCH' && !finished && (
+        <Text size="xs" c="dimmed">
+          Batch indexing is cheaper and can take up to a day. The book can be read and downloaded meanwhile; chat and
+          discovery become available when the vendor has answered. Switching to synchronous indexing finishes the rest
+          now, reusing every answer already received.
+        </Text>
+      )}
       {indexingStatus === 'NO_TEXT_LAYER' && (
         <Alert color="orange" title="This PDF has no text layer" data-testid="no-text-layer">
           The pages are images (a scan), so there is no text to extract. The book can be read but not searched.
@@ -52,6 +85,16 @@ export function ProcessingPanel({ bookId }: { bookId: string }) {
                   <Text size="sm" data-testid="stage-detail">
                     {stage.error && stage.status !== 'DONE' ? stage.error : (stage.summary ?? '')}
                   </Text>
+                  {stage.batch != null && (
+                    <Text size="xs" c="blue" data-testid="stage-batch">
+                      {batchText(stage)}
+                    </Text>
+                  )}
+                  {stage.batch?.detail != null && (
+                    <Text size="xs" c="orange" data-testid="stage-batch-detail">
+                      {stage.batch.detail}
+                    </Text>
+                  )}
                   {stage.degradedReason != null && (
                     <Text size="xs" c="orange" data-testid="stage-degraded">
                       Fallback result: {stage.degradedReason}

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { api, type IndexingStatus } from '../../api/client'
+import { api, type IndexingMode, type IndexingStatus } from '../../api/client'
 import { isBookListKey, queryKeys } from '../../shared/queryKeys'
 
 const POLL_MS = 2000
@@ -42,5 +42,21 @@ export function useRetryProcessing(bookId: string) {
   return useMutation({
     mutationFn: () => api.retryProcessing(bookId),
     onSuccess: (state) => queryClient.setQueryData(queryKeys.bookProcessing(bookId), state),
+  })
+}
+
+/**
+ * Switches how the rest of the book is indexed. Going to SYNC releases a stage that waits for a vendor batch, so the
+ * processing state, the book (its mode) and the library cards are refreshed.
+ */
+export function useSwitchIndexingMode(bookId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (mode: IndexingMode) => api.setIndexingMode(bookId, mode),
+    onSuccess: (state) => {
+      queryClient.setQueryData(queryKeys.bookProcessing(bookId), state)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.book(bookId), exact: true })
+      void queryClient.invalidateQueries({ predicate: (q) => isBookListKey(q.queryKey) })
+    },
   })
 }

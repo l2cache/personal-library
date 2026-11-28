@@ -51,7 +51,7 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 `compose.e2e.yaml` is layered over `compose.yaml` (`docker compose -f compose.yaml -f compose.e2e.yaml ...`). It uses
 the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
 port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
-library. Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
+library. The overlay also sets the stub vendor's batch latency to 12 s and a 1-second batch poll so that `batch-indexing.spec.ts` can see a pending batch (`PERSONALLIBRARY_MODELS_STUB_BATCHLATENCY`, `PERSONALLIBRARY_MODELS_BATCH_*`). Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
 documentation). Parallel instances: [../testing/parallel-e2e.md](../testing/parallel-e2e.md).
 
 ## Pitfalls

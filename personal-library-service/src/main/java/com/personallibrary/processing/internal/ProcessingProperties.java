@@ -18,6 +18,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param waitingHorizon how long a stage may wait for an outside service ({@code StageWaitingException}) before it fails
  * @param waitingMinDelay first pause of a waiting stage; the pause grows to half the time waited
  * @param waitingMaxDelay longest pause of a waiting stage
+ * @param batchMaxRounds  times a stage may submit batches for the same work (a round is one submit); failed or expired
+ *                        requests are submitted again until this many rounds were used, then the stage does the rest online
  */
 @ConfigurationProperties("personal-library.processing")
 public record ProcessingProperties(
@@ -30,5 +32,6 @@ public record ProcessingProperties(
         @DefaultValue("5s") Duration retryBackoff,
         @DefaultValue("12h") Duration waitingHorizon,
         @DefaultValue("30s") Duration waitingMinDelay,
-        @DefaultValue("15m") Duration waitingMaxDelay) {
+        @DefaultValue("15m") Duration waitingMaxDelay,
+        @DefaultValue("3") int batchMaxRounds) {
 }

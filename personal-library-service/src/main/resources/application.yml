@@ -116,7 +116,18 @@ personal-library:
       voyage: { vendor: openai, model: text-embedding-3-small }
     embeddings: { vendor: voyage, model: voyage-4 }
     stub:
-      batch-latency: 0s
+      batch-latency: 0s             # how long a stub batch stays "in progress"
+      batch-polls: 0                # status checks before a stub batch may end
+      batch-max-requests: 10000     # the stub batch's request limit
+    batch:                          # vendor batch APIs, see documentation/model/batch.md
+      poller-enabled: true
+      poll-interval: 5s             # how often the poller looks for due batches
+      min-poll: 30s                 # pause between status checks of one batch, growing to max-poll
+      max-poll: 10m
+      prepared-grace: 2m            # a submit not confirmed by then is looked for at the vendor
+      reconcile-horizon: 26h        # an unconfirmed submit not found at the vendor by then is lost
+      expiry-grace: 1h              # a batch still running this long after its expiry is cancelled
+      anthropic-version: "2023-06-01"
     catalog:
       - { vendor: anthropic, model: claude-haiku-5-5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: false, context-window: 1000000,

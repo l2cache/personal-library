@@ -36,6 +36,8 @@ export type PageLabels = components['schemas']['PageLabelsResponse']
 export type ProcessingState = components['schemas']['ProcessingResponse']
 export type ProcessingStage = ProcessingState['stages'][number]
 export type IndexingStatus = ProcessingState['indexingStatus']
+export type IndexingMode = ProcessingState['indexingMode']
+export type ProcessingBatch = NonNullable<ProcessingStage['batch']>
 export type SectionList = components['schemas']['SectionsResponse']
 export type SectionItem = components['schemas']['SectionResponse']
 export type ModelsOverview = components['schemas']['ModelsOverview']
@@ -275,6 +277,9 @@ export const api = {
   book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
   processing: (id: string) => getJson<ProcessingState>(`/api/books/${id}/processing`),
   retryProcessing: (id: string) => sendJson<ProcessingState>('POST', `/api/books/${id}/processing/retry`, {}),
+  /** Chooses synchronous or batch indexing for what is left to do; the answer is the new processing state. */
+  setIndexingMode: (id: string, mode: IndexingMode) =>
+    sendJson<ProcessingState>('POST', `/api/books/${id}/indexing`, { mode }),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   sections: (id: string) => getJson<SectionList>(`/api/books/${id}/sections`),
   uploadBook,

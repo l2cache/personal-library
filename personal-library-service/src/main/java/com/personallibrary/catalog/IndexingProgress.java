@@ -39,6 +39,20 @@ public class IndexingProgress {
     }
 
     /**
+     * Records how the owner wants the book indexed from now on ({@code SYNC} or {@code BATCH}). Like the status it is a
+     * plain statement that does not touch the book's version; the grid card is refreshed when the mode changed.
+     */
+    @Transactional
+    public void setIndexingMode(BookId id, IndexingMode mode) {
+        int changed = jdbc.sql("""
+                UPDATE book SET indexing_mode = :mode WHERE id = :id AND indexing_mode <> :mode""")
+                .param("mode", mode.name()).param("id", id.value()).update();
+        if (changed > 0) {
+            events.publishEvent(new BookMetadataChanged(id));
+        }
+    }
+
+    /**
      * Records that the book can be used for questions in the embedding space {@code spaceKey} (every chunk of it is
      * embedded there), or, with a null key, that it cannot (yet, or any more). The grid card follows in the same
      * transaction. Nothing is written when the state is unchanged, so a stage may call it every time it finishes.

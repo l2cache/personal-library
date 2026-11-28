@@ -72,8 +72,13 @@ readiness when new chunks lack vectors and gets it back when they are embedded; 
    estimated tokens. Voyage `voyage-4`: 1,000 texts and 320,000 tokens per request, 32,000 tokens per text; OpenAI:
    2,048 texts and 300,000 tokens.
 2. **Obtain** (`VectorProvider`): `SyncVectorProvider` calls `EmbeddingGateway.embed` with purpose `DOCUMENT` and
-   `Call.withReferences("chunk:<id>")`, so the call log names the chunks of every request. A batch provider would
-   submit the same plan through `BatchGateway` and return the vectors later.
+   `Call.withReferences("chunk:<id>")`, so the call log names the chunks of every request. In `BATCH` mode the same
+   plan goes through `BatchGateway` instead (below).
+   In `BATCH` mode (`EmbedStage.toBatchRequests`) every planned request becomes one `EmbeddingWork` (key `embed:<first chunk
+   id>`, one `chunk:<id>` reference per text, the space's vendor and model) and `EmbedStage.applyBatchResults` replaces this
+   step: it decodes the vectors, drops answers whose space or size no longer fits and stores each request through `store`.
+   OpenAI and Voyage have a batch API ([../model/batch.md](../model/batch.md)); a space whose vendor has none runs `EMBED`
+   online even in batch mode. A request that failed is asked again, up to `batch-max-rounds`, then done online.
 3. **Store** (`EmbedStage.store`): one short fenced transaction per request: inserts the vectors (skipping a chunk that
    was deleted meanwhile and one that is already embedded) and refreshes the counters. A crash after a request loses at
    most that request, and the next run embeds only what is still missing.

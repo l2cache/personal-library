@@ -8,7 +8,7 @@ What the badge on a book card and on the book page says about what the reader ca
 | Prop | Source | Meaning |
 |---|---|---|
 | `catalogReadyAt` | `BookCard` / `BookDetail` | Set once the book is catalogued; before it the badge says "Processing" |
-| `indexingStatus` | same | `PENDING`, `RUNNING`, `AWAITING_BATCH`, `READY`, `FAILED`, `NO_TEXT_LAYER` (every stage finished or failed) |
+| `indexingStatus` | same | `PENDING`, `RUNNING`, `AWAITING_BATCH` (badge "Catalogued · indexing pending (batch)"), `READY`, `FAILED`, `NO_TEXT_LAYER` (every stage finished or failed) |
 | `questions` | same, `{ space, readyAt, empty }` or null | Every passage of the book is embedded in the embedding space that questions are answered from; written by the service in the transaction that stores the last vector, cleared when new passages lack theirs |
 | `detail` | the book page passes it | Shows "Embedded in <space> · <time>" below the badge |
 

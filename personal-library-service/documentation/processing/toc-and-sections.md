@@ -56,6 +56,8 @@ parse.
 
 ## Parsing a contents in batches
 
+(These are page windows of the contents, not vendor batches; for `BATCH` indexing mode see "Vendor batches" below.)
+
 `TocParser` asks for the entries of at most `TocParser.BATCH_PAGES` pages at a time; consecutive batches share
 `TocParser.OVERLAP_PAGES`, and the overlap is merged away (`TocParser.merge`: the leading entries that repeat the
 trailing ones, and an entry that repeats its predecessor; an entry that wraps over a page break and was seen without
@@ -247,6 +249,15 @@ source `TOC_OFFSET`, in the same transaction as the tree. The reader's page indi
 pages. A better source is never replaced: books with PDF labels, margin-derived labels or a sparse set of them are left
 alone, and `PAGE_LABELS` running again clears the derived ones. The stage ignores labels it derived itself when it maps
 again.
+
+## Vendor batches
+
+`TocParseStage` supports batch mode ([../model/batch.md](../model/batch.md)). In `BATCH` mode `TocParser` runs with a collector:
+every window without a stored answer becomes one `GenerationWork` (key = the stored purpose `TOC_PARSE:<first>-<last>`) instead
+of a call; `applyBatchResults` stores the answered windows exactly like the online path. A window the vendor cut off at the
+output limit (`INVALID` with a length stop) or answered invalidly is handled by the same rules as online (split once, or reported
+as not read); an errored or expired window is asked again in the next round. `SECTION_MAP` waits for the stage. Nothing else of
+the section pipeline is batched; the classification decisions stay online.
 
 ## Not paying twice
 

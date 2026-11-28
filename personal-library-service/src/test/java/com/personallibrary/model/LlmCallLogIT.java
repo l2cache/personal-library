@@ -246,26 +246,36 @@ class LlmCallLogIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void stubBatchRecordsOneBatchRowPerItemAndMatchesResultsByCustomId() {
-        var handle = batches.submit(List.of(
-                new BatchGateway.BatchItem("b", PromptCall.of("test/echo", Map.of("text", "second"),
+    void stubBatchRecordsOneRowPerRequestAndMatchesResultsByKey() {
+        UUID book = UUID.randomUUID();
+        var owner = new BatchGateway.Owner(book, "TEST_STAGE", TraceContext.newTraceId());
+        List<UUID> ids = batches.submit(owner, List.of(
+                new BatchGateway.GenerationWork("b", PromptCall.of("test/echo", Map.of("text", "second"),
                         CallContext.of("test.batch"))),
-                new BatchGateway.BatchItem("a", PromptCall.of("test/echo", Map.of("text", "first"),
+                new BatchGateway.GenerationWork("a", PromptCall.of("test/echo", Map.of("text", "first"),
                         CallContext.of("test.batch"))),
-                new BatchGateway.BatchItem("c", PromptCall.of("test/orphan", Map.of(),
+                new BatchGateway.GenerationWork("c", PromptCall.of("test/orphan", Map.of(),
                         CallContext.of("test.batch")))));
+        assertThat(ids).hasSize(1);
+        assertThat(batches.hasUnsettled(book, "TEST_STAGE")).isTrue();
+        assertThat(jdbc.sql("SELECT status FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'")
+                .param("id", ids.get(0)).query(String.class).list()).containsOnly("SUBMITTED");
 
-        assertThat(batches.poll(handle)).isEqualTo(BatchGateway.BatchState.COMPLETED);
-        var results = batches.results(handle);
-        assertThat(results).filteredOn(r -> r.customId().equals("a")).singleElement()
-                .satisfies(r -> assertThat(r.result().text()).isEqualTo("first"));
-        assertThat(results).filteredOn(r -> r.customId().equals("c")).singleElement()
-                .satisfies(r -> assertThat(r.succeeded()).isFalse());
-        assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'")
-                .param("id", handle.batchId()).query(Long.class).single()).isEqualTo(3L);
+        batches.pollDue();
+
+        assertThat(batches.hasUnsettled(book, "TEST_STAGE")).isFalse();
+        var items = batches.settled(book, "TEST_STAGE").get(0).items();
+        assertThat(items).filteredOn(i -> i.key().equals("a")).singleElement().satisfies(i -> {
+            assertThat(i.status()).isEqualTo(BatchGateway.ItemStatus.SUCCEEDED);
+            assertThat(i.generation().text()).isEqualTo("first");
+        });
+        assertThat(items).filteredOn(i -> i.key().equals("c")).singleElement()
+                .satisfies(i -> assertThat(i.status()).isEqualTo(BatchGateway.ItemStatus.ERRORED));
         assertThat(jdbc.sql("SELECT batch_custom_id FROM llm_call WHERE model_batch_id = :id AND status = 'SUCCEEDED'"
-                + " ORDER BY batch_custom_id").param("id", handle.batchId()).query(String.class).list())
-                .containsExactly("a", "b");
+                + " ORDER BY batch_custom_id").param("id", ids.get(0)).query(String.class).list()).hasSize(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'"
+                + " AND status = 'ERROR' AND error LIKE '%STUB_RESPONDER_MISSING%'")
+                .param("id", ids.get(0)).query(Long.class).single()).isEqualTo(1L);
     }
 
     private static double cosine(float[] a, float[] b) {

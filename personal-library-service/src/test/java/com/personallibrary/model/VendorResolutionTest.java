@@ -19,7 +19,7 @@ class VendorResolutionTest {
             "stub", Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS));
 
     private static ModelCatalog catalog() {
-        return new ModelCatalog(new ModelProperties(Map.of(), Map.of(), false, null, null, List.of(
+        return new ModelCatalog(new ModelProperties(Map.of(), Map.of(), false, null, null, null, List.of(
                 entry("anthropic", "claude-haiku-5-5", ModelRole.GENERATION),
                 entry("anthropic", "claude-opus-5-5", ModelRole.GENERATION),
                 entry("openai", "gpt-5.5", ModelRole.GENERATION))));
@@ -34,7 +34,7 @@ class VendorResolutionTest {
             boolean strict, boolean stubProfile) {
         ModelProperties properties = new ModelProperties(roles, Map.of(
                 "anthropic", new ModelProperties.Choice("openai", "gpt-5.5"),
-                "typesafe", new ModelProperties.Choice("openai", "gpt-6-luna")), strict, null, null, List.of());
+                "typesafe", new ModelProperties.Choice("openai", "gpt-6-luna")), strict, null, null, null, List.of());
         ModelResolver.VendorAvailability availability = new ModelResolver.VendorAvailability() {
             @Override
             public boolean known(String vendor) {

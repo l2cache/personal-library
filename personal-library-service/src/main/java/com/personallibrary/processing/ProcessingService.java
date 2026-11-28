@@ -41,6 +41,17 @@ public class ProcessingService {
         return engine.view(bookId);
     }
 
+    /**
+     * Changes how the book is indexed from now on and returns the new state; see {@link JobEngine#switchMode}.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code BOOK_NOT_FOUND} (404)
+     */
+    public ProcessingView switchMode(BookId bookId, IndexingMode mode) {
+        engine.view(bookId);
+        engine.switchMode(bookId, mode);
+        return engine.view(bookId);
+    }
+
     /** Where the table of contents is, empty until {@code TOC_LOCATE} ran. */
     public Optional<TocLocation> tocLocation(BookId bookId) {
         return tocLocations.find(bookId);

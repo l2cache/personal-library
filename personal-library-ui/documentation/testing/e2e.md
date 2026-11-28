@@ -27,6 +27,8 @@ it at the same time through instances (`-Instance`, own ports, containers and da
   fails the `fresh-database` project; use `--project=specs --no-deps` for such manual runs.
 - Specs MUST NOT assume which instance they run in (ports and data directory differ per instance); they use only
   `baseURL`, which `e2e.ps1` sets.
+- `batch-indexing.spec.ts` relies on the e2e overlay's stub batch settings (`compose.e2e.yaml`: a stub batch stays in progress for
+  12 s, polled every second), which make the pending state visible for a few seconds.
 - Specs MUST NOT need a live API key (the stack uses the `stub` model profile).
 
 ## Measuring rather than assuming

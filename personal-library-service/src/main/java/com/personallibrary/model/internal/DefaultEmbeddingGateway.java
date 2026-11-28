@@ -73,6 +73,15 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
         };
     }
 
+    /** The model a batch of embeddings goes to, after substitution, and its vector size. */
+    record Resolved(ResolvedModel model, Integer dimensions) {
+    }
+
+    Resolved resolveForBatch(String vendor, String model) {
+        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, vendor, model, ModelOverride.NONE);
+        return new Resolved(resolved, dimensions(resolved));
+    }
+
     /** The vector size of the resolved model; the stub stands in for the requested model, so it has that size. */
     private Integer dimensions(ResolvedModel resolved) {
         Integer dimensions = catalog.capabilities(resolved.vendor(), resolved.model()).dimensions();

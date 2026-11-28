@@ -50,7 +50,7 @@ o.model();                               // the versioned id that answered, for 
   vendor, means different things. `accept-at-by-vendor` (and `reject-at-by-vendor`) is the calibration mechanism: set the
   threshold per vendor from observed answers, and prefer a pinned model version so the calibration stays valid.
 - `DecisionPriority.BACKGROUND` (default) retries patiently, `INTERACTIVE` gives up fast (see Vendors).
-- Decisions are always online. There is no batch path and `BatchGateway` accepts generation prompts only; a decision
+- Decisions are always online. There is no batch path and `BatchGateway` accepts generation prompts and embeddings only ([batch.md](batch.md)); a decision
   inside a batch-mode pipeline stage runs online like any other.
 
 ## All or nothing, precisely

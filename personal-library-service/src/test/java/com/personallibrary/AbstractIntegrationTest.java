@@ -47,6 +47,10 @@ public abstract class AbstractIntegrationTest {
         // The job engine is driven by the tests that need it (JobEngine.runUntilIdle); no polling threads in the
         // many cached application contexts that share the database.
         registry.add("personal-library.processing.workers-enabled", () -> "false");
+        // The batch poller is driven by the tests that need it (BatchGateway.pollDue); no waiting between polls.
+        registry.add("personal-library.models.batch.poller-enabled", () -> "false");
+        registry.add("personal-library.models.batch.min-poll", () -> "0s");
+        registry.add("personal-library.models.batch.prepared-grace", () -> "0s");
         // Many differently configured contexts stay cached in one JVM; a smaller pool keeps them under max_connections.
         registry.add("spring.datasource.hikari.maximum-pool-size", () -> "8");
         registry.add("spring.datasource.hikari.minimum-idle", () -> "0");

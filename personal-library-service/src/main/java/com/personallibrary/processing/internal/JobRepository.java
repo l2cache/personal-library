@@ -114,7 +114,8 @@ class JobRepository {
                     ORDER BY c.created_at, c.id
                     FOR UPDATE OF c SKIP LOCKED
                     LIMIT 1)
-                RETURNING j.id, j.book_id, j.stage, j.mode, j.claims, j.attempts, j.trace_id""".formatted(deps))
+                RETURNING j.id, j.book_id, j.stage, (SELECT b.indexing_mode FROM book b WHERE b.id = j.book_id) AS mode,
+                    j.claims, j.attempts, j.trace_id""".formatted(deps))
                 .param("owner", owner).param("lease", lease.toMillis() / 1000.0)
                 .param("onlyBook", onlyBook == null ? null : onlyBook.value(), java.sql.Types.OTHER)
                 .query((rs, n) -> new ClaimedJob(rs.getObject("id", UUID.class),
@@ -235,6 +236,53 @@ class JobRepository {
                 .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
     }
 
+    /**
+     * The execution submitted batch work (or found it in flight) and suspends: AWAITING_BATCH, no attempt used, the
+     * lease released. Only while the owner still wants batch indexing for the book: returns false when the book
+     * switched to synchronous indexing meanwhile or this execution no longer owns the job.
+     *
+     * @param newRound 1 when this execution submitted a new round of batches, else 0
+     */
+    boolean awaitBatch(ClaimedJob job, String summary, int newRound) {
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'AWAITING_BATCH', summary = :summary, error = NULL,
+                    batch_rounds = batch_rounds + :round, updated_at = now(), lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims
+                  AND (SELECT b.indexing_mode FROM book b WHERE b.id = book_id) = 'BATCH'""")
+                .param("summary", summary).param("round", newRound).param("id", job.id()).param("owner", job.owner())
+                .param("claims", job.claims()).update() > 0;
+    }
+
+    /** Batch rounds the job has used so far (a round is one submit of batches for it). */
+    int batchRounds(ClaimedJob job) {
+        return jdbc.sql("SELECT batch_rounds FROM processing_job WHERE id = :id").param("id", job.id())
+                .query(Integer.class).single();
+    }
+
+    record Awaiting(BookId bookId, StageKey stage) {
+    }
+
+    /** The jobs that wait for batches. */
+    List<Awaiting> awaitingBatch() {
+        return jdbc.sql("SELECT book_id, stage FROM processing_job WHERE status = 'AWAITING_BATCH'")
+                .query((rs, n) -> new Awaiting(new BookId(rs.getObject("book_id", UUID.class)),
+                        new StageKey(rs.getString("stage")))).list();
+    }
+
+    /** Puts a job that waited for batches back in the queue, due now, without using an attempt. */
+    int wake(BookId bookId, StageKey stage) {
+        return jdbc.sql("""
+                UPDATE processing_job SET status = 'PENDING', run_after = now(), updated_at = now()
+                WHERE book_id = :book AND stage = :stage AND status = 'AWAITING_BATCH'""")
+                .param("book", bookId.value()).param("stage", stage.value()).update();
+    }
+
+    /** Keeps the mode shown with the jobs in step with the book's. */
+    void setMode(BookId bookId, IndexingMode mode) {
+        jdbc.sql("UPDATE processing_job SET mode = :mode WHERE book_id = :book AND mode <> :mode")
+                .param("mode", mode.name()).param("book", bookId.value()).update();
+    }
+
     /** Fails jobs whose lease expired after the last allowed takeover; returns the affected books. */
     List<Abandoned> failAbandoned(int maxReclaims) {
         return jdbc.sql("""
@@ -267,7 +315,7 @@ class JobRepository {
     int retryFailed(BookId bookId) {
         return jdbc.sql("""
                 UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL, waiting_since = NULL,
-                    degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
+                    degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now(), batch_rounds = 0
                 WHERE book_id = :book AND (status IN ('FAILED', 'BLOCKED')
                                            OR (status = 'DONE' AND degraded_reason IS NOT NULL))""")
                 .param("book", bookId.value()).update();
@@ -300,7 +348,7 @@ class JobRepository {
 
     private static final String REQUEUE = """
             UPDATE processing_job SET status = 'PENDING', attempts = 0, reclaims = 0, error = NULL, waiting_since = NULL,
-                degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now()
+                degraded_reason = NULL, run_after = now(), finished_at = NULL, updated_at = now(), batch_rounds = 0
             WHERE book_id = :book AND stage = ANY (:stages) AND status IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')""";
 
     /** Same as {@link #requeue(BookId, Collection)}, inside the transaction of the caller (a stage's output). */

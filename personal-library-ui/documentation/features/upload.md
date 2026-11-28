@@ -18,7 +18,8 @@ in [library-grid.md](library-grid.md).
 - `LibraryPage` opens the dialog from "Add book".
 - `UploadDialog` enables Upload once a file is chosen. Besides the file it has optional fields: Title, Authors (tags
   input, Enter adds a name), Table of contents pages (PDF pages such as `5-8, 12`), Tags (tags input) and Indexing mode
-  (synchronous by default, or batch). The upload is `multipart/form-data`: the part `file` plus the JSON part `metadata`
+  (a select: synchronous by default, ready for questions in minutes at full price; or batch, about half the price, ready within a
+  day; its description says the book is readable either way and the mode can be changed later on the book page). The upload is `multipart/form-data`: the part `file` plus the JSON part `metadata`
   (`{title, authors, tocPages, tags, indexingMode}`, empty values left out), so a name with a comma stays one name. The
   Authors and Tags inputs add a value only on Enter (`splitChars={[]}`); typing "Knuth, Donald" gives one author. It is sent
   with `XMLHttpRequest` (not `fetch`) because only XHR reports upload progress. Leaving title and authors empty lets

@@ -154,12 +154,12 @@ export function UploadDialog({ opened, onClose }: UploadDialogProps) {
             />
             <NativeSelect
               label="Indexing mode"
-              description="How the book is indexed after it is catalogued"
+              description="How the rest of the indexing (contents, embeddings) is done. The book is in your catalog and can be read either way; you can change this later on the book page."
               value={indexingMode}
               onChange={(e) => setIndexingMode(e.currentTarget.value === 'BATCH' ? 'BATCH' : 'SYNC')}
               data={[
-                { value: 'SYNC', label: 'Synchronous (online calls, results sooner)' },
-                { value: 'BATCH', label: 'Batch (vendor batch APIs, cheaper, up to a day)' },
+                { value: 'SYNC', label: 'Synchronous: online calls, ready for questions in minutes, full price' },
+                { value: 'BATCH', label: 'Batch: vendor batch APIs, about half the price, ready within a day' },
               ]}
               disabled={upload.isPending}
             />

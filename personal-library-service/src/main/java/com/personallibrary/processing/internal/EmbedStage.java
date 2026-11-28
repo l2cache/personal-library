@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.personallibrary.model.BatchGateway;
+import com.personallibrary.model.CallContext;
 import com.personallibrary.model.EmbeddingGateway;
 import com.personallibrary.processing.EmbeddingSpace;
 import com.personallibrary.processing.EmbeddingSpaces;
@@ -87,10 +89,8 @@ class EmbedStage implements Stage {
         return missing(jdbc, bookId, space) > 0;
     }
 
-    @Override
-    public StageOutcome runOnline(StageContext context) {
-        BookId bookId = context.bookId();
-        EmbeddingSpace space = spaces.active();
+    /** Step 1: the chunks without a vector in the space, grouped into requests. */
+    private List<List<EmbeddingPlanner.ChunkRef>> plan(BookId bookId, EmbeddingSpace space) {
         EmbeddingGateway.Limits limits = gateway.limits(space.vendor(), space.model());
         List<EmbeddingPlanner.ChunkRef> missing = jdbc.query("""
                 SELECT c.id, c.token_count FROM chunk c
@@ -98,7 +98,59 @@ class EmbedStage implements Stage {
                                                     WHERE e.chunk_id = c.id AND e.space_id = ?)
                 ORDER BY c.ordinal""", (rs, n) -> new EmbeddingPlanner.ChunkRef(rs.getObject(1, UUID.class), rs.getInt(2)),
                 bookId.value(), space.id());
-        List<List<EmbeddingPlanner.ChunkRef>> batches = EmbeddingPlanner.plan(missing, limits, properties);
+        return EmbeddingPlanner.plan(missing, limits, properties);
+    }
+
+    /** Batch mode: the same plan, each request of it one request of a vendor batch. */
+    @Override
+    public boolean supportsBatch() {
+        return true;
+    }
+
+    @Override
+    public List<BatchGateway.Work> toBatchRequests(StageContext context) {
+        BookId bookId = context.bookId();
+        EmbeddingSpace space = spaces.active();
+        List<BatchGateway.Work> work = new ArrayList<>();
+        for (List<EmbeddingPlanner.ChunkRef> batch : plan(bookId, space)) {
+            List<VectorProvider.Item> items = load(batch);
+            if (items.isEmpty()) {
+                continue;
+            }
+            work.add(new BatchGateway.EmbeddingWork("embed:" + items.get(0).chunkId(), space.vendor(), space.model(),
+                    items.stream().map(i -> i.text().strip()).toList(),
+                    items.stream().map(i -> "chunk:" + i.chunkId()).toList(),
+                    CallContext.of(SyncVectorProvider.PURPOSE).forBook(bookId.value())));
+        }
+        return work;
+    }
+
+    /** Step 3 for the vectors a vendor batch returned: stored exactly as online vectors are, once per chunk. */
+    @Override
+    public void applyBatchResults(StageContext context, List<BatchGateway.Item> items) {
+        BookId bookId = context.bookId();
+        for (BatchGateway.Item item : items) {
+            context.checkActive();
+            if (item.status() != BatchGateway.ItemStatus.SUCCEEDED || item.embedding() == null) {
+                continue; // asked again by the next round
+            }
+            EmbeddingSpace space = spaces.find(item.vendor() + "/" + item.model()).orElse(null);
+            if (space == null || item.embedding().dimensions() != space.dimensions()
+                    || item.embedding().vectors().size() != item.references().size()) {
+                continue;
+            }
+            List<VectorProvider.Item> chunks = item.references().stream()
+                    .map(r -> new VectorProvider.Item(UUID.fromString(r.substring("chunk:".length())), ""))
+                    .toList();
+            context.fenced(t -> store(t, bookId, space, chunks, item.embedding().vectors()));
+        }
+    }
+
+    @Override
+    public StageOutcome runOnline(StageContext context) {
+        BookId bookId = context.bookId();
+        EmbeddingSpace space = spaces.active();
+        List<List<EmbeddingPlanner.ChunkRef>> batches = plan(bookId, space);
 
         int requests = 0;
         long tokens = 0;
@@ -130,6 +182,16 @@ class EmbedStage implements Stage {
                 return StageOutcome.done("No chunks to embed");
             }
             if (finalRequests == 0) {
+                var batched = t.queryForMap("""
+                        SELECT count(*) AS requests, coalesce(sum(input_tokens), 0) AS tokens FROM llm_call
+                        WHERE book_id = ? AND purpose = ? AND mode = 'BATCH' AND status = 'SUCCEEDED'""",
+                        bookId.value(), SyncVectorProvider.PURPOSE);
+                long batchRequests = ((Number) batched.get("requests")).longValue();
+                if (batchRequests > 0) {
+                    return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks embedded in %s through the "
+                            + "vendor's batch API: %d request%s, %,d tokens", total, where, batchRequests,
+                            batchRequests == 1 ? "" : "s", ((Number) batched.get("tokens")).longValue()));
+                }
                 return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks are already embedded in %s; "
                         + "no embedding request", total, where));
             }

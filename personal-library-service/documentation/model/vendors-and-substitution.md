@@ -5,9 +5,9 @@ How a model call picks the vendor and model that answer it, and how the three ga
 ## Code locations
 
 - `model/` (public API) - `GenerationGateway`, `ClassificationGateway` ([classification.md](classification.md)),
-  `EmbeddingGateway`, `BatchGateway`, `PromptCall`, `GenerationResult`,
+  `EmbeddingGateway`, `BatchGateway` ([batch.md](batch.md)), `PromptCall`, `GenerationResult`,
   `ModelOverride`, `ResolvedModel`, `ModelResolver`, `ModelCatalog`, `ModelCapabilities`, `ParameterMapper`.
-- `model/internal/` - `DefaultGenerationGateway`, `DefaultEmbeddingGateway`, `StubBatchGateway`, `VendorRegistry`,
+- `model/internal/` - `DefaultGenerationGateway`, `DefaultEmbeddingGateway`, `BatchService`, `VendorRegistry`,
   `SpringAiGenerationVendor` with `AnthropicGenerationVendor` / `OpenAiGenerationVendor`, `OpenAiEmbeddingVendor`,
   `DefaultClassificationGateway` with `TypeSafeDecisionVendor` / `OpenAiDecisionVendor` / `StubDecisionVendor`,
   `StubVendor`, `VendorErrors`, `DecisionErrors`.
@@ -108,8 +108,8 @@ Callers therefore never need to know vendor quirks.
   `defaultModel()` returns the model after substitution (vendor, model, dimensions: the embedding space) and `limits(vendor, model)`
   what one request may hold. `Call.purpose` is `DOCUMENT` (chunks) or `QUERY` (questions). The stub vendor produces deterministic hashed vectors of the size of the model that was
   **requested** (the catalog `dimensions`), so a test can vary the embedding space by naming another model.
-- `BatchGateway` - submits items and polls. Only the stub implementation exists: items are answered at submit and
-  completion is delayed by `personal-library.models.stub.batch-latency`. The batch id is a plain UUID.
+- `BatchGateway` - durable vendor batches for generation prompts and embeddings: Anthropic Message Batches, the OpenAI Batch
+  API and Voyage batch inference, and the stub. Never for decisions. See [batch.md](batch.md).
 
 Structured output: when the prompt declares `output-schema` the gateway validates the answer against that JSON schema
 (networknt json-schema-validator), for every vendor including the stub. An answer that is not JSON or violates the

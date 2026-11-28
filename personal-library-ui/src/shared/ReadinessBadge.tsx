@@ -17,7 +17,7 @@ interface ReadinessBadgeProps {
 const INDEXING: Record<IndexingStatus, { color: string; text: string }> = {
   PENDING: { color: 'yellow', text: 'Catalogued · processing queued' },
   RUNNING: { color: 'blue', text: 'Catalogued · processing' },
-  AWAITING_BATCH: { color: 'blue', text: 'Catalogued · waiting for model batch' },
+  AWAITING_BATCH: { color: 'blue', text: 'Catalogued · indexing pending (batch)' },
   READY: { color: 'yellow', text: 'Catalogued · indexed, not ready for questions' },
   FAILED: { color: 'red', text: 'Catalogued · processing failed' },
   NO_TEXT_LAYER: { color: 'orange', text: 'Catalogued · no text layer' },

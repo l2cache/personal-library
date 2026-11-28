@@ -15,8 +15,11 @@ import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.IndexingMode;
 import com.personallibrary.catalog.IndexingProgress;
 import com.personallibrary.catalog.IndexingStatus;
+import com.personallibrary.model.BatchGateway;
+import com.personallibrary.model.ModelException;
 import com.personallibrary.model.TraceContext;
 import com.personallibrary.processing.ProcessingView;
+import com.personallibrary.processing.ProcessingView.BatchView;
 import com.personallibrary.processing.ProcessingView.StageView;
 import com.personallibrary.processing.Stage;
 import com.personallibrary.processing.StageCancelledException;
@@ -62,13 +65,14 @@ public class JobEngine {
     private final IndexingProgress progress;
     private final JdbcClient jdbc;
     private final JdbcTemplate template;
+    private final BatchGateway batches;
     private final TransactionTemplate transaction;
     private final String defaultOwner = "engine-" + UUID.randomUUID();
     private volatile boolean stopping;
 
     JobEngine(JobRepository jobs, StageRegistry registry, ProcessingProperties properties, BookService books,
             IndexingProgress progress, JdbcClient jdbc, JdbcTemplate template,
-            PlatformTransactionManager transactionManager) {
+            BatchGateway batches, PlatformTransactionManager transactionManager) {
         this.jobs = jobs;
         this.registry = registry;
         this.properties = properties;
@@ -76,6 +80,7 @@ public class JobEngine {
         this.progress = progress;
         this.jdbc = jdbc;
         this.template = template;
+        this.batches = batches;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
@@ -158,9 +163,63 @@ public class JobEngine {
                 .filter(row -> registry.contains(row.stage()))
                 .sorted(Comparator.comparingInt(row -> registry.order().indexOf(row.stage())))
                 .map(row -> new StageView(row.stage(), registry.allPredecessors(row.stage()), row.status(), row.attempts(),
-                        row.startedAt(), row.finishedAt(), row.summary(), row.error(), row.degradedReason()))
+                        row.startedAt(), row.finishedAt(), row.summary(), row.error(), row.degradedReason(),
+                        batchView(bookId, row)))
                 .toList();
         return new ProcessingView(book.indexingStatus(), book.indexingMode(), stages);
+    }
+
+    /** What the owner sees of the batches a stage waits for; null when the stage has none pending. */
+    private BatchView batchView(BookId bookId, JobRepository.JobRow row) {
+        if (!"AWAITING_BATCH".equals(row.status())) {
+            return null;
+        }
+        return batches.progress(bookId.value(), row.stage().value())
+                .map(p -> new BatchView(p.vendor(), p.submittedAt(), p.expiresAt(), p.batches(), p.requests(), p.done(),
+                        p.failed(), p.detail()))
+                .orElse(null);
+    }
+
+    /**
+     * Changes how the book is indexed from now on. In {@code SYNC} mode the stages that wait for a vendor batch are
+     * released: the outstanding batches are given up (what has ended meanwhile is kept) and the stage finishes the rest
+     * with online calls, reusing every answer already stored. In {@code BATCH} mode the stages that start from now on
+     * use batches; a stage that is running finishes as it began.
+     */
+    public void switchMode(BookId bookId, IndexingMode mode) {
+        progress.setIndexingMode(bookId, mode);
+        jobs.setMode(bookId, mode);
+        if (mode == IndexingMode.SYNC) {
+            for (var waiting : jobs.awaitingBatch()) {
+                if (waiting.bookId().equals(bookId)) {
+                    int cancelled = batches.abandon(bookId.value(), waiting.stage().value());
+                    jobs.wake(bookId, waiting.stage());
+                    log.info("Book {} switched to synchronous indexing: stage {} stops waiting ({} batch(es) cancelled)",
+                            bookId, waiting.stage(), cancelled);
+                }
+            }
+        }
+        refresh(bookId);
+    }
+
+    /**
+     * Wakes the jobs whose batches have all ended (or were never confirmed and are gone): they go back to the queue
+     * and apply the results. Cheap; called before every claim and by the tests.
+     */
+    void wakeSettledBatches() {
+        var awaiting = jobs.awaitingBatch();
+        if (awaiting.isEmpty()) {
+            return;
+        }
+        var ready = batches.withoutUnsettled(awaiting.stream()
+                .map(a -> new BatchGateway.StageRef(a.bookId().value(), a.stage().value())).toList());
+        for (var stage : ready) {
+            BookId book = new BookId(stage.bookId());
+            if (jobs.wake(book, new StageKey(stage.stage())) > 0) {
+                log.info("Batch work of stage {} of book {} has ended; the stage runs again", stage.stage(), book);
+                refresh(book);
+            }
+        }
     }
 
     /** Tells running executions that the application is stopping; they give their job back at their next check. */
@@ -191,6 +250,7 @@ public class JobEngine {
             jobs.block(abandoned.bookId(), registry.dependents(abandoned.stage()));
             refresh(abandoned.bookId());
         }
+        wakeIfDue();
         var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), registry.softPredecessors(), versions(), onlyBook);
         if (claimed.isEmpty()) {
             return false;
@@ -202,9 +262,26 @@ public class JobEngine {
         return true;
     }
 
+    private volatile long lastWake;
+
+    /** Looks for ended batches at most once per poll interval, however many workers claim. */
+    private void wakeIfDue() {
+        long now = System.nanoTime();
+        if (now - lastWake < properties.pollInterval().toNanos()) {
+            return;
+        }
+        lastWake = now;
+        try {
+            wakeSettledBatches();
+        } catch (RuntimeException e) {
+            log.warn("Could not look for ended batches: {}", e.toString());
+        }
+    }
+
     /** Runs the jobs of one book until none is due. Returns how many ran. */
     int runUntilIdle(BookId onlyBook) {
         int ran = 0;
+        wakeSettledBatches();
         while (runOne(defaultOwner, onlyBook)) {
             ran++;
         }
@@ -214,6 +291,7 @@ public class JobEngine {
     /** Runs jobs until none is due (jobs waiting for a retry delay are not due). Returns how many ran. */
     public int runUntilIdle() {
         int ran = 0;
+        wakeSettledBatches();
         while (runOne()) {
             ran++;
         }
@@ -233,6 +311,9 @@ public class JobEngine {
         try {
             StageOutcome outcome = TraceContext.run(job.traceId(), () -> {
                 try {
+                    if (stage.supportsBatch()) {
+                        return runWithBatches(job, stage, context);
+                    }
                     stage.prepare(context);
                     return stage.runOnline(context);
                 } catch (RuntimeException e) {
@@ -260,6 +341,8 @@ public class JobEngine {
             } else if (cancelled == Reason.LEASE_LOST) {
                 log.warn("Stage {} of book {} lost its lease to another worker; its output was not committed",
                         job.stage(), job.bookId());
+            } else if (cause instanceof BatchSuspended suspended) {
+                suspend(job, suspended);
             } else if (cause instanceof StageWaitingException waiting) {
                 waitForService(job, waiting);
             } else if (cause instanceof StageFatalException fatal) {
@@ -273,6 +356,71 @@ public class JobEngine {
                 fail(job, cause);
             }
         }
+    }
+
+    /** Thrown inside a batched run to end the execution without a result: the stage waits for its batches. */
+    private static final class BatchSuspended extends RuntimeException {
+        final boolean submitted;
+
+        BatchSuspended(boolean submitted) {
+            super("Waiting for batches", null, false, false);
+            this.submitted = submitted;
+        }
+    }
+
+    /**
+     * One round of a stage that can use batches. The results of batches that ended are applied in either mode (a book
+     * switched to {@code SYNC} keeps what the vendor already answered). In {@code BATCH} mode, if something is still
+     * missing and the vendor can batch it and the rounds are not used up, it is submitted and the job suspends;
+     * otherwise the stage finishes the work online (it only does what is missing) and completes.
+     */
+    private StageOutcome runWithBatches(ClaimedJob job, Stage stage, RunContext context) throws Exception {
+        stage.prepare(context);
+        UUID book = job.bookId().value();
+        String key = job.stage().value();
+        List<BatchGateway.Settled> settled = batches.settled(book, key);
+        if (!settled.isEmpty()) {
+            stage.applyBatchResults(context, settled.stream().flatMap(s -> s.items().stream()).toList());
+            batches.consume(settled.stream().map(BatchGateway.Settled::batchId).toList());
+        }
+        if (job.mode() != IndexingMode.BATCH) {
+            return stage.runOnline(context);
+        }
+        if (batches.hasUnsettled(book, key)) {
+            throw new BatchSuspended(false);
+        }
+        if (jobs.batchRounds(job) >= properties.batchMaxRounds()) {
+            return stage.runOnline(context);
+        }
+        List<BatchGateway.Work> work = stage.toBatchRequests(context);
+        if (work.isEmpty() || !work.stream().allMatch(batches::supports)) {
+            return stage.runOnline(context);
+        }
+        context.checkActive();
+        try {
+            batches.submit(new BatchGateway.Owner(book, key, job.traceId()), work);
+        } catch (ModelException e) {
+            switch (e.code()) {
+                case "VENDOR_AUTH_FAILED" -> throw new StageFatalException("The vendor rejected the API key for the "
+                        + "batch of stage " + key + ". Fix the key and press Retry.", e);
+                case "VENDOR_RATE_LIMITED", "MODEL_VENDOR_UNAVAILABLE", "MODEL_CALL_FAILED", "MODEL_CALL_TIMEOUT" ->
+                        throw new StageWaitingException("the vendor's batch service is not answering ("
+                                + e.getMessage() + ")", e);
+                default -> throw e;
+            }
+        }
+        throw new BatchSuspended(true);
+    }
+
+    /** The stage waits for its batches: AWAITING_BATCH without a used attempt, unless the owner switched to SYNC. */
+    private void suspend(ClaimedJob job, BatchSuspended suspended) {
+        if (jobs.awaitBatch(job, "Waiting for the vendor's batch results", suspended.submitted ? 1 : 0)) {
+            log.info("Stage {} of book {} waits for its batches", job.stage(), job.bookId());
+            return;
+        }
+        // the book is in SYNC mode now (or the lease is gone): do not leave batches behind that nobody follows
+        batches.abandon(job.bookId().value(), job.stage().value());
+        jobs.release(job);
     }
 
     /**

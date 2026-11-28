@@ -124,8 +124,49 @@ for a book without text layer the engine marks it `SKIPPED` with the reason abov
 
 A stage is a Spring bean implementing `Stage`: `key()`, `after()` (its predecessors, default none),
 `requiresTextLayer()` (default false), `prepare`, `runOnline`, and for batch mode `supportsBatch`, `toBatchRequests`,
-`applyBatchResults`. The engine runs every stage through `prepare` + `runOnline`; a stage that does not support batch
-mode runs online in either indexing mode. All methods receive the `StageContext`.
+`applyBatchResults`. A stage that does not support batch mode runs through `prepare` + `runOnline` in either indexing
+mode; one that does is run in rounds, see "Batch mode". All methods receive the `StageContext`.
+
+## Indexing mode and batch mode
+
+**The mode is a property of the book** (`book.indexing_mode`, `catalog.IndexingMode` `SYNC | BATCH`), not a flag passed
+around. The owner chooses it at upload (`UploadMetadata.indexingMode`, default `SYNC`: a new book is ready for questions
+within minutes and the owner pays the online price; batch is opt-in because it trades up to a day of waiting for about
+half the price) and can change it any time with `POST /api/books/{id}/indexing {"mode": "SYNC" | "BATCH"}`
+(`IndexingController`, `ProcessingService.switchMode`, `JobEngine.switchMode`). The claim reads the mode from the book
+when it reserves a job, so a switch takes effect for every stage that starts afterwards; a stage that is running finishes as
+it began. `processing_job.mode` only mirrors it for display.
+
+Only stages with `supportsBatch()` use batches: `TOC_PARSE` (the contents windows) and `EMBED` (the embedding requests). Every
+other stage, and the classification decisions inside `SECTION_MAP`, run online in both modes. The book is catalog-ready,
+readable and downloadable throughout: catalog-ready processing is always synchronous and the stages before the batch ones
+(`COVER`, `EXTRACT_TEXT`, `PAGE_LABELS`, `TOC_LOCATE`) are local.
+
+**A round of a batch-capable stage** (`JobEngine.runWithBatches`), every time the job is claimed:
+
+1. `prepare`; read the settled, unconsumed batches of the book and stage (`BatchGateway.settled`); `applyBatchResults` with their
+   items (in either mode: a book switched to `SYNC` keeps what the vendor already answered); `consume` them.
+2. In `SYNC` mode: `runOnline` (it does only what is missing and completes).
+3. In `BATCH` mode: if a batch of the stage is still unsettled, suspend again without submitting (a retried or reclaimed
+   execution never pays twice); else if the job used `batch-max-rounds` submits, `runOnline` finishes the rest; else ask
+   `toBatchRequests` for what is missing; nothing missing, or work the vendor cannot batch, means `runOnline`; otherwise
+   `BatchGateway.submit` and suspend.
+4. **Suspend** is `JobRepository.awaitBatch`: the job becomes `AWAITING_BATCH`, `batch_rounds` grows by one for a new submit, no
+   attempt is used, the lease is released, the summary says it waits. It only succeeds while the book is still in `BATCH` mode;
+   if the owner switched meanwhile the batches are abandoned and the job released instead.
+5. **Wake.** `JobEngine.wakeSettledBatches` (before every claim, at most once per poll interval) asks the model layer which
+   `AWAITING_BATCH` jobs have no unsettled batch left and puts them back to `PENDING`, due now. A job whose batch was lost or
+   cancelled is woken the same way. The state is in the tables, so a restart continues where it stopped.
+
+`StageOutcome` `DONE` follows from the final `runOnline`; a stage with an unfinished batch is never `DONE`. The soft and hard
+dependents of a waiting stage wait for it (`AWAITING_BATCH` is not a finished state): `SECTION_MAP` waits for the contents batch.
+Failures: a vendor refusal at submit is an ordinary failed attempt, a rejected key is `FAILED` at once, an unreachable vendor is
+`StageWaitingException` (no attempt used). The aggregate status of the book is `AWAITING_BATCH` while any job waits and none
+failed. The processing view and `GET /api/books/{id}/processing` show, for a waiting stage, `batch`: vendor, `submittedAt`,
+`expiresAt`, requests and how many the vendor has `done` or `failed`, and a `detail` (a failing status check, an unconfirmed
+submit). The vendor side is in [../model/batch.md](../model/batch.md).
+
+**Retry** (`POST /api/books/{id}/processing/retry`) puts failed stages back and resets `batch_rounds`.
 
 ## Soft dependencies, versions and re-queueing
 
@@ -179,6 +220,11 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 - Local stages MUST NOT call a model. A stage that does (`TOC_PARSE`, `SECTION_MAP`, and `TOC_LOCATE` for its tie-break)
   MUST store each answer through `fenced` with a hash of its input and reuse it on a repeated run
   ([toc-and-sections.md](toc-and-sections.md)).
+- A batch-capable stage MUST derive `toBatchRequests` from what is stored (never from what it submitted before) and make
+  `applyBatchResults` idempotent. Reason: a run repeats after a crash, a lost lease or a retried round, and an answer applied
+  twice must change nothing.
+- A batch-capable stage's `runOnline` MUST do only what is still missing. Reason: the engine calls it to finish the work when
+  nothing is left to batch, when the rounds are used up and in `SYNC` mode after a switch.
 - The engine MUST NOT be started in a test context that does not drive it: tests set
   `personal-library.processing.workers-enabled=false` (`AbstractIntegrationTest`) and call `runUntilIdle()`.
 
@@ -198,4 +244,14 @@ mode runs online in either indexing mode. All methods receive the `StageContext`
 
 `personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `workers` (2), `poll-interval` (1 s),
 `lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
-(5 s).
+(5 s), `batch-max-rounds` (3). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
+
+## How to make a stage batch-capable
+
+1. Return `true` from `supportsBatch`. Make `toBatchRequests` return `GenerationWork` / `EmbeddingWork` for what is missing, with
+   a `key` that identifies the request (the answer comes back under it); an empty list when nothing is missing.
+2. `applyBatchResults` stores each answered item through `context.fenced`, the way the online path stores its answer; an item
+   without an answer (`Item.answered()` false) is skipped: the next round asks for it again.
+3. Keep `runOnline` as the complete path. `EmbedStage` (plan, obtain, store) and `TocParseStage` / `TocParser` (a collector that
+   gathers the windows without a stored answer instead of calling the model) are the two examples.
+4. Test it with the stub: `BatchIndexingIT` and `BatchLifecycleIT` drive the engine and the poller by hand.

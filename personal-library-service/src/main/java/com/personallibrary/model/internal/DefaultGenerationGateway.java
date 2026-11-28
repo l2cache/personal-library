@@ -104,6 +104,51 @@ class DefaultGenerationGateway implements GenerationGateway {
 
     private GenerationResult execute(PromptCall call, LlmCallEntry entry, Instant started, Consumer<String> sink,
             List<GenerationTool> tools, int maxRounds) {
+        Prepared prepared = prepare(call, entry, tools, maxRounds);
+        PromptDocument doc = prepared.doc();
+        ResolvedModel resolved = prepared.resolved();
+        String schema = prepared.schema();
+        GenerationVendor vendor = vendors.generation(resolved.vendor());
+        GenerationVendor.Request vendorRequest = prepared.request();
+
+        Instant vendorStarted = Instant.now();
+        GenerationVendor.Response response = callVendor(vendor, vendorRequest, sink, entry, started);
+
+        Instant finished = Instant.now();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("finishReason", response.finishReason());
+        entry.timing(started, finished).succeeded(response.raw(), result, response.text(), response.usage(),
+                response.answeringModel());
+        String structured = null;
+        if (schema != null) {
+            List<String> violations = violations(schema, response.text());
+            if (!violations.isEmpty()) {
+                result.put("structured", false);
+                ModelException invalid = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
+                        "The model's answer does not satisfy the output schema: " + String.join("; ", violations),
+                        response.finishReason());
+                entry.failed(LlmCallEntry.describe(invalid));
+                record(entry);
+                throw invalid;
+            }
+            structured = response.text();
+            result.put("structured", true);
+        }
+        UUID callId = record(entry);
+        return new GenerationResult(callId, response.text(), structured, response.usage(), resolved,
+                response.answeringModel(), doc.version(), doc.revisionId(),
+                finished.toEpochMilli() - vendorStarted.toEpochMilli(), response.finishReason());
+    }
+
+    /** What a request needs before a vendor is called; the entry has received the logical request and parameters. */
+    record Prepared(PromptDocument doc, ResolvedModel resolved, GenerationVendor.Request request, String schema) {
+    }
+
+    /**
+     * Renders the prompt, resolves the model, applies the capabilities and fills {@code entry} with the request and
+     * parameters, without calling a vendor. Also used to prepare a request for a vendor batch.
+     */
+    Prepared prepare(PromptCall call, LlmCallEntry entry, List<GenerationTool> tools, int maxRounds) {
         PromptDocument doc = prompts.get(call.promptId());
         entry.prompt(doc);
         entry.model = new ResolvedModel(doc.vendor(), doc.model(), doc.vendor(), doc.model(), "unresolved", null);
@@ -184,38 +229,11 @@ class DefaultGenerationGateway implements GenerationGateway {
                 attachments = List.of();
             }
         }
-        GenerationVendor vendor = vendors.generation(resolved.vendor());
         GenerationVendor.Request vendorRequest = new GenerationVendor.Request(doc.id(), call.variables(),
                 resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema, tools,
                 maxRounds, attachments);
 
-        Instant vendorStarted = Instant.now();
-        GenerationVendor.Response response = callVendor(vendor, vendorRequest, sink, entry, started);
-
-        Instant finished = Instant.now();
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("finishReason", response.finishReason());
-        entry.timing(started, finished).succeeded(response.raw(), result, response.text(), response.usage(),
-                response.answeringModel());
-        String structured = null;
-        if (schema != null) {
-            List<String> violations = violations(schema, response.text());
-            if (!violations.isEmpty()) {
-                result.put("structured", false);
-                ModelException invalid = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
-                        "The model's answer does not satisfy the output schema: " + String.join("; ", violations),
-                        response.finishReason());
-                entry.failed(LlmCallEntry.describe(invalid));
-                record(entry);
-                throw invalid;
-            }
-            structured = response.text();
-            result.put("structured", true);
-        }
-        UUID callId = record(entry);
-        return new GenerationResult(callId, response.text(), structured, response.usage(), resolved,
-                response.answeringModel(), doc.version(), doc.revisionId(),
-                finished.toEpochMilli() - vendorStarted.toEpochMilli(), response.finishReason());
+        return new Prepared(doc, resolved, vendorRequest, schema);
     }
 
     /** Calls the vendor; a failure is logged here, with whatever a stream had delivered, and rethrown. */

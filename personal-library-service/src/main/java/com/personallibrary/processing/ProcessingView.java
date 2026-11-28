@@ -15,6 +15,15 @@ public record ProcessingView(IndexingStatus indexingStatus, IndexingMode mode, L
      * {@code degradedReason} ended with a fallback result because a vendor call failed.
      */
     public record StageView(StageKey stage, Set<StageKey> after, String status, int attempts, Instant startedAt,
-            Instant finishedAt, String summary, String error, String degradedReason) {
+            Instant finishedAt, String summary, String error, String degradedReason, BatchView batch) {
+    }
+
+    /**
+     * The vendor batches a stage waits for: how many requests there are and how many the vendor has finished; null
+     * for a stage that has no batch pending. {@code detail} says what is wrong, if anything (a status check failed,
+     * the submit is not yet confirmed).
+     */
+    public record BatchView(String vendor, Instant submittedAt, Instant expiresAt, int batches, int requests,
+            int done, int failed, String detail) {
     }
 }

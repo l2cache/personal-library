@@ -21,13 +21,25 @@ public record ProcessingResponse(IndexingStatus indexingStatus, IndexingMode ind
     public record StageResponse(String stage, List<String> after, String status, int attempts,
             @Schema(nullable = true) Instant startedAt, @Schema(nullable = true) Instant finishedAt,
             @Schema(nullable = true) String summary, @Schema(nullable = true) String error,
-            @Schema(nullable = true) String degradedReason) {
+            @Schema(nullable = true) String degradedReason, @Schema(nullable = true) BatchResponse batch) {
+    }
+
+    /**
+     * The vendor batch work a stage waits for: {@code requests} sent, {@code done} answered by the vendor so far,
+     * {@code failed} ended without an answer (asked again later); {@code detail} says what is wrong, if anything.
+     */
+    public record BatchResponse(String vendor, @Schema(nullable = true) Instant submittedAt,
+            @Schema(nullable = true) Instant expiresAt, int batches, int requests, int done, int failed,
+            @Schema(nullable = true) String detail) {
     }
 
     static ProcessingResponse of(ProcessingView view) {
         return new ProcessingResponse(view.indexingStatus(), view.mode(), view.stages().stream()
                 .map(s -> new StageResponse(s.stage().value(), s.after().stream().map(k -> k.value()).sorted().toList(),
-                        s.status(), s.attempts(), s.startedAt(), s.finishedAt(), s.summary(), s.error(), s.degradedReason()))
+                        s.status(), s.attempts(), s.startedAt(), s.finishedAt(), s.summary(), s.error(), s.degradedReason(),
+                        s.batch() == null ? null : new BatchResponse(s.batch().vendor(), s.batch().submittedAt(),
+                                s.batch().expiresAt(), s.batch().batches(), s.batch().requests(), s.batch().done(),
+                                s.batch().failed(), s.batch().detail())))
                 .toList());
     }
 }

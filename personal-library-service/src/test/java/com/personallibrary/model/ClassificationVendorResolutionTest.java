@@ -19,7 +19,7 @@ class ClassificationVendorResolutionTest {
             "stub", Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS));
 
     private static ModelCatalog catalog() {
-        return new ModelCatalog(new ModelProperties(Map.of(), Map.of(), false, null, null, List.of(
+        return new ModelCatalog(new ModelProperties(Map.of(), Map.of(), false, null, null, null, List.of(
                 entry("typesafe", "jev-1.14.0"), entry("typesafe", "jev-latest"), entry("openai", "gpt-6-luna"))));
     }
 
@@ -31,7 +31,7 @@ class ClassificationVendorResolutionTest {
     private static ModelResolver resolver(Set<String> withKeys, Map<String, ModelProperties.Choice> roles,
             boolean strict, boolean stubProfile) {
         ModelProperties properties = new ModelProperties(roles,
-                Map.of("typesafe", new ModelProperties.Choice("openai", "gpt-6-luna")), strict, null, null,
+                Map.of("typesafe", new ModelProperties.Choice("openai", "gpt-6-luna")), strict, null, null, null,
                 List.of());
         ModelResolver.VendorAvailability availability = new ModelResolver.VendorAvailability() {
             @Override

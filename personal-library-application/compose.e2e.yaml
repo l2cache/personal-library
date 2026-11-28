@@ -11,6 +11,11 @@ services:
   service:
     environment:
       SPRING_PROFILES_ACTIVE: stub
+      # A stub batch stays "in progress" for 12 s and is followed every second, so a spec can look at the pending state.
+      PERSONALLIBRARY_MODELS_STUB_BATCHLATENCY: 12s
+      PERSONALLIBRARY_MODELS_BATCH_POLLINTERVAL: 1s
+      PERSONALLIBRARY_MODELS_BATCH_MINPOLL: 1s
+      PERSONALLIBRARY_MODELS_BATCH_MAXPOLL: 2s
   ui:
     ports: !override
       - "127.0.0.1:${PL_E2E_HTTP_PORT:-18080}:80"

@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.personallibrary.catalog.PageRange;
+import com.personallibrary.model.BatchGateway;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.GenerationGateway;
 import com.personallibrary.model.GenerationResult;
@@ -86,6 +87,50 @@ class TocParser {
         this.json = json;
     }
 
+    /**
+     * Stores what vendor batches answered for windows ({@link Missing#key()} is the key of the work), the way an online
+     * answer is stored: a valid answer as its entries, an answer cut off at the output limit as a split marker (or, for
+     * one page, a final failure), an answer that is invalid for another reason as a first strike (asked again) and then
+     * a final failure. A request the vendor did not answer is not stored: the next round asks again.
+     */
+    void apply(StageContext context, BookId bookId, List<BatchGateway.Item> items) {
+        for (BatchGateway.Item item : items) {
+            context.checkActive();
+            String[] key = item.key().split("\\|");
+            if (key.length != 3 || !item.answered() || item.generation() == null) {
+                continue;
+            }
+            String purpose = key[0];
+            String hash = key[1];
+            int pages = Integer.parseInt(key[2]);
+            BatchGateway.GenerationAnswer answer = item.generation();
+            String label = purpose.substring(BATCH_PURPOSE.length());
+            String stored;
+            if (item.status() == BatchGateway.ItemStatus.SUCCEEDED) {
+                stored = json.writeValueAsString(Map.of("entries", TocParseStage.sanitize(
+                        read(json.readTree(answer.structuredJson()).get("entries")))));
+            } else if (answer.truncated()) {
+                stored = pages > 1 ? json.writeValueAsString(Map.of("split", true, "entries", List.of()))
+                        : failed("PDF page " + label + ": the answer ended at the output limit");
+            } else {
+                boolean again = results.find(bookId, StageKey.TOC_PARSE, purpose, hash)
+                        .map(s -> json.readTree(s.json()).has("invalid")).orElse(false);
+                stored = again ? failed("PDF pages " + label + ": the answer was invalid twice (finish reason "
+                        + (answer.finishReason() == null ? "unknown" : answer.finishReason()) + ")")
+                        : json.writeValueAsString(Map.of("invalid", 1, "entries", List.of()));
+            }
+            UUID callId = answer.callId();
+            context.fenced(t -> {
+                StageResults.save(t, bookId, StageKey.TOC_PARSE, purpose, hash, stored, callId);
+                return null;
+            });
+        }
+    }
+
+    private String failed(String reason) {
+        return json.writeValueAsString(Map.of("failed", reason, "entries", List.of()));
+    }
+
     /** The pages of the ranges in order, at most {@value #MAX_PAGES}. */
     static List<Integer> pagesOf(List<PageRange> ranges) {
         List<Integer> pages = new ArrayList<>();
@@ -97,10 +142,25 @@ class TocParser {
         return pages;
     }
 
+    /**
+     * A batch the parse needs: the page window that has no stored answer. {@code key} correlates the vendor's answer
+     * with the window ({@code purpose|hash|pages}).
+     */
+    record Missing(String key, PromptCall call) {
+    }
+
     /** Parses the contents on these pages. Throws what the model layer throws for an unavailable vendor. */
     Parsed parse(StageContext context, BookId bookId, List<PageRange> ranges) {
+        return parse(context, bookId, ranges, null);
+    }
+
+    /**
+     * As {@link #parse(StageContext, BookId, List)}; with a {@code collector} no model is called: the windows without a
+     * stored answer are added to it (as vendor batch work) and contribute no entries.
+     */
+    Parsed parse(StageContext context, BookId bookId, List<PageRange> ranges, List<Missing> collector) {
         List<Integer> pages = pagesOf(ranges);
-        Run run = new Run(context, bookId, maxCalls(pages.size()));
+        Run run = new Run(context, bookId, maxCalls(pages.size()), collector);
         List<Entry> merged = new ArrayList<>();
         int start = 0;
         while (start < pages.size()) {
@@ -123,7 +183,10 @@ class TocParser {
         int reused;
         final List<String> failures = new ArrayList<>();
 
-        Run(StageContext context, BookId bookId, int maxCalls) {
+        final List<Missing> collector;
+
+        Run(StageContext context, BookId bookId, int maxCalls, List<Missing> collector) {
+            this.collector = collector;
             this.maxCalls = maxCalls;
             this.context = context;
             this.bookId = bookId;
@@ -144,8 +207,27 @@ class TocParser {
                 if (answer.path("split").asBoolean(false) && pages.size() > 1) {
                     return split(pages); // this window was cut off before: do not pay for the same failure again
                 }
-                reused++;
-                return read(answer.get("entries"));
+                if (answer.has("failed")) {
+                    failures.add(answer.path("failed").asString("")); // a batch answer that was final and unusable
+                    return List.of();
+                }
+                if (!answer.has("invalid")) {
+                    reused++;
+                    return read(answer.get("entries"));
+                }
+                // an invalid answer from a batch: ask again (a second invalid answer is final)
+            }
+            if (collector != null) {
+                if (calls >= maxCalls) {
+                    failures.add("PDF pages " + label + ": not asked, the limit of " + maxCalls
+                            + " model calls for one parse was reached");
+                    return List.of();
+                }
+                calls++;
+                collector.add(new Missing(purpose + "|" + hash + "|" + pages.size(), PromptCall.of(PROMPT,
+                        variables(pages.size() == 1 ? "PDF page " + pages.get(0) : "PDF pages " + label, text),
+                        CallContext.of("TOC_PARSE").forBook(bookId.value()))));
+                return List.of();
             }
             boolean retried = false;
             while (true) {

@@ -5,7 +5,7 @@ An offline vendor that serves every role (generation, classification, embeddings
 
 ## Code locations
 
-- `model/internal/StubVendor`, `StubBatchGateway`, `PingStubResponder`; `model/StubResponder` is the extension point.
+- `model/internal/StubVendor`, `StubBatchVendor`, `PingStubResponder`; `model/StubBatchControl`; `model/StubResponder` is the extension point.
 - `model/internal/StubDecisionVendor`, `StubDecisionModel`; `model/StubDecider` is the extension point for decisions.
 
 ## Behavior
@@ -27,7 +27,13 @@ An offline vendor that serves every role (generation, classification, embeddings
   `StubDecider` bean whose `decisionId()` equals the decision id scripts verdicts per question key (`StubDecider.yes`,
   `choose`, `score`, `refuse`); questions it leaves out stay lexical. Thresholds are those of the vendor that was
   requested.
-- Batches: items are answered at submit; `personal-library.models.stub.batch-latency` (default `0s`) delays completion.
+- Batches (`StubBatchVendor`, the stub's batch API behind [batch.md](batch.md)): requests are answered at submit, but the batch
+  reports "in progress" until `personal-library.models.stub.batch-latency` (default `0s`) has passed and it was polled
+  `batch-polls` (default 0) times; `batch-max-requests` (default 10,000) is its request limit, so a test can force a split.
+  Batches live in memory. `StubBatchControl` (a bean) makes the next batches misbehave like a real vendor: `failNextRequests`,
+  `expireNextRequests`, `expireNextBatches`, `loseNextSubmits` (the vendor takes the batch, our side gets an error),
+  `refuseNextSubmits`, `hold`/`release` (nothing ends), `pollsBeforeEnd`, `reverseResults`; `reset()` in an `@AfterEach`. The e2e
+  stack sets a latency of 12 s so that the pending state can be looked at.
 
 `processing` owns the stubs of its files (`TocStubs`): `processing/toc-parse` answers with a regular expression over the
 contents text, `processing/toc-page` says a page is contents when it lists entries whose page numbers rise, and
