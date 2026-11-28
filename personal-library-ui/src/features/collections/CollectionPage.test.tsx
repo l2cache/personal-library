@@ -1,11 +1,11 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { noDangling, sampleCard, sampleCollection } from '../../test/handlers'
+import { noDangling, sampleCard, sampleCollection, sampleTag } from '../../test/handlers'
 import { server } from '../../test/server'
 import { CollectionPage } from './CollectionPage'
 
@@ -24,35 +24,127 @@ function renderPage(id: string) {
 }
 
 describe('CollectionPage', () => {
-  it('shows a smart collection with its books and tells which references of its criteria are gone', async () => {
-    const dangling = { ...noDangling, tagIds: ['gone-tag'] }
+  function serve(smart: ReturnType<typeof sampleCollection>, patches: { body: unknown; ifMatch: string | null }[]) {
+    server.use(
+      http.get(`/api/collections/${smart.id}`, () => HttpResponse.json(smart)),
+      http.get(`/api/collections/${smart.id}/books`, () =>
+        HttpResponse.json({ items: [], nextCursor: null, dangling: smart.dangling }),
+      ),
+      http.patch(`/api/collections/${smart.id}`, async ({ request }) => {
+        patches.push({ body: await request.json(), ifMatch: request.headers.get('If-Match') })
+        return HttpResponse.json({ ...smart, state: 'OK', dangling: noDangling })
+      }),
+    )
+  }
+
+  it('shows a smart collection with its books', async () => {
     const smart = sampleCollection({
-      id: 'c-smart',
+      id: 'c-ok',
       name: 'Architecture',
       kind: 'SMART',
       bookCount: 1,
-      criteria: { text: null, tagIds: ['gone-tag', 'live-tag'] },
-      dangling,
+      criteria: { text: null, tagIds: ['live-tag'] },
     })
-    const patches: unknown[] = []
     server.use(
-      http.get('/api/collections/c-smart', () => HttpResponse.json(smart)),
-      http.get('/api/collections/c-smart/books', () =>
-        HttpResponse.json({ items: [sampleCard], nextCursor: null, dangling }),
+      http.get('/api/collections/c-ok', () => HttpResponse.json(smart)),
+      http.get('/api/collections/c-ok/books', () =>
+        HttpResponse.json({ items: [sampleCard], nextCursor: null, dangling: noDangling }),
       ),
-      http.patch('/api/collections/c-smart', async ({ request }) => {
-        patches.push(await request.json())
-        return HttpResponse.json({ ...smart, dangling: noDangling })
-      }),
     )
-    renderPage('c-smart')
-
+    renderPage('c-ok')
     expect(await screen.findByTestId('collection-title')).toHaveTextContent('Architecture')
     expect(await screen.findByTestId('book-card')).toBeInTheDocument()
+    expect(screen.queryByTestId('collection-dangling')).not.toBeInTheDocument()
+  })
+
+  it('holds no books while a reference is gone, and removing that criterion repairs it in one change', async () => {
+    const smart = sampleCollection({
+      id: 'c-two',
+      version: 3,
+      name: 'Architecture',
+      kind: 'SMART',
+      state: 'NEEDS_ATTENTION',
+      criteria: { text: null, tagIds: ['gone-tag', 'live-tag'] },
+      dangling: { ...noDangling, tagIds: ['gone-tag'] },
+    })
+    const patches: { body: unknown; ifMatch: string | null }[] = []
+    serve(smart, patches)
+    renderPage('c-two')
+
     const notice = await screen.findByTestId('collection-dangling')
-    expect(notice).toHaveTextContent('1 tag')
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove from criteria' }))
-    expect(patches[0]).toMatchObject({ criteria: { tagIds: ['live-tag'] } })
+    expect(notice).toHaveTextContent('needs attention')
+    expect(screen.queryByTestId('book-card')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    expect(screen.getByRole('button', { name: 'Apply repair' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Remove this criterion' }))
+    await user.click(screen.getByRole('button', { name: 'Apply repair' }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches.at(0)?.body).toMatchObject({ criteria: { tagIds: ['live-tag'] } })
+    expect(patches.at(0)?.ifMatch).toBe('"3"')
+  })
+
+  it('replaces a deleted tag with a chosen one', async () => {
+    const smart = sampleCollection({
+      id: 'c-repl',
+      name: 'Architecture',
+      kind: 'SMART',
+      state: 'NEEDS_ATTENTION',
+      criteria: { text: null, tagIds: ['gone-tag', 'live-tag'] },
+      dangling: { ...noDangling, tagIds: ['gone-tag'] },
+    })
+    const patches: { body: unknown; ifMatch: string | null }[] = []
+    serve(smart, patches)
+    server.use(
+      http.get('/api/tags', () =>
+        HttpResponse.json({ items: [{ ...sampleTag, id: 'new-tag', name: 'Patterns' }], nextCursor: null }),
+      ),
+    )
+    renderPage('c-repl')
+    const user = userEvent.setup()
+    await screen.findByTestId('collection-dangling')
+    await user.click(screen.getByPlaceholderText('Search tags'))
+    await user.click(await screen.findByRole('option', { name: 'Patterns' }))
+    await user.click(screen.getByRole('button', { name: 'Apply repair' }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches.at(0)?.body).toMatchObject({ criteria: { tagIds: ['live-tag', 'new-tag'] } })
+  })
+
+  it('says so when removing the deleted criterion would leave nothing, and offers delete or edit', async () => {
+    const smart = sampleCollection({
+      id: 'c-only',
+      name: 'Only',
+      kind: 'SMART',
+      state: 'NEEDS_ATTENTION',
+      criteria: { text: null, tagIds: ['gone-tag'] },
+      dangling: { ...noDangling, tagIds: ['gone-tag'] },
+    })
+    const patches: { body: unknown; ifMatch: string | null }[] = []
+    serve(smart, patches)
+    renderPage('c-only')
+    await screen.findByTestId('collection-dangling')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove this criterion' }))
+    expect(await screen.findByTestId('repair-empty')).toHaveTextContent('at least one')
+    expect(screen.getByRole('button', { name: 'Delete the collection' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit criteria' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply repair' })).not.toBeInTheDocument()
+    expect(patches).toHaveLength(0)
+  })
+
+  it('shows the stored text of unreadable criteria', async () => {
+    const smart = sampleCollection({
+      id: 'c-raw',
+      name: 'Future',
+      kind: 'SMART',
+      state: 'UNREADABLE',
+      problem: 'criteria version 2 is newer than this version understands',
+      rawCriteria: '{"version":2,"text":"x"}',
+    })
+    serve(smart, [])
+    renderPage('c-raw')
+    expect(await screen.findByTestId('collection-unreadable')).toHaveTextContent('newer')
+    expect(screen.getByTestId('collection-raw-criteria')).toHaveTextContent('{"version":2,"text":"x"}')
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Replace criteria' })).toBeInTheDocument()
   })
 
   it('shows a manual collection in order with move and remove controls', async () => {

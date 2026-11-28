@@ -15,6 +15,7 @@ import {
   type ReadingState,
   type ReadingStatus,
 } from '../../api/client'
+import { refreshSmartCollections } from '../../shared/collectionRefresh'
 import { queryKeys } from '../../shared/queryKeys'
 
 /**
@@ -23,7 +24,7 @@ import { queryKeys } from '../../shared/queryKeys'
  */
 function markListsStale(queryClient: QueryClient) {
   // smart collections are searches over the same tags and categories: their counts and books may change too
-  void queryClient.invalidateQueries({ queryKey: queryKeys.collections })
+  refreshSmartCollections(queryClient)
   return queryClient.invalidateQueries({
     queryKey: queryKeys.bookLists,
     refetchType: 'none',

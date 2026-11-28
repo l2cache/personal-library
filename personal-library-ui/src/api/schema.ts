@@ -349,7 +349,10 @@ export interface paths {
         delete: operations["delete_1"];
         options?: never;
         head?: never;
-        /** Renames, describes or (smart collections) changes the criteria */
+        /**
+         * Renames, describes or (smart collections) changes the criteria
+         * @description Send the version of the collection you loaded as If-Match (an ETag as returned by GET); 412 COLLECTION_VERSION_CONFLICT when it changed since. New criteria must refer only to existing tags, authors and categories (400 CRITERIA_REFERENCE_UNKNOWN lists the others); they are also how a collection that needs attention or is unreadable is repaired.
+         */
         patch: operations["update_1"];
         trace?: never;
     };
@@ -685,8 +688,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         MembershipRequest: {
-            /** Format: int32 */
-            position?: number | null;
+            position?: string | null;
         };
         CollectionDanglingResponse: {
             authorIds: string[];
@@ -696,11 +698,17 @@ export interface components {
         CollectionResponse: {
             /** Format: uuid */
             id: string;
+            /** Format: int64 */
+            version: number;
             name: string;
             description?: string | null;
             /** @enum {string} */
             kind: "MANUAL" | "SMART";
+            /** @enum {string} */
+            state: "OK" | "NEEDS_ATTENTION" | "UNREADABLE";
             criteria?: components["schemas"]["CriteriaBody"];
+            rawCriteria?: string | null;
+            problem?: string | null;
             /** Format: int64 */
             bookCount: number;
             dangling: components["schemas"]["CollectionDanglingResponse"];
@@ -1945,7 +1953,9 @@ export interface operations {
     update_1: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };

@@ -46,8 +46,10 @@ public class TagService {
     private final TagRepository tags;
     private final JdbcClient jdbc;
     private final CardFacetProjector facets;
+    private final CollectionService collections;
 
-    TagService(TagRepository tags, JdbcClient jdbc, CardFacetProjector facets) {
+    TagService(TagRepository tags, JdbcClient jdbc, CardFacetProjector facets, CollectionService collections) {
+        this.collections = collections;
         this.tags = tags;
         this.jdbc = jdbc;
         this.facets = facets;
@@ -172,6 +174,7 @@ public class TagService {
                 survivor = clash;
                 List<UUID> affected = TagMerge.apply(jdbc, id, clash.id());
                 facets.refresh(affected);
+                collections.tagMerged(id, clash.id());
                 if (description == null) {
                     return view(clash);
                 }

@@ -57,6 +57,10 @@ public final class LibraryFixture {
         return result.isEmpty() ? null : json.readTree(result);
     }
 
+    public JsonNode patchTag(UUID tagId, String body) throws Exception {
+        return patchJson("/api/tags/" + tagId, body, 200);
+    }
+
     public JsonNode put(String url, String body, int expectedStatus) throws Exception {
         var result = mvc.perform(MockMvcRequestBuilders.put(url).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().is(expectedStatus)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);

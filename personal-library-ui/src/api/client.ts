@@ -24,6 +24,8 @@ export type BookCategories = components['schemas']['BookCategoriesResponse']
 export type Dangling = components['schemas']['DanglingResponse']
 export type Collection = components['schemas']['CollectionResponse']
 export type CollectionKind = Collection['kind']
+/** OK holds books; NEEDS_ATTENTION (deleted references) and UNREADABLE (stored criteria) hold none until repaired. */
+export type CollectionState = Collection['state']
 /** The criteria of a smart collection as the service stores and returns them. */
 export type CriteriaBody = components['schemas']['CriteriaBody']
 export type CollectionBooksPage = components['schemas']['CollectionBooksResponse']
@@ -361,13 +363,15 @@ export const api = {
       description?: string | null
       criteria?: CriteriaBody | null
     },
+    /** The version of the collection the change is based on; the service refuses it when the collection moved on. */
+    version?: number,
   ) =>
-    sendJson<Collection>('PATCH', `/api/collections/${id}`, {
-      name: null,
-      description: null,
-      criteria: null,
-      ...patch,
-    }),
+    sendJson<Collection>(
+      'PATCH',
+      `/api/collections/${id}`,
+      { name: null, description: null, criteria: null, ...patch },
+      version === undefined ? {} : { 'If-Match': `"${version}"` },
+    ),
   deleteCollection: (id: string) => sendNoContent('DELETE', `/api/collections/${id}`),
   collectionBooks: (id: string, cursor: string | null = null, limit = BOOKS_PAGE_SIZE) => {
     const params = new URLSearchParams({ limit: String(limit) })

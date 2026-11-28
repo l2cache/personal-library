@@ -3,16 +3,22 @@ package com.personallibrary.organization;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.CatalogCriteria;
+import com.personallibrary.catalog.CatalogSearch;
 import com.personallibrary.catalog.CatalogSearch.Dangling;
+import com.personallibrary.organization.CollectionMembership.Status;
 import com.personallibrary.organization.internal.CollectionRepository;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -23,17 +29,24 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Creating, changing and deleting collections, and putting books into manual ones and ordering them. What a
  * collection holds is answered by {@link CollectionMembership}. The positions of a manual collection are 0, 1, 2, ...
- * without gaps; every change of its books takes the collection's lock, so concurrent changes run one after the other.
+ * without gaps; every change of its books (and its deletion) takes the collection's lock first, so concurrent changes
+ * run one after the other and the checks that follow see a stable collection.
  */
 @Service
 public class CollectionService {
 
     /**
-     * A collection as the owner sees it. {@code criteria} is null for a manual collection; {@code dangling} lists the
-     * references of a smart collection's criteria that no longer exist (they are ignored when it is evaluated).
+     * A collection as the owner sees it.
+     *
+     * @param criteria    the readable criteria of a smart collection, null otherwise
+     * @param rawCriteria the stored JSON of a smart collection whose criteria are {@link CollectionState#UNREADABLE}
+     * @param problem     why they cannot be read
+     * @param bookCount   books it holds now: 0 unless {@code state} is {@link CollectionState#OK}
+     * @param dangling    the references of the criteria that no longer exist ({@link CollectionState#NEEDS_ATTENTION})
      */
-    public record CollectionView(UUID id, String name, String description, CollectionKind kind,
-            CatalogCriteria criteria, long bookCount, Dangling dangling, Instant createdAt, Instant updatedAt) {
+    public record CollectionView(UUID id, long version, String name, String description, CollectionKind kind,
+            CollectionState state, CatalogCriteria criteria, String rawCriteria, String problem, long bookCount,
+            Dangling dangling, Instant createdAt, Instant updatedAt) {
     }
 
     /** A manual collection that holds a book. */
@@ -42,28 +55,45 @@ public class CollectionService {
 
     private final CollectionRepository collections;
     private final CollectionMembership membership;
+    private final CatalogSearch search;
     private final JdbcClient jdbc;
     private final BookService books;
     private final OrganizationLock lock;
 
-    CollectionService(CollectionRepository collections, CollectionMembership membership, JdbcClient jdbc,
-            BookService books, OrganizationLock lock) {
+    CollectionService(CollectionRepository collections, CollectionMembership membership, CatalogSearch search,
+            JdbcClient jdbc, BookService books, OrganizationLock lock) {
         this.collections = collections;
         this.membership = membership;
+        this.search = search;
         this.jdbc = jdbc;
         this.books = books;
         this.lock = lock;
     }
 
-    private CollectionView view(BookCollection c) {
-        return new CollectionView(c.id(), c.name(), c.description(), c.kind(), c.criteria(), membership.count(c),
-                membership.dangling(c), c.createdAt(), c.updatedAt());
+    private static CollectionView view(BookCollection c, Status status, long count) {
+        StoredCriteria stored = c.storedCriteria();
+        boolean unreadable = stored != null && !stored.readable();
+        return new CollectionView(c.id(), c.version(), c.name(), c.description(), c.kind(), status.state(),
+                c.criteria(), unreadable ? stored.json() : null, unreadable ? stored.problem() : null, count,
+                status.dangling(), c.createdAt(), c.updatedAt());
     }
 
-    /** All collections by name; {@code kind} null for both kinds. */
+    private CollectionView view(BookCollection c) {
+        Status status = membership.status(c);
+        return view(c, status, membership.counts(List.of(c), Map.of(c.id(), status)).get(c.id()));
+    }
+
+    /**
+     * All collections by name; {@code kind} null for both kinds. The states are resolved for all of them together
+     * (one reference check per kind of reference) and the counts of manual collections in one statement, so the cost
+     * grows with the number of smart collections only by one count each.
+     */
     public List<CollectionView> list(CollectionKind kind) {
-        return collections.findAll().stream().filter(c -> kind == null || c.kind() == kind)
-                .sorted(Comparator.comparing(BookCollection::normalizedName)).map(this::view).toList();
+        List<BookCollection> all = collections.findAll().stream().filter(c -> kind == null || c.kind() == kind)
+                .sorted(Comparator.comparing(BookCollection::normalizedName)).toList();
+        Map<UUID, Status> statuses = membership.statuses(all);
+        Map<UUID, Long> counts = membership.counts(all, statuses);
+        return all.stream().map(c -> view(c, statuses.get(c.id()), counts.get(c.id()))).toList();
     }
 
     /** @throws ApiException {@code COLLECTION_NOT_FOUND} (404) */
@@ -78,23 +108,36 @@ public class CollectionService {
     }
 
     /**
-     * @param criteria what the collection follows; must filter something
-     * @throws ApiException {@code COLLECTION_INVALID} (400), {@code COLLECTION_EXISTS} (409)
+     * @param criteria what the collection follows; must filter something and refer only to existing tags, authors and
+     *                 categories
+     * @throws ApiException {@code COLLECTION_INVALID}, {@code CRITERIA_REFERENCE_UNKNOWN} (400),
+     *                      {@code COLLECTION_EXISTS} (409)
      */
     @Transactional
     public CollectionView createSmart(String name, String description, CatalogCriteria criteria) {
-        return view(save(BookCollection.smart(name, description, criteria)));
+        BookCollection collection = BookCollection.smart(name, description, criteria);
+        checkReferences(criteria);
+        return view(save(collection));
     }
 
     /**
-     * Changes what is given; null leaves a field, an empty description clears it.
+     * Changes what is given; null leaves a field, an empty description clears it. New criteria replace the old ones
+     * whatever state the collection is in, so this is also how an owner repairs a collection that needs attention or
+     * whose criteria are unreadable.
      *
-     * @throws ApiException {@code COLLECTION_NOT_FOUND}, {@code COLLECTION_INVALID}, {@code COLLECTION_EXISTS},
-     *                      {@code COLLECTION_NOT_SMART} (criteria for a manual collection), {@code COLLECTION_CONFLICT}
+     * @param expectedVersion the version the client saw ({@code If-Match}), null to skip the check
+     * @throws ApiException {@code COLLECTION_NOT_FOUND}, {@code COLLECTION_INVALID}, {@code CRITERIA_REFERENCE_UNKNOWN},
+     *                      {@code COLLECTION_EXISTS}, {@code COLLECTION_NOT_SMART} (criteria for a manual collection),
+     *                      {@code COLLECTION_VERSION_CONFLICT} (412), {@code COLLECTION_CONFLICT}
      */
     @Transactional
-    public CollectionView update(UUID id, String name, String description, CatalogCriteria criteria) {
+    public CollectionView update(UUID id, Long expectedVersion, String name, String description,
+            CatalogCriteria criteria) {
         BookCollection c = membership.require(id);
+        if (expectedVersion != null && !expectedVersion.equals(c.version())) {
+            throw new ApiException(HttpStatus.PRECONDITION_FAILED, "COLLECTION_VERSION_CONFLICT",
+                    "The collection was changed since you loaded it (version " + c.version() + ")");
+        }
         if (name != null) {
             c = c.renamed(name);
         }
@@ -103,6 +146,7 @@ public class CollectionService {
         }
         if (criteria != null) {
             c = c.withCriteria(criteria);
+            checkReferences(criteria);
         }
         return view(save(c));
     }
@@ -110,8 +154,44 @@ public class CollectionService {
     /** Deletes the collection (a manual one forgets its list); books are never deleted. */
     @Transactional
     public void delete(UUID id) {
+        lock.lockCollection(id);
         membership.require(id);
         collections.deleteById(id);
+    }
+
+    /**
+     * A tag was merged into another (renamed onto its name): every saved criterion that named the merged tag now names
+     * the survivor, so the collections keep following the books instead of needing attention. Called in the
+     * transaction of the merge.
+     */
+    @Transactional
+    void tagMerged(UUID merged, UUID survivor) {
+        List<UUID> ids = jdbc.sql("SELECT id FROM collection WHERE kind = 'SMART' AND criteria::text LIKE :like")
+                .param("like", "%" + merged + "%").query(UUID.class).list();
+        for (UUID id : ids) {
+            BookCollection c = membership.require(id);
+            CatalogCriteria old = c.criteria();
+            if (old == null || !old.tagIds().contains(merged)) {
+                continue;
+            }
+            Set<UUID> tags = new HashSet<>(old.tagIds());
+            tags.remove(merged);
+            tags.add(survivor);
+            collections.save(c.withCriteria(new CatalogCriteria(old.version(), old.text(), old.authorIds(), tags,
+                    old.categoryIds(), old.readingStatuses(), old.favorite(), old.languages(), old.yearFrom(),
+                    old.yearTo(), old.indexingStatuses())));
+        }
+    }
+
+    private void checkReferences(CatalogCriteria criteria) {
+        Dangling unknown = search.resolve(criteria).dangling();
+        if (!unknown.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CRITERIA_REFERENCE_UNKNOWN",
+                    "The criteria refer to authors, tags or categories that do not exist",
+                    Map.of("authorIds", unknown.authorIds().stream().map(UUID::toString).toList(), "tagIds",
+                            unknown.tagIds().stream().map(UUID::toString).toList(), "categoryIds",
+                            unknown.categoryIds().stream().map(UUID::toString).toList()));
+        }
     }
 
     private BookCollection save(BookCollection collection) {
@@ -138,19 +218,26 @@ public class CollectionService {
     /**
      * Puts the book into a manual collection, or moves it inside. Without {@code position} a new book goes to the end
      * and a member stays where it is; with one (0 is first, a position past the end means last) the book is placed
-     * there. Idempotent.
+     * there. Idempotent. Only catalog-ready books can be collected: every member then has a card, so positions mean
+     * the same in the stored order and in the listed one.
      *
-     * @throws ApiException {@code COLLECTION_NOT_FOUND}, {@code BOOK_NOT_FOUND} (404), {@code COLLECTION_NOT_MANUAL}
-     *                      (409), {@code COLLECTION_INVALID} (400, negative position)
+     * @throws ApiException {@code COLLECTION_NOT_FOUND}, {@code BOOK_NOT_FOUND} (404), {@code COLLECTION_NOT_MANUAL},
+     *                      {@code BOOK_NOT_CATALOGUED} (409), {@code COLLECTION_INVALID} (400, negative position)
      */
     @Transactional
     public CollectionView add(UUID collectionId, BookId bookId, Integer position) {
         if (position != null && position < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "COLLECTION_INVALID", "A position must not be negative");
         }
+        lock.lockCollection(collectionId);
         BookCollection c = requireManual(collectionId);
         books.requireExists(bookId);
-        lock.lockCollection(collectionId);
+        boolean catalogued = jdbc.sql("SELECT EXISTS (SELECT 1 FROM book_card WHERE book_id = :b)")
+                .param("b", bookId.value()).query(Boolean.class).single();
+        if (!catalogued) {
+            throw new ApiException(HttpStatus.CONFLICT, "BOOK_NOT_CATALOGUED",
+                    "The book is not in the catalog yet, so it cannot be put into a collection");
+        }
         List<UUID> order = order(collectionId);
         boolean member = order.remove(bookId.value());
         if (member && position == null) {
@@ -159,8 +246,13 @@ public class CollectionService {
         int at = position == null ? order.size() : Math.min(position, order.size());
         order.add(at, bookId.value());
         if (!member) {
-            jdbc.sql("INSERT INTO collection_book (collection_id, book_id, position) VALUES (:c, :b, :p)")
-                    .param("c", collectionId).param("b", bookId.value()).param("p", order.size() - 1).update();
+            try {
+                jdbc.sql("INSERT INTO collection_book (collection_id, book_id, position) VALUES (:c, :b, :p)")
+                        .param("c", collectionId).param("b", bookId.value()).param("p", order.size() - 1).update();
+            } catch (DataIntegrityViolationException e) {
+                // the collection is locked and was just read, so the book is what vanished
+                throw new ApiException(HttpStatus.NOT_FOUND, "BOOK_NOT_FOUND", "There is no book " + bookId.value());
+            }
         }
         renumber(collectionId, order);
         return view(c);
@@ -173,8 +265,8 @@ public class CollectionService {
      */
     @Transactional
     public CollectionView remove(UUID collectionId, BookId bookId) {
-        BookCollection c = requireManual(collectionId);
         lock.lockCollection(collectionId);
+        BookCollection c = requireManual(collectionId);
         int removed = jdbc.sql("DELETE FROM collection_book WHERE collection_id = :c AND book_id = :b")
                 .param("c", collectionId).param("b", bookId.value()).update();
         if (removed > 0) {

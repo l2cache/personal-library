@@ -108,14 +108,22 @@ class SmartCollectionFollowsBooksIT extends AbstractIntegrationTest {
         lib.delete("/api/tags/" + goneId, 204);
         JsonNode view = lib.get("/api/collections/" + id);
         assertThat(view.get("dangling").get("tagIds")).extracting(JsonNode::asText).containsExactly(goneId.toString());
-        assertThat(view.get("criteria").get("tagIds")).as(view.toString()).hasSize(2); // the criteria are kept as saved
-        assertThat(lib.get("/api/collections/" + id + "/books").get("dangling").get("tagIds")).hasSize(1);
+        assertThat(view.get("criteria").get("tagIds")).hasSize(2); // the criteria are kept as saved
+        // a saved search never widens: with a reference gone it holds nothing until repaired
+        assertThat(view.get("state").asText()).isEqualTo("NEEDS_ATTENTION");
+        assertThat(view.get("bookCount").asLong()).isZero();
+        JsonNode page = lib.get("/api/collections/" + id + "/books");
+        assertThat(page.get("items")).isEmpty();
+        assertThat(page.get("dangling").get("tagIds")).hasSize(1);
         assertThat(membership.dangling(UUID.fromString(id)).tagIds()).containsExactly(goneId);
-        assertThat(view.get("bookCount").asLong()).isEqualTo(1);
+        assertThat(membership.bookIds(UUID.fromString(id))).isEmpty();
 
         // the owner removes the dead reference; the collection is clean again
         lib.patchJson("/api/collections/" + id, "{\"criteria\": {\"tagIds\": [\"" + keepId + "\"]}}", 200);
-        assertThat(lib.get("/api/collections/" + id).get("dangling").get("tagIds")).isEmpty();
+        JsonNode repaired = lib.get("/api/collections/" + id);
+        assertThat(repaired.get("dangling").get("tagIds")).isEmpty();
+        assertThat(repaired.get("state").asText()).isEqualTo("OK");
+        assertThat(repaired.get("bookCount").asLong()).isEqualTo(1);
     }
 
     @Test

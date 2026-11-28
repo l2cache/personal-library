@@ -23,7 +23,10 @@ version is the current one, and a newer version is `400 CRITERIA_INVALID`. Contr
 **Dangling ids.** Ids of authors, tags or categories that no longer exist are dropped before evaluation, in `search`
 and `count` alike (`CatalogSearch.resolve`; tags and categories are checked through the `CriteriaReferences` interface
 that `organization` implements). The page response lists them as `dangling{authorIds,tagIds,categoryIds}`, so a client
-can tell the owner that part of a bookmarked search is gone instead of silently returning nothing.
+can tell the owner that part of a bookmarked search is gone instead of silently returning nothing. A saved smart collection
+does the opposite on purpose: any dangling reference makes it hold nothing (see [../organization/collections.md](../organization/collections.md)),
+because a saved collection must never silently widen. `CatalogSearch.existing`, `danglingOf`, `countOf` and `bookIdSelect`
+serve that evaluation in batches.
 
 | Component (parameter) | Meaning |
 |---|---|

@@ -12,6 +12,7 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.annotation.Version;
+import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.Table;
 import org.springframework.http.HttpStatus;
 
@@ -29,7 +30,7 @@ public record BookCollection(
         String name,
         String normalizedName,
         String description,
-        CatalogCriteria criteria,
+        @Column("criteria") StoredCriteria storedCriteria,
         @CreatedDate Instant createdAt,
         @LastModifiedDate Instant updatedAt) {
 
@@ -46,19 +47,24 @@ public record BookCollection(
     public static BookCollection smart(String name, String description, CatalogCriteria criteria) {
         String display = checkedName(name);
         return new BookCollection(UuidV7.generate(), null, CollectionKind.SMART, display, TextFolding.key(display),
-                checkedDescription(description), checkedCriteria(criteria), null, null);
+                checkedDescription(description), StoredCriteria.of(checkedCriteria(criteria)), null, null);
+    }
+
+    /** The readable criteria of a smart collection; null for a manual one and for unreadable stored criteria. */
+    public CatalogCriteria criteria() {
+        return storedCriteria == null ? null : storedCriteria.criteria();
     }
 
     public BookCollection renamed(String newName) {
         String display = checkedName(newName);
-        return new BookCollection(id, version, kind, display, TextFolding.key(display), description, criteria,
+        return new BookCollection(id, version, kind, display, TextFolding.key(display), description, storedCriteria,
                 createdAt, updatedAt);
     }
 
     /** An empty description clears it. */
     public BookCollection described(String newDescription) {
         return new BookCollection(id, version, kind, name, normalizedName, checkedDescription(newDescription),
-                criteria, createdAt, updatedAt);
+                storedCriteria, createdAt, updatedAt);
     }
 
     /** @throws ApiException {@code COLLECTION_NOT_SMART} (409) for a manual collection */
@@ -68,7 +74,7 @@ public record BookCollection(
                     "Only a smart collection has criteria");
         }
         return new BookCollection(id, version, kind, name, normalizedName, description,
-                checkedCriteria(newCriteria), createdAt, updatedAt);
+                StoredCriteria.of(checkedCriteria(newCriteria)), createdAt, updatedAt);
     }
 
     private static CatalogCriteria checkedCriteria(CatalogCriteria criteria) {

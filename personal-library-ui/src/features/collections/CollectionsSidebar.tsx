@@ -2,11 +2,10 @@ import { ActionIcon, Group, NavLink, Stack, Text, TextInput } from '@mantine/cor
 import { useState } from 'react'
 import { NavLink as RouterNavLink, useNavigate } from 'react-router'
 import { ApiProblem } from '../../api/client'
-import { danglingCount, useCollectionActions, useCollections } from './useCollections'
+import { useCollectionActions, useCollections } from './useCollections'
 
 /**
- * The collections in the sidebar: a link with the book count each (marked when a smart collection refers to deleted
- * items) and "New collection".
+ * The collections in the sidebar: a link with the book count each (marked when a smart collection needs attention) and "New collection".
  */
 export function CollectionsSidebar() {
   const collections = useCollections()
@@ -58,7 +57,12 @@ export function CollectionsSidebar() {
         />
       )}
       {collections.data?.map((c) => {
-        const stale = danglingCount(c)
+        const note =
+          c.state === 'NEEDS_ATTENTION'
+            ? 'Needs attention: refers to deleted items'
+            : c.state === 'UNREADABLE'
+              ? 'Unreadable criteria'
+              : undefined
         return (
           <NavLink
             key={c.id}
@@ -68,12 +72,8 @@ export function CollectionsSidebar() {
             label={c.name}
             description={c.kind === 'SMART' ? 'Smart' : undefined}
             rightSection={
-              <Text
-                size="xs"
-                c={stale > 0 ? 'orange' : 'dimmed'}
-                title={stale > 0 ? 'Refers to deleted items' : undefined}
-              >
-                {stale > 0 ? '! ' : ''}
+              <Text size="xs" c={note ? 'orange' : 'dimmed'} title={note}>
+                {note ? '! ' : ''}
                 {c.bookCount}
               </Text>
             }

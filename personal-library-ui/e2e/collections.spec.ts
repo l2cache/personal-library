@@ -44,7 +44,9 @@ test('the same book goes into several collections from its cover and its page', 
   const bookId = await addBook(page, title, unique('Collector'))
 
   // From the cover: create the first collection in the menu, tick another that exists.
-  await cardOf(page, title).getByRole('button', { name: `Add ${title} to collections` }).click()
+  await cardOf(page, title)
+    .getByRole('button', { name: `Add ${title} to collections` })
+    .click()
   await page.getByRole('textbox', { name: 'New collection' }).fill(names[0]!)
   await page.getByRole('button', { name: 'Create and add' }).click()
   await expect(page.getByRole('checkbox', { name: names[0]! })).toBeChecked()
@@ -119,12 +121,30 @@ test('a smart collection saved from a search follows the books that match it', a
   await expect(cardOf(page, first)).toHaveCount(0)
   await expect(cardOf(page, second)).toHaveCount(1)
 
-  // Deleting the tag is shown, not hidden: the collection says part of its criteria is gone.
+  // Deleting the tag does not silently widen the collection: it holds nothing and says what is gone.
+  const replacement = unique('replacement')
+  await tagBook(page, secondId, replacement)
   const deleted = await page.request.delete(`/api/tags/${tagId}`)
   expect(deleted.ok()).toBe(true)
   await page.reload()
-  await expect(page.getByTestId('collection-dangling')).toContainText('1 tag')
-  // Dropping the only criterion would make the collection hold every book: the service refuses and says so.
-  await page.getByRole('button', { name: 'Remove from criteria' }).click()
-  await expect(page.getByTestId('collection-dangling')).toContainText('at least one criterion')
+  await expect(page.getByTestId('collection-dangling')).toContainText('needs attention')
+  await expect(page.getByTestId('collection-count')).toHaveText('0 books')
+  await expect(page.getByTestId('book-card')).toHaveCount(0)
+  await expect(page.getByTestId('collections-sidebar').getByRole('link', { name })).toContainText('0')
+
+  // The only criterion cannot simply be removed: the page says so and offers other ways out.
+  await page.getByRole('button', { name: 'Remove this criterion' }).click()
+  await expect(page.getByTestId('repair-empty')).toContainText('at least one')
+  await expect(page.getByRole('button', { name: 'Delete the collection' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apply repair' })).toHaveCount(0)
+
+  // Choosing a replacement tag repairs it: the collection holds the books of the new criterion.
+  await page.getByRole('button', { name: 'Remove this criterion' }).click() // toggles the decision off
+  await page.getByPlaceholder('Search tags').fill(replacement)
+  await page.getByRole('option', { name: replacement }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Apply repair' }).click()
+  await expect(page.getByTestId('collection-dangling')).toHaveCount(0)
+  await expect(page.getByTestId('collection-count')).toHaveText('1 book')
+  await expect(cardOf(page, second)).toHaveCount(1)
 })

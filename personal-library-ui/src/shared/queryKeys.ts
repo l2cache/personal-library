@@ -31,6 +31,8 @@ export const queryKeys = {
   categories: ['categories'] as const,
   /** Every cached collection query (list, one collection, its books). */
   collections: ['collections'] as const,
+  /** Every cached list of collections, whatever the kind filter. */
+  collectionLists: ['collections', 'list'] as const,
   collectionList: (kind: string) => ['collections', 'list', kind] as const,
   collection: (id: string) => ['collections', 'one', id] as const,
   collectionBooks: (id: string) => ['collections', 'books', id] as const,

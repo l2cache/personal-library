@@ -314,6 +314,8 @@ export type Collection = components['schemas']['CollectionResponse']
 export function sampleCollection(overrides: Partial<Collection> = {}): Collection {
   return {
     id: '0196a000-0000-7000-8000-0000000000e1',
+    version: 0,
+    state: 'OK',
     name: 'Java',
     description: null,
     kind: 'MANUAL',

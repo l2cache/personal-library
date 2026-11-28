@@ -52,6 +52,31 @@ final class CatalogCriteriaSql {
     }
 
     static Fragment of(CatalogCriteria criteria) {
+        return of(criteria, "");
+    }
+
+    private static final java.util.regex.Pattern PARAM = java.util.regex.Pattern.compile("(?<![:\\w]):(\\w+)");
+
+    /**
+     * The same fragment with every bound parameter name prefixed, so several fragments (a collection scope next to a
+     * text search) can share one statement.
+     */
+    static Fragment of(CatalogCriteria criteria, String prefix) {
+        Fragment plain = build(criteria);
+        if (prefix.isEmpty()) {
+            return plain;
+        }
+        Map<String, Object> renamed = new LinkedHashMap<>();
+        plain.params().forEach((name, value) -> renamed.put(prefix + name, value));
+        return new Fragment(rename(plain.where(), prefix), plain.score() == null ? null : rename(plain.score(), prefix),
+                renamed);
+    }
+
+    private static String rename(String sql, String prefix) {
+        return PARAM.matcher(sql).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(":" + prefix + m.group(1)));
+    }
+
+    private static Fragment build(CatalogCriteria criteria) {
         List<String> conditions = new ArrayList<>();
         Map<String, Object> params = new LinkedHashMap<>();
         String score = null;
