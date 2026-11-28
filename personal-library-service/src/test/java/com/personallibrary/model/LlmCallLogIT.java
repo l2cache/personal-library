@@ -1,0 +1,202 @@
+package com.personallibrary.model;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.personallibrary.AbstractIntegrationTest;
+
+class LlmCallLogIT extends AbstractIntegrationTest {
+
+    private static final PromptDirectory PROMPTS = new PromptDirectory();
+
+    static {
+        PROMPTS.write("test/echo.md", PromptDirectory.prompt(2, "[text]", "## System\nBe exact.\n\n## User\n{{text}}\n"));
+        PROMPTS.write("test/structured.md", "---\nversion: 1\nrole: generation\nvendor: anthropic\n"
+                + "model: claude-opus-5-5\neffort: max\nmax-tokens: 500\noutput-schema: schemas/answer.json\n"
+                + "variables: [question]\n---\n{{question}}\n");
+        PROMPTS.write("schemas/answer.json",
+                "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"}},\"required\":[\"answer\"]}");
+        PROMPTS.write("test/badjson.md", "---\nversion: 1\nrole: generation\nvendor: anthropic\n"
+                + "model: claude-opus-5-5\noutput-schema: schemas/answer.json\nvariables: []\n---\nanything\n");
+        PROMPTS.write("test/orphan.md", PromptDirectory.prompt(1, "[]", "no responder exists for this"));
+        PROMPTS.write("test/tools.md", PromptDirectory.prompt(1, "[]", "use the tool"));
+    }
+
+    @DynamicPropertySource
+    static void promptsDirectory(DynamicPropertyRegistry registry) {
+        registry.add("personal-library.prompts.directory", () -> PROMPTS.root.toString());
+    }
+
+    @Autowired
+    GenerationGateway generation;
+    @Autowired
+    EmbeddingGateway embeddings;
+    @Autowired
+    BatchGateway batches;
+    @Autowired
+    JdbcClient jdbc;
+
+    private Map<String, Object> row(UUID id) {
+        return jdbc.sql("SELECT * FROM llm_call WHERE id = :id").param("id", id).query().singleRow();
+    }
+
+    @Test
+    void completeWritesOneRowWithEverythingNeededToAuditTheCall() {
+        UUID trace = TraceContext.newTraceId();
+        UUID book = UUID.randomUUID();
+
+        GenerationResult result = TraceContext.run(trace, () -> generation.complete(PromptCall.of("test/echo",
+                Map.of("text", "hello world"), CallContext.of("test.complete").forBook(book))));
+
+        Map<String, Object> row = row(result.callId());
+        assertThat(row).containsEntry("trace_id", trace).containsEntry("purpose", "test.complete")
+                .containsEntry("role", "generation").containsEntry("mode", "ONLINE")
+                .containsEntry("status", "SUCCEEDED").containsEntry("book_id", book)
+                .containsEntry("prompt_id", "test/echo").containsEntry("prompt_version", 2)
+                .containsEntry("prompt_revision_id", result.promptRevisionId())
+                .containsEntry("vendor_requested", "anthropic").containsEntry("model_requested", "claude-haiku-5-5")
+                .containsEntry("vendor", "stub").containsEntry("response_text", "hello world");
+        assertThat((Integer) row.get("input_tokens")).isPositive();
+        assertThat((Integer) row.get("output_tokens")).isPositive();
+        assertThat((Long) row.get("latency_ms")).isNotNegative();
+        assertThat(row.get("request").toString()).contains("Be exact.").contains("hello world");
+        assertThat(row.get("parameters").toString()).contains("\"effort\": \"low\"")
+                .contains("stub model profile");
+        assertThat(result.model().substituted()).isTrue();
+        assertThat(result.usage().input()).isEqualTo(row.get("input_tokens"));
+    }
+
+    @Test
+    void streamDeliversDeltasAndWritesOneStreamRow() {
+        List<String> deltas = new ArrayList<>();
+
+        GenerationResult result = generation.stream(PromptCall.of("test/echo",
+                Map.of("text", "one two three"), CallContext.of("test.stream")), deltas::add);
+
+        assertThat(String.join("", deltas)).isEqualTo("one two three");
+        assertThat(deltas).hasSizeGreaterThan(1);
+        assertThat(row(result.callId())).containsEntry("mode", "STREAM").containsEntry("response_text",
+                "one two three");
+    }
+
+    @Test
+    void structuredOutputIsValidatedAndReturnedAsJson() {
+        GenerationResult result = generation.complete(PromptCall.of("test/structured", Map.of("question", "why"),
+                CallContext.of("test.structured")));
+
+        assertThat(result.structuredJson()).isEqualTo("{\"answer\":\"why\"}");
+        // the stub accepts every effort level; the request is recorded unchanged
+        assertThat(row(result.callId()).get("parameters").toString()).contains("\"effort\": \"max\"");
+    }
+
+    @Test
+    void invalidStructuredOutputIsAnErrorRowAndAnException() {
+        assertThatThrownBy(() -> generation.complete(PromptCall.of("test/badjson", Map.of(),
+                CallContext.of("test.badjson")))).isInstanceOf(ModelException.class).extracting("code")
+                .isEqualTo("MODEL_OUTPUT_INVALID");
+
+        assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE purpose = 'test.badjson' AND status = 'ERROR'")
+                .query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void aFailingVendorCallLeavesAnErrorRow() {
+        assertThatThrownBy(() -> generation.complete(PromptCall.of("test/orphan", Map.of(),
+                CallContext.of("test.orphan")))).isInstanceOf(ModelException.class).extracting("code")
+                .isEqualTo("STUB_RESPONDER_MISSING");
+
+        Map<String, Object> row = jdbc.sql("SELECT * FROM llm_call WHERE purpose = 'test.orphan'").query()
+                .singleRow();
+        assertThat(row).containsEntry("status", "ERROR");
+        assertThat((String) row.get("error")).contains("test/orphan");
+    }
+
+    @Test
+    void variablesMustMatchTheDeclaration() {
+        assertThatThrownBy(() -> generation.complete(PromptCall.of("test/echo", Map.of("other", "x"),
+                CallContext.of("test.vars")))).isInstanceOf(ModelException.class).extracting("code")
+                .isEqualTo("PROMPT_VARIABLES_MISMATCH");
+    }
+
+    @Test
+    void withToolsLetsTheStubCallTheToolHandler() {
+        GenerationTool tool = new GenerationTool("search", "search", "{\"type\":\"object\"}", args -> "found " + args);
+
+        GenerationResult result = generation.withTools(PromptCall.of("test/tools", Map.of(),
+                CallContext.of("test.tools")), List.of(tool), 3);
+
+        assertThat(result.text()).isEqualTo("found {\"q\":\"x\"}");
+        assertThat(row(result.callId()).get("request").toString()).contains("search");
+    }
+
+    @Test
+    void embedWritesOneEmbeddingRowWithTokensButNotTheVectors() {
+        UUID trace = TraceContext.newTraceId();
+
+        EmbeddingGateway.Result result = TraceContext.run(trace, () -> embeddings.embed(EmbeddingGateway.Call.of(
+                List.of("domain driven design", "bounded context"), EmbeddingGateway.Purpose.DOCUMENT,
+                CallContext.of("test.embed"))));
+
+        assertThat(result.vectors()).hasSize(2);
+        assertThat(result.dimensions()).isEqualTo(1024);
+        Map<String, Object> row = row(result.callId());
+        assertThat(row).containsEntry("mode", "EMBEDDING").containsEntry("role", "embeddings")
+                .containsEntry("trace_id", trace).containsEntry("vendor", "stub");
+        assertThat((Integer) row.get("input_tokens")).isPositive();
+        assertThat(row.get("request").toString()).contains("\"inputCount\": 2").doesNotContain("0.0");
+        assertThat(row.get("response_text")).isNull();
+    }
+
+    @Test
+    void stubEmbeddingsPlaceSimilarTextsCloser() {
+        EmbeddingGateway.Result r = embeddings.embed(EmbeddingGateway.Call.of(
+                List.of("aggregate boundaries in domain driven design", "domain driven design aggregate rules",
+                        "baking sourdough bread at home"),
+                EmbeddingGateway.Purpose.DOCUMENT, CallContext.of("test.similar")));
+
+        assertThat(cosine(r.vectors().get(0), r.vectors().get(1)))
+                .isGreaterThan(cosine(r.vectors().get(0), r.vectors().get(2)));
+    }
+
+    @Test
+    void stubBatchRecordsOneBatchRowPerItemAndMatchesResultsByCustomId() {
+        var handle = batches.submit(List.of(
+                new BatchGateway.BatchItem("b", PromptCall.of("test/echo", Map.of("text", "second"),
+                        CallContext.of("test.batch"))),
+                new BatchGateway.BatchItem("a", PromptCall.of("test/echo", Map.of("text", "first"),
+                        CallContext.of("test.batch"))),
+                new BatchGateway.BatchItem("c", PromptCall.of("test/orphan", Map.of(),
+                        CallContext.of("test.batch")))));
+
+        assertThat(batches.poll(handle)).isEqualTo(BatchGateway.BatchState.COMPLETED);
+        var results = batches.results(handle);
+        assertThat(results).filteredOn(r -> r.customId().equals("a")).singleElement()
+                .satisfies(r -> assertThat(r.result().text()).isEqualTo("first"));
+        assertThat(results).filteredOn(r -> r.customId().equals("c")).singleElement()
+                .satisfies(r -> assertThat(r.succeeded()).isFalse());
+        assertThat(jdbc.sql("SELECT count(*) FROM llm_call WHERE model_batch_id = :id AND mode = 'BATCH'")
+                .param("id", handle.batchId()).query(Long.class).single()).isEqualTo(3L);
+        assertThat(jdbc.sql("SELECT batch_custom_id FROM llm_call WHERE model_batch_id = :id AND status = 'SUCCEEDED'"
+                + " ORDER BY batch_custom_id").param("id", handle.batchId()).query(String.class).list())
+                .containsExactly("a", "b");
+    }
+
+    private static double cosine(float[] a, float[] b) {
+        double dot = 0;
+        for (int i = 0; i < a.length; i++) {
+            dot += a[i] * b[i];
+        }
+        return dot;
+    }
+}

@@ -24,7 +24,7 @@ springBoot {
 
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
-    implementation(platform(libs.spring.ai.bom)) // imported only: no Spring AI starter is used yet
+    implementation(platform(libs.spring.ai.bom))
     implementation(platform(libs.spring.modulith.bom))
     implementation(platform(libs.testcontainers.bom))
 
@@ -35,6 +35,10 @@ dependencies {
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("org.springframework.modulith:spring-modulith-starter-core")
     implementation(libs.springdoc.openapi)
+    implementation("org.springframework.ai:spring-ai-anthropic") // model adapters only, never the starters
+    implementation("org.springframework.ai:spring-ai-openai")
+    implementation("com.samskivert:jmustache")
+    implementation("org.yaml:snakeyaml")
     implementation(libs.pdfbox)
     implementation("org.postgresql:postgresql") // large-object API in storage
 
@@ -51,7 +55,7 @@ dependencies {
 // held in memory. The regular test task excludes them.
 tasks.test {
     useJUnitPlatform {
-        excludeTags("large")
+        excludeTags("large", "live")
     }
 }
 
@@ -77,4 +81,21 @@ tasks.jar {
 
 tasks.bootJar {
     archiveFileName = "app.jar"
+}
+
+// Opt-in smoke tests against the real vendors (tag "live"). Each test skips itself when its API key variable is not
+// set. Never part of `check`: they cost money.
+val liveTest = tasks.register<Test>("liveTest") {
+    description = "Calls the real vendors with minimal prompts; needs PL_*_API_KEY variables."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("live")
+    }
+    testLogging {
+        showStandardStreams = true
+        events("passed", "skipped", "failed")
+    }
+    outputs.upToDateWhen { false }
 }

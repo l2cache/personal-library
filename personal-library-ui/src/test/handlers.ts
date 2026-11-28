@@ -52,3 +52,122 @@ export function uploadHandler(result: BookDetail | { status: number; code: strin
       : HttpResponse.json(result, { status: 201 }),
   )
 }
+
+export type LlmCallSummary = components['schemas']['LlmCallSummary']
+export type LlmCallDetail = components['schemas']['LlmCallDetail']
+export type ModelsOverview = components['schemas']['ModelsOverview']
+export type ModelTestResult = components['schemas']['ModelTestResult']
+export type PromptInfo = components['schemas']['PromptInfo']
+
+export const sampleCall: LlmCallSummary = {
+  id: '0196a000-0000-7000-8000-0000000000c1',
+  startedAt: '2026-11-28T10:00:00Z',
+  purpose: 'settings.test-model',
+  role: 'generation',
+  mode: 'ONLINE',
+  promptId: 'system/ping',
+  promptVersion: 1,
+  vendorRequested: 'anthropic',
+  modelRequested: 'claude-haiku-5-5',
+  vendor: 'anthropic',
+  model: 'claude-haiku-5-5',
+  substituted: false,
+  status: 'SUCCEEDED',
+  inputTokens: 58,
+  outputTokens: 4,
+  latencyMs: 640,
+  traceId: '0196a000-0000-7000-8000-0000000000d1',
+  error: null,
+}
+
+export const sampleDetail: LlmCallDetail = {
+  ...sampleCall,
+  finishedAt: '2026-11-28T10:00:01Z',
+  promptRevisionId: '0196a000-0000-7000-8000-0000000000e1',
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  reasoningTokens: null,
+  parentCallId: null,
+  bookId: null,
+  conversationId: null,
+  messageId: null,
+  modelBatchId: null,
+  batchCustomId: null,
+  parameters: { effort: 'low', maxTokens: 400 },
+  request: { system: 'You are a connectivity probe.', user: 'Reply with the single word "pong".' },
+  response: { id: 'msg_1', finishReason: 'end_turn' },
+  result: { finishReason: 'end_turn' },
+  responseText: 'pong',
+}
+
+export const sampleOverview: ModelsOverview = {
+  profile: 'default',
+  strictVendors: false,
+  vendors: [
+    { key: 'anthropic', credentialsPresent: true, roles: [{ role: 'generation', available: true }] },
+    {
+      key: 'openai',
+      credentialsPresent: false,
+      roles: [
+        { role: 'generation', available: false },
+        { role: 'embeddings', available: false },
+      ],
+    },
+  ],
+  roleSwitches: [],
+  substitutions: [{ vendor: 'anthropic', substituteVendor: 'openai', substituteModel: 'gpt-5.5', active: false }],
+  models: [
+    {
+      vendor: 'anthropic',
+      model: 'claude-opus-5-5',
+      roles: ['generation'],
+      supportsEffort: true,
+      effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      supportsTemperature: false,
+      contextWindow: 1_000_000,
+      structuredOutput: true,
+      tools: true,
+      dimensions: null,
+    },
+  ],
+}
+
+export const samplePrompts: PromptInfo[] = [
+  {
+    id: 'system/ping',
+    role: 'generation',
+    version: 1,
+    vendor: 'anthropic',
+    model: 'claude-haiku-5-5',
+    variables: ['word'],
+    valid: true,
+    error: null,
+    origin: 'file',
+    sha256: 'b'.repeat(64),
+    revisionId: '0196a000-0000-7000-8000-0000000000e1',
+  },
+]
+
+/** Answers the call-log list; `onRequest` sees every request URL (to assert the filters that were sent). */
+export function llmCallsHandler(items: LlmCallSummary[] = [], onRequest?: (url: URL) => void) {
+  return http.get('/api/llm-calls', ({ request }) => {
+    onRequest?.(new URL(request.url))
+    return HttpResponse.json({ items, total: items.length })
+  })
+}
+
+export function llmCallHandler(detail: LlmCallDetail = sampleDetail) {
+  return http.get('/api/llm-calls/:id', () => HttpResponse.json(detail))
+}
+
+export function modelsHandler(overview: ModelsOverview = sampleOverview) {
+  return http.get('/api/models', () => HttpResponse.json(overview))
+}
+
+export function promptsHandler(prompts: PromptInfo[] = samplePrompts) {
+  return http.get('/api/prompts', () => HttpResponse.json(prompts))
+}
+
+export function modelTestHandler(result: ModelTestResult) {
+  return http.post('/api/models/test', () => HttpResponse.json(result))
+}

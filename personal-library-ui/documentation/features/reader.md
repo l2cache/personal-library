@@ -4,7 +4,8 @@ The integrated PDF reader. Code in `src/features/reader`.
 
 ## Code locations
 
-- `ReaderPage.tsx` - the route `/books/:bookId/read?page=N`: toolbar, keyboard, outline sidebar, page view.
+- `routes.tsx` - the feature's route (`readerFeature`, listed in `app/routes.tsx`).
+- `ReaderPage.tsx` - the page at `/books/:bookId/read?page=N`: toolbar, keyboard, outline sidebar, page view.
 - `usePdf.ts` - opens the PDF with pdf.js (`PDFJS_ASSETS`: where the support files are); `pdfjs.ts` - the only module
   importing `pdfjs-dist` (worker setup, CSS); `pdfTypes.ts` - type re-exports and `NormalizedRect`.
 - `PdfPageView.tsx` - one page: canvas, text layer, highlight overlay, render error.

@@ -3,6 +3,27 @@ import type { components } from './schema'
 export type SystemInfo = components['schemas']['SystemInfo']
 export type BookDetail = components['schemas']['BookDetail']
 export type PageLabels = components['schemas']['PageLabelsResponse']
+export type ModelsOverview = components['schemas']['ModelsOverview']
+export type ModelTestRequest = components['schemas']['ModelTestRequest']
+export type ModelTestResult = components['schemas']['ModelTestResult']
+export type PromptInfo = components['schemas']['PromptInfo']
+export type PromptRevisionInfo = components['schemas']['PromptRevisionInfo']
+export type LlmCallPage = components['schemas']['LlmCallPage']
+export type LlmCallSummary = components['schemas']['LlmCallSummary']
+export type LlmCallDetail = components['schemas']['LlmCallDetail']
+
+/** Filters of the call-log list; empty values are not sent. */
+export interface LlmCallFilter {
+  purpose?: string
+  prompt?: string
+  role?: string
+  vendor?: string
+  model?: string
+  status?: string
+  trace?: string
+  book?: string
+  conversation?: string
+}
 
 /** An `application/problem+json` response of the service. */
 export class ApiProblem extends Error {
@@ -83,6 +104,28 @@ function uploadBook(file: File, onProgress?: (fraction: number) => void, signal?
   })
 }
 
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw problemFrom(response.status, await response.text())
+  }
+  return (await response.json()) as T
+}
+
+function llmCallsUrl(filter: LlmCallFilter, limit: number, offset: number): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filter)) {
+    if (value) params.set(key, value)
+  }
+  params.set('limit', String(limit))
+  params.set('offset', String(offset))
+  return `/api/llm-calls?${params.toString()}`
+}
+
 export function bookFileUrl(id: string, download = false): string {
   return `/api/books/${id}/file${download ? '?download=true' : ''}`
 }
@@ -93,4 +136,11 @@ export const api = {
   book: (id: string) => getJson<BookDetail>(`/api/books/${id}`),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   uploadBook,
+  modelsOverview: () => getJson<ModelsOverview>('/api/models'),
+  testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
+  prompts: () => getJson<PromptInfo[]>('/api/prompts'),
+  promptRevision: (id: string) => getJson<PromptRevisionInfo>(`/api/prompt-revisions/${id}`),
+  llmCalls: (filter: LlmCallFilter, limit: number, offset: number) =>
+    getJson<LlmCallPage>(llmCallsUrl(filter, limit, offset)),
+  llmCall: (id: string) => getJson<LlmCallDetail>(`/api/llm-calls/${id}`),
 }

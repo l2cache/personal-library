@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books": {
         parameters: {
             query?: never;
@@ -37,7 +53,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/books/{id}": {
+    "/api/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompts/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["revisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompt-revisions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["revision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm-calls/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -45,6 +141,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -90,6 +202,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ModelTestRequest: {
+            role?: string | null;
+            vendor?: string | null;
+            model?: string | null;
+        };
+        ModelTestResult: {
+            ok: boolean;
+            /** Format: uuid */
+            callId?: string | null;
+            vendorRequested?: string | null;
+            modelRequested?: string | null;
+            vendor?: string | null;
+            model?: string | null;
+            substituted: boolean;
+            text?: string | null;
+            /** Format: int32 */
+            inputTokens?: number | null;
+            /** Format: int32 */
+            outputTokens?: number | null;
+            /** Format: int64 */
+            latencyMs?: number | null;
+            /** Format: int32 */
+            promptVersion?: number | null;
+            errorCode?: string | null;
+            error?: string | null;
+        };
         BookDetail: {
             /** Format: uuid */
             id: string;
@@ -112,6 +250,172 @@ export interface components {
             modelProfile: string;
             activeProfiles: string[];
         };
+        PromptInfo: {
+            id: string;
+            role?: string | null;
+            /** Format: int32 */
+            version?: number | null;
+            vendor?: string | null;
+            model?: string | null;
+            variables: string[];
+            valid: boolean;
+            error?: string | null;
+            origin?: string | null;
+            sha256?: string | null;
+            /** Format: uuid */
+            revisionId?: string | null;
+        };
+        PromptRevisionInfo: {
+            /** Format: uuid */
+            id: string;
+            promptId: string;
+            /** Format: int32 */
+            version: number;
+            sha256: string;
+            frontmatter: {
+                [key: string]: unknown;
+            };
+            body: string;
+            /** Format: date-time */
+            firstSeenAt: string;
+        };
+        ModelCatalogView: {
+            vendor: string;
+            model: string;
+            roles: string[];
+            supportsEffort: boolean;
+            effortLevels: string[];
+            supportsTemperature: boolean;
+            /** Format: int32 */
+            contextWindow?: number | null;
+            structuredOutput: boolean;
+            tools: boolean;
+            /** Format: int32 */
+            dimensions?: number | null;
+        };
+        ModelRoleSwitchView: {
+            role: string;
+            vendor: string;
+            model: string;
+        };
+        ModelRoleView: {
+            role: string;
+            available: boolean;
+        };
+        ModelSubstitutionView: {
+            vendor: string;
+            substituteVendor: string;
+            substituteModel: string;
+            active: boolean;
+        };
+        ModelVendorView: {
+            key: string;
+            credentialsPresent: boolean;
+            roles: components["schemas"]["ModelRoleView"][];
+        };
+        ModelsOverview: {
+            profile: string;
+            strictVendors: boolean;
+            vendors: components["schemas"]["ModelVendorView"][];
+            roleSwitches: components["schemas"]["ModelRoleSwitchView"][];
+            substitutions: components["schemas"]["ModelSubstitutionView"][];
+            models: components["schemas"]["ModelCatalogView"][];
+        };
+        LlmCallPage: {
+            items: components["schemas"]["LlmCallSummary"][];
+            /** Format: int64 */
+            total: number;
+        };
+        LlmCallSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            startedAt: string;
+            purpose: string;
+            role: string;
+            mode: string;
+            promptId?: string | null;
+            /** Format: int32 */
+            promptVersion?: number | null;
+            vendorRequested: string;
+            modelRequested: string;
+            vendor: string;
+            model: string;
+            substituted: boolean;
+            status: string;
+            /** Format: int32 */
+            inputTokens?: number | null;
+            /** Format: int32 */
+            outputTokens?: number | null;
+            /** Format: int64 */
+            latencyMs?: number | null;
+            /** Format: uuid */
+            traceId: string;
+            /** Format: uuid */
+            bookId?: string | null;
+            error?: string | null;
+        };
+        LlmCallDetail: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            purpose: string;
+            role: string;
+            mode: string;
+            promptId?: string | null;
+            /** Format: int32 */
+            promptVersion?: number | null;
+            /** Format: uuid */
+            promptRevisionId?: string | null;
+            vendorRequested: string;
+            modelRequested: string;
+            vendor: string;
+            model: string;
+            substituted: boolean;
+            status: string;
+            error?: string | null;
+            /** Format: int32 */
+            inputTokens?: number | null;
+            /** Format: int32 */
+            outputTokens?: number | null;
+            /** Format: int32 */
+            cacheReadTokens?: number | null;
+            /** Format: int32 */
+            cacheWriteTokens?: number | null;
+            /** Format: int32 */
+            reasoningTokens?: number | null;
+            /** Format: int64 */
+            latencyMs?: number | null;
+            /** Format: uuid */
+            traceId: string;
+            /** Format: uuid */
+            parentCallId?: string | null;
+            /** Format: uuid */
+            bookId?: string | null;
+            /** Format: uuid */
+            conversationId?: string | null;
+            /** Format: uuid */
+            messageId?: string | null;
+            /** Format: uuid */
+            modelBatchId?: string | null;
+            batchCustomId?: string | null;
+            parameters: {
+                [key: string]: unknown;
+            };
+            request: {
+                [key: string]: unknown;
+            };
+            response?: {
+                [key: string]: unknown;
+            } | null;
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            responseText?: string | null;
+        };
         PageLabelsResponse: {
             /** @enum {string} */
             source: "PDF_PAGE_LABELS" | "NONE";
@@ -126,6 +430,30 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelTestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelTestResult"];
+                };
+            };
+        };
+    };
     list: {
         parameters: {
             query?: never;
@@ -193,7 +521,149 @@ export interface operations {
             };
         };
     };
+    list_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptInfo"][];
+                };
+            };
+        };
+    };
+    revisions: {
+        parameters: {
+            query: {
+                promptId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptRevisionInfo"][];
+                };
+            };
+        };
+    };
+    revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptRevisionInfo"];
+                };
+            };
+        };
+    };
+    overview: {
+        parameters: {
+            query: {
+                profile: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsOverview"];
+                };
+            };
+        };
+    };
+    list_2: {
+        parameters: {
+            query?: {
+                purpose?: string;
+                prompt?: string;
+                role?: string;
+                vendor?: string;
+                model?: string;
+                book?: string;
+                conversation?: string;
+                trace?: string;
+                status?: string;
+                from?: string;
+                to?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmCallPage"];
+                };
+            };
+        };
+    };
     get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmCallDetail"];
+                };
+            };
+        };
+    };
+    get_1: {
         parameters: {
             query?: never;
             header?: never;

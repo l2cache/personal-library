@@ -37,6 +37,120 @@ Playwright specs live in `personal-library-ui/e2e/` and run against `compose.e2e
 
 ---
 
+## Parallel execution
+
+Steps may be developed concurrently by separate developers where the dependency graph and the code coupling allow it.
+The numbering stays the merge order.
+
+### Hard dependencies
+
+Only real prerequisites (code or data the step cannot work without). "Merge after" marks steps that are logically
+independent but edit the same core classes so heavily that running them concurrently would cost more in conflicts
+than it saves.
+
+| Step | Hard dependencies | Merge after (coupling only) |
+|---|---|---|
+| 01, 02 | done | |
+| 03 Model layer I | 01 | |
+| 03b Classification decisions | 03 | |
+| 04 Catalog-ready processing | 02, 03 | |
+| 05 Reader | 04 | |
+| 06 Pipeline + local extraction | 04 | 05 (both touch `/api/books/{id}/pages`) |
+| 07 TOC parsing + sections | 03b, 05, 06 | |
+| 08 Chunking + embeddings | 07 | |
+| 09 Batch path | 08 | |
+| 10 Organisation + catalog search | 04 | |
+| 10b Model tags + categories (CLASSIFY) | 03b, 07, 09, 10 | |
+| 11 Collections | 10 | |
+| 12 Scopes + passage search | 05, 08, 11 | |
+| 13 Conversations + citations | 03b, 12 | |
+| 14 Citation highlight | 13 | |
+| 15 Conversation tree | 13 | |
+| 16 Summaries + intents | 09, 13 | 15 (AnswerService, composer) |
+| 17 Author comparison | 16 | 14 |
+| 18 Knowledge graph + references | 03b, 09 | |
+| 19 Discovery I | 13, 18 | |
+| 20 Discovery II | 10, 17, 19 | |
+| 21 Embedding-space + vendor switching | 03b, 09, 18 | |
+| 22 Requirements e2e | all | |
+
+Compared with the former chain: 10 no longer waits for 05–09 (organisation and search are model-free; the model part
+moved to 10b), 18 no longer waits for 16 (knowledge extraction needs chunks and the batch path, not summaries), and
+21 no longer waits for 20.
+
+### Waves
+
+A wave starts when the hard dependencies of its steps are merged. Steps in one wave run in separate worktrees.
+
+| Wave | Steps | Shared touch-points and how to keep them conflict-free |
+|---|---|---|
+| W1 | 03 | Alone — everything later builds on it. It also lands the parallel-execution tooling below. |
+| W2 | 03b ‖ 04 | Different modules (`model` vs `catalog`). Prompt files are distinct files. `application.yml`: each step adds only its own prefix block. UI: 03b edits the Settings "Models" panel and the call-log detail, 04 the library and book page. `schema.ts`: regenerate (below). |
+| W3 | 05 ‖ 06 ‖ 10 | **Book page** (05 "Read" action, 06 processing panel, 10 tags/categories/reading state): the book page renders an ordered list of section components contributed by features (`features/<f>/bookPageSection.tsx`, registered in one array) — each step adds one line. **Routes/nav**: each feature exports its routes and nav items from `features/<f>/routes.tsx`, aggregated in `app/routes.tsx` with one line per feature. **`/api/books/{id}/pages`**: 05 creates it behind a `PageLabelSource` interface with the PDF-label implementation; 06 merges after 05 and only adds the inferred-label implementation. 10 extends `book_card` (owned by 04, untouched by 05/06). |
+| W4 | 07 ‖ 11 | `processing` vs `organization`; UI reader sidebar vs collections sidebar section (nav registry line). Low risk. |
+| W5 | 08 | Alone (critical path). |
+| W6 | 09 ‖ 12 | 09: `model` batch vendors + stage SPI batch mode in `processing`; 12: `retrieval` + reader highlight. Disjoint. |
+| W7 | 10b ‖ 13 ‖ 18 | **Stages**: 10b (`CLASSIFY`) and 18 (`EXTRACT_KNOWLEDGE`, `LINK_KNOWLEDGE`, `OVERLAP`) are self-registering stage beans that declare their predecessors (architecture §5.2) — no shared stage list. **`knowledge` module**: 10b works in `knowledge.classify`, 18 in `knowledge.graph`/`knowledge.overlap`. **Readiness**: only 18 touches `discoveryReadyAt`. 13 is the new `conversation` module + UI, disjoint. **Decision files**: each step adds its own files; the stub `StubDecider` beans are discovered by component scan (no shared registry). |
+| W8 | 14 ‖ 15 ‖ 19 (‖ 21) | 14: reader + citation panel; 15: conversation view, composer, history in `AnswerService`; 19: new `discovery` module and UI, plus one "What should I read next?" action in the conversation view — added as a message-action registry entry, not by editing the view's layout. 21 (Settings "Embedding spaces", vendor switching) is disjoint and floats between W8 and W9 to keep at most three developers busy. |
+| W9 | 16 | Alone (besides a floating 21): rewrites `AnswerService` intent handling and the composer, which 15 just changed and 17 will change. |
+| W10 | 17 | Alone (same reason). |
+| W11 | 20 | Alone (depends on 17 and 19). |
+| W12 | 22 | Alone. |
+
+Honest assessment: the critical path 03 → 04 → 06 → 07 → 08 → 12 → 13 → 15 → 16 → 17 → 20 → 22 is inherently
+sequential (text → sections → chunks → retrieval → answers → intents → comparison). Parallelism roughly halves the
+number of sequential slots (24 steps in 12 waves) with at most three concurrent developers; the real saving is smaller
+because waves are as slow as their largest step and merges/rebases cost time. W9–W12 gain nothing from more people.
+Further splitting (e.g. service/UI halves of 13 against an agreed SSE contract) is not recommended: the contract is
+the hard part of those steps, and a split would move the risk into the merge. One optional split is worth knowing:
+09's vendor half (Anthropic/OpenAI batch mappers, `model_batch`, poller — `model` module only) depends only on 03 and
+could run in W2–W4; since 09 is off the critical path now, it is not planned.
+
+### Mechanics
+
+- **Worktrees and branches.** Each parallel developer works in its own worktree on a branch from the current default branch `master`:
+  `git worktree add D:\projects\PERSONAL-LIBRARY\worktrees\step-07 -b step-07 master`. Before hand-off the developer
+  rebases onto the latest `master` and passes the full DoD in the worktree. The lead merges branches in ascending step
+  order (`03b` before `04`, `10b` after `10`), runs the DoD on `master` after each merge, then removes the worktree. Other
+  open branches of the wave rebase onto the new `master`.
+- **Flyway numbering — reserved range per step.** Migration files are named `V<code>_<seq>__<description>.sql` with
+  `code` = step number × 10, + 5 for a "b" step (Step 03 → `V030_1__…`, 03b → `V035_1__…`, 04 → `V040_1__…`,
+  10b → `V105_1__…`, 22 → `V220_1__…`). Flyway reads this as version `30.1`, `35.1`, … — numeric, so versions sort in
+  step order and two branches can never pick the same number. Steps 01–02 used `V1`–`V4`; any further migration from
+  a Step 01/02 fix stays below 30. **Out-of-order stays disabled** (`spring.flyway.out-of-order=false`, the default),
+  everywhere. Consequence: `master` must only ever receive migrations in ascending order, which merging in step order
+  guarantees. If the lead needs to merge a higher step first (e.g. 10 is ready long before 05), the lower-numbered
+  branch, when it is merged later, first renames its unmerged migrations into a free code above `master`'s highest
+  version — allowed only because unmerged migrations have never run against a persistent database. The owner's
+  **real database is migrated only from `master`**: a migration applied there is permanent; one that later disappears,
+  moves or changes checksum makes Flyway validation fail and the service refuse to start until the history is repaired
+  by hand. Hence the script guard below. Testcontainers and e2e databases are throwaway, so branches never harm them.
+- **`schema.ts` is generated, never hand-merged.** On a conflict take `master`'s version, then run
+  `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` and `npm run api:generate` and commit the result. After every
+  merge the lead's DoD run includes `npm run api:check`, which fails if the committed file is stale.
+- **Append-only shared files** (`documentation/index.md` lists, repo `CLAUDE.md` command table,
+  `gradle/libs.versions.toml`, `.env.example`): add lines, never reorder existing ones; conflicts are resolved by
+  keeping both sides.
+- **Test infrastructure on one machine.**
+  - Testcontainers runs are already isolated (random ports, per-JVM containers); each worktree has its own Gradle
+    `build/` directory. Limit concurrent `gradlew check` runs to about three (CPU/RAM, `largeFileTest`).
+  - **e2e instances.** `e2e.ps1 -Instance <name>` (added in Step 03) runs compose project `pl-e2e-<name>` with HTTP port
+    `18100 + code` and Postgres port `55500 + code` (Step 07 → 18170 / 55570) and data directory
+    `<data root>\e2e-instances\<name>\e2e`, where `<data root>` is the `personal-library-data` directory next to the
+    **main** checkout, resolved via `git rev-parse --path-format=absolute --git-common-dir` (so it is the same for every
+    worktree). On a branch named `step-*` the instance defaults to the branch name, so a worktree cannot accidentally
+    use the shared `pl-e2e` stack. Without an instance (on `master`) everything stays as today (`pl-e2e`, 18080, 55433,
+    `personal-library-data\e2e`). The leaf-must-be-`e2e` wipe guard is kept.
+  - **Merge gate.** The authoritative e2e run is the lead's serialised run on `master` after each merge (default
+    instance). Worktree runs are the developer's own check.
+  - **No real-stack use from worktrees.** `up.ps1` and `recreate.ps1` refuse to run when the current branch is not
+    `master` (override `-AllowNonMaster` for deliberate use with a non-real `PL_DATA_DIR`), because `compose.yaml` has a
+    fixed project name `personal-library` and the real data directory — a worktree would replace the owner's
+    containers and could migrate the real database with unmerged migrations. For a dev loop in a worktree, start an
+    instance with `e2e.ps1 -Instance <name> -KeepRunning` and point `bootRun` at its Postgres port.
+
+---
+
 ## Step 01 — Walking skeleton
 
 **Goal:** service + UI + Postgres running end to end in Compose, with the build, test and doc scaffolding every later
@@ -129,59 +243,166 @@ introduces catalog readiness).
 
 ---
 
-## Step 03 — Model layer: vendors, prompts, gateway, call log
+## Step 03 — Model layer I: vendors, generation prompts, gateway, call log
 
-**Goal:** a vendor-agnostic, fully logged model layer with file-based prompts, usable by later steps; runnable with only
-Anthropic + OpenAI keys; tests use the stub.
+**Goal:** a vendor-agnostic, fully logged model layer for generation (and the embedding port) with file-based
+prompts, usable by later steps; tests use the stub. The classification role is designed in from the start (roles,
+`role` frontmatter key, call-log columns) but its port and adapters land in Step 03b.
 
 **In scope**
-- `model` module per architecture §8: `VendorRegistry` (anthropic, openai, jev as OpenAI-compatible adapter with
-  configurable base URL, stub; voyage embeddings arrive in step 08), Spring AI auto-config disabled, clients built only when keys
-  exist; `ModelCatalog` with capabilities (effort levels, temperature support, structured output, tools);
-  substitution rules (`jev → openai/gpt-5.4-mini` by default, `strict-vendors` switch).
+- `model` module per architecture §8: `VendorRegistry` with vendor **roles** (generation / classification /
+  embeddings; vendors anthropic, openai, stub here; `typesafe` is registered in 03b, voyage in 08), Spring AI
+  auto-configuration disabled for every model type (`spring.ai.model.chat=none`, `…embedding=none`,
+  `…decision=none`, …), clients built only when keys exist; `ModelCatalog` with capabilities (effort levels,
+  temperature support, structured output, tools); resolution order of architecture §8.3 (request override > role
+  switch `personal-library.models.roles.<role>` > frontmatter > substitution **only when the key is absent**,
+  `strict-vendors` switch; a present-but-rejected key fails, no substitution).
 - `PromptRepository`: Markdown + YAML frontmatter (`id, version, role, vendor, model, effort, max-tokens,
   output-schema, variables`), JMustache rendering, reads `PL_PROMPTS_DIR` with classpath fallback, hash check per use
-  (hot reload), invalid edit keeps last valid revision and reports error; `prompt_revision` table.
-- `LlmGateway` (`complete`, `stream`, `withTools`), `EmbeddingGateway` (`embed`), `BatchGateway` interface (stub
-  implementation only here; real vendors in step 09). Effort mapping (Anthropic `output_config.effort`, OpenAI
-  `reasoning_effort`), temperature only when supported (else recorded in `parameters.ignored`), structured output via
-  JSON schema.
-- `llm_call` table and `LlmCallLog` written by the gateway for every call (online, stream, embeddings, batch items),
+  (hot reload), invalid edit keeps last valid revision and reports error; `prompt_revision` table. The repository is
+  role-aware: it loads `role: classification` files too but only validates the shared core keys here (03b adds the
+  decision-file validator), so decision files can be added later without changing this code path.
+- `GenerationGateway` (`complete`, `stream`, `withTools`), `EmbeddingGateway` (`embed`), `BatchGateway` interface for
+  generation (stub implementation only here; real vendors in step 09). Effort mapping (Anthropic
+  `output_config.effort`, OpenAI `reasoning_effort`), temperature only when supported (else recorded in
+  `parameters.ignored`), structured output via JSON schema.
+- `llm_call` table (all columns of architecture §8.6, including `result jsonb` and mode `DECISION`, so 03b adds no
+  migration to it) and `LlmCallLog` written by the gateway for every call (online, stream, embeddings, batch items),
   with trace ids (`TraceContext`), token usage, latency, requested vs effective vendor/model, prompt revision.
-- Stub vendor: `StubResponder` registry keyed by prompt id; deterministic hashed embeddings; prompt contract test
-  requires a responder for every prompt.
+- Stub vendor: `StubResponder` beans keyed by prompt id (discovered by component scan, no central registry);
+  deterministic hashed embeddings; prompt contract test requires a responder for every generation prompt.
 - A first real prompt `system/ping.md` (used by a "Test model" button) so the layer is exercisable.
-- API: `GET /api/models`, `GET /api/prompts`, `GET /api/prompts/{id}/revisions`, `GET /api/llm-calls` (filters: purpose,
-  prompt, vendor, model, book, conversation, trace, status, date), `GET /api/llm-calls/{id}`, `POST /api/models/test`.
+- API: `GET /api/models` (availability per vendor and role), `GET /api/prompts`, `GET /api/prompts/{id}/revisions`,
+  `GET /api/llm-calls` (filters: purpose, prompt, role, vendor, model, book, conversation, trace, status, date),
+  `GET /api/llm-calls/{id}`, `POST /api/models/test`.
 - UI: `/system/llm-calls` list + detail (request, response, tokens, trace, prompt id + version, link to revision,
-  substitution badge), `/settings` "Models" panel (vendor availability, substitutions, test button), prompt registry
-  list with validation errors.
+  substitution badge), `/settings` "Models" panel (vendor availability per role, substitutions, test button), prompt
+  registry list with validation errors. Feature routes/nav are registered per feature (`features/<f>/routes.tsx`
+  aggregated in `app/routes.tsx`) — the convention parallel steps rely on.
 - Compose: bind-mount `personal-library-service/src/main/resources/prompts` to `/app/prompts` (read-only),
   `PL_PROMPTS_DIR=/app/prompts`; `PL_MODEL_PROFILE=stub` supported.
-- Opt-in `liveTest` Gradle task (tag `live`): ping per configured vendor; skipped when keys are absent.
+- **Rename the Jev placeholders from Step 01** (they assumed an OpenAI-compatible API that does not exist): replace
+  `PL_JEV_BASE_URL` and `PL_JEV_API_KEY` by the single `PL_TYPESAFE_API_KEY` (no base-URL variable; the TypeSafe base
+  URL is the property `personal-library.vendors.typesafe.base-url`) in:
+  - `personal-library-application\compose.yaml` (service environment: `PL_TYPESAFE_API_KEY: ${PL_TYPESAFE_API_KEY:-}`)
+  - `personal-library-application\.env.example`
+  - `personal-library-application\scripts\common.ps1` (list of user-scope keys loaded)
+  - `personal-library-application\documentation\compose\topology.md` (environment table)
+  - repo `CLAUDE.md` ("API keys" paragraph: `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`,
+    `PL_TYPESAFE_API_KEY`)
+  This changes Step 01 artefacts but not Step 01's behaviour (the variables were placeholders, never read).
+- **Parallel-execution tooling** (see "Parallel execution"): `e2e.ps1 -Instance <name>` (project `pl-e2e-<name>`,
+  ports `18100 + code` / `55500 + code`, data dir `<data root>\e2e-instances\<name>\e2e` resolved from the main
+  checkout via `git rev-parse --git-common-dir`; defaults to the branch name on `step-*` branches; unchanged
+  behaviour on `master`); `up.ps1` and `recreate.ps1` refuse to run off `master` unless `-AllowNonMaster`. Flyway file naming
+  `V<code>_<seq>__…` documented; this step's migrations are `V030_*`.
+- Opt-in `liveTest` Gradle task (tag `live`): generation ping per configured vendor; skipped when keys are absent.
 
-**Out of scope:** batch vendors (step 09), the Voyage adapter and embedding spaces (step 08), space switching (step 21).
+**Out of scope:** the classification port, decision files and decision adapters (step 03b), batch vendors (step 09),
+the Voyage adapter and embedding spaces (step 08), space switching (step 21).
 
-**Requirements:** R11.1 (Spring AI), R12.1 (provider roles, Jev slot), R12.2 (OpenAI switch for generation and
-classification), R12.3, R12.4, R12.5, R12.6, R12.7.
+**Requirements:** R11.1 (Spring AI), R12.1 (provider roles; Anthropic for generation), R12.2 (OpenAI switch for
+generation), R12.3, R12.4, R12.5, R12.6, R12.7.
 
 **Acceptance criteria**
 - Unit: `PromptFrontmatterParserTest`, `PromptRenderingTest` (undeclared variable fails), `VendorResolutionTest`
-  (override > frontmatter > substitution; strict mode fails), `EffortAndTemperatureMappingTest`.
+  (override > role switch > frontmatter > substitution; substitution only for an absent key; strict mode fails),
+  `EffortAndTemperatureMappingTest`.
 - Integration: `PromptHotReloadIT` (edit a prompt file in a temp `PL_PROMPTS_DIR` → next call uses new body and new
   `prompt_revision`; invalid edit keeps previous), `LlmCallLogIT` (complete/stream/embed each write one row with tokens,
   trace id, prompt revision), `MissingKeysStartupIT` (no keys → app starts, `/api/models` shows unavailable vendors),
   `PromptContractTest`.
 - UI: `LlmCallList.test.tsx`, `LlmCallDetail.test.tsx`.
+- Scripts: `e2e.ps1 -Instance t1` and the default run can be up at the same time (different project, ports, data
+  dir); `up.ps1` on a `step-*` branch refuses.
+- No file in the repo mentions `PL_JEV_` any more (outside `delivery/`).
 - Verify: with real keys in `.env`, `docker compose up -d --build`, press "Test model" for anthropic and openai in
   Settings, see two rows in Model calls with tokens; edit `prompts/system/ping.md` on the host (bump `version`), test
   again without rebuilding → new version shown.
 
 **Docs:** service `model/vendors-and-substitution.md`, `model/prompts.md` (format, location, hot reload, how to add a
 prompt), `model/llm-call-log.md`, `model/stub-vendor.md`; UI `features/system-llm-calls.md`; application
-`compose/configuration.md` (keys, model profile, prompts mount).
+`compose/configuration.md` (keys incl. `PL_TYPESAFE_API_KEY`, model profile, prompts mount),
+`compose/topology.md` (env table), `testing/parallel-e2e.md` (instances, ports, data dirs, script guards); repo
+`CLAUDE.md` (keys, `-Instance`, worktree rule).
 
 **Depends on:** 01
+
+---
+
+## Step 03b — Model layer II: classification decisions (TypeSafe Jev, OpenAI Decisions API)
+
+**Goal:** classification is a first-class, typed capability: a decision port with yes-no / choice / score answers
+carrying probabilities and thresholds, driven by editable decision files, served by TypeSafe Jev (requested) and the
+OpenAI Decisions API (alternative/substitute) as peers, fully logged; tests use a stub decision model.
+
+**In scope**
+- `ClassificationGateway.decide(DecisionCall) → DecisionOutcome` with the typed results of architecture §8.5.1
+  (`YesNo`, `Choice`, `Score`, `Refused`; `accepted` from file thresholds; `itemKey` mapping for `for-each` questions;
+  versioned `model()`), implemented as `SpringAiClassificationGateway` over Spring AI 2.1 `DecisionModel`.
+- Vendor `typesafe` in `VendorRegistry`: dependency `org.springframework.ai:spring-ai-systemone` (BOM-managed),
+  `SystemOneClient` + `SystemOneDecisionModel` built programmatically when `PL_TYPESAFE_API_KEY` is present; base URL
+  property `personal-library.vendors.typesafe.base-url` (default `https://api.typesafe.ai`); two retry profiles
+  (background / interactive, §8.5.1); concurrency limiter. Default model in decision files: **`jev-1.14.0`** (pinned).
+- OpenAI decisions: `OpenAiDecisionModel` (in `spring-ai-openai`, already a dependency) with `gpt-6-luna`, built when
+  `PL_OPENAI_API_KEY` is present; same retry profiles and limiter. Substitution default
+  `personal-library.models.substitutions.typesafe = openai/gpt-6-luna` (only when the TypeSafe key is absent); role
+  switch `personal-library.models.roles.classification` for a deliberate switch to OpenAI.
+  Fallback if a Spring AI decision implementation has a blocker: a small `RestClient` for `/v1/systemone` and/or
+  `openai-java`'s `decisions().create()` behind the same `DecisionModel` interface — record the reason in
+  `model/classification.md`.
+- Decision files (architecture §8.5.2): frontmatter `questions` (`type yes-no|choice|score`, `criteria`, `options`,
+  `options-from` + `option-name`/`option-description`, `levels`, `for-each`, `abstain`, `accept-at`,
+  `accept-at-by-vendor`, `min-level`), body sections `## State` and `## Question <name>`; validator with the portable
+  limits (choice 2–255, score 2–10); same `prompt_revision` tracking and hot reload as generation prompts.
+- Request sizing and splitting (token estimate, TypeSafe 64k/32k, OpenAI ≤ 400 questions), error mapping
+  (`VENDOR_AUTH_FAILED`, `DECISION_REQUEST_INVALID`, `DECISION_TOO_LARGE`, `DECISION_TOO_MANY_OPTIONS`), batch
+  rule: decisions always online (no `BatchGateway` path).
+- Call log: one `llm_call` row per vendor request, mode `DECISION`, `model_requested` vs `model` (answering version),
+  `usage.input_tokens`/`output_tokens` (OpenAI cached tokens into cache-read), vendor-neutral `request` and typed
+  `result` jsonb, `prompt_revision_id`/`prompt_version` of the decision file, thresholds and `split k/n` in
+  `parameters`.
+- Stub: `StubDecisionModel` (generic lexical scoring) + `StubDecider` beans per decision id; prompt contract test
+  covers decision files.
+- First decision file `system/ping-decision.md` (one yes-no, one choice, one score question) for the Settings
+  "Test model" button, which now tests each vendor per role (anthropic/openai generation; typesafe/openai decisions).
+- UI: call-log detail renders decision rows (questions, probabilities, chosen option/level, accepted badge, requested
+  vs answering model); Settings "Models" shows the classification vendor, pinned model and substitution state.
+- `liveTest` additions (tag `live`, skipped without keys): `TypeSafeDecisionLiveTest` (`PL_TYPESAFE_API_KEY`; ping
+  decision with all three types; asserts `model` = `jev-1.14.0` and a logged row with input tokens),
+  `OpenAiDecisionLiveTest` (`PL_OPENAI_API_KEY`; same decision file on `gpt-6-luna`).
+
+**Out of scope:** any domain decision (they arrive with the steps that use them: 07, 10b, 13, 15, 16, 17, 18, 20).
+
+**Requirements:** R12.1 ("Jev" for classification), R12.2 (switch to OpenAI for classification decisions), R12.3,
+R12.4, R12.5 (decision files are prompts), R12.6, R12.7.
+
+**Acceptance criteria**
+- Unit: `DecisionFileParserTest` (all keys; limits; missing body section; bad `abstain`), `DecisionRenderingTest`
+  (`for-each` + `options-from` expansion, item-key mapping), `DecisionAcceptanceTest` (thresholds per type,
+  `accept-at-by-vendor`, refusal), `DecisionSplittingTest` (budget split, 400-halving), `ClassificationVendorResolutionTest`
+  (typesafe key absent → openai/gpt-6-luna; key present → typesafe; role switch → openai; strict mode fails).
+- Wire contract (architecture §12; local mock HTTP server, real Spring AI models): `TypeSafeDecisionContractTest`
+  (request body for `ping-decision` equals golden JSON — `model`, `state`, `questions{name:{type noul|choice|score,
+  instructions, criteria}}`; validates against the vendored TypeSafe OpenAPI snapshot; documented response example →
+  typed result incl. fractional score and `model` `jev-1.14.0`; 429 with `retry-after` retried; 529 retried; 401 →
+  `VENDOR_AUTH_FAILED`; 422 → `DECISION_REQUEST_INVALID`; 400 `max_tokens_exceeded` → split), and
+  `OpenAiDecisionContractTest` (same decision file → `POST /v1/decisions` with `input` and `questions[{type
+  predicate|choice|score, name, instructions, choices[{value, description}] | levels[{label, description}]}]`;
+  documented response with `probabilities` arrays and a `refusal` answer mapped).
+- Integration: `DecisionCallLogIT` (stub decision → one `DECISION` row with prompt revision, typed `result`, tokens),
+  `DecisionHotReloadIT` (edit `accept-at` → new revision, new acceptance), `PromptContractTest` (decision files).
+- UI: `LlmCallDetailDecision.test.tsx`.
+- Verify: with real keys, Settings "Test model" for typesafe and openai decisions → two `DECISION` rows; the
+  typesafe row shows requested `jev-1.14.0` = answering `jev-1.14.0`; with `PL_TYPESAFE_API_KEY` unset the same test
+  shows the substitution to `openai/gpt-6-luna`.
+
+**Docs:** service `model/classification.md` (port, typed results, thresholds, splitting, batch rule, vendors),
+`model/decision-files.md` (format, examples, how to add a decision), `model/vendors-and-substitution.md` (typesafe,
+OpenAI decisions, role switch), `model/stub-vendor.md` (stub decisions); UI `features/system-llm-calls.md` (decision
+rows); application `compose/configuration.md` (`PL_TYPESAFE_API_KEY`).
+
+**Depends on:** 03
 
 ---
 
@@ -268,11 +489,15 @@ labels, TOC location.
 
 **In scope**
 - `processing` job engine (architecture §5.2): `processing_job` table, `SKIP LOCKED` workers, leases, retries,
-  restart recovery, stage SPI (`prepare / runOnline / toBatchRequests / applyBatchResults`), per-book status
-  aggregation into `Book.indexingStatus`.
+  restart recovery, stage SPI (`key / after / prepare / runOnline / toBatchRequests / applyBatchResults`; stages are
+  self-registering beans that declare their predecessors, DAG validated at startup — architecture §5.2), per-book
+  status aggregation into `Book.indexingStatus`.
 - Stages: `EXTRACT_TEXT` (`book_page` with global char offsets, deterministic settings, `extractor_version`,
-  `NO_TEXT_LAYER` detection), `PAGE_LABELS` (PDF labels → header/footer number fitting → none; `label_source`),
-  `TOC_LOCATE` (user range wins; else outline usable; else front/back page scoring).
+  `NO_TEXT_LAYER` detection — a deterministic character-count rule, deliberately not a model decision),
+  `PAGE_LABELS` (PDF labels → header/footer number fitting → none; `label_source`), `TOC_LOCATE` (user range wins;
+  else outline usable; else front/back page scoring). The scorer returns its ranked candidate runs with scores and
+  an `ambiguous` flag (top score below threshold or two runs within a margin); in this step the best run is used —
+  step 07 adds the decision tie-break.
 - `GET /api/books/{id}/processing` (stage list with status, timings, errors); `GET /api/books/{id}/pages` now serves
   inferred labels.
 - UI: book page "Processing" panel (stage list, live polling), readiness badge shows progress.
@@ -294,7 +519,7 @@ R11.3 (extracted text in PG).
 **Docs:** service `processing/pipeline-and-jobs.md` (how to add a stage), `processing/text-extraction.md`,
 `processing/printed-pages.md`, `processing/toc-location.md`; UI `features/book-processing.md`.
 
-**Depends on:** 04 (05 recommended)
+**Depends on:** 04 (merge after 05: both touch `/api/books/{id}/pages`)
 
 ---
 
@@ -304,9 +529,17 @@ R11.3 (extracted text in PG).
 
 **In scope**
 - `TOC_PARSE` stage with prompt `processing/toc-parse.md` (generation role, `claude-haiku-5-5`, structured output:
-  entries with title, level, printed page label) — online execution only here; skipped when the outline is used.
+  entries with title, level, printed page label — no kind) — online execution only here; skipped when the outline is
+  used.
+- TOC page tie-break (classification, **yes-no**): when `TOC_LOCATE`'s result is `ambiguous`, decision
+  `processing/toc-page.md` — one request, state = the ≤ 6 candidate pages' text, questions `isContents` and
+  `continuesContents` per page (`for-each`); accepted pages form the TOC run, otherwise the scorer's best run stays.
+  Never called when the user supplied TOC pages or the outline is used (R3.2).
 - `SECTION_MAP` stage: printed → PDF page via labels or offset fit, heading refinement, `section` tree with char
-  ranges, fallbacks (outline, font-size headings, synthetic sections).
+  ranges, fallbacks (outline, font-size headings, synthetic sections). Section kind (classification, **choice** per
+  entry): decision `processing/section-kind.md` — one request per book, state = the entry list with levels, options
+  `CHAPTER|SECTION|PART|FRONT_MATTER|BACK_MATTER|APPENDIX`; below threshold a keyword/level heuristic decides. Applies
+  to TOC-, outline- and heading-derived trees alike.
 - `GET /api/books/{id}/sections`.
 - UI: reader TOC sidebar from sections (click → page), book page TOC list with printed and PDF pages.
 
@@ -315,16 +548,19 @@ R11.3 (extracted text in PG).
 **Requirements:** R2.6, R3.1/R3.2 (user TOC pages used, model not asked to find them).
 
 **Acceptance criteria**
-- Unit: `SectionMapperTest` (TOC at back with offset, missing labels, nested levels, fallbacks).
+- Unit: `SectionMapperTest` (TOC at back with offset, missing labels, nested levels, fallbacks),
+  `SectionKindHeuristicTest` (fallback below threshold).
 - Integration: `TocParseStageIT` (stub responder parses fixture TOC; `llm_call` row), `OutlineFallbackIT`,
-  `SectionTreeForTocAtBackIT`.
+  `SectionTreeForTocAtBackIT`, `AmbiguousTocPageDecisionIT` (fixture with two contents-like runs → one `DECISION` row,
+  stub decider picks the real TOC; user TOC pages → no decision call), `SectionKindDecisionIT` (bibliography/index
+  entries → `BACK_MATTER`; one request per book).
 - UI: `TocSidebar.test.tsx`.
 - Playwright: `toc.spec.ts` — fixture with TOC at back; click chapter 3 in sidebar → reader shows its first page.
 - Verify: real book with TOC at the back; sidebar chapters jump correctly.
 
-**Docs:** service `processing/toc-and-sections.md`; UI `features/reader.md` (TOC section).
+**Docs:** service `processing/toc-and-sections.md` (incl. the two decisions); UI `features/reader.md` (TOC section).
 
-**Depends on:** 06, 03
+**Depends on:** 03b, 05, 06
 
 ---
 
@@ -372,7 +608,10 @@ ready when results arrive.
   OpenAI Batch API (JSONL upload + batch, chat and embeddings, `openai-java`), stub (simulated latency).
   `model_batch` table, `BatchPoller`, per-item `llm_call` rows (status SUBMITTED → SUCCEEDED/ERRORED) keyed by
   `custom_id`; results matched by id, never by position; partial failures retried online.
-- Stage SPI used in BATCH mode for `TOC_PARSE` and `EMBED` (Voyage/Jev online fallback documented).
+- Stage SPI used in BATCH mode for `TOC_PARSE` and `EMBED` (Voyage embeddings run online). Classification decisions
+  always run online in both modes (neither TypeSafe nor the OpenAI Decisions API offers batch — architecture §8.5.1):
+  e.g. `SECTION_MAP`'s section-kind decision runs online after the `TOC_PARSE` batch results are applied.
+  `BatchGateway` rejects decision calls.
 - `POST /api/books/{id}/indexing {mode}` to switch mode for not-yet-submitted stages.
 - UI: processing panel shows "Awaiting batch (submitted 12:04, vendor anthropic)"; library badge "Indexing pending
   (batch)".
@@ -381,7 +620,8 @@ ready when results arrive.
 
 **Acceptance criteria**
 - Integration: `BatchIndexingIT` (stub latency → book catalog-ready and readable while `AWAITING_BATCH`; after poll →
-  chat-ready), `BatchResultMatchingIT` (out-of-order results), `BatchPartialFailureIT`, `SwitchModeIT`.
+  chat-ready; section-kind `DECISION` row is `ONLINE`-transport, not batched), `BatchResultMatchingIT` (out-of-order
+  results), `BatchPartialFailureIT`, `SwitchModeIT`.
 - Unit: `AnthropicBatchRequestMapperTest`, `OpenAiBatchJsonlMapperTest` (request shapes, no network).
 - Playwright: `batch-indexing.spec.ts` — upload with BATCH, reader opens while pending, badge flips to ready.
 - Verify (live, optional): upload a small real book in BATCH with real keys; batch IDs visible in Model calls; ready
@@ -396,34 +636,80 @@ ready when results arrive.
 
 ## Step 10 — Library organisation and catalog search
 
-**Goal:** browse, search and organise the library: favourites, reading status, tags (user + model), categories and
-subcategories, authors.
+**Goal:** browse, search and organise the library: favourites, reading status, user tags, categories and
+subcategories, authors. Model-free; model tags and category assignment follow in step 10b.
 
 **In scope**
-- `organization`: `ReadingState`, tags CRUD + book tags, two-level `Category` tree + book categories.
-- `CLASSIFY` stage (classification role prompt `knowledge/classify-book.md`, `vendor: jev` → substituted): model tags
-  (source MODEL, kept alongside user tags) and category suggestions; runs in SYNC or BATCH.
+- `organization`: `ReadingState`, tags CRUD (name, description, `origin`) + book tags (`source`, `confidence`,
+  `rejectedByUser` columns present from the start), two-level `Category` tree + book categories.
 - `CatalogCriteria` (text, author, tags, categories, reading status, favourite, language, year range, readiness) and
   `GET /api/books?criteria` over `book_card` (FTS + trigram on title/author); `book_card` kept current by event
   listeners.
 - Authors: `GET /api/authors` (with counts), `GET /api/authors/{id}`.
-- UI: search bar + filter drawer (criteria editor), favourite toggle, reading-status menu, tag editor (user vs model
-  tags distinguished, model tags removable), category tree editor and browse `/categories/:id`, author browser
-  `/authors`.
+- UI: search bar + filter drawer (criteria editor), favourite toggle, reading-status menu, tag editor (shows the
+  source of each tag, so model tags from 10b appear distinguished and removable without UI changes), category tree
+  editor and browse `/categories/:id`, author browser `/authors`.
 
-**Requirements:** R3.3, R6.2, R6.3, R6.5, R6.6.
+**Requirements:** R3.3 (user tags), R6.2, R6.3, R6.5, R6.6 (user-organised categories).
 
 **Acceptance criteria**
 - Unit: `CategoryDepthTest`, `CatalogCriteriaSqlTest`.
-- Integration: `CatalogSearchIT` (text, fuzzy title, filters), `ClassifyStageIT` (model tags + user tags coexist; user
-  removal of model tag sticks on re-run), `AuthorBrowseIT`.
+- Integration: `CatalogSearchIT` (text, fuzzy title, filters), `TagsAndCategoriesIT`, `AuthorBrowseIT`.
 - UI: `CriteriaEditor.test.tsx`, `TagEditor.test.tsx`, `CategoryTree.test.tsx`.
 - Playwright: `organize.spec.ts` — favourite, set READING, add tag, assign subcategory, filter by it.
 
 **Docs:** service `organization/tags-categories.md`, `organization/reading-state.md`, `catalog/catalog-search.md`;
 UI `features/organization.md`, `features/search.md`.
 
-**Depends on:** 09 (classification in both modes), 04
+**Depends on:** 04
+
+---
+
+## Step 10b — Model tags and category assignment (CLASSIFY stage)
+
+**Goal:** the model identifies tags alongside the user's and assigns books to existing categories, using generation
+only where new text is needed and typed decisions for everything that is a choice.
+
+**In scope**
+- `CLASSIFY` stage in `knowledge.classify` (after `EMBED`; SYNC and BATCH), writing through the organization API.
+  Book profile (state) assembled from title, authors, description, TOC outline and the opening chunks, budgeted to
+  ≤ 24k estimated tokens.
+- Flow (architecture §8.5.3, "Open vocabulary"):
+  1. Generation `organization/propose-tags.md` (`claude-haiku-5-5`, structured: ≤ 8 `{label, description}` plus an
+     optional proposed category path) — the only generation call; goes into the vendor batch in BATCH mode.
+  2. Decision `organization/tag-canonical.md` — **choice** per proposal among ≤ 20 trigram-nearest existing tags +
+     `NEW` (`abstain: NEW`).
+  3. Decision `organization/book-tags.md` — **yes-no** per candidate (`for-each` over the full existing vocabulary +
+     surviving new labels; split across requests when large); accepted → `BookTag(source=MODEL, confidence)`; new
+     labels created with `origin MODEL`; `rejectedByUser` tags are never re-added.
+  4. Decision `organization/book-category.md` — **choice** among top-level categories + `NONE`, then (second request)
+     **choice** among the chosen category's subcategories + `NONE`; accepted → `BookCategory(source=MODEL,
+     confidence)`; `NONE`/below threshold with a proposed path → `CategorySuggestion(OPEN)`.
+  In BATCH mode steps 2–4 run online in `applyBatchResults`.
+- `category_suggestion` table; API `GET /api/category-suggestions`, `POST /api/category-suggestions/{id}/accept|dismiss`
+  (accept creates the category/subcategory and assigns the book).
+- UI: tag editor shows model tags with confidence; book page "Suggested category" chip (accept/dismiss); a
+  "Re-classify" action.
+
+**Requirements:** R3.3 (model-identified tags alongside custom tags), R6.5 (tags), R6.6 (categories assigned/suggested),
+R12.1 (Jev for classification).
+
+**Acceptance criteria**
+- Unit: `TagCanonicalisationTest` (proposal mapped onto an existing tag vs `NEW`), `BookProfileBudgetTest`.
+- Integration: `ClassifyStageIT` (both modes; model + user tags coexist; user removal of a model tag sticks on re-run;
+  one generation row + decision rows per run; BATCH: generation batched, decisions `DECISION` rows online),
+  `CategoryAssignmentIT` (existing subcategory chosen; `NONE` → suggestion; accept creates and assigns),
+  `LargeVocabularySplitIT` (vocabulary beyond one request's budget → several `DECISION` rows, `split k/n`).
+- UI: `CategorySuggestion.test.tsx`, `TagEditor.test.tsx` (model tag with confidence).
+- Playwright: `classify.spec.ts` — upload a sample book, model tags appear alongside the user tag, accept a category
+  suggestion, filter by it.
+- Verify (live): with `PL_TYPESAFE_API_KEY`, classify a real book; Model calls shows `jev-1.14.0` decision rows with
+  probabilities; with the role switch `roles.classification=openai/gpt-6-luna` the same run logs OpenAI decisions.
+
+**Docs:** service `knowledge/classification-stage.md` (flow, decisions, thresholds, how to tune),
+`organization/tags-categories.md` (model tags, suggestions); UI `features/organization.md`.
+
+**Depends on:** 03b, 07, 09, 10
 
 ---
 
@@ -476,7 +762,7 @@ UI `features/organization.md`, `features/search.md`.
 **Docs:** service `retrieval/scopes.md`, `retrieval/hybrid-search.md`, `processing/highlights.md`; UI
 `features/passage-search.md`, `features/reader.md` (highlight).
 
-**Depends on:** 08, 11
+**Depends on:** 05, 08, 11
 
 ---
 
@@ -490,8 +776,13 @@ temperature, and get streamed answers whose claims link to citations with full b
 - `AnswerService` for intents `ANSWER` and `EXPLAIN` (plain language): prompts `answer/answer.md`,
   `answer/explain.md`, grounding prompts `answer/grounding-strict.md`, `-library-first.md`, `-general.md`; passage
   labelling; SSE streaming (`passages`, `delta`, `citation`, `done`, `error`) via `POST /api/conversations/{id}/messages`.
-- Marker parsing, `<gk>` spans, strict-mode post-check + single repair pass, `Citation` construction with snapshots,
-  gaps and `ExcerptPolicy`, highlight rectangles persisted at completion.
+- Passage relevance filter (classification, **yes-no** per passage): decision `answer/passage-relevance.md`, state =
+  the question; default on in `STRICT_LIBRARY`, configurable per conversation `RetrievalSettings`; keeps ≥ 3 passages.
+- Marker parsing, `<gk>` spans, strict-mode support check (classification, **yes-no** ×2 per sentence): decision
+  `answer/claim-support.md`, state = labelled passages, questions `substantive` and `supported` per sentence →
+  flagged sentences trigger a single repair pass (generation); flags that survive are stored in
+  `message.unsupported_claims` and shown. `Citation` construction with snapshots, gaps and `ExcerptPolicy`, highlight
+  rectangles persisted at completion. Decision calls use the interactive retry profile.
 - `GET /api/citations/{id}`, `GET /api/conversations`, `GET /api/conversations/{id}`.
 - `ModelSelection` validated against `ModelCatalog` (temperature only for supporting models).
 - UI: `/conversations` list, conversation view, composer with `ScopePicker`, grounding mode selector, model + effort +
@@ -506,20 +797,22 @@ explanation), R10.1, R10.2, R10.3, R10.4, R10.6, R11.3 (conversations in PG).
 
 **Acceptance criteria**
 - Unit: `CitationMarkerParserTest` (unknown labels dropped, multiple markers, `<gk>`), `CitationGapTest`,
-  `ExcerptPolicyTest`, `StrictModeCheckTest`.
+  `ExcerptPolicyTest`, `StrictModeCheckTest` (decision outcomes → flagged sentences: uncited substantive, cited but
+  unsupported, non-substantive ignored).
 - Integration: `AskQuestionIT` (SSE sequence; message + passages + citations persisted; `llm_call` rows linked to
-  message and trace), `ScopeAndModeIndependenceIT` (selected-books × strict uses only those books; library × general
-  marks gk), `StrictModeRepairIT`, `UnsupportedTemperatureIT` (recorded as ignored), `CitationSnapshotIT` (printed page
-  vs PDF page for offset fixture: printed 23 ↔ PDF 41).
+  message and trace, incl. the `DECISION` rows), `ScopeAndModeIndependenceIT` (selected-books × strict uses only those
+  books; library × general marks gk), `StrictModeRepairIT` (stub decider flags a sentence → repair call with
+  `parent_call_id`), `PassageRelevanceFilterIT`, `UnsupportedTemperatureIT` (recorded as ignored),
+  `CitationSnapshotIT` (printed page vs PDF page for offset fixture: printed 23 ↔ PDF 41).
 - UI: `Composer.test.tsx`, `StreamedAnswer.test.tsx` (SSE parser), `CitationChip.test.tsx`.
 - Playwright: `ask.spec.ts` — ask in book scope, strict mode; citation chip shows both page numbers; clicking opens
   reader at PDF page.
 - Verify (live): real keys, ask a question about a real book; Model calls shows prompt `answer/answer` version and model.
 
-**Docs:** service `conversation/model.md`, `conversation/answering-and-grounding.md`, `conversation/citations.md`;
-UI `features/conversations.md`, `features/citations.md`.
+**Docs:** service `conversation/model.md`, `conversation/answering-and-grounding.md` (incl. relevance filter and
+support check), `conversation/citations.md`; UI `features/conversations.md`, `features/citations.md`.
 
-**Depends on:** 12, 03
+**Depends on:** 03b, 12
 
 ---
 
@@ -556,8 +849,10 @@ after container recreation with an empty cache.
 different retrieval settings.
 
 **In scope**
-- Follow-up handling: history = path to parent; `answer/condense-query.md` rewrite (logged); scope respected (changing
-  conversation scope applies to subsequent messages only, snapshot per message).
+- Follow-up handling: history = path to parent; classification gate (**yes-no**) `answer/needs-context.md` ("does the
+  question depend on the conversation?"; condense unless clearly standalone) before the generation rewrite
+  `answer/condense-query.md` (both logged); scope respected (changing conversation scope applies to subsequent
+  messages only, snapshot per message).
 - `POST /api/messages/{id}/regenerate {settings}` (new ASSISTANT sibling), branching (USER message with earlier parent),
   `PUT /api/conversations/{id}/active-leaf`, title auto-generation (`conversation/title.md`) + rename.
 - UI: branch switcher ("2 / 3") on messages, "Branch from here", "Regenerate…" dialog with retrieval settings (topK,
@@ -567,8 +862,8 @@ different retrieval settings.
 
 **Acceptance criteria**
 - Unit: `MessageTreeTest` (path, siblings, active leaf).
-- Integration: `FollowUpRespectsScopeIT`, `RegenerateWithDifferentRetrievalIT` (different passages recorded, original
-  kept), `BranchIT`.
+- Integration: `FollowUpRespectsScopeIT`, `StandaloneFollowUpSkipsCondenseIT` (decision says standalone → no
+  condense call), `RegenerateWithDifferentRetrievalIT` (different passages recorded, original kept), `BranchIT`.
 - UI: `BranchSwitcher.test.tsx`, `RegenerateDialog.test.tsx`.
 - Playwright: `conversation-tree.spec.ts` — reopen conversation after page reload, branch, regenerate.
 
@@ -589,21 +884,26 @@ the reader's problem, and multi-step research.
 - Intents `SUMMARIZE` (scope section/chapter/book; uses summaries + supporting chunks; citations to chunks),
   `TRANSLATE_EXPLAIN` (user language from `user_settings`), `APPLY` (problem description), `RESEARCH` (tool loop:
   `search_passages`, `get_outline`, `read_passage`; ≤ 8 rounds; scope enforced in tools).
-- Settings UI: explanation language. Composer: intent selector with intent-specific inputs.
+- Intent routing (classification, **choice**): composer default "Auto" → decision `answer/route-intent.md` (options =
+  the intents implemented so far; `COMPARE` is added by step 17), below threshold → `ANSWER`; `message.intent_source
+  USER|ROUTED`; the UI shows the routed intent and lets the user re-ask with another intent.
+- Settings UI: explanation language. Composer: intent selector ("Auto" + explicit intents) with intent-specific inputs.
 
 **Requirements:** R8.1 (summaries), R8.2.
 
 **Acceptance criteria**
+- Unit: `IntentRoutingTest` (accepted choice → intent; low confidence → `ANSWER`; explicit intent never routed).
 - Integration: `SummarizeStageIT` (both modes), `SummaryIntentIT` (chapter summary cites chunks of that chapter only),
+  `RoutedIntentIT` (stub decider routes a "summarise chapter 3" question to `SUMMARIZE`; `intent_source = ROUTED`),
   `TranslateExplainIT` (prompt receives user language; fixture with German passage), `ResearchToolLoopIT` (stub
   scripted tool calls; out-of-scope book requests rejected; all tool passages labelled and citable), `ApplyIntentIT`.
 - UI: `IntentSelector.test.tsx`.
 - Playwright: `intents.spec.ts` (summary of a chapter shows citations).
 
-**Docs:** service `knowledge/summaries.md`, `conversation/intents.md`; UI `features/conversations.md` (intents),
-`features/settings.md`.
+**Docs:** service `knowledge/summaries.md`, `conversation/intents.md` (incl. routing); UI `features/conversations.md`
+(intents), `features/settings.md`.
 
-**Depends on:** 15, 09
+**Depends on:** 09, 13 (merge after 15: shared `AnswerService` and composer)
 
 ---
 
@@ -616,6 +916,11 @@ inspect each author's evidence separately.
 - Intent `COMPARE` (requires ≥ 2 books/authors in scope): per-book quota retrieval, prompt `answer/compare.md` with
   JSON schema output, validation that every item cites passages of its own author's book, stored in
   `message.structured` + citations.
+- Disagreement verification (classification, **choice** per proposed disagreement): decision
+  `knowledge/position-stance.md` (options `conflicting | alternative | agreeing | unrelated`; state = the topic, each
+  question carries both sides' statements and passages); only accepted `conflicting` stays in the disagreement table,
+  the rest go to `structured.rejectedDisagreements`. This decision file is shared with step 20.
+- `COMPARE` added to the options of `answer/route-intent.md` (routed only when ≥ 2 books/authors are in scope).
 - UI: comparison view — per-author columns (definitions, assumptions, limitations, positions), disagreement table
   linking each side's citations, per-author evidence panel (tabs) listing only that author's citations, each opening
   the reader.
@@ -624,13 +929,15 @@ inspect each author's evidence separately.
 
 **Acceptance criteria**
 - Unit: `CompareResultValidatorTest` (cross-author citation rejected/reassigned).
-- Integration: `CompareIT` (three selected books, strict mode, only their passages; structured result persisted).
+- Integration: `CompareIT` (three selected books, strict mode, only their passages; structured result persisted),
+  `DisagreementVerificationIT` (stub decider labels one proposed disagreement `agreeing` → moved to
+  `rejectedDisagreements`).
 - UI: `ComparisonView.test.tsx`, `EvidencePanel.test.tsx`.
 - Playwright: `compare.spec.ts` — compare two sample books strict; open a citation from each author's panel.
 
 **Docs:** service `conversation/comparison.md`; UI `features/comparison.md`.
 
-**Depends on:** 16 (summaries optional input), 14
+**Depends on:** 16 (intent selector and routing; summaries optional input); merge after 14
 
 ---
 
@@ -642,11 +949,17 @@ library; mark books ready for discovery.
 **In scope**
 - `EXTRACT_KNOWLEDGE` stage (per section batch; `knowledge/extract-knowledge.md`, structured: concepts with mention kind
   and author statement, relations, work references with mention spans) in sync/batch.
-- `LINK_KNOWLEDGE` stage: concept canonicalisation (concept embeddings + classification prompt
-  `knowledge/merge-concepts.md`), reference resolution to owned books (title/author fuzzy + classification confirm).
-- `OVERLAP` stage (local): chunk ANN against other discovery-ready books → `book_overlap`, `section_overlap` with
-  topic labels (cheap classification prompt per top section pair) → `discoveryReadyAt`; recompute pairs when a new book
-  becomes ready.
+- `LINK_KNOWLEDGE` stage: concept canonicalisation — concept embeddings shortlist ≤ 20 nearest existing concepts per
+  new concept, then classification (**choice** per new concept, `options-from` the shortlist + `NEW`)
+  `knowledge/merge-concepts.md`; reference resolution to owned books — title/author fuzzy candidates, then
+  classification (**choice** per reference among candidates + `NONE`) `knowledge/resolve-reference.md`.
+- `OVERLAP` stage: chunk ANN against other discovery-ready books (local) → candidate section pairs; top pairs confirmed
+  by classification `knowledge/section-overlap.md` (**score** rubric `unrelated / same-topic / overlapping /
+  near-duplicate`, `min-level: overlapping`; plus a **choice** of topic label among the pair's shared concepts +
+  `OTHER` → heading-based label) → `book_overlap`, `section_overlap` → `discoveryReadyAt`; recompute pairs when a new
+  book becomes ready. No generation call in this stage.
+- Mention kind and relation type remain part of the `EXTRACT_KNOWLEDGE` generation output (one reading pass), not
+  separate decisions. All decisions run online in both modes.
 - API: `GET /api/books/{id}/references` (each with mention locations → reader links), cited-by, `GET /api/concepts/{id}`.
 - UI: readiness badge "Ready for discovery"; book page "References" tab (referenced works, owned ones linked, each
   mention opens the reader at the mention).
@@ -655,16 +968,17 @@ library; mark books ready for discovery.
 records).
 
 **Acceptance criteria**
-- Integration: `KnowledgeExtractionIT` (both modes), `ConceptCanonicalisationIT` (aliases across two books merge),
-  `ReferenceResolutionIT` (fixture book B references fixture book A → resolved, mention page correct),
-  `OverlapStageIT` (two books sharing a section have high section overlap; unrelated pair low), `DiscoveryReadyIT`.
+- Integration: `KnowledgeExtractionIT` (both modes; decisions online in BATCH), `ConceptCanonicalisationIT` (aliases
+  across two books merge; `NEW` creates a concept), `ReferenceResolutionIT` (fixture book B references fixture book A
+  → resolved, mention page correct; `NONE` stays unresolved), `OverlapStageIT` (two books sharing a section have high
+  section overlap and a shared-concept topic label; unrelated pair below `min-level` not stored), `DiscoveryReadyIT`.
 - UI: `ReferencesTab.test.tsx`.
 - Playwright: `references.spec.ts`.
 
 **Docs:** service `knowledge/concept-graph.md`, `knowledge/references.md`, `knowledge/overlap.md`; UI
 `features/book-page.md` (references).
 
-**Depends on:** 16
+**Depends on:** 03b, 09 (no longer 16: extraction needs chunks and the batch path, not summaries)
 
 ---
 
@@ -692,7 +1006,10 @@ the question, and chapters discussing the same concept.
 
 **Docs:** service `discovery/starting-points.md`, `discovery/connections.md`; UI `features/discovery.md`.
 
-**Depends on:** 18
+No classification decisions in this step (rankings come from retrieval and the graph; reasons and syntheses are
+generation).
+
+**Depends on:** 13 (conversation entry point, citations), 18
 
 ---
 
@@ -702,7 +1019,10 @@ the question, and chapters discussing the same concept.
 assess overlap between books, and show related books in the catalog.
 
 **In scope**
-- `alternatives` and `conflicts` (retrieve per book around the problem/topic + concept statements; prompts with
+- `alternatives` and `conflicts`: candidate statement pairs from different authors on the same concepts (concept
+  mentions + retrieval per book around the problem/topic) are labelled by classification (**choice** per pair,
+  `knowledge/position-stance.md` from step 17: `conflicting | alternative | agreeing | unrelated`); only accepted
+  `conflicting` pairs feed the conflicts synthesis and `alternative` pairs the alternatives synthesis (generation,
   structured output grouping by author; each item with that author's passages and stated assumptions).
 - Overlap view: `GET /api/discovery/overlap?bookA&bookB` (score, overlapping topics and section pairs with sample
   passages from each side); `GET /api/books/{id}/overlaps`.
@@ -713,7 +1033,8 @@ assess overlap between books, and show related books in the catalog.
 **Requirements:** R6.4, R9.3, R9.4.
 
 **Acceptance criteria**
-- Integration: `ConflictsIT` (fixture authors disagree; both sides with own passages), `AlternativesIT`,
+- Integration: `ConflictsIT` (fixture authors disagree; both sides with own passages; pairs labelled `agreeing` are
+  not presented as conflicts), `AlternativesIT`,
   `OverlapViewIT`, `RelatedBooksIT` (reasons; works before discovery readiness).
 - UI: `ConflictsView.test.tsx`, `OverlapView.test.tsx`, `RelatedBooks.test.tsx`.
 - Playwright: `discovery-compare.spec.ts`.
@@ -721,38 +1042,45 @@ assess overlap between books, and show related books in the catalog.
 **Docs:** service `discovery/compare-approaches.md`, `discovery/overlap-and-related.md`; UI `features/discovery.md`,
 `features/book-page.md`.
 
-**Depends on:** 19
+**Depends on:** 10 (categories for related books), 17 (stance decision), 19
 
 ---
 
-## Step 21 — Requested providers: Jev classification, switching embedding spaces
+## Step 21 — Switching embedding spaces and vendors
 
-**Goal:** the requested provider set (Anthropic / Jev / Voyage) works when credentials exist (Voyage is already the
-default embedding vendor from step 08), and embedding vendors can be switched with additional indexing.
+**Goal:** embedding vendors can be switched with additional indexing, and the vendor switch for every role
+(generation → OpenAI, classification decisions → OpenAI Decisions API, and back) is verified across the whole app. The
+TypeSafe Jev adapter itself already exists since step 03b; this step adds no classification adapter work.
 
 **In scope**
-- Jev adapter finalised (OpenAI-compatible assumption; config `PL_JEV_BASE_URL`, `PL_JEV_API_KEY`, model); substitution
-  disappears automatically when available.
 - Embedding space switching: `POST /api/embedding-spaces/{key}/activate` → `BACKFILLING` (EMBED jobs for every book in
   the chosen mode, plus concept embeddings) → `ACTIVE` when complete; retrieval keeps using the previous space until
   then; per-book chat readiness per space. Settings UI "Embedding spaces" with progress and cost note.
-- Live tests (tag `live`) for Voyage/Jev skipped without keys (`PL_VOYAGE_API_KEY`, `PL_JEV_*`).
+- Vendor switching from the UI: Settings "Models" can set the role switch (`roles.generation`, `roles.classification`)
+  at runtime (persisted in `user_settings`, overriding the configuration default), with the effect shown per role
+  (requested vs effective vendor/model, substitution state). Thresholds per vendor (`accept-at-by-vendor`) apply
+  automatically after a classification switch.
+- Live tests (tag `live`, skipped without keys): Voyage embeddings (`PL_VOYAGE_API_KEY`), OpenAI embeddings; a
+  cross-role smoke that runs one generation prompt and one decision file on each vendor of its role.
 
-**Requirements:** R12.1, R12.2 ("OpenAI embeddings with additional indexing" and back).
+**Requirements:** R12.1 (requested providers per role active by default), R12.2 (switch to OpenAI for generation and
+classification decisions; "OpenAI embeddings with additional indexing" and back).
 
 **Acceptance criteria**
-- Unit: `JevAdapterConfigTest`.
 - Integration: `EmbeddingSpaceSwitchIT` (stub space A → stub space B with different dimensions; retrieval uses A until
-  backfill completes, then B; both indexes exist), `VendorAvailabilityIT` (setting Jev credentials removes
-  substitution).
-- UI: `EmbeddingSpaces.test.tsx`.
-- Verify: Settings shows Voyage active and Jev "not configured" with its substitution; switching to the OpenAI space
-  backfills and back again; without `PL_VOYAGE_API_KEY` the app runs on the OpenAI space.
+  backfill completes, then B; both indexes exist), `RoleSwitchIT` (classification switched to openai → a CLASSIFY run
+  and a strict-mode answer log decisions with `vendor = openai`, `model = gpt-6-luna`, `vendor_requested = typesafe`;
+  switching back restores typesafe; same for generation), `VendorAvailabilityIT` (removing `PL_TYPESAFE_API_KEY` →
+  substitution shown; restoring it → substitution gone).
+- UI: `EmbeddingSpaces.test.tsx`, `RoleSwitch.test.tsx`.
+- Verify: Settings shows Voyage active, TypeSafe `jev-1.14.0` active for classification; switching to the OpenAI
+  space backfills and back again; switching classification to OpenAI and back is visible in Model calls; without
+  `PL_VOYAGE_API_KEY` the app runs on the OpenAI space.
 
-**Docs:** service `model/vendors-and-substitution.md`, `processing/embedding-spaces.md` (switching recipe); UI
-`features/settings.md`; application `compose/configuration.md`.
+**Docs:** service `model/vendors-and-substitution.md` (runtime role switch), `processing/embedding-spaces.md`
+(switching recipe); UI `features/settings.md`; application `compose/configuration.md`.
 
-**Depends on:** 20 (any time after 09 technically; placed late to keep the core path first)
+**Depends on:** 03b, 09, 18 (concept embeddings are backfilled too)
 
 ---
 
@@ -771,12 +1099,14 @@ recreation with an empty cache, and document the live-key variant.
     conversation with scope = selected books {A, B}, grounding = strict library, intent compare; assert answers cite
     both authors; follow one citation per author (reader opens the PDF page, highlight visible, printed + PDF page
     shown); save conversation URL and the two citation URLs to `e2e/.state/urls.json`.
-  - Recreation: `docker compose -p pl-e2e down` (containers removed, data dir kept), remove the `pl-cache` volume,
-    `up -d --wait`.
+  - Recreation: `docker compose -p <e2e project> down` (`pl-e2e`, or `pl-e2e-<instance>` with `-Instance`;
+    containers removed, data dir kept), remove that project's `pl-cache` volume, `up -d --wait`.
   - Phase 2: open the saved conversation URL (conversation and citations present), open both citation URLs → correct
     pages with highlights; download book A and compare SHA-256 with the uploaded file.
-- `-Live` switch: same scenario with `PL_MODEL_PROFILE=default` and real Anthropic + OpenAI keys (batch via Anthropic
-  Message Batches; may take longer — timeout configurable), for the owner's manual acceptance run.
+- `-Live` switch: same scenario with `PL_MODEL_PROFILE=default` and the requested providers' real keys
+  (`PL_ANTHROPIC_API_KEY`, `PL_TYPESAFE_API_KEY`, `PL_VOYAGE_API_KEY`; `PL_OPENAI_API_KEY` only for substitution or
+  switching) — generation batch via Anthropic Message Batches, decisions online via TypeSafe; may take longer, timeout
+  configurable — for the owner's manual acceptance run.
 - Final pass over all `documentation/` indexes for completeness and broken links (add a link check script
   `scripts/check-doc-links.ps1` and run it in the DoD).
 
@@ -792,7 +1122,7 @@ R11.4–R11.6.
 **Docs:** application `testing/end-to-end-check.md` (stub and live variants, recreation semantics); UI
 `testing/playwright.md`; repo `CLAUDE.md` (how to run the check).
 
-**Depends on:** 01–21
+**Depends on:** 01–21 (incl. 03b, 10b)
 
 ---
 
@@ -816,7 +1146,7 @@ Requirement sentences from `personal-library-requirements.md`, paraphrased where
 | R2.7 | TOC guides chunking along chapter/section boundaries; passages in search/chat retain their place | 08, 12, 13 |
 | R3.1 | Can supply title, author and TOC PDF page numbers at upload | 04, 07 |
 | R3.2 | Provided details are used; model discovery skipped for those fields | 04, 06, 07 |
-| R3.3 | Custom tags alongside model-identified tags | 04, 10 |
+| R3.3 | Custom tags alongside model-identified tags | 04, 10, 10b |
 | R3.4 | Processing starts immediately and extracts everything available without a language model | 04, 06 |
 | R4.1 | Minimum model-assisted processing for a catalog entry always runs synchronously | 04 |
 | R4.2 | Recognise the book by cover and identifying details | 04, 22 |
@@ -829,8 +1159,8 @@ Requirement sentences from `personal-library-requirements.md`, paraphrased where
 | R6.2 | Search the catalog | 10 |
 | R6.3 | Browse by author | 10 |
 | R6.4 | Find related books | 20 |
-| R6.5 | Mark favourites, track reading status, assign tags | 10 |
-| R6.6 | Organise subjects into categories and subcategories | 10 |
+| R6.5 | Mark favourites, track reading status, assign tags | 10, 10b |
+| R6.6 | Organise subjects into categories and subcategories | 10, 10b |
 | R6.7 | One book in several custom collections | 11 |
 | R6.8 | Save search criteria as a smart collection whose membership follows matching books | 11 |
 | R7.1 | Per conversation choose consultable books and use of general knowledge, independently | 13 |
@@ -862,15 +1192,15 @@ Requirement sentences from `personal-library-requirements.md`, paraphrased where
 | R10.7 | A comparison lets me inspect each author's evidence separately | 17 |
 | R11.1 | Stack: TS/React, Java, Gradle Kotlin DSL, Spring Boot, Spring AI, PostgreSQL, Docker, Compose | 01, 03 |
 | R11.2 | PostgreSQL holds the PDF as a large object plus info needed to process and download it | 02 |
-| R11.3 | All durable data in PG: covers, text, chunks, embeddings, knowledge graph, denormalised records, organisation, conversations | 02, 04, 06, 08, 10, 11, 13, 18 |
+| R11.3 | All durable data in PG: covers, text, chunks, embeddings, knowledge graph, denormalised records, organisation, conversations | 02, 04, 06, 08, 10, 10b, 11, 13, 18 |
 | R11.4 | DB volume mapped to host; data survives container recreation | 01, 14, 22 |
 | R11.5 | Local files outside the volume only disposable caches | 02, 14 |
 | R11.6 | After recreation, existing download and citation URLs resolve even with an empty cache | 02, 14, 22 |
-| R12.1 | Providers: Anthropic general, "Jev" classification, Voyage embeddings | 03, 10, 21 |
-| R12.2 | Switch to OpenAI for generation/classification, and to OpenAI embeddings with additional indexing | 03, 08, 21 |
-| R12.3 | All prompts are editable Markdown files in the resources directory | 03 |
-| R12.4 | YAML frontmatter identifies prompt version, model and vendor | 03 |
-| R12.5 | Revise a prompt or its configuration and use it without recompiling | 03 |
-| R12.6 | A dedicated PG table records every LLM request, response, token usage and trace | 03, 09 |
-| R12.7 | Examine an individual result and determine prompt version and model that produced it | 03 |
+| R12.1 | Providers: Anthropic general, "Jev" (TypeSafe) classification, Voyage embeddings | 03, 03b, 08, 10b, 21 |
+| R12.2 | Switch to OpenAI for generation/classification decisions, and to OpenAI embeddings with additional indexing | 03, 03b, 08, 21 |
+| R12.3 | All prompts are editable Markdown files in the resources directory | 03, 03b (decision files) |
+| R12.4 | YAML frontmatter identifies prompt version, model and vendor | 03, 03b |
+| R12.5 | Revise a prompt or its configuration and use it without recompiling | 03, 03b |
+| R12.6 | A dedicated PG table records every LLM request, response, token usage and trace | 03, 03b, 09 |
+| R12.7 | Examine an individual result and determine prompt version and model that produced it | 03, 03b |
 | R13 | End-to-end check: TOC-at-back book with batch indexing; find cover; read while pending; compare with second title in strict mode; follow a citation per author; reopen after container recreation; same links show highlighted passages | 22 |

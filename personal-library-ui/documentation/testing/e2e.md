@@ -1,7 +1,9 @@
 # End-to-end specs
 
 Playwright specs in `e2e/`, run against the isolated stub stack with `personal-library-application/scripts/e2e.ps1`
-(command in the repository `CLAUDE.md`). The script wipes the e2e database before every run.
+(command in the repository `CLAUDE.md`). The script wipes the e2e database before every run. Several checkouts can run
+it at the same time through instances (`-Instance`, own ports, containers and data directory); see
+[the application's parallel e2e topic](../../../personal-library-application/documentation/testing/parallel-e2e.md).
 
 ## Code locations
 
@@ -23,6 +25,8 @@ Playwright specs in `e2e/`, run against the isolated stub stack with `personal-l
   freshly wiped database plus this ordering, not by file names.
 - Running `npx playwright test` against a stack that already holds books (for example after `e2e.ps1 -KeepRunning`)
   fails the `fresh-database` project; use `--project=specs --no-deps` for such manual runs.
+- Specs MUST NOT assume which instance they run in (ports and data directory differ per instance); they use only
+  `baseURL`, which `e2e.ps1` sets.
 - Specs MUST NOT need a live API key (the stack uses the `stub` model profile).
 
 ## Measuring rather than assuming

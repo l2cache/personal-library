@@ -42,10 +42,12 @@ services:
       PL_ANTHROPIC_API_KEY: ${PL_ANTHROPIC_API_KEY:-}
       PL_OPENAI_API_KEY: ${PL_OPENAI_API_KEY:-}
       PL_VOYAGE_API_KEY: ${PL_VOYAGE_API_KEY:-}
-      PL_JEV_BASE_URL: ${PL_JEV_BASE_URL:-}
-      PL_JEV_API_KEY: ${PL_JEV_API_KEY:-}
+      PL_TYPESAFE_API_KEY: ${PL_TYPESAFE_API_KEY:-}
+      PL_PROMPTS_DIR: /app/prompts
     volumes:
       - pl-cache:/var/cache/personal-library
+      # Prompt files are read from the host on every model call, so edits need no rebuild.
+      - ../personal-library-service/src/main/resources/prompts:/app/prompts:ro
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://localhost:8081/actuator/health/readiness"]
       interval: 10s

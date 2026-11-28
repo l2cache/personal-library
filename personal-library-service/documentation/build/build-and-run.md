@@ -7,7 +7,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 - `build.gradle.kts`, `gradle/libs.versions.toml` - build definition; versions of Spring Boot, Spring AI, Spring
   Modulith, springdoc and Testcontainers live only in the catalog.
 - `src/main/resources/application*.yml` - configuration and profiles.
-- `src/main/resources/db/migration/` - Flyway SQL migrations (`V<n>__<name>.sql`).
+- `src/main/resources/db/migration/` - Flyway SQL migrations (`V<n>__<name>.sql`; from the model layer on the version is `V<step>0_<n>`, for example `V030_1__model_layer.sql`, so parallel branches never pick the same number).
 - `Dockerfile` - image of the service.
 - `src/test/java/com/personallibrary/AbstractIntegrationTest.java` - base class of integration tests.
 
@@ -15,7 +15,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 
 - Gradle wrapper, Kotlin DSL, Java toolchain 25. Run `.\gradlew.bat` from the service directory.
 - Spring Boot with the Boot BOM; Spring Modulith, springdoc-openapi and Testcontainers are pinned in the catalog.
-- The Spring AI BOM is imported but no Spring AI starter is on the classpath.
+- Spring AI 2.1 is used through `spring-ai-anthropic` and `spring-ai-openai` only (no starters; auto-configuration is disabled with `spring.ai.model.*: none`). JMustache renders prompts and SnakeYAML parses their frontmatter.
 - Flyway comes from the Boot BOM; the PostgreSQL module `flyway-database-postgresql` is required for PostgreSQL 18.
 - Persistence is Spring Data JDBC for aggregates and `JdbcClient` for read models and other hand-written SQL; there is
   no JPA. Aggregate conventions: [../architecture/aggregates.md](../architecture/aggregates.md).
@@ -29,7 +29,8 @@ How to build, test and run `personal-library-service`, and what the build is mad
 |---|---|
 | Build and run all tests, including `largeFileTest` | `.\gradlew.bat check` |
 | Only the large-file tests (256 MB heap) | `.\gradlew.bat largeFileTest` |
-| Everything except the large-file tests | `.\gradlew.bat test` |
+| Everything except the large-file and live tests | `.\gradlew.bat test` |
+| Opt-in live vendor tests (real API keys, a few tokens) | `.\gradlew.bat liveTest` |
 | Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
 | Run against the compose database | `docker compose up -d postgres` (in `personal-library-application`), then `.\gradlew.bat bootRun --args="--spring.profiles.active=local"` |
 
@@ -45,6 +46,9 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 | `personal-library.upload.max-bytes`, `.max-pages` | `209715200`, `2000` | Inclusive upload limits, see [../catalog/upload-eligibility.md](../catalog/upload-eligibility.md) |
 | `personal-library.cache.directory` (`PL_CACHE_DIR`), `.max-bytes` (`PL_CACHE_MAX_BYTES`) | temp dir, 10 GiB | Disposable cache, see [../storage/cache.md](../storage/cache.md) |
 | `spring.servlet.multipart.*` | 256 MB file and request, 64 KB spool threshold | Uploads are spooled to disk |
+| `personal-library.prompts.directory` (`PL_PROMPTS_DIR`) | empty (classpath only) | Directory read before the classpath prompts, see [../model/prompts.md](../model/prompts.md) |
+| `personal-library.vendors.anthropic.api-key`, `.openai.api-key` (`PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`) | empty | Vendor keys; absent means unavailable, never a startup failure |
+| `personal-library.models.*` | see `application.yml` | Catalog, role switches, substitutions, `strict-vendors`, stub batch latency; see [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md) |
 | `personal-library.model-profile` | `default` | Reported by `/api/system/info`; `application-stub.yml` sets it to `stub` |
 
 Profiles:
@@ -59,7 +63,7 @@ Actuator exposes `health` (with liveness/readiness probes) and `info`. The Docke
 ## Migrations
 
 `V1__extensions.sql` creates the extensions `vector`, `lo`, `pg_trgm` and `unaccent`; `V2__pdf_blob.sql` the PDF
-large-object table; `V3__book.sql` the book table; `V4__book_version.sql` its `version` column. Flyway runs on startup. The
+large-object table; `V3__book.sql` the book table; `V4__book_version.sql` its `version` column; `V030_1__model_layer.sql` the prompt revision and model call tables. Flyway runs on startup. The
 database user must be allowed to create these extensions (the compose Postgres user is a superuser).
 
 ## Integration tests
@@ -74,6 +78,10 @@ database user must be allowed to create these extensions (the compose Postgres u
   tag so that the normal run stays fast and keeps a normal heap.
 - Controller tests use `@AutoConfigureMockMvc` (package `org.springframework.boot.webmvc.test.autoconfigure`).
 - Docker must be running for `check`.
+
+## Live tests
+
+`liveTest` runs the classes tagged `live` (`GenerationLiveTest`) against the real vendors; it is not part of `check` and `test` excludes the tag. Each test is enabled only when its key variable is set in the process, so load one key from user scope for the run and never print it. The tests use prompts from a temporary directory and cost a few tokens each.
 
 ## Large-file tests
 

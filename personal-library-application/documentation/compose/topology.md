@@ -30,7 +30,8 @@ to `127.0.0.1` only.
 | `PL_DATA_DIR` | `../../personal-library-data` | Host directory that holds `postgres/` (see data-and-volumes) |
 | `POSTGRES_PASSWORD` | `personal_library` | Database password (shared by `postgres` and `service`) |
 | `PL_MODEL_PROFILE` | `default` | Passed to the service as `SPRING_PROFILES_ACTIVE`; `stub` runs offline |
-| `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_JEV_BASE_URL`, `PL_JEV_API_KEY` | empty | Passed to the service under the same names |
+| `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_TYPESAFE_API_KEY` | empty | Passed to the service under the same names, see [configuration.md](configuration.md) |
+| `PL_PROMPTS_DIR` | `/app/prompts` | Set by compose; the prompts directory mounted read-only from the service sources |
 | `PL_E2E_DATA_DIR`, `PL_E2E_HTTP_PORT`, `PL_E2E_POSTGRES_PORT` | `../../personal-library-data/e2e`, `18080`, `55433` | Data directory and ports of the e2e stack |
 
 The owner keeps the API keys at Windows user scope; a shell started before they were added does not have them.
@@ -41,9 +42,9 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 
 | Script | Does |
 |---|---|
-| `.\scripts\up.ps1` | Loads missing key variables from user scope, `docker compose up -d --build --wait`, prints the status and the URL |
-| `.\scripts\recreate.ps1 [-WipeCache]` | `docker compose down` (with `-WipeCache` also removes the `pl-cache` volume), then up again; the database is kept |
-| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning]` | Stops any previous e2e stack, deletes the e2e data directory (only a directory named `e2e` is ever deleted), starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
+| `.\scripts\up.ps1 [-AllowNonMaster]` | Refuses off `master`; loads missing key variables from user scope, `docker compose up -d --build --wait`, prints the status and the URL |
+| `.\scripts\recreate.ps1 [-WipeCache] [-AllowNonMaster]` | Refuses off `master`; `docker compose down` (with `-WipeCache` also removes the `pl-cache` volume), then up again; the database is kept |
+| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning] [-Instance <name>]` | Stops any previous e2e stack, deletes the e2e data directory (only a directory named `e2e` is ever deleted), starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
 
 ## End-to-end stack
 
@@ -51,7 +52,7 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
 port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
 library. Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
-documentation).
+documentation). Parallel instances: [../testing/parallel-e2e.md](../testing/parallel-e2e.md).
 
 ## Pitfalls
 

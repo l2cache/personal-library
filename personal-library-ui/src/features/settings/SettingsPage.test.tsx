@@ -1,0 +1,154 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it } from 'vitest'
+import { App } from '../../app/App'
+import {
+  modelsHandler,
+  modelTestHandler,
+  promptsHandler,
+  sampleOverview,
+  samplePrompts,
+  type ModelsOverview,
+} from '../../test/handlers'
+import { server } from '../../test/server'
+
+function renderSettings() {
+  return render(
+    <MemoryRouter initialEntries={['/settings']}>
+      <App />
+    </MemoryRouter>,
+  )
+}
+
+describe('Settings', () => {
+  it('shows vendor availability per role and the substitution state', async () => {
+    const overview: ModelsOverview = {
+      ...sampleOverview,
+      substitutions: [{ vendor: 'anthropic', substituteVendor: 'openai', substituteModel: 'gpt-5.5', active: true }],
+    }
+    server.use(modelsHandler(overview), promptsHandler())
+    renderSettings()
+
+    const vendors = await screen.findByTestId('vendor-table')
+    expect(within(vendors).getByText('Generation: available')).toBeInTheDocument()
+    expect(within(vendors).getAllByText('Generation: unavailable')).toHaveLength(1)
+    expect(within(vendors).getByText('present')).toBeInTheDocument()
+    expect(within(vendors).getByText('absent')).toBeInTheDocument()
+    const substitutions = screen.getByTestId('substitution-table')
+    expect(within(substitutions).getByText('becomes openai / gpt-5.5')).toBeInTheDocument()
+    expect(within(substitutions).getByText('in effect')).toBeInTheDocument()
+    expect(within(screen.getByTestId('model-catalog')).getByText('low, medium, high, xhigh, max')).toBeInTheDocument()
+  })
+
+  it('tests a vendor and shows the answer, the model and a link to the logged call', async () => {
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      modelTestHandler({
+        ok: true,
+        callId: '0196a000-0000-7000-8000-0000000000c1',
+        vendorRequested: 'anthropic',
+        modelRequested: 'claude-haiku-5-5',
+        vendor: 'anthropic',
+        model: 'claude-haiku-5-5',
+        substituted: false,
+        text: 'pong',
+        inputTokens: 58,
+        outputTokens: 4,
+        latencyMs: 640,
+        promptVersion: 2,
+        errorCode: null,
+        error: null,
+      }),
+    )
+    renderSettings()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Test model anthropic' }))
+
+    const result = await screen.findByTestId('test-result')
+    expect(result).toHaveTextContent('Answer: pong from anthropic / claude-haiku-5-5')
+    expect(result).toHaveTextContent('58 tokens in, 4 out')
+    expect(result).toHaveTextContent('prompt version 2')
+    expect(within(result).getByRole('link', { name: 'Open the call' })).toHaveAttribute(
+      'href',
+      '/system/llm-calls/0196a000-0000-7000-8000-0000000000c1',
+    )
+  })
+
+  it('shows the substitution when another vendor answered the test', async () => {
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      modelTestHandler({
+        ok: true,
+        callId: null,
+        vendorRequested: 'anthropic',
+        modelRequested: 'claude-haiku-5-5',
+        vendor: 'openai',
+        model: 'gpt-5.5',
+        substituted: true,
+        text: 'pong',
+        inputTokens: 41,
+        outputTokens: 4,
+        latencyMs: 900,
+        promptVersion: 1,
+        errorCode: null,
+        error: null,
+      }),
+    )
+    renderSettings()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Test model anthropic' }))
+
+    const result = await screen.findByTestId('test-result')
+    expect(within(result).getByText('substituted')).toBeInTheDocument()
+    expect(result).toHaveTextContent('requested anthropic / claude-haiku-5-5')
+  })
+
+  it('shows why a test could not run', async () => {
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      modelTestHandler({
+        ok: false,
+        callId: null,
+        vendorRequested: 'openai',
+        modelRequested: null,
+        vendor: null,
+        model: null,
+        substituted: false,
+        text: null,
+        inputTokens: null,
+        outputTokens: null,
+        latencyMs: null,
+        promptVersion: null,
+        errorCode: 'MODEL_VENDOR_UNAVAILABLE',
+        error: 'Vendor openai has no API key',
+      }),
+    )
+    renderSettings()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Test model openai' }))
+
+    expect(await screen.findByTestId('test-result')).toHaveTextContent('MODEL_VENDOR_UNAVAILABLE: Vendor openai has no API key')
+  })
+
+  it('lists prompts and reports an invalid edit while the previous version stays in use', async () => {
+    server.use(
+      modelsHandler(),
+      promptsHandler([
+        ...samplePrompts,
+        { ...samplePrompts[0]!, variables: [], id: 'answer/broken', valid: false, error: 'the template uses {{typo}} which is not declared', version: 3 },
+      ]),
+    )
+    renderSettings()
+
+    const registry = await screen.findByTestId('prompt-registry')
+    expect(within(registry).getByText('system/ping')).toBeInTheDocument()
+    expect(within(registry).getByText('valid')).toBeInTheDocument()
+    expect(within(registry).getByText('invalid')).toBeInTheDocument()
+    expect(within(registry).getByText(/\{\{typo\}\}/)).toBeInTheDocument()
+    expect(within(registry).getByText('Version 3 stays in use.')).toBeInTheDocument()
+  })
+})

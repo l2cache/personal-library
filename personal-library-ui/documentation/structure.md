@@ -5,7 +5,7 @@ Where code lives in `personal-library-ui/src` and how the pieces connect.
 ```
 src/
   main.tsx            mounts <App /> inside BrowserRouter, imports Mantine styles
-  app/                App.tsx (providers + routes), Shell.tsx (layout), NotFoundPage.tsx
+  app/                App.tsx (providers), routes.tsx (aggregates the features), Shell.tsx (layout), NotFoundPage.tsx
   api/                schema.ts (generated, committed), client.ts (typed fetch helpers)
   features/<area>/    one folder per feature: pages, components, query hooks
   test/               Vitest setup, MSW server and handlers
@@ -18,13 +18,18 @@ scripts/              api-check.mjs
 `App` creates the TanStack `QueryClient` (retries disabled), the Mantine provider (colour scheme follows the OS) and
 the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with the sidebar and a footer.
 
-- Routes: `/` is the library (`features/library/LibraryPage.tsx`); `/books/:bookId/read?page=N` is the reader
-  (`features/reader`, see [features/reader.md](features/reader.md)); any other path renders `NotFoundPage`. The app opens
+- Routes: each feature exports a `Feature` (routes and nav items) from `features/<area>/routes.tsx`; `app/routes.tsx`
+  lists them. `/` is the library (`features/library/LibraryPage.tsx`), `/books/:bookId/read?page=N` is the reader
+  (`features/reader/routes.tsx`, see [features/reader.md](features/reader.md)), `/system/llm-calls` and `/settings`
+  are described in [features/system-llm-calls.md](features/system-llm-calls.md); any other path renders
+  `NotFoundPage`. The app opens
   directly into the library; there is no sign-in.
 - The library page (`features/library`) has an "Add book" button (`features/upload`, see
   [features/upload.md](features/upload.md)), the empty state "No books yet" and a table of uploaded books.
-- The sidebar links to Library; Conversations, Discovery and Collections are disabled entries without a destination.
-- The footer (`features/system/SystemFooter.tsx`) shows application name and version, PostgreSQL and pgvector versions
+- The sidebar links to Library (nav items with `placement: 'sidebar'`); Conversations, Discovery and Collections are
+  disabled entries without a destination.
+- The footer also links the `placement: 'footer'` items (Model calls, Settings). `features/system/SystemFooter.tsx`
+  shows application name and version, PostgreSQL and pgvector versions
   and the model profile from `GET /api/system/info` (`data-testid="system-info"`), or "Service unavailable".
 
 ## API access
@@ -38,7 +43,8 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
 ## How to add a screen
 
 1. Add the folder `features/<area>/` with the page component and its query hooks.
-2. Add a `<Route>` under the `Shell` route in `app/App.tsx` and a sidebar entry in `app/Shell.tsx`.
+2. Add `features/<area>/routes.tsx` exporting a `Feature` with its routes and nav items, and add it to the list in
+   `app/routes.tsx`.
 3. Add `api` functions in `api/client.ts`, using the generated types.
 4. Add a Vitest test that renders `<App />` in a `MemoryRouter` with MSW handlers (`test/handlers.ts`), and a
    Playwright spec when the screen is part of an end-to-end flow.
