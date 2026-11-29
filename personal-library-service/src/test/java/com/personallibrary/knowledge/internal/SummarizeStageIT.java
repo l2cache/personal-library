@@ -25,6 +25,8 @@ class SummarizeStageIT extends AbstractClassifyIT {
     @Autowired
     SummaryStubs.Controls summaryControls;
     @Autowired
+    com.personallibrary.model.StubBatchControl batchControl;
+    @Autowired
     com.personallibrary.knowledge.SectionSummaries sectionSummaries;
     @Autowired
     com.personallibrary.model.EmbeddingGateway embeddings;
@@ -196,7 +198,7 @@ class SummarizeStageIT extends AbstractClassifyIT {
         assertThat(summaries(book, "BOOK")).isEqualTo(1);
         // the gap leaf was asked for twice (its attempts), the others once, plus the chapter
         assertThat(summaryControls.sectionRequests.get()).isEqualTo(5);
-        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 sections could not be summarised")
+        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 parts could not be summarised")
                 .contains("\"Roots\"");
         var gaps = sectionSummaries.gaps(new com.personallibrary.shared.BookId(book));
         assertThat(gaps).singleElement().satisfies(g -> {
@@ -231,6 +233,58 @@ class SummarizeStageIT extends AbstractClassifyIT {
     }
 
     @Test
+    void aGapRowOfASectionThatIsNoUnitAnymoreIsRemovedAndNeverNamedToAReader() throws Exception {
+        UUID book = upload("Summary Book " + System.nanoTime(), null);
+        seed(book, 1, "repositories");
+        summaryControls.emptyFor = "Roots";
+        start(book);
+        engine.runUntilIdle();
+        // the outline changed without a new text: a row stays of a section that is no unit now
+        UUID gone = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO summary_gap (book_id, section_id, level, title, heading_path, char_start, char_end,
+                    text_generation, input_hash, attempts, reason)
+                SELECT book_id, ?, 'LEAF', 'Vanished section', 'Part One > Vanished section', 0, 10, text_generation,
+                    'old', 0, 'no usable summary'
+                FROM summary_gap WHERE book_id = ?""", gone, book);
+        assertThat(sectionSummaries.gaps(new com.personallibrary.shared.BookId(book))).extracting(g -> g.title())
+                .contains("Vanished section");
+
+        start(book);
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(book, "SUMMARIZE")).isEqualTo("DONE");
+        assertThat(sectionSummaries.gaps(new com.personallibrary.shared.BookId(book))).extracting(g -> g.title())
+                .containsExactly("Roots");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM summary_gap WHERE book_id = ?", Integer.class, book))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void requestsThatErrorAtTheVendorAreAnAttemptEachAndTheUnitsBecomeGapsInsteadOfBeingAskedForEver() throws Exception {
+        UUID book = upload("Summary Book " + System.nanoTime(), "BATCH");
+        seed(book, 1, "repositories");
+        batchControl.failNextRequests(6); // the three leaf requests of two rounds
+        start(book);
+
+        try {
+            for (int i = 0; i < 12 && !"DONE".equals(stageStatus(book, "SUMMARIZE")); i++) {
+                turn();
+            }
+        } finally {
+            batchControl.failNextRequests(0);
+        }
+
+        assertThat(stageStatus(book, "SUMMARIZE")).as("the stage finishes").isEqualTo("DONE");
+        var gaps = sectionSummaries.gaps(new com.personallibrary.shared.BookId(book));
+        assertThat(gaps).isNotEmpty().allSatisfy(g -> assertThat(g.reason())
+                .isEqualTo("The vendor reported an error for the request"));
+        assertThat(gaps.size() + summaries(book, "LEAF")).as("every leaf has a summary or is a gap").isEqualTo(3);
+        assertThat(summaries(book, "CHAPTER")).as("written around the gaps").isEqualTo(1);
+        assertThat(stageSummary(book, "SUMMARIZE")).contains("could not be summarised");
+    }
+
+    @Test
     void aGapInBatchModeIsRecordedAfterTheAttemptsOfTheRoundsAndTheStageStillFinishes() throws Exception {
         UUID book = upload("Summary Book " + System.nanoTime(), "BATCH");
         seed(book, 1, "repositories");
@@ -245,7 +299,7 @@ class SummarizeStageIT extends AbstractClassifyIT {
         assertThat(summaries(book, "LEAF")).isEqualTo(2);
         assertThat(summaries(book, "CHAPTER")).isEqualTo(1);
         assertThat(summaries(book, "BOOK")).isEqualTo(1);
-        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 sections could not be summarised");
+        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 parts could not be summarised");
         assertThat(calls(book, "SUMMARIZE_SECTION", "ONLINE")).as("no online call for batchable work").isZero();
     }
 }

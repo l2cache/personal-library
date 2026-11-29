@@ -315,4 +315,15 @@ class ClaimCheckInputTest {
         assertThat(refused.text()).doesNotContain("<app>").doesNotContain("</app>");
         assertThat(refused.sentences()).noneMatch(ParsedAnswer.AnswerSentence::applied);
     }
+
+    @Test
+    void oneApplicationTagThatSpansSeveralSentencesMarksEachOfThemAndOnlyThem() {
+        String raw = "A fact [P1]. <app>First step for your case. Second step for your case.</app> Another fact [P1].";
+
+        ParsedAnswer answer = CitationMarkerParser.parse(raw, APPLY_LABELS, false, true);
+
+        assertThat(answer.sentences().stream().map(ParsedAnswer.AnswerSentence::applied).toList())
+                .containsExactly(false, true, true, false);
+        assertThat(answer.text()).isEqualTo(raw);
+    }
 }

@@ -39,7 +39,7 @@ on the text with the passages that were labelled, exactly as for `ANSWER`.
 book's own first) and reads them through `PassageRetriever.readChunks`, which returns only chunks inside the resolved scope:
 a summary of one chapter can cite that chapter only, whatever chunk ids a stored row names. The summaries themselves are
 given to the model for orientation and are not citable. A part with no stored summary (a book without enough text, a stage
-that has not run yet, a section the stage could not summarise) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 12
+that has not run yet, a section the stage could not summarise) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 24
 given) and the prompt says that it is a sample. No search, no relevance filter. With stored summaries the prompt says that the summaries describe the whole part and the passages are their evidence; it speaks
 of a sample only when the reading is one (no stored summary: `sampled`). The strict grounding block ends with "say where the
 evidence ends", which made the model open a whole-book summary with a remark that the passages cover only parts of the book; in a
@@ -48,15 +48,24 @@ stated and not how much of the part is covered, and that no remark about coverag
 is still cited to a passage and checked against it (citing the summaries themselves would need a label that resolves to their
 supporting chunks and a claim check against the summary text, which is not implemented). Parts inside the scope that the stage could not summarise
 (`SectionSummaries.gaps`) add up to four passages of their own to the reading and are named to the prompt (`gaps`), which tells the
-model that they are a sample.
+model that they are a sample. The titles of the part, of the gaps and the summaries are data in the user part of the prompt, inside
+the boundary, never in the system text. When the book has more section summaries than one answer is given
+(`SectionSummaries.MAX_SELECTED`), the chapters, then the leaf sections, are spread evenly over the book; the prompt says "N of M
+summaries are shown" and tells the model not to describe the others and to make no remark about it, and `report.summaryScope`
+(`shown`, `total`; the book's own summary is not counted) lets the UI tell the owner. The prompt does not claim that there are passages
+for every summary: they are given for as many as fit.
 
 ### TRANSLATE_EXPLAIN
 
-Every other intent is told the language of the question as data: `QuestionLanguage` names it from common words of English, German,
-French, Spanish, Italian, Portuguese and Dutch (no model call) and `AnswerService` appends "Language of the answer: X ..." to the
-grounding block (the plain rule "in the language of the question" when no language can be told); the repair pass gets the same
-language. A short imperative such as "Summarise this book." had been answered in Spanish when the prompt left the language to the
-model.
+Every other intent is told the language of the question as data, as the prompt variable `answerLanguage` (rendered under the
+grounding block; the repair prompt has it once): `QuestionLanguage` names the language from common function words of English,
+German, French, Spanish, Italian, Portuguese and Dutch, without a model call, and only when it is sure. It reads the question without
+quoted text and code spans, needs almost only Latin letters (a Cyrillic or Greek question is never named from English words in it),
+at least three hits that make up more than a third of the words, and a clear margin over the next language. In every other case it
+abstains and the variable holds the plain rule "write in the language the question itself is written in, not the language of quoted
+titles, names or passages": a wrong forced language is worse than the model's own reading. A short imperative such as "Summarise
+this book." had been answered in Spanish when the prompt left the language to the model. An explanation names its language itself
+(`language`); its repair says "Write the answer in <language>".
 
 The language is the question's input, else the owner's setting, else absent (the prompt then says "the language of the
 question"). It is validated (`UserSettingsService.normaliseLanguage`: at most 40 characters, letters, marks, digits, spaces,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { holdBackIncomplete, markerStarts, parseAnswer, type Block, type Inline } from './answerMarkup'
+import { holdBackIncomplete, markerStarts, parseAnswer, withoutApplicationTags, type Block, type Inline } from './answerMarkup'
 
 function markers(nodes: Inline[]): { label: string; index: number }[] {
   return nodes.flatMap((n): { label: string; index: number }[] => {
@@ -158,5 +158,12 @@ describe('holdBackIncomplete', () => {
     expect(holdBackIncomplete('Claim <gk>')).toBe('Claim <gk>')
     expect(holdBackIncomplete('Claim [P1, P2]')).toBe('Claim [P1, P2]')
     expect(holdBackIncomplete('A [see below')).toBe('A [see below')
+  })
+})
+
+describe('withoutApplicationTags', () => {
+  it('drops the application tags in either case and keeps the words', () => {
+    expect(withoutApplicationTags('A [P1]. <app>For you.</app> <APP>Again.</APP>')).toBe('A [P1]. For you. Again.')
+    expect(withoutApplicationTags('<gk>kept</gk>')).toBe('<gk>kept</gk>')
   })
 })

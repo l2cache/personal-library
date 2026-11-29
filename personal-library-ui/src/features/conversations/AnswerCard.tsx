@@ -109,6 +109,7 @@ export function AnswerCard({ view }: { view: AnswerView }) {
             citations={view.citations}
             passages={view.passages}
             provisional={streaming}
+            allowApplication={view.intent === 'APPLY'}
             unsourced={view.report?.unsourced ?? []}
           />
         ) : (

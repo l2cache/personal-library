@@ -60,6 +60,12 @@ export function ReportAlerts({ report }: { report: AnswerReport | null | undefin
           of them to bear on the question.
         </Alert>
       )}
+      {report.summaryScope && (
+        <Alert color="blue" p="xs" data-testid="report-summary-scope">
+          This summary reads {report.summaryScope.shown} of the {report.summaryScope.total} stored summaries of the book's
+          sections, spread evenly over it; the sections whose summary was not read are not described.
+        </Alert>
+      )}
       {report.support?.status === 'UNAVAILABLE' && (
         <Alert color="orange" p="xs" title="Support check UNAVAILABLE" data-testid="report-support-unavailable">
           {report.support.repaired || report.support.flaggedFirst > 0

@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.personallibrary.conversation.AnswerReport;
 import com.personallibrary.knowledge.SectionSummaries;
 import com.personallibrary.knowledge.SectionSummaries.SectionSummary;
 import com.personallibrary.retrieval.FoundPassage;
@@ -44,9 +45,11 @@ public class SummaryReader {
      * @param sampled   no stored summary was usable: the passages are a sample of the part
      * @param gaps      titles of parts inside the scope that have no summary because the model gave none; some of their
      *                  passages are among {@code passages}
+     * @param scope     how many of the stored section summaries are shown when there are more than one answer is given;
+     *                  null when all are
      */
     public record Reading(String target, List<FoundPassage> passages, List<Map<String, Object>> summaries,
-            boolean sampled, List<String> gaps) {
+            boolean sampled, List<String> gaps, AnswerReport.SummaryScope scope) {
     }
 
     private final SectionSummaries stored;
@@ -86,7 +89,8 @@ public class SummaryReader {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED",
                     "A summary needs a scope of one book or one section");
         }
-        List<SectionSummary> summaries = stored.select(new BookId(bookId), sectionId, start, end);
+        SectionSummaries.Selection selection = stored.selection(new BookId(bookId), sectionId, start, end);
+        List<SectionSummary> summaries = selection.summaries();
         List<UUID> chunkIds = supports(summaries);
         List<FoundPassage> passages = chunkIds.isEmpty() ? List.of()
                 : retriever.readChunks(resolution, chunkIds);
@@ -99,7 +103,9 @@ public class SummaryReader {
             passages = withGapPassages(resolution, bookId, passages, gaps);
         }
         return new Reading(target, passages, items(summaries), sampled,
-                gaps.stream().map(SectionSummaries.Gap::title).limit(10).toList());
+                gaps.stream().map(SectionSummaries.Gap::title).limit(10).toList(),
+                selection.capped() ? new AnswerReport.SummaryScope(selection.sectionsShown(), selection.sectionsTotal())
+                        : null);
     }
 
     /** A few passages from the first gaps, so that a part without summary is not missing from the answer. */

@@ -59,6 +59,15 @@ describe('ReportAlerts', () => {
     )
   })
 
+  it('says how many of the stored section summaries a summary read, only when it was a selection', () => {
+    const { unmount } = renderWithProviders(<ReportAlerts report={report({ summaryScope: { shown: 40, total: 60 } })} />)
+    expect(screen.getByTestId('report-summary-scope')).toHaveTextContent('40 of the 60 stored summaries')
+    unmount()
+
+    renderWithProviders(<ReportAlerts report={report({ summaryScope: undefined })} />)
+    expect(screen.queryByTestId('report-summary-scope')).toBeNull()
+  })
+
   it('does not say it when the passages bear on the question', () => {
     renderWithProviders(<ReportAlerts report={report({ weakEvidence: false })} />)
 

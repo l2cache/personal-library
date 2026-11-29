@@ -37,7 +37,7 @@ import org.springframework.context.annotation.Configuration;
  *       {@code CONDENSEFAIL} in the question makes the call fail.</li>
  *   <li>{@code answer/repair}: the draft without the flagged sentences (except those that contain {@code KEEPME});
  *       {@code REPAIRECHO} in the question appends what the repair was given besides the draft (the note of the intent
- *       and the data blocks such as the problem or the language), so that a test sees it.</li>
+ *       the language directive and the data blocks such as the problem), so that a test sees it.</li>
  *   <li>{@code answer/claim-support}: a sentence is substantive when it has at least four words and does not end with a
  *       question mark or a colon; it is not supported when it contains {@code UNSUPPORTED}; a sentence the answer
  *       marked as application states a fact about the books when it contains {@code BOOKFACT}.</li>
@@ -235,6 +235,8 @@ class AnswerStubs {
                     StringBuilder seen = new StringBuilder(" Repair saw: ");
                     seen.append(text(request.variables().get("intentNote")).replace("\n", " ").replace('<', '(')
                             .replace('>', ')').replace('.', ';'));
+                    seen.append(" | answerLanguage = ").append(text(request.variables().get("answerLanguage"))
+                            .replace('.', ';'));
                     for (Object block : list(request.variables().get("context"))) {
                         seen.append(" | ").append(text(map(block).get("name"))).append(" = ")
                                 .append(text(map(block).get("text")));

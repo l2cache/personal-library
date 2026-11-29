@@ -57,6 +57,39 @@ class SectionSummariesCapTest {
     }
 
     @Test
+    void moreChaptersThanTheCapAreSpreadOverTheBookNotCutAfterTheFortieth() {
+        List<SectionSummary> all = new ArrayList<>();
+        all.add(summary(Level.BOOK, 0));
+        for (int i = 1; i <= 60; i++) {
+            all.add(summary(Level.CHAPTER, i));
+        }
+
+        List<SectionSummary> chosen = SectionSummaries.capped(all);
+
+        assertThat(chosen).hasSize(SectionSummaries.MAX_SELECTED);
+        assertThat(chosen.get(0).level()).isEqualTo(Level.BOOK);
+        List<Long> starts = chosen.stream().filter(s -> s.level() == Level.CHAPTER).map(SectionSummary::charStart)
+                .toList();
+        assertThat(starts).hasSize(39).isSorted();
+        assertThat(starts.get(0)).isEqualTo(100L);
+        assertThat(starts.get(starts.size() - 1)).as("the spread reaches the end of the book").isGreaterThan(55 * 100L);
+        assertThat(new SectionSummaries.Selection(chosen, all.size()).capped()).isTrue();
+        assertThat(new SectionSummaries.Selection(chosen, all.size()).sectionsShown()).isEqualTo(39);
+        assertThat(new SectionSummaries.Selection(chosen, all.size()).sectionsTotal()).isEqualTo(60);
+    }
+
+    @Test
+    void aSelectionThatFitsIsNotCapped() {
+        List<SectionSummary> all = List.of(summary(Level.BOOK, 0), summary(Level.CHAPTER, 1));
+
+        SectionSummaries.Selection selection = new SectionSummaries.Selection(SectionSummaries.capped(all), all.size());
+
+        assertThat(selection.capped()).isFalse();
+        assertThat(selection.sectionsShown()).isEqualTo(1);
+        assertThat(selection.sectionsTotal()).isEqualTo(1);
+    }
+
+    @Test
     void aSelectionWithinTheCapIsReturnedAsItIs() {
         List<SectionSummary> all = List.of(summary(Level.BOOK, 0), summary(Level.LEAF, 1), summary(Level.LEAF, 2));
 

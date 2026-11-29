@@ -16,16 +16,56 @@ class QuestionLanguageTest {
     }
 
     @Test
-    void aQuestionWithNoTellingWordsHasNoLanguage() {
+    void ordinaryQuestionsAreNamedByTheirLanguage() {
+        assertThat(QuestionLanguage.detect("How does the author explain the aggregate root pattern in domain-driven design?"))
+                .isEqualTo("English");
+        assertThat(QuestionLanguage.detect("Was sagt das Buch über die Kritik an anderen Menschen?")).isEqualTo("German");
+        assertThat(QuestionLanguage.detect("¿Qué dice el libro sobre la crítica a los demás?")).isEqualTo("Spanish");
+    }
+
+    @Test
+    void aQuestionInAnotherScriptIsNeverNamedFromTheEnglishWordsInIt() {
+        assertThat(QuestionLanguage.detect("Что говорит книга \"How to Win Friends and Influence People\" о критике?"))
+                .isNull();
+        assertThat(QuestionLanguage.detect("Как книга объясняет Domain-Driven Design and the aggregate in the model?"))
+                .isNull();
+        assertThat(QuestionLanguage.detect("Τι λέει το βιβλίο για the aggregate and the repository?")).isNull();
+    }
+
+    @Test
+    void aQuestionInALanguageWithoutAListIsNotNamedFromStrayWords() {
+        assertThat(QuestionLanguage.detect("Jak działa the aggregate w Domain-Driven Design?")).isNull();
+        assertThat(QuestionLanguage.detect("Jak kniha vysvětluje how to win friends a kritiku?")).isNull();
+        assertThat(QuestionLanguage.detect("Kitap the aggregate hakkında ne söylüyor, how does it work?")).isNull();
+    }
+
+    @Test
+    void quotedTitlesAndCodeDoNotCountAsWords() {
+        // without the quote the English words would name the language
+        assertThat(QuestionLanguage.detect("Was ist \"the book of the year and how it is\"?")).isNull();
+        assertThat(QuestionLanguage.detect("Was ist `the book of the year and how it is`?")).isNull();
+        assertThat(QuestionLanguage.detect("Was sagt das Buch über \"The Art of the Deal and the Rest\" und die Kritik?"))
+                .isEqualTo("German");
+    }
+
+    @Test
+    void aTieOrASmallMarginIsNotANaming() {
+        // three English hits against four Dutch hits: no clear margin
+        assertThat(QuestionLanguage.detect("the of and de van het een")).isNull();
+        // a clear majority is still named when a word of another language is in it
+        assertThat(QuestionLanguage.detect("Explain the book and the chapter, de")).isEqualTo("English");
+        // too few hits
         assertThat(QuestionLanguage.detect("Kotlin DSL")).isNull();
+        assertThat(QuestionLanguage.detect("Summarise it")).isNull();
         assertThat(QuestionLanguage.detect("")).isNull();
         assertThat(QuestionLanguage.detect(null)).isNull();
     }
 
     @Test
-    void theNoteNamesTheLanguageOrFallsBackToTheQuestion() {
-        assertThat(QuestionLanguage.note("English")).contains("Language of the answer: English")
+    void theDirectiveNamesTheLanguageOrLeavesTheReadingToTheModel() {
+        assertThat(QuestionLanguage.directive("English")).contains("Language of the answer: English")
                 .contains("also when the passages are in another language");
-        assertThat(QuestionLanguage.note(null)).isEqualTo("Write the answer in the language of the question.");
+        assertThat(QuestionLanguage.directive(null)).contains("the language the question itself is written in")
+                .contains("not the language of quoted titles").doesNotContain("Language of the answer");
     }
 }

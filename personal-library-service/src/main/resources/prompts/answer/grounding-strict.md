@@ -1,6 +1,6 @@
 ---
 id: answer/grounding-strict
-version: 3
+version: 4
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
@@ -23,4 +23,3 @@ unless a passage says it.
 Sentences that only introduce, connect, name a heading, say how you read the question, or say what the sources do not
 contain or leave open are not claims about the subject: they need no label, and they must not state anything about the
 subject that no passage supports. A statement about the subject, however small, always needs the label of a passage.
-Write the answer in the language of the question.

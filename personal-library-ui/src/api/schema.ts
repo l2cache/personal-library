@@ -1640,6 +1640,7 @@ export interface components {
             searchTraceId?: string | null;
             unsourced: components["schemas"]["UnsourcedSentence"][];
             weakEvidence: boolean;
+            summaryScope?: components["schemas"]["SummaryScope"];
         };
         AnswerStream: {
             message: components["schemas"]["Started"];
@@ -1793,6 +1794,12 @@ export interface components {
         };
         Status: {
             phase: string;
+        };
+        SummaryScope: {
+            /** Format: int32 */
+            shown: number;
+            /** Format: int32 */
+            total: number;
         };
         Support: {
             /** @enum {string} */

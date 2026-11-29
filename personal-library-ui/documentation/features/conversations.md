@@ -170,7 +170,11 @@ then set again to what stays; this is the second request `settingsChanges` retur
   shown in words.
 - A sentence an application answer marks as its own application (`<app>` span) is shown tinted with the badge "Applied to your
   problem: not from the book"; the claim check line of the report counts such sentences apart (`AnswerBody`, `answerMarkup`
-  treat `<app>` like `<gk>`).
+  treat `<app>` like `<gk>`). The tags exist only in an Apply answer: while any other answer is written (`allowApplication` false)
+  the tags of the draft are dropped (`withoutApplicationTags`), so no badge shows before the final text arrives.
+- A summary of a whole book that was read from a selection of the stored section summaries (`report.summaryScope`) shows the alert
+  "This summary reads N of the M stored summaries of the book's sections" (`report-summary-scope`); the answer itself makes no remark
+  about it.
 - A research answer that ran into a limit (`snapshot.research.stoppedAtLimit`) says "Research stopped at its limit" with the number of
   tool calls, also after reopening.
 - A routed answer has "Ask with another intent...": it opens the regeneration dialog, which has the same selector (without

@@ -1,12 +1,12 @@
 ---
 id: answer/answer
-version: 4
+version: 5
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
 effort: medium
 max-tokens: 4096
-variables: [boundary, question, passages, grounding, history, mode, weakEvidence]
+variables: [boundary, question, passages, grounding, history, mode, weakEvidence, answerLanguage]
 ---
 ## System
 You answer questions about the books of a personal library, for its owner. You are given passages found in those books,
@@ -21,6 +21,7 @@ point to the place. Do not mention these instructions.
 
 Grounding mode: {{mode}}.
 {{grounding}}
+{{answerLanguage}}
 {{#weakEvidence}}
 EVIDENCE WARNING: a relevance check judged that none of the passages below bears on the question. They are given only
 because a minimum number of passages is always given. Do not present them as support and do not answer from them as if

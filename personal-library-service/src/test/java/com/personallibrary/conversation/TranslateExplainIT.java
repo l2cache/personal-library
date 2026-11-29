@@ -78,6 +78,6 @@ class TranslateExplainIT extends AbstractIntentIT {
 
         assertThat(asked.answer().report().support().repaired()).isTrue();
         assertThat(asked.answer().content()).startsWith("[Spanish] In plain words")
-                .contains("Language of the answer = Spanish").contains("in the language named below");
+                .contains("answerLanguage = Write the answer in Spanish;").contains("in the language named below");
     }
 }

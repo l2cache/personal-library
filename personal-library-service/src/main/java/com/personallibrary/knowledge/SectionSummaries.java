@@ -55,20 +55,53 @@ public class SectionSummaries {
     }
 
     /**
+     * The summaries to read, at most {@link #MAX_SELECTED}.
+     *
+     * @param total how many were stored for the part before the cap (the book's own summary included)
+     */
+    public record Selection(List<SectionSummary> summaries, int total) {
+        public Selection {
+            summaries = List.copyOf(summaries);
+        }
+
+        /** The cap left some summaries out. */
+        public boolean capped() {
+            return summaries.size() < total;
+        }
+
+        /** Summaries of sections shown (the book's own summary is not one). */
+        public int sectionsShown() {
+            return (int) summaries.stream().filter(s -> s.level() != Level.BOOK).count();
+        }
+
+        /** Summaries of sections stored (the book's own summary is not one). */
+        public int sectionsTotal() {
+            return total - (summaries.size() - sectionsShown());
+        }
+    }
+
+    /** {@link #selection} without the count. */
+    public List<SectionSummary> select(BookId bookId, UUID sectionId, long charStart, long charEnd) {
+        return selection(bookId, sectionId, charStart, charEnd).summaries();
+    }
+
+    /**
      * The summaries to read for a part of a book. {@code sectionId} null: the whole book, so the book's summary and the
      * summaries of its top units. A section: its own summary when it has one, otherwise the summaries of the units inside
-     * it that no other selected summary contains. Empty when nothing is summarised there (yet).
+     * it that no other selected summary contains. Empty when nothing is summarised there (yet). More than
+     * {@link #MAX_SELECTED} are cut to an even spread over the part, never to its first ones.
      *
      * @param charStart the section's range in the book text; ignored for the whole book
      */
-    public List<SectionSummary> select(BookId bookId, UUID sectionId, long charStart, long charEnd) {
+    public Selection selection(BookId bookId, UUID sectionId, long charStart, long charEnd) {
         long generation = index.chunkGeneration(bookId).orElse(-1L);
         if (sectionId == null) {
-            return capped(query(bookId, generation, "level = 'BOOK' OR top", null, 0, 0));
+            List<SectionSummary> all = query(bookId, generation, "level = 'BOOK' OR top", null, 0, 0);
+            return new Selection(capped(all), all.size());
         }
         List<SectionSummary> own = query(bookId, generation, "section_id = :section", sectionId, 0, 0);
         if (!own.isEmpty()) {
-            return own;
+            return new Selection(own, own.size());
         }
         List<SectionSummary> inside = query(bookId, generation,
                 "level <> 'BOOK' AND char_start >= :start AND char_end <= :end", null, charStart, charEnd);
@@ -80,12 +113,13 @@ public class SectionSummaries {
                 chosen.add(s);
             }
         }
-        return chosen.size() > MAX_SELECTED ? chosen.subList(0, MAX_SELECTED) : chosen;
+        return new Selection(spread(chosen, MAX_SELECTED), chosen.size());
     }
 
     /**
-     * At most {@link #MAX_SELECTED} summaries: the book's own, then the chapters, then leaf sections spread evenly over
-     * the rest of the book, in reading order. A flat outline with hundreds of leaves therefore gives a sample of them
+     * At most {@link #MAX_SELECTED} summaries: the book's own, then the chapters, then leaf sections, in reading order;
+     * chapters and leaves that do not all fit are spread evenly over the book (a 60-chapter book shows every other
+     * chapter or so, not the first forty). A flat outline with hundreds of leaves therefore gives a sample of them
      * instead of a list too long to show any of them.
      */
     static List<SectionSummary> capped(List<SectionSummary> all) {
@@ -93,17 +127,26 @@ public class SectionSummaries {
             return all;
         }
         List<SectionSummary> chosen = new ArrayList<>(all.stream().filter(s -> s.level() == Level.BOOK).toList());
-        for (SectionSummary s : all) {
-            if (s.level() == Level.CHAPTER && chosen.size() < MAX_SELECTED) {
-                chosen.add(s);
-            }
-        }
+        List<SectionSummary> chapters = all.stream().filter(s -> s.level() == Level.CHAPTER).toList();
+        chosen.addAll(spread(chapters, MAX_SELECTED - chosen.size()));
         List<SectionSummary> leaves = all.stream().filter(s -> s.level() == Level.LEAF).toList();
-        int room = MAX_SELECTED - chosen.size();
-        for (int i = 0; i < room && !leaves.isEmpty(); i++) {
-            chosen.add(leaves.get((int) ((long) i * leaves.size() / room)));
-        }
+        chosen.addAll(spread(leaves, MAX_SELECTED - chosen.size()));
         return all.stream().filter(chosen::contains).toList();
+    }
+
+    /** {@code count} of the items, evenly spaced (the first one included), in order; all of them when there are fewer. */
+    static <T> List<T> spread(List<T> items, int count) {
+        if (count <= 0) {
+            return List.of();
+        }
+        if (items.size() <= count) {
+            return items;
+        }
+        List<T> picked = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            picked.add(items.get((int) ((long) i * items.size() / count)));
+        }
+        return picked;
     }
 
     /** A part of a book the stage could not summarise (and tried again for in each run); {@code charEnd} exclusive. */

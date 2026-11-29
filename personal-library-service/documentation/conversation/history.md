@@ -113,7 +113,7 @@ conversation row (`ConversationStore.lock`) and costs no extra state.
 `GET /api/conversations?q=&order=`: at most 200, and `more` says when others match. `q` keeps the conversations whose title,
 or any question or answer of any branch, contains the text (case-insensitive; `%` and `_` are ordinary characters; trigram
 indexes on `conversation.title` and `message.content` serve the `ILIKE`). Answers are searched without their citation
-markers (`[P1]`, `[P1, P3]`) and `<gk>` tags, which are not words of the answer: a search for `P1` finds nothing because of
+markers (`[P1]`, `[P1, P3]`) and the answer tags (`<gk>`, `<app>`; one definition, `CitationMarkerParser.TAG_NAMES`), which are not words of the answer: a search for `P1` finds nothing because of
 them. With `q` each item has `snippet`, the part of the first message that holds the text, cut around it in SQL (at most 200
 characters, with the markers removed); `lastQuestion` is cut in SQL too. The UI shows a line when `more` is true. `order`: `RECENT` (`updated_at`, the default; asking and regenerating move a conversation up, picking a path does
 not), `CREATED`, `TITLE`. Each item carries `lastQuestion` (the newest question of any branch). Rename is

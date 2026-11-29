@@ -523,6 +523,11 @@ public class AnswerService {
                 extra.put("summaries", reading.summaries());
                 extra.put("sampled", reading.sampled());
                 extra.put("gaps", reading.gaps().stream().map(t -> Map.of("title", t)).toList());
+                extra.put("selection", reading.scope() == null ? List.of() : List.of(Map.of("shown",
+                        reading.scope().shown(), "total", reading.scope().total())));
+                if (reading.scope() != null) {
+                    report = report.summarised(reading.scope());
+                }
             } else if (!resolution.usable()) {
                 emit(new AnswerEvent.Status("RETRIEVING"));
                 report = report.scopeUnusable();
@@ -568,9 +573,7 @@ public class AnswerService {
             emit(new AnswerEvent.Status("GENERATING"));
             Map<String, Object> variables = composer.variables(question, passages, history, settings.grounding(), weak);
             if (intent != Intent.TRANSLATE_EXPLAIN) {
-                String language = QuestionLanguage.detect(question);
-                variables.put("grounding", variables.get("grounding") + System.lineSeparator()
-                        + QuestionLanguage.note(language));
+                variables.put("answerLanguage", QuestionLanguage.directive(QuestionLanguage.detect(question)));
             }
             variables.putAll(extra);
             PromptCall call = new PromptCall(intent.promptId(), variables, model.override(),
@@ -598,9 +601,8 @@ public class AnswerService {
             Map<String, Object> variables = new LinkedHashMap<>();
             variables.put("boundary", "b" + UuidV7.generate().toString().replace("-", "").substring(20));
             variables.put("question", question);
-            String questionLanguage = QuestionLanguage.detect(question);
-            variables.put("grounding", prompts.get(mode.promptId()).body().strip()
-                    + System.lineSeparator() + QuestionLanguage.note(questionLanguage));
+            variables.put("grounding", prompts.get(mode.promptId()).body().strip());
+            variables.put("answerLanguage", QuestionLanguage.directive(QuestionLanguage.detect(question)));
             variables.put("history", history);
             variables.put("mode", mode.name());
             variables.put("scope", IntentRouter.describe(resolution));

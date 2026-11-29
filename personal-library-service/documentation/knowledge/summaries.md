@@ -74,14 +74,17 @@ goes on.
 - The chapter above is written from the summaries it has and the text of the gap (its chunks join the chapter's own text, within
   `CHAPTER_OWN_CHARS`); the book likewise (an excerpt of the unit stands in for a missing top summary). Both therefore exist and
   can name chunks of the gap among their support.
-- The stage ends `DONE`; its result line says "N of M sections could not be summarised (titles)". `SectionSummaries.gaps` lists
+- The stage ends `DONE`; its result line says "N of M parts could not be summarised (titles)". `SectionSummaries.gaps` lists
   them with their reasons for readers.
 - A later run asks for the gaps again (the attempts are reset when a run ends) and reuses everything else; the chapter and book
   above a filled gap are written again because their input changed. A gap row goes when its unit has a summary, is no longer a
-  unit, or its text changed.
-- In batch mode an answered but unusable request counts as an attempt of the unit; after `MAX_ATTEMPTS` it is a gap and the
-  rounds go on without it. A request that was not answered at all (expired, errored) is asked again by the next round; when the
-  rounds are used up the owner decides, as for every batch stage.
+  unit, or its text changed: at the end of every run the rows of all sections that are not a gap of this run are deleted, also those of
+  a section that is no unit any more although the text did not change.
+- In batch mode an answered but unusable request and a request the vendor errored both count as an attempt of the unit; after
+  `MAX_ATTEMPTS` it is a gap and the rounds go on without it. A request that was not answered at all (expired, canceled) is asked
+  again by the next round; when the rounds are used up the owner decides, as for every batch stage.
+- A gap's `reason` never holds vendor text: an online failure stores "The model call failed (<code>)", a batch error "The vendor
+  reported an error for the request".
 - The book's own call has no gap: its failure fails the stage. A vendor that is down (the stage waits) and a rejected key (the
   stage fails) are not gaps.
 - A section with a gap is read by the summary intent from a sample of its passages ([../conversation/intents.md](../conversation/intents.md)).
@@ -99,9 +102,9 @@ goes on.
 
 ## Reading (`SectionSummaries.select`)
 
-Only rows of the book's current text generation are served. For the whole book: the `BOOK` row and the top rows, at most `MAX_SELECTED` (40): the book's own, then the chapters, then leaf sections spread evenly in reading order (`SectionSummaries.capped`), so a flat outline with hundreds of leaves gives a sample. For a
+Only rows of the book's current text generation are served. For the whole book: the `BOOK` row and the top rows, at most `MAX_SELECTED` (40): the book's own, then the chapters, then leaf sections, in reading order; chapters or leaves that do not all fit are spread evenly (`SectionSummaries.capped`), so a 60-chapter book gives every other chapter and a flat outline with hundreds of leaves gives a sample. `SectionSummaries.selection` also returns how many were stored (`Selection.total`). For a
 section: its own row; when it has none (a chapter whose subsections were summarised, a section inside a leaf), the
-largest summarised units inside its range, at most 40. A reader never gets a summary of a text that is no longer the
+largest summarised units inside its range, at most 40 (spread evenly when there are more). A reader never gets a summary of a text that is no longer the
 book's.
 
 ## Cost for a book

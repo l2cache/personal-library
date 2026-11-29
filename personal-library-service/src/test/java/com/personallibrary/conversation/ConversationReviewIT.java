@@ -264,6 +264,26 @@ class ConversationReviewIT extends AbstractTreeIT {
     }
 
     @Test
+    void theSearchDoesNotSeeTheApplicationTagsOfAnAnswerEither() throws Exception {
+        Conversation c = conversation();
+        Asked a = fixture.ask(c.id(), FIRST);
+        jdbc.update("UPDATE message SET content = ? WHERE id = ?",
+                "The books state the rule [P1]. <app>Zebrafishing suits your zzqx problem.</app> <APP>Again.</APP>",
+                a.answer().id());
+
+        JsonNode byTag = body(mvc.perform(get("/api/conversations?q=app")).andExpect(status().isOk()).andReturn())
+                .get("items");
+        assertThat(byTag.valueStream().map(i -> i.get("id").asText())).doesNotContain(c.id().toString());
+
+        JsonNode found = body(mvc.perform(get("/api/conversations?q=Zebrafishing")).andExpect(status().isOk())
+                .andReturn()).get("items");
+        JsonNode item = found.valueStream().filter(i -> i.get("id").asText().equals(c.id().toString())).findFirst()
+                .orElseThrow();
+        assertThat(item.get("snippet").asText()).contains("Zebrafishing suits your zzqx problem.")
+                .doesNotContain("<app>").doesNotContain("</app>").doesNotContain("<APP>").doesNotContain("[P");
+    }
+
+    @Test
     void theListSaysWhenThereAreMoreConversationsThanItShows() throws Exception {
         assertThat(body(mvc.perform(get("/api/conversations")).andReturn()).get("more").asBoolean()).isFalse();
         jdbc.update("""

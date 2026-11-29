@@ -175,6 +175,25 @@ describe('AnswerBody', () => {
     expect(screen.queryByTestId('gk-span')).toBeNull()
   })
 
+  it('shows the application badge while an APPLY answer is written, with half a tag held back', () => {
+    renderWithProviders(
+      <AnswerBody content={'The book says so [P1]. <app>For your shop, start small.</ap'} citations={[]} provisional allowApplication />,
+    )
+
+    expect(within(screen.getByTestId('app-span')).getByText('Applied to your problem: not from the book')).toBeInTheDocument()
+    expect(screen.getByTestId('answer-body')).not.toHaveTextContent('</ap')
+  })
+
+  it('shows no application badge while the answer of another intent is written', () => {
+    renderWithProviders(
+      <AnswerBody content={'The book says so [P1]. <app>For your shop, start small.</app> <app>More'} citations={[]} provisional />,
+    )
+
+    expect(screen.queryByTestId('app-span')).toBeNull()
+    expect(screen.getByTestId('answer-body')).toHaveTextContent('For your shop, start small.')
+    expect(screen.getByTestId('answer-body')).not.toHaveTextContent('<app>')
+  })
+
   it('shows provisional chips by label from the passages while the answer is written', () => {
     renderWithProviders(
       <AnswerBody

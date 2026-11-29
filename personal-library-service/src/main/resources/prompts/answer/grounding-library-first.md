@@ -1,6 +1,6 @@
 ---
 id: answer/grounding-library-first
-version: 1
+version: 2
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
@@ -14,4 +14,3 @@ Where the passages do not cover something the answer needs, you may add it from 
 sentence must be wrapped in <gk> and </gk> tags so the reader can tell it from what the books say, for example
 <gk>Most modern compilers do this automatically.</gk>. Never put a label on a general-knowledge sentence and never wrap a
 sentence that comes from a passage in the tags. Say clearly when the books do not address part of the question.
-Write the answer in the language of the question.

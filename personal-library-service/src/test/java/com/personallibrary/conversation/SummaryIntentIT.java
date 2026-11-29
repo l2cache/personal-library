@@ -1,5 +1,6 @@
 package com.personallibrary.conversation;
 
+import static com.personallibrary.retrieval.RetrievalLibrary.sec;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -7,9 +8,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import com.personallibrary.conversation.ConversationFixture.Asked;
 import com.personallibrary.conversation.internal.SummaryReader;
+import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.retrieval.ScopeResolver;
 import com.personallibrary.retrieval.SourceScope;
 import com.personallibrary.shared.ApiException;
@@ -154,6 +157,62 @@ class SummaryIntentIT extends AbstractIntentIT {
     }
 
     @Test
+    void aBookWithMoreChaptersThanTheCapShowsAnEvenSpreadAndTheReportAndThePromptSayHowMany() throws Exception {
+        UUID big = fixture.library.upload("Big " + System.nanoTime(), List.of("Carl Author"), List.of());
+        var seeded = fixture.seeder.seed(big, 1, false, true, IntStream.rangeClosed(1, 60).mapToObj(i -> sec(
+                "Chapter " + i + " Topic", Kind.CHAPTER, -1, "Chapter " + i + " says one distinct thing about topic " + i
+                        + " in plain words.")).toList());
+        for (int i = 0; i < 60; i++) {
+            long[] range = seeded.sectionRanges().get(i);
+            String chunk = null;
+            for (int c = 0; c < seeded.chunkIds().size(); c++) {
+                if (seeded.chunkSections().get(c) == i) {
+                    chunk = seeded.chunkIds().get(c).toString();
+                }
+            }
+            jdbc.update("""
+                    INSERT INTO section_summary (id, book_id, level, top, section_id, ordinal, title, heading_path,
+                        char_start, char_end, text_generation, summary, supporting_chunk_ids, input_hash)
+                    VALUES (?, ?, 'LEAF', true, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS uuid[]), 'test')""",
+                    com.personallibrary.shared.UuidV7.generate(), big, seeded.sectionIds().get(i), i,
+                    "Chapter " + (i + 1) + " Topic", "Chapter " + (i + 1) + " Topic", range[0], range[1],
+                    seeded.generation(), "Summary of chapter " + (i + 1) + ".", "{" + chunk + "}");
+        }
+
+        Asked asked = ask(conversation(new SourceScope.OneBook(big)).id(), "Summarise this book.", Intent.SUMMARIZE,
+                null, false);
+
+        assertThat(asked.answer().report().summaryScope()).isEqualTo(new AnswerReport.SummaryScope(40, 60));
+        String system = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
+                + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class, asked.answer().id());
+        String user = jdbc.queryForObject("SELECT request->>'user' FROM llm_call WHERE message_id = ? AND"
+                + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class, asked.answer().id());
+        assertThat(system).contains("Only 40 of the 60 summaries").contains("make no remark about it")
+                .doesNotContain("there are passages for every summary");
+        assertThat(user).contains("Chapter 1 Topic").contains("Chapter 59 Topic");
+        assertThat(user).as("an even spread, not the first forty").doesNotContain("Chapter 60 Topic: Summary of chapter 60")
+                .contains("Chapter 40 Topic");
+        // a book whose summaries all fit says nothing of the kind
+        summarise(0, "Roots.", chunksOf(0));
+        Asked small = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise this book.", Intent.SUMMARIZE,
+                null, false);
+        assertThat(small.answer().report().summaryScope()).isNull();
+    }
+
+    @Test
+    void aQuestionInAnotherScriptIsNotToldALanguageButToWriteInTheLanguageItIsWrittenIn() {
+        summarise(0, "Roots.", chunksOf(0));
+
+        Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(),
+                "Резюмируй эту книгу \"Domain-Driven Design and the aggregate\".", Intent.SUMMARIZE, null, false);
+
+        String system = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
+                + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class, asked.answer().id());
+        assertThat(system).contains("the language the question itself is written in, not the language of quoted titles")
+                .doesNotContain("Language of the answer:");
+    }
+
+    @Test
     void aSummaryWithStoredSummariesIsNotPresentedAsASample() {
         summarise(0, "Roots.", chunksOf(0));
         summarise(1, "Repositories.", chunksOf(1));
@@ -163,7 +222,7 @@ class SummaryIntentIT extends AbstractIntentIT {
         Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book UNMARKED REPAIRECHO",
                 Intent.SUMMARIZE, null, false);
 
-        assertThat(asked.answer().content()).contains("Language of the answer = English");
+        assertThat(asked.answer().content()).contains("answerLanguage = Language of the answer: English");
         assertThat(reading.sampled()).isFalse();
         assertThat(reading.gaps()).isEmpty();
         assertThat(reading.summaries()).hasSize(3);

@@ -1,12 +1,12 @@
 ---
 id: answer/research
-version: 2
+version: 3
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
 effort: medium
 max-tokens: 6000
-variables: [boundary, question, grounding, history, mode, scope, maxRounds]
+variables: [boundary, question, grounding, history, mode, scope, maxRounds, answerLanguage]
 ---
 ## System
 You investigate a question in the books of a personal library, for its owner. The books you may use are {{scope}}; nothing outside them exists for you. You have three tools: search_passages (a search in those books; a book can be named by its handle), get_outline (the books, then the sections of one book, each with a handle) and read_passage (the passages of one section, by its handle). Work like a researcher: look at the outline to see where a topic is treated, search with several differently worded queries, read the sections that matter, and stop when you can answer. You have at most {{maxRounds}} rounds of tool calls; the passages the tools return are all you may use.
@@ -17,6 +17,7 @@ When you have enough, write the answer in Markdown, in the language of the quest
 
 Grounding mode: {{mode}}.
 {{grounding}}
+{{answerLanguage}}
 
 ## User
 {{#history}}

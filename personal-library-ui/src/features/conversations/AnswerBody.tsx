@@ -1,7 +1,7 @@
 import { Badge, Box, Code, List, Text, Title } from '@mantine/core'
 import { Fragment, useMemo, type ReactNode } from 'react'
 import type { Citation, PassageView } from '../../api/client'
-import { holdBackIncomplete, markerStarts, parseAnswer, type Block, type Inline } from './answerMarkup'
+import { holdBackIncomplete, markerStarts, parseAnswer, withoutApplicationTags, type Block, type Inline } from './answerMarkup'
 import { CitationChip, ProvisionalChip } from './CitationChip'
 
 /**
@@ -19,14 +19,20 @@ export function AnswerBody({
   passages = [],
   provisional = false,
   unsourced = [],
+  allowApplication = false,
 }: {
   content: string
   citations: Citation[]
   passages?: PassageView[]
   provisional?: boolean
   unsourced?: { start: number; end: number }[]
+  /** Only an answer that applies the books to a problem (APPLY) has `<app>` spans; for any other the tags are not shown. */
+  allowApplication?: boolean
 }) {
-  const shown = useMemo(() => (provisional ? holdBackIncomplete(content) : content), [content, provisional])
+  const shown = useMemo(() => {
+    const text = provisional ? holdBackIncomplete(content) : content
+    return provisional && !allowApplication ? withoutApplicationTags(text) : text
+  }, [content, provisional, allowApplication])
   const blocks = useMemo(() => parseAnswer(shown, provisional ? [] : unsourced), [shown, unsourced, provisional])
   const starts = useMemo(() => markerStarts(shown), [shown])
   const byPlace = useMemo(

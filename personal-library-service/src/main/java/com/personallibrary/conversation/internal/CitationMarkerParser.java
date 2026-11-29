@@ -25,7 +25,11 @@ final class CitationMarkerParser {
 
     private static final Pattern GROUP = Pattern.compile("\\[\\s*([Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*)\\s*\\]");
     private static final Pattern ONE = Pattern.compile("\\[P(\\d+)\\]");
-    private static final Pattern TAG = Pattern.compile("(?i)</?(?:gk|app)>");
+    /** The tags an answer text may carry besides the markers: the one definition (the conversation list strips them too). */
+    static final java.util.List<String> TAG_NAMES = java.util.List.of("gk", "app");
+    /** {@link #TAG_NAMES} as a regular expression of opening and closing tags (case-insensitive when so flagged). */
+    static final String TAG_REGEX = "</?(?:" + String.join("|", TAG_NAMES) + ")>";
+    private static final Pattern TAG = Pattern.compile("(?i)" + TAG_REGEX);
     private static final Pattern MARKER_AND_SPACE = Pattern.compile("\\s*\\[P\\d+\\]");
 
     private CitationMarkerParser() {

@@ -82,6 +82,8 @@ class SummarizeStage implements Stage {
         int leafGaps;
         int chapterGaps;
         final List<String> gapTitles = new ArrayList<>();
+        /** The sections that are gaps in this run (not every row recorded for the book: a section may be none now). */
+        final Set<UUID> gapIds = new LinkedHashSet<>();
     }
 
     /** A unit the model could not summarise, as recorded. {@code attempts} counts the failed calls of the running run. */
@@ -201,11 +203,16 @@ class SummarizeStage implements Stage {
             Parsed parsed = answered ? parse(item.generation().structuredJson(), work) : null;
             if (parsed != null) {
                 store(context, in, work, parsed, item.generation().callId(), item.model());
-            } else if (answered || item.status() == BatchGateway.ItemStatus.INVALID) {
-                // the model answered and gave no usable summary: that is an attempt of this unit, and the unit is a gap
-                // after its attempts; a request that was not answered at all (expired, errored) is simply asked again
+            } else if (answered || item.status() == BatchGateway.ItemStatus.INVALID
+                    || item.status() == BatchGateway.ItemStatus.ERRORED) {
+                // the model answered and gave no usable summary, or the vendor failed this request: that is an attempt
+                // of this unit, and the unit is a gap after its attempts (an errored item that is asked again for ever
+                // would keep the book from finishing); a request that was not answered at all (expired, canceled) is
+                // simply asked again
                 recordFailure(context, in, work, answered ? "The model returned no usable summary"
-                        : "The model's answer did not satisfy the output schema");
+                        : item.status() == BatchGateway.ItemStatus.ERRORED
+                                ? "The vendor reported an error for the request"
+                                : "The model's answer did not satisfy the output schema");
             }
         }
     }
@@ -267,16 +274,17 @@ class SummarizeStage implements Stage {
                 + (run.calls == 0 ? "no model call (summaries reused)" : run.calls + " model call"
                         + (run.calls == 1 ? "" : "s") + ", " + run.reused + " summaries reused")
                 + (run.sampled > 0 ? "; " + run.sampled + " long sections were sampled" : "")
-                + (gaps == 0 ? "" : "; " + gaps + " of " + (leaves + chapters) + " sections could not be summarised ("
+                + (gaps == 0 ? "" : "; " + gaps + " of " + (leaves + chapters) + " parts could not be summarised ("
                         + gapNames(run.gapTitles, gaps) + "); the summaries above them are written without them, and"
                         + " the next run asks for them again");
-        Set<UUID> gapIds = new LinkedHashSet<>(in.gaps().keySet());
+        Set<UUID> gapIds = new LinkedHashSet<>(run.gapIds);
         return context.complete(t -> {
             t.update("DELETE FROM section_summary WHERE book_id = ? AND NOT (id = ANY (?))", ps -> {
                 ps.setObject(1, in.bookId().value());
                 ps.setArray(2, ps.getConnection().createArrayOf("uuid", used.toArray()));
             });
-            // the gaps of this run stay recorded for readers; their attempts start again in the next run
+            // the gaps of this run stay recorded for readers (every other row, also one of a section that is no unit now, goes);
+            // their attempts start again in the next run
             t.update("DELETE FROM summary_gap WHERE book_id = ? AND NOT (section_id = ANY (?))", ps -> {
                 ps.setObject(1, in.bookId().value());
                 ps.setArray(2, ps.getConnection().createArrayOf("uuid", gapIds.toArray()));
@@ -331,7 +339,7 @@ class SummarizeStage implements Stage {
                     throw e;
                 }
                 run.calls++;
-                reason = e.code() + ": " + cut(String.valueOf(e.getMessage()), 300);
+                reason = "The model call failed (" + e.code() + ")"; // the code only: vendor text is not stored
             }
             if (!mayGap) {
                 throw new ModelException(org.springframework.http.HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
@@ -352,6 +360,7 @@ class SummarizeStage implements Stage {
             run.chapterGaps++;
         }
         run.gapTitles.add(work.unit().title());
+        run.gapIds.add(work.unit().sectionId());
     }
 
     /** The unit has used its attempts in this run (for this very input): it is a gap and is not asked for again now. */

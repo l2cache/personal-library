@@ -3,15 +3,19 @@ package com.personallibrary.conversation.internal;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.personallibrary.catalog.SqlArrays;
 import com.personallibrary.conversation.AnswerReport;
@@ -39,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class ConversationStore {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ConversationStore.class);
-    private final java.util.Set<UUID> damagedLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<UUID> damagedLogged = ConcurrentHashMap.newKeySet();
 
     /**
      * A conversation in the list.
@@ -105,8 +109,12 @@ public class ConversationStore {
     /** Characters of the question and of the snippet that the list shows. */
     static final int LIST_TEXT_CHARS = 200;
     private static final int SNIPPET_BEFORE = 60;
-    /** The citation markers ({@code [P1]}, {@code [P1, P3]}) and the general-knowledge tags of an answer: not words of it. */
-    private static final String MARKUP = "'[\\[]\\s*[Pp][0-9]+(\\s*[,;]\\s*[Pp][0-9]+)*\\s*[\\]]|</?[Gg][Kk]>'";
+    /**
+     * The citation markers ({@code [P1]}, {@code [P1, P3]}) and the tags of an answer ({@link CitationMarkerParser#TAG_NAMES}):
+     * not words of it. Case-insensitive ({@code regexp_replace} flag {@code i}).
+     */
+    private static final String MARKUP = "'[\\[]\\s*[Pp][0-9]+(\\s*[,;]\\s*[Pp][0-9]+)*\\s*[\\]]|"
+            + CitationMarkerParser.TAG_REGEX + "'";
 
     /**
      * The conversations in the given order. A search keeps those whose title, or any question or answer of any branch,
@@ -131,7 +139,7 @@ public class ConversationStore {
                 FROM conversation c
                 LEFT JOIN LATERAL (
                     SELECT f.flat FROM (
-                        SELECT m.id, regexp_replace(regexp_replace(m.content, %3$s, '', 'g'), '\\s+', ' ', 'g') AS flat
+                        SELECT m.id, regexp_replace(regexp_replace(m.content, %3$s, '', 'gi'), '\\s+', ' ', 'g') AS flat
                         FROM message m WHERE m.conversation_id = c.id AND m.content ILIKE CAST(:pattern AS text)) f
                     WHERE f.flat ILIKE CAST(:pattern AS text) ORDER BY f.id LIMIT 1) hit
                     ON CAST(:pattern AS text) IS NOT NULL
@@ -286,7 +294,7 @@ public class ConversationStore {
         String intent = rs.getString(5);
         String snapshot = rs.getString(9);
         String report = rs.getString(10);
-        java.sql.Timestamp completed = rs.getTimestamp(16);
+        Timestamp completed = rs.getTimestamp(16);
         return new Message(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                 Message.Role.valueOf(rs.getString(4)), intent == null ? null : Intent.valueOf(intent), rs.getString(6),
                 rs.getString(7), json.readValue(rs.getString(8), new TypeReference<List<UnsupportedClaim>>() { }),
@@ -380,7 +388,7 @@ public class ConversationStore {
                     .param("gaps", SqlArrays.texts(c.gaps().stream().map(CitationGap::name).toList()))
                     .param("highlight", c.highlight() == null ? null : json.writeValueAsString(c.highlight()))
                     .param("anchor", c.anchor() == null ? null : json.writeValueAsString(c.anchor()))
-                    .param("createdAt", java.sql.Timestamp.from(c.createdAt())).update();
+                    .param("createdAt", Timestamp.from(c.createdAt())).update();
         }
     }
 
@@ -402,7 +410,7 @@ public class ConversationStore {
                 WHERE id = :id AND (highlight IS NULL OR highlight->>'computedAt' IS NULL
                     OR (highlight->>'computedAt')::timestamptz <= CAST(:at AS timestamptz))""")
                 .param("highlight", json.writeValueAsString(highlight)).param("id", citationId)
-                .param("at", java.sql.Timestamp.from(highlight.computedAt()))
+                .param("at", Timestamp.from(highlight.computedAt()))
                 .param("fixed", fix != null)
                 .param("charStart", fix == null ? null : fix.charStart()).param("charEnd", fix == null ? null : fix.charEnd())
                 .param("pdfPage", fix == null ? null : fix.pdfPage()).param("pdfPageEnd", fix == null ? null : fix.pdfPageEnd())
@@ -449,7 +457,7 @@ public class ConversationStore {
                 rs.getString("printed_page_end"), rs.getInt("pdf_page"), rs.getInt("pdf_page_end"),
                 (Long) rs.getObject("text_generation"), (Long) rs.getObject("char_start"),
                 (Long) rs.getObject("char_end"), rs.getString("claim"), rs.getString("excerpt"),
-                java.util.Arrays.stream((String[]) gaps.getArray()).map(CitationGap::valueOf).toList(),
+                Arrays.stream((String[]) gaps.getArray()).map(CitationGap::valueOf).toList(),
                 highlight == null ? null : json.readValue(highlight, CitationHighlight.class), null, rs.getTimestamp("created_at").toInstant(),
                 null);
     }

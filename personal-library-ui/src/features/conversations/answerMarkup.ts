@@ -96,6 +96,14 @@ export function holdBackIncomplete(text: string): string {
   return text.replace(/(?:<\/?(?:gk?|a(?:pp?)?)?|\[\s*(?:[Pp]\d*(?:\s*[,;]\s*(?:[Pp]\d*)?)*\s*)?)$/, '')
 }
 
+/**
+ * The text of an answer to which `<app>` spans do not belong (every intent but APPLY: the service removes the tags from the
+ * final text): the tags are dropped, so that a draft that still has them shows no "applied to your problem" badge.
+ */
+export function withoutApplicationTags(text: string): string {
+  return text.replace(/<\/?app>/gi, '')
+}
+
 interface Counter {
   markers: number
 }
