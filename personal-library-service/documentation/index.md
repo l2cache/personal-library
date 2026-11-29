@@ -29,6 +29,9 @@ repository `CLAUDE.md`.
 | [retrieval/passage-search.md](retrieval/passage-search.md) | Searching passages: vector, full-text and hybrid search, scopes (books, collection predicate, section range), the result shape |
 | [retrieval/scopes.md](retrieval/scopes.md) | Source scopes (five kinds), their JSON, question-time resolution, exclusion reasons, `POST /api/scopes/resolve` |
 | [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
+| [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
+| [conversation/answering-and-grounding.md](conversation/answering-and-grounding.md) | Asking a question: flow, grounding modes, relevance filter, strict-mode claim check and repair, SSE events, stub answers |
+| [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, excerpt policy, reader link, durability |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

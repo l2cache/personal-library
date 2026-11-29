@@ -1,0 +1,231 @@
+package com.personallibrary.conversation.internal;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import com.personallibrary.catalog.ExcerptPolicy;
+import com.personallibrary.conversation.AnswerReport;
+import com.personallibrary.conversation.Citation;
+import com.personallibrary.conversation.ConversationSettings;
+import com.personallibrary.conversation.GroundingMode;
+import com.personallibrary.conversation.Intent;
+import com.personallibrary.conversation.Message;
+import com.personallibrary.conversation.UnsupportedClaim;
+import com.personallibrary.model.CallContext;
+import com.personallibrary.model.PromptRepository;
+import com.personallibrary.retrieval.FoundPassage;
+import com.personallibrary.retrieval.RetrievalSettings;
+import com.personallibrary.shared.UuidV7;
+
+import org.springframework.stereotype.Component;
+
+/**
+ * The pure and near-pure parts of answering, kept apart from the orchestration of {@code AnswerService}: which retrieval
+ * settings a question runs with, the labelled passages and the variables of the prompts, the history of the conversation,
+ * reading the answer, the claim check and the citations.
+ */
+@Component
+public class AnswerComposer {
+
+    /** Passages longer than this are cut in the prompt; the citation still points at the whole passage. */
+    static final int PASSAGE_PROMPT_CHARS = 6000;
+    static final int HISTORY_MESSAGES = 6;
+    static final int HISTORY_CHARS = 2000;
+    static final int TITLE_CHARS = 80;
+    private static final String SEPARATOR = " › ";
+
+    /** A passage with the label the answer cites it by. */
+    public record Labelled(String label, FoundPassage passage) {
+    }
+
+    /** The outcome of the claim check. */
+    public record CheckResult(boolean ran, int checked, List<UnsupportedClaim> flagged, int unchecked, String reason) {
+    }
+
+    /** An answer after the claim check and the repair pass. */
+    public record Checked(ParsedAnswer answer, List<UnsupportedClaim> unsupported, AnswerReport.Support support) {
+    }
+
+    private final PromptRepository prompts;
+    private final ClaimSupport claims;
+    private final CitationBuilder citations;
+
+    AnswerComposer(PromptRepository prompts, ClaimSupport claims, CitationBuilder citations) {
+        this.prompts = prompts;
+        this.claims = claims;
+        this.citations = citations;
+    }
+
+    /**
+     * The retrieval settings a question runs with: the conversation's, with the relevance filter on or off as the settings
+     * say (on in strict grounding by default) and never fewer than three passages kept by it.
+     */
+    public static RetrievalSettings retrieval(ConversationSettings settings) {
+        RetrievalSettings base = settings.retrieval() == null ? RetrievalSettings.defaults() : settings.retrieval();
+        RetrievalSettings.Relevance r = base.relevance();
+        RetrievalSettings.Relevance relevance = new RetrievalSettings.Relevance(settings.relevanceEnabled(),
+                r.threshold(), r.vendor(), r.maxCandidates(), Math.max(3, r.minKept()));
+        return new RetrievalSettings(base.version(), base.mode(), base.limit(), base.candidates(), base.vectorWeight(),
+                base.textWeight(), base.rrfK(), base.diversify(), base.perBookMin(), base.perBookMax(),
+                base.neighbours(), base.maxMergedChunks(), base.includeBibliography(), base.includePublisherMatter(),
+                base.perBookFloor(), relevance);
+    }
+
+    /** The conversation's title when it has none: the first question, cut at a word. */
+    public static String titleOf(String question) {
+        String flat = question.strip().replaceAll("\\s+", " ");
+        if (flat.length() <= TITLE_CHARS) {
+            return flat;
+        }
+        int space = flat.lastIndexOf(' ', TITLE_CHARS);
+        return flat.substring(0, space > TITLE_CHARS / 2 ? space : TITLE_CHARS).stripTrailing() + "…";
+    }
+
+    /** The versions of the prompt files a question uses. */
+    public Map<String, Integer> promptVersions(Intent intent, ConversationSettings settings) {
+        Map<String, Integer> versions = new LinkedHashMap<>();
+        for (String id : List.of(intent.promptId(), settings.grounding().promptId())) {
+            versions.put(id, prompts.get(id).version());
+        }
+        if (settings.grounding() == GroundingMode.STRICT_LIBRARY) {
+            for (String id : List.of("answer/claim-support", "answer/repair")) {
+                versions.put(id, prompts.get(id).version());
+            }
+        }
+        if (settings.relevanceEnabled()) {
+            versions.put("answer/passage-relevance", prompts.get("answer/passage-relevance").version());
+        }
+        return versions;
+    }
+
+    /**
+     * The earlier turns on the path from the root to {@code parentId}, oldest first, at most the last
+     * {@value #HISTORY_MESSAGES} complete messages: a question as asked, an answer without markers and tags.
+     */
+    public List<Map<String, Object>> history(List<Message> all, UUID parentId) {
+        Map<UUID, Message> byId = new LinkedHashMap<>();
+        all.forEach(m -> byId.put(m.id(), m));
+        List<Message> path = new ArrayList<>();
+        for (Message m = parentId == null ? null : byId.get(parentId); m != null;
+                m = m.parentId() == null ? null : byId.get(m.parentId())) {
+            if (m.status() == Message.Status.COMPLETE && !m.content().isBlank()) {
+                path.add(0, m);
+            }
+        }
+        List<Message> last = path.size() > HISTORY_MESSAGES ? path.subList(path.size() - HISTORY_MESSAGES, path.size())
+                : path;
+        List<Map<String, Object>> turns = new ArrayList<>();
+        for (Message m : last) {
+            String text = m.role() == Message.Role.USER ? m.content() : CitationMarkerParser.claim(m.content());
+            turns.add(Map.of("role", m.role() == Message.Role.USER ? "the owner's question" : "your answer",
+                    "text", text.length() > HISTORY_CHARS ? text.substring(0, HISTORY_CHARS) : text));
+        }
+        return turns;
+    }
+
+    /** {@code P1} to {@code Pn} in the order the retrieval returned them. */
+    public List<Labelled> label(List<FoundPassage> found) {
+        List<Labelled> labelled = new ArrayList<>();
+        for (int i = 0; i < found.size(); i++) {
+            labelled.add(new Labelled("P" + (i + 1), found.get(i)));
+        }
+        return labelled;
+    }
+
+    public Map<String, FoundPassage> byLabel(List<Labelled> passages) {
+        Map<String, FoundPassage> byLabel = new LinkedHashMap<>();
+        passages.forEach(p -> byLabel.put(p.label(), p.passage()));
+        return byLabel;
+    }
+
+    /** The variables of {@code answer/answer} and {@code answer/explain}. */
+    public Map<String, Object> variables(String question, List<Labelled> passages, List<Map<String, Object>> history,
+            GroundingMode mode) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Labelled p : passages) {
+            String text = CitationBuilder.coreText(p.passage());
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("label", p.label());
+            item.put("title", p.passage().book().title());
+            item.put("header", header(p.passage()));
+            item.put("text", text.length() > PASSAGE_PROMPT_CHARS ? text.substring(0, PASSAGE_PROMPT_CHARS) : text);
+            items.add(item);
+        }
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("boundary", "b" + UuidV7.generate().toString().replace("-", "").substring(20));
+        variables.put("question", question);
+        variables.put("passages", items);
+        variables.put("grounding", prompts.get(mode.promptId()).body().strip());
+        variables.put("history", history);
+        variables.put("mode", mode.name());
+        return variables;
+    }
+
+    /** One line that says where a passage comes from: book, authors, edition, place and pages. */
+    static String header(FoundPassage p) {
+        StringBuilder h = new StringBuilder(p.book().title());
+        if (!p.book().authors().isEmpty()) {
+            h.append(" — ").append(String.join(", ", p.book().authors()));
+        }
+        if (p.book().edition() != null) {
+            h.append(" (").append(p.book().edition()).append(')');
+        }
+        h.append("; ").append(p.place().headingPath().replace(" > ", SEPARATOR)).append("; ");
+        if (p.printedPageStart() != null) {
+            h.append(p.printedPageEnd() != null && !p.printedPageEnd().equals(p.printedPageStart()) ? "pp. " : "p. ")
+                    .append(p.printedPageStart());
+            if (p.printedPageEnd() != null && !p.printedPageEnd().equals(p.printedPageStart())) {
+                h.append('–').append(p.printedPageEnd());
+            }
+            h.append(" · ");
+        }
+        h.append(p.pdfPageEnd() > p.pdfPageStart() ? "PDF pp. " + p.pdfPageStart() + "–" + p.pdfPageEnd()
+                : "PDF p. " + p.pdfPageStart());
+        return h.toString();
+    }
+
+    public ParsedAnswer parse(String raw, Set<String> labels, GroundingMode mode) {
+        return CitationMarkerParser.parse(raw, labels, mode.allowsGeneralKnowledge());
+    }
+
+    /** What a strict answer says when nothing was found to answer from. */
+    public static ParsedAnswer nothingFound(AnswerReport report) {
+        String text = "The selected sources contain nothing that bears on this question, so there is no answer to give "
+                + "from them.";
+        if (!report.booksWithoutEvidence().isEmpty()) {
+            text += " No relevant passage was found in: " + String.join("; ", report.booksWithoutEvidence().stream()
+                    .map(b -> b.title()).toList()) + ".";
+        }
+        return CitationMarkerParser.parse(text, Set.of(), false);
+    }
+
+    /** Puts the sentences of the answer to the claim check; {@code variables} are those the answer was generated with. */
+    public CheckResult check(ParsedAnswer answer, Map<String, Object> variables, CallContext context) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> passages = (List<Map<String, Object>>) variables.get("passages");
+        ClaimSupport.Result result = claims.check(answer, passages, context);
+        return new CheckResult(result.ran(), result.checked(), result.flagged(), result.unchecked(), result.reason());
+    }
+
+    /** The variables of {@code answer/repair}: those of the answer, the draft and the flagged sentences. */
+    public Map<String, Object> repairVariables(Map<String, Object> variables, ParsedAnswer draft,
+            List<UnsupportedClaim> flagged) {
+        Map<String, Object> repair = new LinkedHashMap<>();
+        for (String key : List.of("boundary", "question", "passages", "grounding", "mode")) {
+            repair.put(key, variables.get(key));
+        }
+        repair.put("draft", draft.text());
+        repair.put("flagged", flagged.stream()
+                .map(c -> Map.<String, Object>of("sentence", c.sentence(), "reason", c.reason())).toList());
+        return repair;
+    }
+
+    public List<Citation> citations(UUID messageId, ParsedAnswer answer, Map<String, FoundPassage> passages,
+            Map<UUID, ExcerptPolicy> policies) {
+        return citations.build(messageId, answer, passages, policies);
+    }
+}

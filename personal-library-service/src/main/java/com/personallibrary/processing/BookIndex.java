@@ -161,6 +161,44 @@ public class BookIndex {
         return result;
     }
 
+    /**
+     * The pages a stretch of the book's text lies on.
+     *
+     * @param startPage   PDF page of the first character; {@code endPage} of the last
+     * @param startLabel  printed label of the first page, null when it has none; {@code endLabel} likewise
+     */
+    public record PageSpan(int startPage, int endPage, String startLabel, String endLabel) {
+    }
+
+    /**
+     * The pages the characters {@code [charStart, charEnd)} of the text of {@code generation} lie on, or empty when the
+     * book has no text of that generation now (it was extracted again) or no page holds the range. Used to place a
+     * part of a passage, which a passage knows only as a whole.
+     */
+    public Optional<PageSpan> pageSpan(UUID bookId, long generation, long charStart, long charEnd) {
+        long last = Math.max(charStart, charEnd - 1);
+        return jdbc.sql("""
+                SELECT p.page_no, p.printed_label, p.char_start, p.char_end
+                FROM book_page p JOIN book_text t ON t.book_id = p.book_id AND t.generation = p.generation
+                WHERE p.book_id = :id AND p.generation = :generation
+                  AND p.char_end >= :start AND p.char_start <= :last
+                ORDER BY p.page_no""")
+                .param("id", bookId).param("generation", generation).param("start", charStart).param("last", last)
+                .query((rs, n) -> new Object[] {rs.getInt(1), rs.getString(2), rs.getLong(3), rs.getLong(4)}).list()
+                .stream().collect(java.util.stream.Collectors.collectingAndThen(java.util.stream.Collectors.toList(),
+                        rows -> {
+                            if (rows.isEmpty()) {
+                                return Optional.<PageSpan>empty();
+                            }
+                            Object[] first = rows.stream().filter(r -> (Long) r[2] <= charStart).reduce((a, b) -> b)
+                                    .orElse(rows.get(0));
+                            Object[] end = rows.stream().filter(r -> (Long) r[2] <= last).reduce((a, b) -> b)
+                                    .orElse(rows.get(rows.size() - 1));
+                            return Optional.of(new PageSpan((Integer) first[0], (Integer) end[0],
+                                    (String) first[1], (String) end[1]));
+                        }));
+    }
+
     /** The books that are ready for questions in the space. */
     public List<UUID> readyBooks(String spaceKey) {
         return jdbc.sql("""

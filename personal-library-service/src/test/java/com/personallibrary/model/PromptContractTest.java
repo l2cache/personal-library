@@ -49,7 +49,14 @@ class PromptContractTest extends AbstractIntegrationTest {
                 continue;
             }
             Map<String, Object> variables = new HashMap<>();
-            doc.variables().forEach(v -> variables.put(v, "sample " + v));
+            // a variable the template iterates ({{#passages}}) is a list of sample items
+            java.util.Set<String> lists = new java.util.HashSet<>();
+            java.util.regex.Matcher sections = java.util.regex.Pattern.compile("\\{\\{#(\\w+)\\}\\}").matcher(doc.body());
+            while (sections.find()) {
+                lists.add(sections.group(1));
+            }
+            doc.variables().forEach(v -> variables.put(v, lists.contains(v)
+                    ? List.of(new SampleItem("k1"), new SampleItem("k2")) : "sample " + v));
 
             GenerationResult result = generation.complete(PromptCall.of(doc.id(), variables,
                     CallContext.of("test.contract")));
@@ -125,6 +132,11 @@ class PromptContractTest extends AbstractIntegrationTest {
                     lists.add(String.valueOf(optionsFrom));
                 }
             });
+            java.util.regex.Matcher iterated = java.util.regex.Pattern.compile("\\{\\{#(\\w+)\\}\\}")
+                    .matcher(doc.body());
+            while (iterated.find()) {
+                lists.add(iterated.group(1));
+            }
             doc.variables().forEach(v -> variables.put(v, lists.contains(v)
                     ? List.of(new SampleItem("k1"), new SampleItem("k2")) : "sample " + v));
 

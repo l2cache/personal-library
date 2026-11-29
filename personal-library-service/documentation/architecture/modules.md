@@ -28,7 +28,7 @@ module.
 | `processing` | stage pipeline, text, sections, chunks, embeddings | shared, storage, model, catalog |
 | `knowledge` | classification, summaries, concept graph, overlap | shared, processing, model, organization |
 | `retrieval` | scope resolution, hybrid search, passage retrieval | shared, catalog, processing, organization, model |
-| `conversation` | conversations, answers, citations | shared, retrieval, model, knowledge |
+| `conversation` | conversations, message tree, grounded answers, citations ([conversation/model.md](../conversation/model.md)) | shared, catalog, processing, retrieval, model, knowledge |
 | `discovery` | discovery queries, related books | shared, knowledge, retrieval, model |
 | `system` | application information, settings | shared, model |
 

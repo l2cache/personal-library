@@ -1,0 +1,106 @@
+package com.personallibrary.conversation.web;
+
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import com.personallibrary.conversation.AnswerEvent;
+import com.personallibrary.conversation.AnswerService;
+import com.personallibrary.conversation.ClientDisconnectedException;
+import com.personallibrary.conversation.ConversationSettings;
+import com.personallibrary.conversation.Intent;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Asking a question: the answer arrives as server-sent events. */
+@RestController
+class AnswerController {
+
+    private static final Logger log = LoggerFactory.getLogger(AnswerController.class);
+    /** An answer with a repair pass and several decisions can take a few minutes. */
+    private static final long TIMEOUT_MS = 10 * 60 * 1000L;
+
+    /**
+     * @param parentId the message the question follows; null: the conversation's active leaf
+     * @param intent   null: {@code ANSWER}; {@code EXPLAIN} answers in plain language
+     * @param settings overrides the conversation's settings for this question and becomes the conversation's: scope,
+     *                 grounding, model (vendor, model, effort, temperature), retrieval
+     */
+    public record AskBody(@Schema(nullable = true) UUID parentId, String text, @Schema(nullable = true) Intent intent,
+            @Schema(nullable = true) ConversationSettings settings) {
+    }
+
+    /**
+     * The payloads of the events of the stream, for the generated client: {@code message}, {@code status},
+     * {@code passages}, {@code delta}, {@code citation}, {@code done} and {@code error} carry the matching member.
+     */
+    public record AnswerStream(AnswerEvent.Started message, AnswerEvent.Status status, AnswerEvent.Passages passages,
+            AnswerEvent.Delta delta, AnswerEvent.CitationMade citation, AnswerEvent.Done done,
+            AnswerEvent.Failed error) {
+    }
+
+    private final AnswerService answers;
+    private final JsonMapper json;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
+    AnswerController(AnswerService answers, JsonMapper json) {
+        this.answers = answers;
+        this.json = json;
+    }
+
+    @PreDestroy
+    void close() {
+        executor.shutdownNow();
+    }
+
+    @Operation(summary = "Asks a question and streams the answer",
+            description = "The question and an empty answer are stored first; a malformed request is refused with an"
+                    + " ordinary error (404 CONVERSATION_NOT_FOUND, PARENT_NOT_FOUND; 400 QUESTION_EMPTY,"
+                    + " QUESTION_TOO_LONG and the settings errors of the conversation). Then the response is a stream of"
+                    + " events named message (the ids), status (RETRIEVING, GENERATING, CHECKING, REPAIRING), passages,"
+                    + " delta (text as it is written), citation (one per valid marker), and done or error. A failure"
+                    + " after the stream started is the error event; the message is then stored as FAILED. Closing the"
+                    + " connection cancels the answer.")
+    @ApiResponse(responseCode = "200", content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+            schema = @Schema(implementation = AnswerStream.class)))
+    @PostMapping(path = "/api/conversations/{id}/messages", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    SseEmitter ask(@PathVariable UUID id, @RequestBody AskBody body) {
+        AnswerService.Pending pending = answers.start(new AnswerService.Ask(id, body.parentId(), body.text(),
+                body.intent(), body.settings()));
+        SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
+        executor.execute(() -> {
+            try {
+                pending.run(event -> send(emitter, event));
+                emitter.complete();
+            } catch (RuntimeException e) {
+                log.warn("The answer {} ended abnormally", pending.answerId(), e);
+                emitter.completeWithError(e);
+            }
+        });
+        return emitter;
+    }
+
+    private void send(SseEmitter emitter, AnswerEvent event) {
+        try {
+            emitter.send(SseEmitter.event().name(event.name()).data(json.writeValueAsString(event),
+                    MediaType.TEXT_PLAIN));
+        } catch (IOException | IllegalStateException e) {
+            throw new ClientDisconnectedException(e);
+        }
+    }
+}

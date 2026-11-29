@@ -1,0 +1,35 @@
+package com.personallibrary.conversation;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * A node of a conversation tree. A question is a {@code USER} message; its answer is an {@code ASSISTANT} message whose
+ * parent it is.
+ *
+ * @param content      the question, or the answer as stored: Markdown with {@code [P3]} markers of valid passages and
+ *                     {@code <gk>} spans of general knowledge
+ * @param snapshot     what the message was made with: the scope as the books it consulted, grounding, model, retrieval
+ *                     and prompt versions (assistant messages)
+ * @param report       what the retrieval and the claim check reported (assistant messages)
+ * @param errorCode    why the message is {@code FAILED} or {@code CANCELLED}
+ */
+public record Message(UUID id, UUID conversationId, @Schema(nullable = true) UUID parentId, Role role,
+        @Schema(nullable = true) Intent intent, @Schema(nullable = true) String intentSource, String content,
+        List<UnsupportedClaim> unsupportedClaims, @Schema(nullable = true) MessageSnapshot snapshot,
+        @Schema(nullable = true) AnswerReport report, Status status, @Schema(nullable = true) String errorCode,
+        @Schema(nullable = true) String errorMessage, @Schema(nullable = true) UUID traceId, Instant createdAt,
+        @Schema(nullable = true) Instant completedAt) {
+
+    public enum Role { USER, ASSISTANT }
+
+    /** {@code STREAMING}: being written; {@code COMPLETE}; {@code FAILED}; {@code CANCELLED}: the reader went away. */
+    public enum Status { STREAMING, COMPLETE, FAILED, CANCELLED }
+
+    public Message {
+        unsupportedClaims = List.copyOf(unsupportedClaims);
+    }
+}
