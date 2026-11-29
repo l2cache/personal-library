@@ -119,9 +119,7 @@ class DecisionDeadlineContractTest extends AbstractDecisionContractTest {
         });
         CompletableFuture<Void> background = CompletableFuture.runAsync(
                 () -> decide("deadline.bg.holder", DecisionPriority.BACKGROUND));
-        while (count.get() == 0) {
-            Thread.sleep(10);
-        }
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> count.get() > 0);
 
         decide("deadline.interactive.free", DecisionPriority.INTERACTIVE);
 
@@ -136,10 +134,13 @@ class DecisionDeadlineContractTest extends AbstractDecisionContractTest {
 
     @Test
     void slotWaitIsTimedAndEndsAsRateLimited() throws Exception {
-        TYPESAFE.respondWith(r -> DecisionWire.typeSafeAnswers(r).after(10_000));
-        List<String> purposes = List.of("deadline.slot.a", "deadline.slot.b", "deadline.slot.c");
+        AtomicInteger arrived = new AtomicInteger();
+        TYPESAFE.respondWith(r -> {
+            arrived.incrementAndGet();
+            return DecisionWire.typeSafeAnswers(r).after(10_000);
+        });
         List<CompletableFuture<Void>> calls = new java.util.ArrayList<>();
-        for (String purpose : purposes) {
+        for (String purpose : List.of("deadline.slot.a", "deadline.slot.b", "deadline.slot.c")) {
             calls.add(CompletableFuture.runAsync(() -> {
                 try {
                     decide(purpose, DecisionPriority.BACKGROUND);
@@ -147,13 +148,18 @@ class DecisionDeadlineContractTest extends AbstractDecisionContractTest {
                     // recorded in the call log
                 }
             }));
-            Thread.sleep(60);
+            if (calls.size() == 1) {
+                // the first call holds the only slot (its request reached the vendor) before the others queue up
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> arrived.get() == 1);
+            }
         }
         CompletableFuture.allOf(calls.toArray(new CompletableFuture[0])).get();
 
-        // One slot: the first call holds it until its deadline, the second then holds it just as long, the third gives up.
+        // One slot: the first call holds it until its deadline. Of the two that queued behind it, the one that gets the
+        // slot then holds it just as long, the other gives up waiting (which of the two is up to the queue).
         assertThat(errorOf("deadline.slot.a")).startsWith("MODEL_CALL_TIMEOUT");
-        assertThat(errorOf("deadline.slot.b")).startsWith("MODEL_CALL_TIMEOUT");
-        assertThat(errorOf("deadline.slot.c")).startsWith("VENDOR_RATE_LIMITED");
+        List<String> queued = List.of(errorOf("deadline.slot.b"), errorOf("deadline.slot.c"));
+        assertThat(queued).filteredOn(e -> e.startsWith("MODEL_CALL_TIMEOUT")).hasSize(1);
+        assertThat(queued).filteredOn(e -> e.startsWith("VENDOR_RATE_LIMITED")).hasSize(1);
     }
 }

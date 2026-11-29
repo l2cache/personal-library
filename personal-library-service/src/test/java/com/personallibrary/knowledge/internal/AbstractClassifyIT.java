@@ -63,7 +63,7 @@ abstract class AbstractClassifyIT extends AbstractIntegrationTest {
     @org.junit.jupiter.api.BeforeEach
     void emptyVocabulary() {
         // the engine runs every due job of the database: a test sees only its own books
-        jdbc.execute("TRUNCATE book CASCADE");
+        com.personallibrary.LibraryReset.empty(jdbc);
         // no book is left, so no tag is in use; deleting the tags one by one through the service took seconds after a
         // test that created a large vocabulary
         jdbc.update("DELETE FROM tag");

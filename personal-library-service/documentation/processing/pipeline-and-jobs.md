@@ -114,6 +114,9 @@ for a book without text layer the engine marks it `SKIPPED` with the reason abov
 - After startup `ProcessingStarter.enqueueAll` visits every catalog-ready book and creates the jobs it lacks. This covers
   books catalogued before the pipeline existed, a crash between the upload commit and the delivery of the event, and
   stages added to the application.
+  `personal-library.processing.startup-enqueue=false` switches the pass off, for a process that must not touch the existing
+  books on start (a second instance, maintenance); `ProcessingStarter.enqueueAll` can still be called. `ProcessingStartupIT`
+  runs the pass through the `ApplicationReadyEvent`.
 - `POST /api/books/{id}/processing/retry` puts `FAILED` and `BLOCKED` jobs, and the `DONE` ones that ended degraded,
   back to `PENDING` with a fresh budget (`attempts` and `reclaims` reset). The stages behind a degraded one are queued
   again too (they wait for it, as the ones behind a failed stage do). Nothing else re-runs a finished stage except the
@@ -261,8 +264,8 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 
 ## Settings
 
-`personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `startup-enqueue` (true: after startup `ProcessingStarter` queues the missing jobs of every catalog-ready book; switch it off for a process that must not touch existing books on start), `workers` (2), `poll-interval` (1 s),
-`lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
+`personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `startup-enqueue` (true; see "Restart and recovery"), `workers` (2),
+`poll-interval` (1 s), `lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
 (5 s), `batch-max-rounds` (3). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
 
 ## How to make a stage batch-capable

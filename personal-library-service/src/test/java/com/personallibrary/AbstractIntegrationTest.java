@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.sql.Statement;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,6 +25,9 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest
 @ActiveProfiles("stub")
 @ExtendWith(FacetConsistencyExtension.class)
+// The books of the shared database are not queued again whenever another context starts (a test class can turn the
+// startup pass back on with its own @TestPropertySource; the others call ProcessingStarter.enqueueAll themselves).
+@org.springframework.test.context.TestPropertySource(properties = "personal-library.processing.startup-enqueue=false")
 public abstract class AbstractIntegrationTest {
 
     @ServiceConnection
@@ -57,8 +59,8 @@ public abstract class AbstractIntegrationTest {
     @BeforeAll
     static void emptyLibrary() throws SQLException {
         try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
-                POSTGRES.getPassword()); Statement statement = connection.createStatement()) {
-            statement.execute("DO $$ BEGIN IF to_regclass('book') IS NOT NULL THEN TRUNCATE book CASCADE; END IF; END $$");
+                POSTGRES.getPassword())) {
+            LibraryReset.empty(connection);
         }
     }
 
@@ -68,9 +70,6 @@ public abstract class AbstractIntegrationTest {
         // The job engine is driven by the tests that need it (JobEngine.runUntilIdle); no polling threads in the
         // many cached application contexts that share the database.
         registry.add("personal-library.processing.workers-enabled", () -> "false");
-        // The books of the shared database are not queued again whenever another context starts; a test that checks the
-        // startup pass calls ProcessingStarter.enqueueAll itself.
-        registry.add("personal-library.processing.startup-enqueue", () -> "false");
         // The batch poller is driven by the tests that need it (BatchGateway.pollDue); no waiting between polls.
         registry.add("personal-library.models.batch.poller-enabled", () -> "false");
         registry.add("personal-library.models.batch.min-poll", () -> "0s");

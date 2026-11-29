@@ -44,7 +44,7 @@ abstract class AbstractPipelineIT extends AbstractIntegrationTest {
      */
     @org.junit.jupiter.api.BeforeEach
     void emptyLibraryBeforeEachTest() {
-        jdbc.execute("TRUNCATE book CASCADE");
+        com.personallibrary.LibraryReset.empty(jdbc);
     }
 
     /** Uploads a PDF (owner-supplied title and author, so no model call) and waits until its jobs are queued. */
