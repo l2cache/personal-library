@@ -15,6 +15,7 @@ import com.personallibrary.shared.UuidV7;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Conversations: create, list, read and change their title and settings. Settings are checked when they are stored (the
@@ -33,9 +34,11 @@ public class ConversationService {
     private final ScopeResolver scopes;
     private final ModelSelections models;
     private final CitationHighlighter highlighter;
+    private final TransactionTemplate tx;
 
     ConversationService(ConversationStore store, ScopeResolver scopes, ModelSelections models,
-            CitationHighlighter highlighter) {
+            CitationHighlighter highlighter, TransactionTemplate tx) {
+        this.tx = tx;
         this.store = store;
         this.highlighter = highlighter;
         this.scopes = scopes;
@@ -51,8 +54,39 @@ public class ConversationService {
         return get(id);
     }
 
-    public List<ConversationStore.Summary> list() {
-        return store.list(LIST_LIMIT);
+    /**
+     * The conversations, at most 200.
+     *
+     * @param search null or blank: all; else those with this text in the title or in a question or answer of any branch
+     * @param order  null: last used first
+     */
+    public List<ConversationStore.Summary> list(String search, ConversationStore.Order order) {
+        return store.list(LIST_LIMIT, search, order == null ? ConversationStore.Order.RECENT : order);
+    }
+
+    /**
+     * Makes the path through {@code messageId} the one the conversation shows: the active leaf becomes the leaf that path
+     * ends in ({@link MessageTree#leafUnder}). Refused while an answer is being written, because that answer moves the
+     * leaf when it ends.
+     *
+     * @throws ApiException {@code CONVERSATION_NOT_FOUND}, {@code MESSAGE_NOT_FOUND} (404), {@code ANSWER_IN_PROGRESS} (409)
+     */
+    public Conversation selectPath(UUID conversationId, UUID messageId) {
+        return tx.execute(status -> {
+            if (!store.lock(conversationId)) {
+                throw notFound();
+            }
+            if (store.hasStreamingAnswer(conversationId)) {
+                throw new ApiException(HttpStatus.CONFLICT, "ANSWER_IN_PROGRESS",
+                        "This conversation is still answering; its path cannot be changed now");
+            }
+            MessageTree tree = new MessageTree(store.messages(conversationId));
+            if (tree.find(messageId).isEmpty()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "MESSAGE_NOT_FOUND", "No such message in this conversation");
+            }
+            store.setActiveLeafQuietly(conversationId, tree.leafUnder(messageId));
+            return get(conversationId);
+        });
     }
 
     /** @throws ApiException {@code CONVERSATION_NOT_FOUND} (404) */

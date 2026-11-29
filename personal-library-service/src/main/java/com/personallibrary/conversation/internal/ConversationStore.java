@@ -37,9 +37,31 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class ConversationStore {
 
-    /** A conversation in the list. */
+    /**
+     * A conversation in the list.
+     *
+     * @param lastQuestion the newest question of any branch, cut for display; null when nothing was asked
+     * @param snippet      a search: the first question or answer that holds the searched text, null when only the title
+     *                     matched or no search was made
+     */
     public record Summary(UUID id, String title, Instant createdAt, Instant updatedAt, int questions,
-            String grounding, String scopeKind) {
+            String grounding, String scopeKind, String lastQuestion, String snippet) {
+    }
+
+    /** The order of the conversation list. */
+    public enum Order {
+        /** Last used first. */
+        RECENT("c.updated_at DESC, c.id DESC"),
+        /** Newest conversation first. */
+        CREATED("c.created_at DESC, c.id DESC"),
+        /** By title, a conversation without one last. */
+        TITLE("lower(c.title) ASC NULLS LAST, c.id DESC");
+
+        private final String sql;
+
+        Order(String sql) {
+            this.sql = sql;
+        }
     }
 
     /** A passage with the label the answer cites it by. */
@@ -72,26 +94,47 @@ public class ConversationStore {
                 rs.getObject(4, UUID.class), rs.getTimestamp(5).toInstant(), rs.getTimestamp(6).toInstant());
     }
 
-    public List<Summary> list(int limit) {
+    /**
+     * The conversations in the given order. A search keeps those whose title, or any question or answer of any branch,
+     * contains the text (case and accents as typed; {@code %} and {@code _} are ordinary characters).
+     */
+    public List<Summary> list(int limit, String search, Order order) {
+        String pattern = search == null || search.isBlank() ? null : "%" + escapeLike(search.strip()) + "%";
         return jdbc.sql("""
                 SELECT c.id, c.title, c.created_at, c.updated_at,
                        (SELECT count(*) FROM message m WHERE m.conversation_id = c.id AND m.role = 'USER'),
-                       c.settings->>'grounding', c.settings->'scope'->>'kind'
-                FROM conversation c ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit""")
-                .param("limit", limit)
+                       c.settings->>'grounding', c.settings->'scope'->>'kind',
+                       (SELECT m.content FROM message m WHERE m.conversation_id = c.id AND m.role = 'USER'
+                        ORDER BY m.id DESC LIMIT 1),
+                       CASE WHEN CAST(:pattern AS text) IS NULL THEN NULL ELSE
+                           (SELECT m.content FROM message m WHERE m.conversation_id = c.id
+                            AND m.content ILIKE CAST(:pattern AS text) ORDER BY m.id LIMIT 1) END
+                FROM conversation c
+                WHERE CAST(:pattern AS text) IS NULL OR c.title ILIKE CAST(:pattern AS text)
+                   OR EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id
+                              AND m.content ILIKE CAST(:pattern AS text))
+                ORDER BY""" + " " + order.sql + " LIMIT :limit")
+                .param("pattern", pattern).param("limit", limit)
                 .query((rs, n) -> new Summary(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant(), rs.getInt(5), rs.getString(6),
-                        rs.getString(7)))
+                        rs.getString(7), rs.getString(8) == null ? null : Texts.cut(rs.getString(8), 200),
+                        rs.getString(9)))
                 .list();
+    }
+
+    private static String escapeLike(String text) {
+        return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     public int countConversations() {
         return jdbc.sql("SELECT count(*) FROM conversation").query(Integer.class).single();
     }
 
+    /** Renames (a title given is the owner's) and/or replaces the settings; a null leaves that part as it is. */
     public boolean update(UUID id, String title, ConversationSettings settings) {
         return jdbc.sql("""
                 UPDATE conversation SET title = coalesce(:title, title),
+                       title_source = CASE WHEN CAST(:title AS text) IS NULL THEN title_source ELSE 'OWNER' END,
                        settings = coalesce(CAST(:settings AS jsonb), settings), updated_at = now()
                 WHERE id = :id""").param("id", id).param("title", title)
                 .param("settings", settings == null ? null : settings.toJson()).update() > 0;
@@ -101,6 +144,25 @@ public class ConversationStore {
     public void asked(UUID id, String titleIfEmpty) {
         jdbc.sql("UPDATE conversation SET updated_at = now(), title = coalesce(title, :title) WHERE id = :id")
                 .param("id", id).param("title", titleIfEmpty).update();
+    }
+
+    /** The title a model gave, kept only while the title is still the one cut from the first question. */
+    public boolean setGeneratedTitle(UUID id, String title) {
+        return jdbc.sql("""
+                UPDATE conversation SET title = :title, title_source = 'GENERATED'
+                WHERE id = :id AND title_source = 'QUESTION'""").param("id", id).param("title", title).update() > 0;
+    }
+
+    /** How many answers of the conversation are complete, whatever branch they are on. */
+    public int completeAnswers(UUID conversationId) {
+        return jdbc.sql("""
+                SELECT count(*) FROM message WHERE conversation_id = :id AND role = 'ASSISTANT' AND status = 'COMPLETE'""")
+                .param("id", conversationId).query(Integer.class).single();
+    }
+
+    /** The conversation was used (an answer was made again): it moves to the top of the recent list. */
+    public void touch(UUID id) {
+        jdbc.sql("UPDATE conversation SET updated_at = now() WHERE id = :id").param("id", id).update();
     }
 
     /**
@@ -119,6 +181,12 @@ public class ConversationStore {
 
     public void setActiveLeaf(UUID conversationId, UUID messageId) {
         jdbc.sql("UPDATE conversation SET active_leaf_message_id = :leaf, updated_at = now() WHERE id = :id")
+                .param("leaf", messageId).param("id", conversationId).update();
+    }
+
+    /** Moves the active leaf without counting it as use of the conversation (looking at another branch is not asking). */
+    public void setActiveLeafQuietly(UUID conversationId, UUID messageId) {
+        jdbc.sql("UPDATE conversation SET active_leaf_message_id = :leaf WHERE id = :id")
                 .param("leaf", messageId).param("id", conversationId).update();
     }
 

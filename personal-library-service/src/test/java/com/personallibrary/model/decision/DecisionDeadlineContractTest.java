@@ -58,16 +58,6 @@ class DecisionDeadlineContractTest extends AbstractDecisionContractTest {
                 CallContext.of(purpose)).withPriority(priority));
     }
 
-    private static long millisOf(Runnable action) {
-        long start = System.nanoTime();
-        try {
-            action.run();
-        } catch (RuntimeException ignored) {
-            // the caller asserts on the exception
-        }
-        return Duration.ofNanos(System.nanoTime() - start).toMillis();
-    }
-
     private String errorOf(String purpose) {
         return jdbc.sql("SELECT error FROM llm_call WHERE purpose = :p").param("p", purpose).query(String.class)
                 .single();
@@ -107,23 +97,40 @@ class DecisionDeadlineContractTest extends AbstractDecisionContractTest {
         assertThat((String) row.get("response")).contains("overloaded").contains("attemptCount");
     }
 
+    /**
+     * The property: while a background call holds the one background slot, an interactive call is served. Measured as
+     * order, not as a time bound: the vendor holds the background request until the interactive call has returned (the
+     * latch), so the interactive call can only return when it did not wait for the background one, however slow the
+     * machine is.
+     */
     @Test
     void anInteractiveCallDoesNotQueueBehindABackgroundCall() throws Exception {
         AtomicInteger count = new AtomicInteger();
-        TYPESAFE.respondWith(r -> count.getAndIncrement() == 0 ? DecisionWire.typeSafeAnswers(r).after(1_200)
-                : DecisionWire.typeSafeAnswers(r));
-        CompletableFuture<Long> background = CompletableFuture.supplyAsync(() -> millisOf(
-                () -> decide("deadline.bg.holder", DecisionPriority.BACKGROUND)));
+        java.util.concurrent.CountDownLatch interactiveDone = new java.util.concurrent.CountDownLatch(1);
+        TYPESAFE.respondWith(r -> {
+            if (count.getAndIncrement() == 0) {
+                try {
+                    interactiveDone.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return DecisionWire.typeSafeAnswers(r);
+        });
+        CompletableFuture<Void> background = CompletableFuture.runAsync(
+                () -> decide("deadline.bg.holder", DecisionPriority.BACKGROUND));
         while (count.get() == 0) {
             Thread.sleep(10);
         }
 
-        long interactive = millisOf(() -> decide("deadline.interactive.free", DecisionPriority.INTERACTIVE));
+        decide("deadline.interactive.free", DecisionPriority.INTERACTIVE);
 
-        assertThat(interactive).as("the one background slot is busy, the interactive call has its own")
-                .isLessThan(900);
-        assertThat(background.get()).isGreaterThanOrEqualTo(1_100);
+        assertThat(background.isDone()).as("the background call is still waiting for the vendor").isFalse();
+        interactiveDone.countDown();
+        background.get(30, java.util.concurrent.TimeUnit.SECONDS);
         assertThat(jdbc.sql("SELECT status FROM llm_call WHERE purpose = 'deadline.interactive.free'")
+                .query(String.class).single()).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.sql("SELECT status FROM llm_call WHERE purpose = 'deadline.bg.holder'")
                 .query(String.class).single()).isEqualTo("SUCCEEDED");
     }
 

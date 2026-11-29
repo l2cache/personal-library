@@ -82,6 +82,28 @@ class AnswerStubs {
         };
     }
 
+    /** A title is "About: " and the first six words of the question, so a test can tell it from the question itself. */
+    @Bean
+    StubResponder titleStubResponder() {
+        return new StubResponder() {
+            @Override
+            public String promptId() {
+                return ConversationTitler.PROMPT;
+            }
+
+            @Override
+            public String respond(Request request) {
+                String question = text(request.variables().get("question"));
+                if (question.contains("TITLEFAIL")) {
+                    throw new com.personallibrary.model.ModelException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "MODEL_REQUEST_REJECTED", "The stub refuses to title this conversation");
+                }
+                String[] words = question.strip().split("\s+");
+                return "About: " + String.join(" ", java.util.Arrays.copyOf(words, Math.min(6, words.length)));
+            }
+        };
+    }
+
     @Bean
     StubResponder repairStubResponder() {
         return new StubResponder() {

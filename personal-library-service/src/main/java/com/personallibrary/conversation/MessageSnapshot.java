@@ -20,10 +20,16 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param search the query the passages were searched with, next to the question as typed; null before the search is
  *               made
  * @param answer who answered; filled when the generation finished, null before and when it failed
+ * @param settings the settings the question was asked with (the conversation's merged with the question's override,
+ *               normalised), exactly as they were given to the answer; a regeneration starts from them. Null in answers
+ *               stored before it was kept.
+ * @param regeneratedFrom the answer this one is another version of (a regeneration of the same question); null for an
+ *               answer to a question as first asked
  */
 public record MessageSnapshot(int version, Intent intent, GroundingMode grounding, ScopeSnapshot scope,
         ModelSnapshot model, RetrievalSettings retrieval, Map<String, Integer> promptVersions,
-        @Schema(nullable = true) SearchQuery search, @Schema(nullable = true) AnswerSnapshot answer) {
+        @Schema(nullable = true) SearchQuery search, @Schema(nullable = true) AnswerSnapshot answer,
+        @Schema(nullable = true) ConversationSettings settings, @Schema(nullable = true) UUID regeneratedFrom) {
 
     public static final int CURRENT_VERSION = 1;
 
@@ -32,11 +38,13 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
     }
 
     public MessageSnapshot withAnswer(AnswerSnapshot answer) {
-        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer);
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
+                settings, regeneratedFrom);
     }
 
     public MessageSnapshot withSearch(SearchQuery search) {
-        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer);
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
+                settings, regeneratedFrom);
     }
 
     /**

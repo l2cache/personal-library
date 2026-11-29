@@ -113,7 +113,7 @@ class AskQuestionIT extends AbstractIntegrationTest {
         assertThat(answer.get("status").asText()).isEqualTo("COMPLETE");
         assertThat(answer.get("content").asText()).isEqualTo(done.content());
         assertThat(detail.get("conversation").get("activeLeafId").asText()).isEqualTo(answer.get("id").asText());
-        assertThat(detail.get("conversation").get("title").asText()).startsWith("How does the aggregate root");
+        assertThat(detail.get("conversation").get("title").asText()).contains("How does the aggregate root");
 
         // the passages the model was given, labelled, and the citations of its markers
         JsonNode passages = messages.get(1).get("passages");
@@ -137,7 +137,7 @@ class AskQuestionIT extends AbstractIntegrationTest {
         assertThat(snapshot.get("scope").get("bookCount").asInt()).isEqualTo(2);
         assertThat(snapshot.get("scope").get("books").findValuesAsString("title"))
                 .contains("Aggregate Design " + u, "Garden Notes " + u);
-        assertThat(snapshot.get("promptVersions").get("answer/answer").asInt()).isEqualTo(2);
+        assertThat(snapshot.get("promptVersions").get("answer/answer").asInt()).isEqualTo(3);
         assertThat(snapshot.get("answer").get("vendor").asText()).isEqualTo("stub");
         assertThat(snapshot.get("retrieval").get("relevance").get("enabled").asBoolean()).isTrue();
 

@@ -92,4 +92,23 @@ final class ConversationFixture {
         Message answer = answers.ask(new AnswerService.Ask(conversation, null, question, intent, override), sink);
         return new Asked(answer, events);
     }
+
+    /** Asks after the given answer (a branch when it already has a follow-up), or at the root. */
+    Asked askAfter(UUID conversation, UUID parent, boolean atRoot, String question, ConversationSettings override) {
+        List<AnswerEvent> events = new ArrayList<>();
+        Message answer = answers.ask(new AnswerService.Ask(conversation, parent, atRoot, question, null, override),
+                events::add);
+        return new Asked(answer, events);
+    }
+
+    /** Makes another answer to the question of {@code answerId}. */
+    Asked regenerate(UUID answerId, ConversationSettings override) {
+        List<AnswerEvent> events = new ArrayList<>();
+        Message answer = answers.regenerate(answerId, override).run(events::add);
+        return new Asked(answer, events);
+    }
+
+    static ConversationSettings retrieval(String retrievalJson) {
+        return new ConversationSettings(null, null, null, null, RetrievalSettings.fromJson(retrievalJson), null);
+    }
 }

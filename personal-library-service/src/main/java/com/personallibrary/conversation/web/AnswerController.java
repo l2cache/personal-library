@@ -39,15 +39,24 @@ class AnswerController {
     private static final long TIMEOUT_MS = 10 * 60 * 1000L;
 
     /**
-     * @param parentId the message the question follows; null: the conversation's active leaf
+     * @param parentId the answer the question follows; null: the conversation's active leaf. A question after an answer
+     *                 that already has a follow-up is a new branch
+     * @param atRoot   true: the question follows no message (another first question); not together with parentId
      * @param intent   null: {@code ANSWER}; {@code EXPLAIN} answers in plain language
      * @param settings overrides the conversation's settings for this question only (its snapshot records them; the
      *                 conversation keeps its own, which change through the update of the conversation): scope,
      *                 grounding, model (vendor, model, effort, temperature; a part left out stays as the conversation
      *                 has it), retrieval
      */
-    public record AskBody(@Schema(nullable = true) UUID parentId, String text, @Schema(nullable = true) Intent intent,
-            @Schema(nullable = true) ConversationSettings settings) {
+    public record AskBody(@Schema(nullable = true) UUID parentId, @Schema(nullable = true) Boolean atRoot, String text,
+            @Schema(nullable = true) Intent intent, @Schema(nullable = true) ConversationSettings settings) {
+    }
+
+    /**
+     * @param settings what the new answer is made with, over the settings of the answer it is made again from: only what
+     *                 is named changes (retrieval, model, effort, temperature, grounding, scope, relevance filter)
+     */
+    public record RegenerateBody(@Schema(nullable = true) ConversationSettings settings) {
     }
 
     /**
@@ -97,8 +106,25 @@ class AnswerController {
     @PostMapping(path = "/api/conversations/{id}/messages", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter ask(@PathVariable UUID id, @RequestBody AskBody body) {
-        AnswerService.Pending pending = answers.start(new AnswerService.Ask(id, body.parentId(), body.text(),
-                body.intent(), body.settings()));
+        return stream(answers.start(new AnswerService.Ask(id, body.parentId(), Boolean.TRUE.equals(body.atRoot()),
+                body.text(), body.intent(), body.settings())));
+    }
+
+    @Operation(summary = "Makes another answer to the question an answer belongs to, and streams it",
+            description = "The new answer is a sibling of the given one under the same question; the given one is kept."
+                    + " It starts from the settings that answer was made with, changed by the settings of the body, and"
+                    + " the model sees the turns before the question only. It becomes the end of the conversation's"
+                    + " active path when it ends. The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400"
+                    + " MESSAGE_NOT_AN_ANSWER, 409 ANSWER_IN_PROGRESS and the settings errors.")
+    @ApiResponse(responseCode = "200", content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+            schema = @Schema(implementation = AnswerStream.class)))
+    @PostMapping(path = "/api/messages/{id}/regenerate", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    SseEmitter regenerate(@PathVariable UUID id, @RequestBody RegenerateBody body) {
+        return stream(answers.regenerate(id, body.settings()));
+    }
+
+    private SseEmitter stream(AnswerService.Pending pending) {
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
         executor.execute(() -> {
             // A comment frame now and then, so that a proxy does not drop the connection during the phases that send

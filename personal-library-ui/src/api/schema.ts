@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/conversations/{id}/active-leaf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Shows another path of the message tree
+         * @description The active leaf becomes the leaf the path through the given message ends in: the message itself when nothing follows it, else the newest follower at every fork below it. Choosing a sibling branch therefore brings back where that branch last ended. Returns the conversation with its new active leaf. 404 CONVERSATION_NOT_FOUND, MESSAGE_NOT_FOUND; 409 ANSWER_IN_PROGRESS.
+         */
+        put: operations["selectPath"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections/{id}/books/{bookId}": {
         parameters: {
             query?: never;
@@ -186,6 +206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/messages/{id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes another answer to the question an answer belongs to, and streams it
+         * @description The new answer is a sibling of the given one under the same question; the given one is kept. It starts from the settings that answer was made with, changed by the settings of the body, and the model sees the turns before the question only. It becomes the end of the conversation's active path when it ends. The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400 MESSAGE_NOT_AN_ANSWER, 409 ANSWER_IN_PROGRESS and the settings errors.
+         */
+        post: operations["regenerate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/maintenance/card-facets": {
         parameters: {
             query?: never;
@@ -214,8 +254,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The conversations, most recently used first
-         * @description At most 200, with the number of questions, the grounding mode and the scope kind they use.
+         * The conversations, most recently used first unless another order is asked for
+         * @description At most 200, with the number of questions (of every branch), the grounding mode, the scope kind and the newest question. `q` keeps the conversations that have that text in their title or in any question or answer of any branch, and `snippet` is the first message that holds it. `order`: RECENT (last used first, the default), CREATED (newest first), TITLE (A to Z).
          */
         get: operations["list_1"];
         put?: never;
@@ -1049,6 +1089,104 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SelectPath: {
+            /** Format: uuid */
+            messageId: string;
+        };
+        Conversation: {
+            /** Format: uuid */
+            id: string;
+            title?: string | null;
+            settings: components["schemas"]["ConversationSettings"];
+            /** Format: uuid */
+            activeLeafId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ConversationSettings: {
+            /** Format: int32 */
+            version?: number | null;
+            scope?: components["schemas"]["ScopeDocument"];
+            /** @enum {string|null} */
+            grounding?: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL" | null;
+            model?: components["schemas"]["ModelSelection"];
+            retrieval?: components["schemas"]["RetrievalSettings"];
+            relevanceFilter?: boolean | null;
+        };
+        ModelSelection: {
+            vendor?: string | null;
+            model?: string | null;
+            /** @enum {string|null} */
+            effort?: "LOW" | "MEDIUM" | "HIGH" | "XHIGH" | "MAX" | null;
+            /** Format: double */
+            temperature?: number | null;
+        };
+        Relevance: {
+            enabled?: boolean | null;
+            /** Format: double */
+            threshold?: number | null;
+            vendor?: string | null;
+            /** Format: int32 */
+            maxCandidates?: number | null;
+            /** Format: int32 */
+            minKept?: number | null;
+        };
+        RetrievalSettings: {
+            /** Format: int32 */
+            version?: number | null;
+            /** @enum {string|null} */
+            mode?: "HYBRID" | "VECTOR" | "FULL_TEXT" | null;
+            /** Format: int32 */
+            limit?: number | null;
+            /** Format: int32 */
+            candidates?: number | null;
+            /** Format: double */
+            vectorWeight?: number | null;
+            /** Format: double */
+            textWeight?: number | null;
+            /** Format: int32 */
+            rrfK?: number | null;
+            diversify?: boolean | null;
+            /** Format: int32 */
+            perBookMin?: number | null;
+            /** Format: int32 */
+            perBookMax?: number | null;
+            /** Format: int32 */
+            neighbours?: number | null;
+            /** Format: int32 */
+            maxMergedChunks?: number | null;
+            includeBibliography?: boolean | null;
+            includePublisherMatter?: boolean | null;
+            /** Format: double */
+            perBookFloor?: number | null;
+            relevance?: components["schemas"]["Relevance"];
+            rewriteQuery?: boolean | null;
+        };
+        ScopeDocument: {
+            /** Format: int32 */
+            version?: number | null;
+            /** @enum {string} */
+            kind: "LIBRARY" | "COLLECTION" | "SELECTED_BOOKS" | "BOOK" | "SECTION";
+            /** Format: uuid */
+            bookId?: string | null;
+            bookIds?: string[] | null;
+            /** Format: uuid */
+            collectionId?: string | null;
+            /** Format: uuid */
+            sectionId?: string | null;
+            locator?: components["schemas"]["SectionLocator"];
+        };
+        SectionLocator: {
+            /** @enum {string|null} */
+            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
+            path: string[];
+            /** Format: int32 */
+            occurrence: number;
+            /** Format: int64 */
+            textGeneration: number;
+        };
         MembershipRequest: {
             position?: string | null;
         };
@@ -1167,69 +1305,6 @@ export interface components {
             query: string;
             scope: components["schemas"]["ScopeDocument"];
             retrieval?: components["schemas"]["RetrievalSettings"];
-        };
-        Relevance: {
-            enabled?: boolean | null;
-            /** Format: double */
-            threshold?: number | null;
-            vendor?: string | null;
-            /** Format: int32 */
-            maxCandidates?: number | null;
-            /** Format: int32 */
-            minKept?: number | null;
-        };
-        RetrievalSettings: {
-            /** Format: int32 */
-            version?: number | null;
-            /** @enum {string|null} */
-            mode?: "HYBRID" | "VECTOR" | "FULL_TEXT" | null;
-            /** Format: int32 */
-            limit?: number | null;
-            /** Format: int32 */
-            candidates?: number | null;
-            /** Format: double */
-            vectorWeight?: number | null;
-            /** Format: double */
-            textWeight?: number | null;
-            /** Format: int32 */
-            rrfK?: number | null;
-            diversify?: boolean | null;
-            /** Format: int32 */
-            perBookMin?: number | null;
-            /** Format: int32 */
-            perBookMax?: number | null;
-            /** Format: int32 */
-            neighbours?: number | null;
-            /** Format: int32 */
-            maxMergedChunks?: number | null;
-            includeBibliography?: boolean | null;
-            includePublisherMatter?: boolean | null;
-            /** Format: double */
-            perBookFloor?: number | null;
-            relevance?: components["schemas"]["Relevance"];
-        };
-        ScopeDocument: {
-            /** Format: int32 */
-            version?: number | null;
-            /** @enum {string} */
-            kind: "LIBRARY" | "COLLECTION" | "SELECTED_BOOKS" | "BOOK" | "SECTION";
-            /** Format: uuid */
-            bookId?: string | null;
-            bookIds?: string[] | null;
-            /** Format: uuid */
-            collectionId?: string | null;
-            /** Format: uuid */
-            sectionId?: string | null;
-            locator?: components["schemas"]["SectionLocator"];
-        };
-        SectionLocator: {
-            /** @enum {string|null} */
-            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
-            path: string[];
-            /** Format: int32 */
-            occurrence: number;
-            /** Format: int64 */
-            textGeneration: number;
         };
         BookRef: {
             /** Format: uuid */
@@ -1464,50 +1539,7 @@ export interface components {
             errorCode?: string | null;
             error?: string | null;
         };
-        RebuildResponse: {
-            /** Format: int32 */
-            rebuilt: number;
-        };
-        ConversationSettings: {
-            /** Format: int32 */
-            version?: number | null;
-            scope?: components["schemas"]["ScopeDocument"];
-            /** @enum {string|null} */
-            grounding?: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL" | null;
-            model?: components["schemas"]["ModelSelection"];
-            retrieval?: components["schemas"]["RetrievalSettings"];
-            relevanceFilter?: boolean | null;
-        };
-        CreateConversation: {
-            title?: string | null;
-            settings?: components["schemas"]["ConversationSettings"];
-        };
-        ModelSelection: {
-            vendor?: string | null;
-            model?: string | null;
-            /** @enum {string|null} */
-            effort?: "LOW" | "MEDIUM" | "HIGH" | "XHIGH" | "MAX" | null;
-            /** Format: double */
-            temperature?: number | null;
-        };
-        Conversation: {
-            /** Format: uuid */
-            id: string;
-            title?: string | null;
-            settings: components["schemas"]["ConversationSettings"];
-            /** Format: uuid */
-            activeLeafId?: string | null;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        AskBody: {
-            /** Format: uuid */
-            parentId?: string | null;
-            text: string;
-            /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | null;
+        RegenerateBody: {
             settings?: components["schemas"]["ConversationSettings"];
         };
         AnswerReport: {
@@ -1705,6 +1737,23 @@ export interface components {
             reason: string;
             /** Format: double */
             probability?: number | null;
+        };
+        RebuildResponse: {
+            /** Format: int32 */
+            rebuilt: number;
+        };
+        CreateConversation: {
+            title?: string | null;
+            settings?: components["schemas"]["ConversationSettings"];
+        };
+        AskBody: {
+            /** Format: uuid */
+            parentId?: string | null;
+            atRoot?: boolean | null;
+            text: string;
+            /** @enum {string|null} */
+            intent?: "ANSWER" | "EXPLAIN" | null;
+            settings?: components["schemas"]["ConversationSettings"];
         };
         CollectionCreate: {
             name: string;
@@ -2123,6 +2172,8 @@ export interface components {
             questions: number;
             grounding?: string | null;
             scopeKind?: string | null;
+            lastQuestion?: string | null;
+            snippet?: string | null;
         };
         AnswerSnapshot: {
             /** Format: uuid */
@@ -2179,6 +2230,9 @@ export interface components {
             };
             search?: components["schemas"]["SearchQuery"];
             answer?: components["schemas"]["AnswerSnapshot"];
+            settings?: components["schemas"]["ConversationSettings"];
+            /** Format: uuid */
+            regeneratedFrom?: string | null;
         };
         MessageView: {
             message: components["schemas"]["Message"];
@@ -2447,6 +2501,32 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    selectPath: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectPath"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+        };
+    };
     add: {
         parameters: {
             query?: never;
@@ -2786,6 +2866,32 @@ export interface operations {
             };
         };
     };
+    regenerate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AnswerStream"];
+                };
+            };
+        };
+    };
     rebuild: {
         parameters: {
             query?: {
@@ -2810,7 +2916,10 @@ export interface operations {
     };
     list_1: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string;
+                order?: "RECENT" | "CREATED" | "TITLE";
+            };
             header?: never;
             path?: never;
             cookie?: never;

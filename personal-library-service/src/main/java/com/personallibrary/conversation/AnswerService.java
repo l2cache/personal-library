@@ -12,6 +12,7 @@ import com.personallibrary.catalog.ExcerptPolicies;
 import com.personallibrary.conversation.internal.AnswerComposer;
 import com.personallibrary.conversation.internal.CitationHighlighter;
 import com.personallibrary.conversation.internal.ConversationStore;
+import com.personallibrary.conversation.internal.ConversationTitler;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.conversation.internal.ParsedAnswer;
 import com.personallibrary.conversation.internal.QueryCondenser;
@@ -55,7 +56,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * No database transaction is open while a model is called. A failure or a reader that went away ends the answer as
  * {@code FAILED} or {@code CANCELLED} with the text written so far; the question stays. An answer that is stored as
  * complete is final: nothing that happens afterwards (a reader that went away while the last events were sent) changes it.
- * The questions of one conversation are taken one at a time ({@code ANSWER_IN_PROGRESS}).
+ * The answers of one conversation are made one at a time ({@code ANSWER_IN_PROGRESS}), whatever branch they are on: the
+ * conversation has one active path, and an answer that ends moves it.
  */
 @Service
 public class AnswerService {
@@ -63,11 +65,19 @@ public class AnswerService {
     private static final Logger log = LoggerFactory.getLogger(AnswerService.class);
 
     /**
-     * @param parentId the message the question follows; null: the conversation's active leaf (or the root of an empty one)
+     * @param parentId the answer the question follows; null: the conversation's active leaf (or the root of an empty one).
+     *                 A question asked after an answer that already has a follow-up is a new branch
+     * @param atRoot   the question follows no message: it starts another first question of the conversation (a branch at
+     *                 the root). Not together with {@code parentId}
      * @param intent   null: {@code ANSWER}
      * @param settings overrides the conversation's settings for this question only; the conversation keeps its own
      */
-    public record Ask(UUID conversationId, UUID parentId, String text, Intent intent, ConversationSettings settings) {
+    public record Ask(UUID conversationId, UUID parentId, boolean atRoot, String text, Intent intent,
+            ConversationSettings settings) {
+
+        public Ask(UUID conversationId, UUID parentId, String text, Intent intent, ConversationSettings settings) {
+            this(conversationId, parentId, false, text, intent, settings);
+        }
     }
 
     public static final int MAX_QUESTION_CHARS = 20_000;
@@ -83,12 +93,14 @@ public class AnswerService {
     private final ExcerptPolicies excerptPolicies;
     private final QueryCondenser condenser;
     private final CitationHighlighter highlighter;
+    private final ConversationTitler titler;
     private final TransactionTemplate tx;
 
     AnswerService(ConversationStore store, ConversationService conversations, ScopeResolver scopes,
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
             AnswerComposer composer, ExcerptPolicies excerptPolicies, QueryCondenser condenser,
-            CitationHighlighter highlighter, TransactionTemplate tx) {
+            CitationHighlighter highlighter, ConversationTitler titler, TransactionTemplate tx) {
+        this.titler = titler;
         this.store = store;
         this.conversations = conversations;
         this.scopes = scopes;
@@ -146,6 +158,47 @@ public class AnswerService {
     }
 
     /**
+     * Makes another answer to the question that {@code answerId} answers, with the settings of that answer changed by
+     * {@code override} (what the override leaves out stays as that answer had it, so the two answers differ only in what
+     * the owner changed). The new answer is a sibling of the old one under the same question, the old one is kept, and
+     * the new one becomes the end of the conversation's active path when it ends. The model sees the same earlier turns
+     * the first answer saw: the path to the question, not what came after it.
+     *
+     * @throws ApiException {@code MESSAGE_NOT_FOUND} (404), {@code MESSAGE_NOT_AN_ANSWER} (400), {@code ANSWER_IN_PROGRESS}
+     *                      (409), {@code CONVERSATION_SETTINGS_CORRUPT} (500) and the validation errors of the settings
+     */
+    public Pending regenerate(UUID answerId, ConversationSettings override) {
+        Message target = store.findMessage(answerId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                "MESSAGE_NOT_FOUND", "No such message"));
+        if (target.role() != Message.Role.ASSISTANT || target.parentId() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "MESSAGE_NOT_AN_ANSWER", "Only an answer can be made again");
+        }
+        return tx.execute(status -> prepareRegeneration(target, override));
+    }
+
+    private Run prepareRegeneration(Message target, ConversationSettings override) {
+        if (!store.lock(target.conversationId())) {
+            throw ConversationService.notFound();
+        }
+        Conversation conversation = conversations.get(target.conversationId());
+        refuseWhileAnswering(conversation);
+        Message question = store.findMessage(target.parentId()).orElseThrow(() -> new ApiException(
+                HttpStatus.NOT_FOUND, "MESSAGE_NOT_FOUND", "The question of this answer is gone"));
+        ConversationSettings base = target.snapshot() != null && target.snapshot().settings() != null
+                ? target.snapshot().settings() : conversation.settings();
+        ConversationSettings settings = conversations.normalise(base.merge(override));
+        Intent intent = question.intent() == null ? Intent.ANSWER : question.intent();
+        return open(conversation, question.parentId(), question.id(), question.content(), intent, settings, target.id());
+    }
+
+    private void refuseWhileAnswering(Conversation conversation) {
+        if (store.hasStreamingAnswer(conversation.id())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ANSWER_IN_PROGRESS",
+                    "This conversation is still answering the previous question");
+        }
+    }
+
+    /**
      * Everything that decides what the question is asked with, in one transaction that holds the conversation: the
      * parent, the busy check, the settings and the scope are read after the lock, so two questions cannot follow the same
      * message and a change of settings cannot slip in between.
@@ -155,45 +208,68 @@ public class AnswerService {
             throw ConversationService.notFound();
         }
         Conversation conversation = conversations.get(ask.conversationId());
-        if (store.hasStreamingAnswer(conversation.id())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ANSWER_IN_PROGRESS",
-                    "This conversation is still answering the previous question");
-        }
-        UUID parent = parent(conversation, ask.parentId());
+        refuseWhileAnswering(conversation);
+        UUID parent = parent(conversation, ask);
         ConversationSettings settings = conversations.normalise(conversation.settings().merge(ask.settings()));
         Intent intent = ask.intent() == null ? Intent.ANSWER : ask.intent();
+        return open(conversation, parent, null, question, intent, settings, null);
+    }
+
+    /**
+     * Stores what the answer needs: the question (unless it exists, as in a regeneration) and an empty answer with the
+     * snapshot. {@code parent} is the message the question follows; the earlier turns the model sees are the path to it.
+     */
+    private Run open(Conversation conversation, UUID parent, UUID existingQuestion, String question, Intent intent,
+            ConversationSettings settings, UUID regeneratedFrom) {
         ModelSelections.Applied model = models.apply(settings.model(), intent.promptId());
         RetrievalSettings retrieval = AnswerComposer.retrieval(settings);
         ScopeResolution resolution = scopes.resolve(SourceScope.of(settings.scope()));
 
-        UUID questionId = UuidV7.generate();
+        UUID questionId = existingQuestion != null ? existingQuestion : UuidV7.generate();
         UUID answerId = UuidV7.generate();
         while (answerId.toString().compareTo(questionId.toString()) <= 0) {
             answerId = UuidV7.generate(); // inside one millisecond the ids need not rise: the answer must follow its question
         }
         UUID trace = UuidV7.generate();
         List<Map<String, Object>> history = composer.history(store.messages(conversation.id()), parent);
+        boolean condensing = !history.isEmpty() && retrieval.rewriteQuery();
         MessageSnapshot snapshot = new MessageSnapshot(MessageSnapshot.CURRENT_VERSION, intent, settings.grounding(),
                 MessageSnapshot.ScopeSnapshot.of(resolution), model.snapshot(), retrieval.effective(),
-                composer.promptVersions(intent, settings, !history.isEmpty()), null, null);
-        store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
-                Message.Status.COMPLETE, null, trace);
+                composer.promptVersions(intent, settings, condensing), null, null, settings, regeneratedFrom);
+        if (existingQuestion == null) {
+            store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
+                    Message.Status.COMPLETE, null, trace);
+        }
         store.insertMessage(answerId, conversation.id(), questionId, Message.Role.ASSISTANT, null, null, "",
                 Message.Status.STREAMING, snapshot, trace);
-        store.asked(conversation.id(), AnswerComposer.titleOf(question));
+        if (existingQuestion == null) {
+            store.asked(conversation.id(), AnswerComposer.titleOf(question));
+        } else {
+            store.touch(conversation.id());
+        }
         return new Run(conversation.id(), questionId, answerId, trace, question, intent, settings, retrieval, model,
                 resolution, snapshot, history);
     }
 
-    private UUID parent(Conversation conversation, UUID requested) {
-        if (requested == null) {
+    private UUID parent(Conversation conversation, Ask ask) {
+        if (ask.atRoot()) {
+            if (ask.parentId() != null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "PARENT_CONFLICT",
+                        "A question is either after an answer (parentId) or at the root (atRoot), not both");
+            }
+            return null;
+        }
+        if (ask.parentId() == null) {
             return conversation.activeLeafId();
         }
-        Optional<Message> found = store.findMessage(requested);
+        Optional<Message> found = store.findMessage(ask.parentId());
         if (found.isEmpty() || !found.get().conversationId().equals(conversation.id())) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PARENT_NOT_FOUND", "No such message in this conversation");
         }
-        return requested;
+        if (found.get().role() != Message.Role.ASSISTANT) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PARENT_INVALID", "A question follows an answer");
+        }
+        return ask.parentId();
     }
 
     /** One question being answered: its state and the steps. */
@@ -285,10 +361,11 @@ public class AnswerService {
                     throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SCOPE_UNUSABLE", problem);
                 }
             } else {
-                if (!history.isEmpty()) {
+                boolean rewrite = retrieval.rewriteQuery();
+                if (rewrite && !history.isEmpty()) {
                     emit(new AnswerEvent.Status("CONDENSING"));
                 }
-                search = condenser.condense(question, history, context("answer.condense", null));
+                search = condenser.condense(question, rewrite ? history : List.of(), context("answer.condense", null));
                 emit(new AnswerEvent.Status("RETRIEVING"));
                 RetrievalResult result = retriever.retrieve(search.used(), resolution, retrieval,
                         context("answer.retrieve", null));
@@ -446,6 +523,8 @@ public class AnswerService {
             } catch (RuntimeException e) {
                 log.debug("Answer {} is complete; the reader did not receive all of its last events", answerId);
             }
+            // After the events: the owner already has the answer; the title follows when the first one is complete.
+            titler.titleAfterFirstAnswer(conversationId, question, answer.text(), trace, answerId);
         }
 
         /**
