@@ -20,7 +20,7 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
 
 - Routes: each feature exports a `Feature` (routes and nav items) from `features/<area>/routes.tsx`; `app/routes.tsx`
   lists them. `/` is the library (`features/library/LibraryPage.tsx`), `/books/:bookId/read?page=N` is the reader
-  (`features/reader/routes.tsx`, see [features/reader.md](features/reader.md)), `/system/llm-calls` and `/settings`
+  (`features/reader/routes.tsx`, see [features/reader.md](features/reader.md)), `/search` is "Search inside books" (`features/search/routes.tsx`, see [features/passage-search.md](features/passage-search.md)), `/system/llm-calls` and `/settings`
   are described in [features/system-llm-calls.md](features/system-llm-calls.md); any other path renders
   `NotFoundPage`. The app opens
   directly into the library; there is no sign-in.

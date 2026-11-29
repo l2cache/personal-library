@@ -5,6 +5,7 @@ import { contentsBookPageSection } from '../contents/bookPageSection'
 import { organizationBookPageSection } from '../organization/bookPageSection'
 import { processingBookPageSection } from '../processing/bookPageSection'
 import { readerBookPageSection } from '../reader/bookPageSection'
+import { searchBookPageSection } from '../search/bookPageSection'
 
 /** A piece of the book page contributed by a feature. */
 export interface BookPageSection {
@@ -20,6 +21,7 @@ export interface BookPageSection {
  */
 export const bookPageSections: BookPageSection[] = [
   readerBookPageSection,
+  searchBookPageSection,
   organizationBookPageSection,
   contentsBookPageSection,
   processingBookPageSection,

@@ -4,6 +4,7 @@ import { collectionsFeature } from '../features/collections/routes'
 import { libraryFeature } from '../features/library/routes'
 import { organizationFeature } from '../features/organization/routes'
 import { readerFeature } from '../features/reader/routes'
+import { searchFeature } from '../features/search/routes'
 import { llmCallsFeature } from '../features/system/routes'
 import { settingsFeature } from '../features/settings/routes'
 
@@ -32,6 +33,7 @@ const features: Feature[] = [
   collectionsFeature,
   bookFeature,
   readerFeature,
+  searchFeature,
   llmCallsFeature,
   settingsFeature,
 ]

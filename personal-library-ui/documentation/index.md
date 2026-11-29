@@ -13,6 +13,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/collections.md](features/collections.md) | Changing the sidebar collections, the add-to-collection menu, saving a search as a smart collection or the collection page |
 | [features/book-page.md](features/book-page.md) | Changing the book page (`/books/:bookId`), the metadata form, or adding a section to the page from another feature |
 | [features/reader.md](features/reader.md) | Changing the reader (`/books/:bookId/read`), pdf.js loading and Range streaming, the page indicator, outline, or the highlight overlay |
+| [features/passage-search.md](features/passage-search.md) | Changing the search page (`/search`), the reusable `ScopePicker`, the scope resolution summary or the passage results |
 | [shared/readiness.md](shared/readiness.md) | Changing `ReadinessBadge`: what the badge says about a book, in which cases "Ready for questions" shows, and the embedding-space line |
 | [features/book-processing.md](features/book-processing.md) | Changing the Processing panel on the book page, its polling, the readiness badge texts or the stage display names |
 | [testing/e2e.md](testing/e2e.md) | Writing or running a Playwright spec; the e2e data conventions (unique data, specs that need an empty library) |

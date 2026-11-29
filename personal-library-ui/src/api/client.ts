@@ -53,6 +53,15 @@ export type PromptRevisionInfo = components['schemas']['PromptRevisionInfo']
 export type LlmCallPage = components['schemas']['LlmCallPage']
 export type LlmCallSummary = components['schemas']['LlmCallSummary']
 export type LlmCallDetail = components['schemas']['LlmCallDetail']
+/** Which books a question may consult, as stored and sent (`kind` says which other components count). */
+export type ScopeDocument = components['schemas']['ScopeDocument']
+export type ScopeKind = ScopeDocument['kind']
+/** What a scope means now: the books consulted, the section span, everything left out and why. */
+export type ScopeResolution = components['schemas']['ScopeResolutionResponse']
+export type RetrievalSettings = components['schemas']['RetrievalSettings']
+export type PassageSearchRequest = components['schemas']['PassageSearchRequest']
+export type PassageSearchResult = components['schemas']['PassageSearchResponse']
+export type FoundPassage = components['schemas']['FoundPassage']
 
 /**
  * What the owner can supply with an upload besides the file (the JSON part `metadata`); empty values are not sent.
@@ -287,6 +296,10 @@ export const api = {
     sendJson<ProcessingState>('POST', `/api/books/${id}/indexing`, { mode }),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   sections: (id: string) => getJson<SectionList>(`/api/books/${id}/sections`),
+  resolveScope: (scope: ScopeDocument) => postJson<ScopeResolution>('/api/scopes/resolve', scope),
+  searchPassages: (request: PassageSearchRequest) =>
+    postJson<PassageSearchResult>('/api/search/passages', request),
+  searchDefaults: () => getJson<RetrievalSettings>('/api/search/defaults'),
   uploadBook,
   /** `version` is the version of the book the correction is based on; the service refuses it when the book moved on. */
   updateBook: (id: string, patch: BookPatch, version?: number) =>

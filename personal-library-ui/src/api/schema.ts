@@ -106,6 +106,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Passages of the books that bear on a query, inside a scope
+         * @description Hybrid search in the active embedding space: the query is embedded as a query, the scope is resolved now, results are diversified across books, optionally filtered by relevance, and carry their place in the book. Outcome SCOPE_UNUSABLE (200) when nothing can be searched; 400 QUERY_EMPTY, QUERY_TOO_LONG, SCOPE_INVALID, RETRIEVAL_SETTINGS_INVALID.
+         */
+        post: operations["search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scopes/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a question with this scope will consult
+         * @description Resolves the scope now: the books (collections are evaluated at this moment), the section span, and every book that is left out with the reason. 200 also when the scope cannot be used (usable false, problem says why). The returned scope is the one to store; a section scope is completed with the section's locator. 400 SCOPE_INVALID for a malformed scope.
+         */
+        post: operations["resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/models/test": {
         parameters: {
             query?: never;
@@ -497,6 +537,23 @@ export interface paths {
             cookie?: never;
         };
         get: operations["info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The default retrieval settings */
+        get: operations["defaults"];
         put?: never;
         post?: never;
         delete?: never;
@@ -948,6 +1005,263 @@ export interface components {
             origin: "USER" | "MODEL";
             /** Format: int64 */
             bookCount: number;
+        };
+        PassageSearchRequest: {
+            query: string;
+            scope: components["schemas"]["ScopeDocument"];
+            retrieval?: components["schemas"]["RetrievalSettings"];
+        };
+        Relevance: {
+            enabled?: boolean | null;
+            /** Format: double */
+            threshold?: number | null;
+            vendor?: string | null;
+            /** Format: int32 */
+            maxCandidates?: number | null;
+            /** Format: int32 */
+            minKept?: number | null;
+        };
+        RetrievalSettings: {
+            /** Format: int32 */
+            version?: number | null;
+            /** @enum {string|null} */
+            mode?: "HYBRID" | "VECTOR" | "FULL_TEXT" | null;
+            /** Format: int32 */
+            limit?: number | null;
+            /** Format: int32 */
+            candidates?: number | null;
+            /** Format: double */
+            vectorWeight?: number | null;
+            /** Format: double */
+            textWeight?: number | null;
+            /** Format: int32 */
+            rrfK?: number | null;
+            diversify?: boolean | null;
+            /** Format: int32 */
+            perBookMin?: number | null;
+            /** Format: int32 */
+            perBookMax?: number | null;
+            /** Format: int32 */
+            neighbours?: number | null;
+            /** Format: int32 */
+            maxMergedChunks?: number | null;
+            includeBibliography?: boolean | null;
+            relevance?: components["schemas"]["Relevance"];
+        };
+        ScopeDocument: {
+            /** Format: int32 */
+            version?: number | null;
+            /** @enum {string} */
+            kind: "LIBRARY" | "COLLECTION" | "SELECTED_BOOKS" | "BOOK" | "SECTION";
+            /** Format: uuid */
+            bookId?: string | null;
+            bookIds?: string[] | null;
+            /** Format: uuid */
+            collectionId?: string | null;
+            /** Format: uuid */
+            sectionId?: string | null;
+            locator?: components["schemas"]["SectionLocator"];
+        };
+        SectionLocator: {
+            /** @enum {string|null} */
+            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            path: string[];
+            /** Format: int32 */
+            occurrence: number;
+            /** Format: int64 */
+            textGeneration: number;
+        };
+        BookRef: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            edition?: string | null;
+        };
+        CollectionInfo: {
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+            state: string;
+        };
+        ConsultedBook: {
+            /** Format: uuid */
+            bookId: string;
+            title: string;
+            authors: string[];
+        };
+        Dropped: {
+            /** Format: uuid */
+            chunkId: string;
+            /** Format: uuid */
+            bookId: string;
+            bookTitle: string;
+            headingPath: string;
+            excerpt: string;
+            /** Format: double */
+            probability?: number | null;
+        };
+        Exclusion: {
+            /** Format: uuid */
+            bookId: string;
+            title?: string | null;
+            /** @enum {string} */
+            reason: "NOT_IN_LIBRARY" | "INDEXING_IN_PROGRESS" | "INDEXING_FAILED" | "NO_TEXT_LAYER" | "NOT_EMBEDDED_IN_SPACE" | "NOTHING_TO_INDEX" | "PASSAGES_OUTDATED";
+            detail: string;
+        };
+        FoundPassage: {
+            /** Format: int32 */
+            rank: number;
+            /** Format: uuid */
+            chunkId: string;
+            chunkIds: string[];
+            /** Format: int32 */
+            hitChunks: number;
+            book: components["schemas"]["BookRef"];
+            place: components["schemas"]["Place"];
+            text: string;
+            /** Format: int64 */
+            charStart: number;
+            /** Format: int64 */
+            coreStart: number;
+            /** Format: int64 */
+            charEnd: number;
+            /** Format: int64 */
+            textGeneration: number;
+            /** Format: int32 */
+            pdfPageStart: number;
+            /** Format: int32 */
+            pdfPageEnd: number;
+            printedPageStart?: string | null;
+            printedPageEnd?: string | null;
+            /** Format: double */
+            score: number;
+            /** Format: double */
+            vectorScore?: number | null;
+            /** Format: double */
+            textScore?: number | null;
+            /** Format: int32 */
+            vectorRank?: number | null;
+            /** Format: int32 */
+            textRank?: number | null;
+            relevance?: components["schemas"]["RelevanceVerdict"];
+            gaps: ("NO_PRINTED_PAGE" | "NO_EDITION" | "NO_AUTHOR" | "NO_CHAPTER" | "SECTION_KINDS_UNKNOWN")[];
+        };
+        PassageSearchResponse: {
+            /** @enum {string} */
+            outcome: "FOUND" | "NO_MATCHES" | "SCOPE_UNUSABLE";
+            query: string;
+            scope: components["schemas"]["ScopeResolutionResponse"];
+            settings: components["schemas"]["RetrievalSettings"];
+            passages: components["schemas"]["FoundPassage"][];
+            dropped: components["schemas"]["Dropped"][];
+            stats: components["schemas"]["Stats"];
+            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
+        };
+        Place: {
+            /** Format: uuid */
+            sectionId: string;
+            sectionTitle: string;
+            /** @enum {string|null} */
+            sectionKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            chapterTitle?: string | null;
+            /** @enum {string|null} */
+            chapterKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            headingPath: string;
+            trail: components["schemas"]["Step"][];
+        };
+        Problem: {
+            /** @enum {string} */
+            code: "SCOPE_UNREADABLE" | "COLLECTION_NOT_FOUND" | "COLLECTION_NEEDS_ATTENTION" | "COLLECTION_UNREADABLE" | "COLLECTION_EMPTY" | "BOOK_NOT_FOUND" | "SECTION_NOT_FOUND" | "SECTION_TREE_UNAVAILABLE" | "SECTION_NOT_PLACED" | "SECTION_NOT_SEARCHABLE" | "NO_READY_BOOKS" | "LIBRARY_EMPTY";
+            message: string;
+        };
+        RelevanceVerdict: {
+            /** Format: double */
+            probability: number;
+            relevant: boolean;
+            keptAnyway: boolean;
+        };
+        ScopeResolutionResponse: {
+            scope?: components["schemas"]["ScopeDocument"];
+            spaceKey: string;
+            /** Format: date-time */
+            resolvedAt: string;
+            usable: boolean;
+            problem?: components["schemas"]["Problem"];
+            books: components["schemas"]["ConsultedBook"][];
+            /** Format: int32 */
+            bookCount: number;
+            excluded: components["schemas"]["Exclusion"][];
+            /** Format: int32 */
+            excludedCount: number;
+            section?: components["schemas"]["SectionSpan"];
+            collection?: components["schemas"]["CollectionInfo"];
+        };
+        SectionSpan: {
+            /** Format: uuid */
+            bookId: string;
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            /** @enum {string} */
+            kind: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER";
+            /** Format: int32 */
+            level: number;
+            headingPath: string[];
+            /** Format: int64 */
+            textGeneration: number;
+            /** Format: int64 */
+            charStart: number;
+            /** Format: int64 */
+            charEnd: number;
+            /** Format: int32 */
+            pdfPageStart?: number | null;
+            /** Format: int32 */
+            pdfPageEnd?: number | null;
+            printedPageLabel?: string | null;
+            /** @enum {string} */
+            reboundBy: "ID" | "HEADING_PATH";
+        };
+        Stats: {
+            /** Format: uuid */
+            traceId: string;
+            /** Format: int32 */
+            vectorCandidates: number;
+            /** Format: int32 */
+            textCandidates: number;
+            /** Format: int32 */
+            pooled: number;
+            /** Format: int32 */
+            probedBooks: number;
+            /** Format: int32 */
+            judged: number;
+            /** Format: int32 */
+            memoised: number;
+            /** Format: uuid */
+            embeddingCallId?: string | null;
+            /** Format: int32 */
+            embeddingTokens?: number | null;
+            decisionCallIds: string[];
+            relevanceModel?: string | null;
+            /** Format: int64 */
+            resolveMs: number;
+            /** Format: int64 */
+            embedMs: number;
+            /** Format: int64 */
+            searchMs: number;
+            /** Format: int64 */
+            filterMs: number;
+            /** Format: int64 */
+            expandMs: number;
+            /** Format: int64 */
+            totalMs: number;
+        };
+        Step: {
+            title: string;
+            /** @enum {string|null} */
+            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            /** Format: int32 */
+            level: number;
         };
         ModelTestRequest: {
             role?: string | null;
@@ -1806,6 +2120,54 @@ export interface operations {
             };
         };
     };
+    search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassageSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassageSearchResponse"];
+                };
+            };
+        };
+    };
+    resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeDocument"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeResolutionResponse"];
+                };
+            };
+        };
+    };
     test: {
         parameters: {
             query?: never;
@@ -2578,6 +2940,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+        };
+    };
+    defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetrievalSettings"];
                 };
             };
         };
