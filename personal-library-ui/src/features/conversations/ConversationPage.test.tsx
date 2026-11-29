@@ -16,6 +16,7 @@ import {
   report,
   sseResponse,
 } from './fixtures'
+import { comparison, comparisonCitations } from './comparisonFixtures'
 import { renderRoutes } from './testRender'
 
 function common() {
@@ -70,6 +71,31 @@ describe('ConversationPage: a stored conversation', () => {
     expect(within(answers[1]!).getAllByTestId('citation-chip').map((c) => c.textContent)).toEqual(['1', '2'])
     expect(screen.queryByText(/Other branch/)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Aggregates' })).toBeInTheDocument()
+  })
+
+  it('shows the structure of a stored comparison, and says so when the stored structure cannot be read', async () => {
+    const compared = exchange('The root guards invariants.[P1]', comparisonCitations(), {
+      intent: 'COMPARE',
+      comparison: comparison(),
+    })
+    server.use(http.get('/api/conversations/conv-1', () => HttpResponse.json(detail(compared))))
+    renderConversation('conv-1')
+
+    expect(await screen.findByTestId('comparison-view')).toBeInTheDocument()
+    expect(screen.queryByTestId('comparison-unreadable')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the text and tells the owner when a stored comparison could not be read', async () => {
+    const unreadable = exchange('The root guards invariants.', [], {
+      intent: 'COMPARE',
+      comparisonProblem: 'UNREADABLE',
+    })
+    server.use(http.get('/api/conversations/conv-1', () => HttpResponse.json(detail(unreadable))))
+    renderConversation('conv-1')
+
+    expect(await screen.findByTestId('comparison-unreadable')).toHaveTextContent('could not be read')
+    expect(screen.queryByTestId('comparison-view')).not.toBeInTheDocument()
+    expect(screen.getByTestId('answer-body')).toHaveTextContent('The root guards invariants.')
   })
 
   it('shows unsupported claims, a failed support check, and the details of the report and the snapshot', async () => {

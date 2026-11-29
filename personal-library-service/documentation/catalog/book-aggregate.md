@@ -10,6 +10,8 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
   `FieldSource`, `IdentificationState`.
 - `catalog/Author` (table `author`), created through `AuthorDirectory`; repositories in `catalog/internal`. Tags are not
   part of the book: they belong to `organization` ([../organization/tags-categories.md](../organization/tags-categories.md)).
+- `catalog/AuthorUnits` - who counts as "the same author" when books are set side by side (the author unit of a book:
+  the set of its catalog authors); used by the comparison of authors ([../conversation/comparison.md](../conversation/comparison.md)).
 - `catalog/BookService` - reads (`view`, `get`, `cover`, `requireExists`) and metadata correction (`update`, `BookPatch`).
 - `catalog/BookCardProjector` - maintains the `book_card` table; `CatalogSearch` reads it
   ([catalog-search.md](catalog-search.md)).
@@ -40,7 +42,10 @@ The catalog's persistent model and its read side. Module `catalog`; conventions 
 - **Author** is identified by `normalized_name` (lower case; accents removed from Latin, Greek and Cyrillic letters only,
   combining marks of other scripts are kept; spaces and periods ignored, so "J.R.R. Tolkien" and "J. R. R. Tolkien" are
   one author); `display_name` is what is shown and `sort_name` is "Surname, Given". Two books by the same author share one
-  row.
+  row. The key is computed once, in `Author.normalize`, when an author is written (`AuthorDirectory`), and the unique
+  index on `author.normalized_name` is what makes "the same author" a database fact; `book_author` and
+  `book_card.author_ids` (gin-indexed) refer to authors by id, so no other module folds names itself. Name variants
+  ("V. Subramaniam", "Venkat Subramaniam", "Tolkien, J.R.R.") are different authors until the owner corrects the name.
 - **Cover images** are not part of the aggregate: table `book_image(id, book_id, kind COVER|THUMB, media_type, width,
   height, bytes)`, written at upload and never changed. They are durable data in PostgreSQL; the cache directory is not
   involved. The `id` is the strong ETag of the image.

@@ -19,7 +19,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param intentInputs the intent-specific inputs the message was made with (the problem of an {@code APPLY}, the language
  *                     of an explanation); null when the intent needs none
  * @param comparison   the structured result of a {@code COMPARE} answer, which belongs to this version of the answer; null
- *                     for every other message
+ *                     for every other message, and when the stored document cannot be read ({@code comparisonProblem})
+ * @param comparisonProblem {@code UNREADABLE} when a comparison is stored for the message but this version cannot read it
+ *                     (the text of the answer is still there); null otherwise
  */
 public record Message(UUID id, UUID conversationId, @Schema(nullable = true) UUID parentId, Role role,
         @Schema(nullable = true) Intent intent, @Schema(nullable = true) String intentSource, String content,
@@ -27,7 +29,10 @@ public record Message(UUID id, UUID conversationId, @Schema(nullable = true) UUI
         @Schema(nullable = true) AnswerReport report, Status status, @Schema(nullable = true) String errorCode,
         @Schema(nullable = true) String errorMessage, @Schema(nullable = true) UUID traceId, Instant createdAt,
         @Schema(nullable = true) Instant completedAt, @Schema(nullable = true) IntentInputs intentInputs,
-        @Schema(nullable = true) Comparison comparison) {
+        @Schema(nullable = true) Comparison comparison, @Schema(nullable = true) String comparisonProblem) {
+
+    /** {@code comparisonProblem} of a stored comparison that cannot be read. */
+    public static final String COMPARISON_UNREADABLE = "UNREADABLE";
 
     public enum Role { USER, ASSISTANT }
 

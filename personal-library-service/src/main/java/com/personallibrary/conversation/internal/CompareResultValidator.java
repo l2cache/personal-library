@@ -12,10 +12,11 @@ import java.util.Map;
 import java.util.Set;
 
 import com.personallibrary.conversation.Comparison;
-import com.personallibrary.conversation.Comparison.Category;
-import com.personallibrary.conversation.Comparison.DropReason;
-import com.personallibrary.conversation.Comparison.DroppedItem;
-import com.personallibrary.conversation.Comparison.Item;
+import com.personallibrary.conversation.Comparison.ItemCategory;
+import com.personallibrary.conversation.Comparison.ItemDropReason;
+import com.personallibrary.conversation.Comparison.ComparedDroppedItem;
+import com.personallibrary.conversation.Comparison.ComparedItem;
+import com.personallibrary.shared.TextFolding;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -56,8 +57,8 @@ final class CompareResultValidator {
      * @param items          by author key, then category, in the order the model wrote them
      * @param foreignRemoved labels removed from items because they belong to another author's books or to no passage
      */
-    record Validated(String topic, Comparison.TopicRelation relation, String note,
-            Map<String, Map<Category, List<Item>>> items, List<Proposal> proposals, List<DroppedItem> dropped,
+    record Validated(String topic, Comparison.ComparisonTopicRelation relation, String note,
+            Map<String, Map<ItemCategory, List<ComparedItem>>> items, List<Proposal> proposals, List<ComparedDroppedItem> dropped,
             int foreignRemoved, int overLimit, int malformedProposals, int proposalsOverLimit) {
     }
 
@@ -72,14 +73,14 @@ final class CompareResultValidator {
     static Validated validate(JsonMapper json, String modelJson, Map<String, String> labelOwner, Set<String> authors,
             int maxItems) {
         JsonNode root = json.readTree(modelJson);
-        Map<String, Map<Category, List<Item>>> items = new LinkedHashMap<>();
+        Map<String, Map<ItemCategory, List<ComparedItem>>> items = new LinkedHashMap<>();
         for (String key : authors) {
-            items.put(key, new EnumMap<>(Category.class));
-            for (Category c : Category.values()) {
+            items.put(key, new EnumMap<>(ItemCategory.class));
+            for (ItemCategory c : ItemCategory.values()) {
                 items.get(key).put(c, new ArrayList<>());
             }
         }
-        List<DroppedItem> dropped = new ArrayList<>();
+        List<ComparedDroppedItem> dropped = new ArrayList<>();
         Map<String, String> assigned = new HashMap<>(); // the model's item id to ours, first wins
         Map<String, Set<String>> seenText = new HashMap<>();
         int foreign = 0;
@@ -89,12 +90,12 @@ final class CompareResultValidator {
 
         for (JsonNode author : root.path("authors")) {
             String key = byUpper.get(author.path("author").asString("").strip().toUpperCase(Locale.ROOT));
-            for (Category category : Category.values()) {
+            for (ItemCategory category : ItemCategory.values()) {
                 for (JsonNode node : author.path(field(category))) {
                     String text = clean(node.path("text").asString(""), MAX_TEXT_CHARS);
                     List<String> written = labelsOf(node.path("labels"));
                     if (key == null || text.isEmpty()) {
-                        dropped.add(new DroppedItem(key, category, text, written, DropReason.INVALID));
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.INVALID));
                         continue;
                     }
                     List<String> own = new ArrayList<>();
@@ -106,23 +107,23 @@ final class CompareResultValidator {
                         }
                     }
                     if (own.isEmpty()) {
-                        dropped.add(new DroppedItem(key, category, text, written, DropReason.NO_OWN_CITATION));
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.NO_OWN_CITATION));
                         continue;
                     }
-                    if (!seenText.computeIfAbsent(key + category, k -> new HashSet<>()).add(CompareUnits.normalise(text))) {
+                    if (!seenText.computeIfAbsent(key + category, k -> new HashSet<>()).add(sameText(text))) {
                         continue;
                     }
-                    List<Item> list = items.get(key).get(category);
+                    List<ComparedItem> list = items.get(key).get(category);
                     if (list.size() >= maxItems) {
                         overLimit++;
-                        dropped.add(new DroppedItem(key, category, text, written, DropReason.OVER_LIMIT));
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.OVER_LIMIT));
                         continue;
                     }
                     String id = key + "." + prefix(category) + (list.size() + 1);
-                    String term = category == Category.DEFINITION && node.path("term").isString()
+                    String term = category == ItemCategory.DEFINITION && node.path("term").isString()
                             ? clean(node.path("term").asString(""), MAX_TERM_CHARS) : "";
-                    list.add(new Item(id, term.isEmpty() ? null : term, text, List.copyOf(new LinkedHashSet<>(own)),
-                            List.of(), Comparison.Support.NOT_CHECKED, null));
+                    list.add(new ComparedItem(id, term.isEmpty() ? null : term, text, List.copyOf(new LinkedHashSet<>(own)),
+                            List.of(), Comparison.ItemSupport.NOT_CHECKED, null));
                     String modelId = node.path("id").asString("").strip();
                     if (!modelId.isEmpty()) {
                         assigned.putIfAbsent(modelId, id);
@@ -147,8 +148,8 @@ final class CompareResultValidator {
             }
         }
         String relation = root.path("topicRelation").asString("");
-        Comparison.TopicRelation parsed = null;
-        for (Comparison.TopicRelation r : Comparison.TopicRelation.values()) {
+        Comparison.ComparisonTopicRelation parsed = null;
+        for (Comparison.ComparisonTopicRelation r : Comparison.ComparisonTopicRelation.values()) {
             if (r.name().equals(relation)) {
                 parsed = r;
             }
@@ -164,7 +165,7 @@ final class CompareResultValidator {
         return itemId.substring(0, itemId.indexOf('.'));
     }
 
-    static String field(Category category) {
+    static String field(ItemCategory category) {
         return switch (category) {
             case DEFINITION -> "definitions";
             case ASSUMPTION -> "assumptions";
@@ -173,7 +174,7 @@ final class CompareResultValidator {
         };
     }
 
-    static char prefix(Category category) {
+    static char prefix(ItemCategory category) {
         return switch (category) {
             case DEFINITION -> 'd';
             case ASSUMPTION -> 'a';
@@ -182,9 +183,9 @@ final class CompareResultValidator {
         };
     }
 
-    static Category categoryOf(String itemId) {
+    static ItemCategory categoryOf(String itemId) {
         char c = itemId.charAt(itemId.indexOf('.') + 1);
-        for (Category category : Category.values()) {
+        for (ItemCategory category : ItemCategory.values()) {
             if (prefix(category) == c) {
                 return category;
             }
@@ -212,5 +213,10 @@ final class CompareResultValidator {
         String plain = text.replaceAll("\\[\\s*[Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*\\s*\\]", "")
                 .replaceAll("(?i)" + CitationMarkerParser.TAG_REGEX, "");
         return Texts.cut(plain.replaceAll("\\s+", " ").strip(), max);
+    }
+
+    /** What makes two texts of one author and category the same statement: letters and digits, case and accents aside. */
+    private static String sameText(String text) {
+        return TextFolding.fold(text.replaceAll("[^\\p{L}\\p{N}]+", " ").strip());
     }
 }

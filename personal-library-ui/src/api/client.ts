@@ -95,9 +95,9 @@ export type ConversationDefaults = components['schemas']['ConversationDefaults']
 export type ExcerptPolicy = components['schemas']['ExcerptPolicyBody']['policy']
 export type SearchQuery = components['schemas']['SearchQuery']
 export type Comparison = components['schemas']['Comparison']
-export type ComparisonVoice = components['schemas']['Voice']
-export type ComparisonItem = components['schemas']['Item']
-export type ComparisonDisagreement = components['schemas']['ProposedDisagreement']
+export type ComparisonVoice = components['schemas']['ComparedVoice']
+export type ComparisonItem = components['schemas']['ComparedItem']
+export type ComparisonDisagreement = components['schemas']['ComparedDisagreement']
 
 /**
  * What the owner can supply with an upload besides the file (the JSON part `metadata`); empty values are not sent.

@@ -1,19 +1,25 @@
 package com.personallibrary.conversation.internal;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.personallibrary.conversation.Comparison;
-import com.personallibrary.conversation.Comparison.Category;
-import com.personallibrary.conversation.Comparison.Item;
+import com.personallibrary.conversation.Comparison.ComparedItem;
+import com.personallibrary.conversation.Comparison.ItemCategory;
 
 /**
- * The text of a comparison: Markdown with one line per item and {@code [Pn]} markers after it, stored as the content of the
- * answer. It is the form every other part of the conversation reads (the history a follow-up question sees, the search of
- * conversations, a reader that cannot show the structure), and the markers in it are what the citations of the answer are
- * made from, so the n-th marker of this text is citation n. The headings are English structure words; the items and the
- * names are in the language of the answer.
+ * The text of a comparison: Markdown with one line per statement and {@code [Pn]} markers after it, stored as the content of
+ * the answer. It is the form that the parts of the conversation which know nothing of the structure read (the history a
+ * follow-up question sees, the search of conversations and their snippets, the title), and the markers in it are what the
+ * citations of the answer are made from, so the n-th marker of this text is citation n.
+ *
+ * <p>The text carries no words of its own except where it must say that something is missing: the topic, the relation note
+ * and the statements are in the language of the answer, the headings are the names of the authors, the categories of a
+ * statement are not written (the structure holds them), and a statement that the claim check doubted is prefixed
+ * "(⚠ not supported by its passage)". The fixed English sentences are those of an outcome without a comparison
+ * ({@code NOTHING_FOUND}, {@code INCOMPLETE}). A snippet taken from the text therefore shows statements, not boilerplate.
  */
 final class ComparisonText {
 
@@ -24,35 +30,40 @@ final class ComparisonText {
     record Rendered(String text, List<MarkerRef> markers) {
     }
 
+    /** What a plain-text reader reads in front of a statement that the claim check doubted. */
+    static final String UNSUPPORTED_MARK = "(⚠ not supported by its passage) ";
+
+    private static final String NL = "\n";
+
     private ComparisonText() {
     }
 
     static Rendered render(Comparison c) {
         StringBuilder text = new StringBuilder();
         List<MarkerRef> markers = new ArrayList<>();
-        if (c.outcome() == Comparison.Outcome.NOTHING_FOUND) {
+        if (c.outcome() == Comparison.ComparisonOutcome.NOTHING_FOUND) {
             text.append("The selected sources contain nothing that bears on this question, so there is nothing to compare.");
-            appendAbsent(text, c);
             return new Rendered(text.toString(), markers);
         }
-        text.append("## ").append(c.topic() == null ? "Comparison" : c.topic()).append("\n\n");
-        if (c.relationNote() != null) {
-            text.append(c.relationNote()).append("\n\n");
+        text.append("## ").append(c.topic() == null ? "—" : c.topic()).append(NL).append(NL);
+        if (c.outcome() == Comparison.ComparisonOutcome.INCOMPLETE) {
+            text.append("No comparison could be made: fewer than two authors have statements that cite their own passages.")
+                    .append(NL).append(NL);
+        } else if (c.relationNote() != null) {
+            text.append(c.relationNote()).append(NL).append(NL);
         }
-        for (Comparison.Voice voice : c.authors()) {
-            text.append("### ").append(voice.name()).append("\n\n");
-            if (!voice.hasEvidence()) {
-                text.append("No relevant passage was found in the books of this author.\n\n");
+        for (Comparison.ComparedVoice voice : c.authors()) {
+            text.append("### ").append(voice.name()).append(NL).append(NL);
+            if (!voice.hasItems()) {
+                text.append("—").append(NL).append(NL);
                 continue;
             }
-            for (Category category : Category.values()) {
-                List<Item> items = voice.items(category);
-                if (items.isEmpty()) {
-                    continue;
-                }
-                text.append("#### ").append(heading(category)).append("\n\n");
-                for (Item item : items) {
+            for (ItemCategory category : ItemCategory.values()) {
+                for (ComparedItem item : voice.items(category)) {
                     text.append("- ");
+                    if (item.support() == Comparison.ItemSupport.UNSUPPORTED) {
+                        text.append(UNSUPPORTED_MARK);
+                    }
                     if (item.term() != null) {
                         text.append(item.term()).append(": ");
                     }
@@ -61,52 +72,21 @@ final class ComparisonText {
                         text.append('[').append(label).append(']');
                         markers.add(new MarkerRef(item.id(), label));
                     }
-                    text.append('\n');
+                    text.append(NL);
                 }
-                text.append('\n');
             }
+            text.append(NL);
         }
         if (!c.disagreements().isEmpty()) {
-            text.append("### Disagreements\n\n");
-            for (Comparison.ProposedDisagreement d : c.disagreements()) {
+            text.append("---").append(NL).append(NL);
+            for (Comparison.ComparedDisagreement d : c.disagreements()) {
                 text.append("- ").append(d.topic().isEmpty() ? "" : d.topic() + ": ")
-                        .append(terminated(d.summary().isEmpty() ? d.left().authorName() + " and " + d.right().authorName()
-                                : d.summary())).append('\n');
+                        .append(terminated(d.summary().isEmpty() ? d.left().authorName() + " / " + d.right().authorName()
+                                : d.summary())).append(NL);
             }
-            text.append('\n');
+            text.append(NL);
         }
-        appendAbsent(text, c);
         return new Rendered(text.toString().stripTrailing(), markers);
-    }
-
-    private static void appendAbsent(StringBuilder text, Comparison c) {
-        Comparison.Coverage coverage = c.coverage();
-        if (coverage.withoutEvidenceCount() > 0) {
-            text.append("\n\nNo relevant passage was found in the books of: ")
-                    .append(String.join("; ", coverage.withoutEvidence()));
-            if (coverage.withoutEvidenceCount() > coverage.withoutEvidence().size()) {
-                text.append("; and ").append(coverage.withoutEvidenceCount() - coverage.withoutEvidence().size())
-                        .append(" more");
-            }
-            text.append('.');
-        }
-        if (coverage.omittedCount() > 0) {
-            text.append("\n\nNot compared, because a comparison holds at most ").append(coverage.maxAuthors())
-                    .append(" authors: ").append(String.join("; ", coverage.omitted()));
-            if (coverage.omittedCount() > coverage.omitted().size()) {
-                text.append("; and ").append(coverage.omittedCount() - coverage.omitted().size()).append(" more");
-            }
-            text.append('.');
-        }
-    }
-
-    static String heading(Category category) {
-        return switch (category) {
-            case DEFINITION -> "Definitions";
-            case ASSUMPTION -> "Assumptions";
-            case LIMITATION -> "Limitations";
-            case POSITION -> "Positions";
-        };
     }
 
     /** The text ends in a sentence end, so that the marker after it cites this sentence. */
@@ -121,7 +101,7 @@ final class ComparisonText {
 
     /** Item ids to the ordinals of the citations made from the markers (marker n is citation n). */
     static Map<String, List<Integer>> ordinals(List<MarkerRef> markers) {
-        Map<String, List<Integer>> byItem = new java.util.LinkedHashMap<>();
+        Map<String, List<Integer>> byItem = new LinkedHashMap<>();
         for (int i = 0; i < markers.size(); i++) {
             byItem.computeIfAbsent(markers.get(i).itemId(), k -> new ArrayList<>()).add(i + 1);
         }

@@ -8,14 +8,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
+import com.personallibrary.catalog.AuthorUnits;
+import com.personallibrary.catalog.CatalogSearch;
 import com.personallibrary.conversation.AnswerReport;
 import com.personallibrary.conversation.Comparison;
-import com.personallibrary.conversation.Comparison.Category;
-import com.personallibrary.conversation.Comparison.Item;
-import com.personallibrary.conversation.Comparison.Support;
+import com.personallibrary.conversation.Comparison.ItemCategory;
+import com.personallibrary.conversation.Comparison.ComparedItem;
+import com.personallibrary.conversation.Comparison.ItemSupport;
 import com.personallibrary.conversation.GroundingMode;
 import com.personallibrary.conversation.UnsupportedClaim;
 import com.personallibrary.knowledge.PositionStances;
@@ -67,6 +71,9 @@ public class CompareService {
     /** Passages the search returns before they are shared out: enough for the authors of a large scope to compete. */
     static final int FETCH_LIMIT = 40;
     static final int FETCH_CANDIDATES = 120;
+    /** Books named in a column that has no passage. */
+    static final int MAX_BOOKS_OF_EMPTY_COLUMN = 20;
+    /** The retry asks for a shorter answer (the usual reason for a retry is an answer cut off at the output limit). */
     private static final int MAX_ITEMS_RETRY = 3;
 
     private final PassageRetriever retriever;
@@ -76,9 +83,12 @@ public class CompareService {
     private final AnswerComposer composer;
     private final PromptRepository prompts;
     private final JsonMapper json;
+    private final AuthorUnits authorUnits;
+    private final CatalogSearch catalog;
 
     CompareService(PassageRetriever retriever, GenerationGateway generation, ClaimSupport claims,
-            PositionStances stances, AnswerComposer composer, PromptRepository prompts, JsonMapper json) {
+            PositionStances stances, AnswerComposer composer, PromptRepository prompts, JsonMapper json,
+            AuthorUnits authorUnits, CatalogSearch catalog) {
         this.retriever = retriever;
         this.generation = generation;
         this.claims = claims;
@@ -86,6 +96,8 @@ public class CompareService {
         this.composer = composer;
         this.prompts = prompts;
         this.json = json;
+        this.authorUnits = authorUnits;
+        this.catalog = catalog;
     }
 
     /** One author as the comparison sees it: the key the model uses, its books and its passages. */
@@ -103,7 +115,7 @@ public class CompareService {
      * @param passages  the passages given to the model, labelled author by author
      */
     public record Gathered(RetrievalResult retrieval, RetrievalSettings ranWith, List<Voice> voices,
-            List<AnswerComposer.Labelled> passages, Comparison.Coverage coverage) {
+            List<AnswerComposer.Labelled> passages, Comparison.ComparisonCoverage coverage) {
     }
 
     /**
@@ -128,31 +140,26 @@ public class CompareService {
                 base.includePublisherMatter(), base.perBookFloor(), base.relevance(), base.rewriteQuery()).effective();
         RetrievalResult result = retriever.retrieve(query, resolution, ran, context);
 
-        List<CompareUnits.BookInfo> books = new ArrayList<>();
-        Set<UUID> seen = new LinkedHashSet<>();
-        for (var b : resolution.books()) {
-            if (seen.add(b.bookId())) {
-                books.add(new CompareUnits.BookInfo(b.bookId(), b.title(), b.authors()));
-            }
-        }
         // the relevance filter keeps a minimum of passages that it did not judge relevant: a comparison does not rest on them
         List<FoundPassage> relevant = result.passages().stream().filter(p -> p.relevance() == null
                 || p.relevance().status() != FoundPassage.RelevanceVerdict.Status.KEPT_ANYWAY).toList();
-        for (FoundPassage p : relevant) {
-            if (seen.add(p.book().id())) {
-                books.add(new CompareUnits.BookInfo(p.book().id(), p.book().title(), p.book().authors()));
-            }
-        }
-        List<CompareUnits.Unit> units = CompareUnits.of(books);
+        // the author units of every book the scope consults (not only the listed ones), in the order of the scope
+        List<AuthorUnits.Unit> units = authorUnits.unitsOf(resolution.bookIds());
         Map<UUID, String> unitOfBook = new HashMap<>();
-        units.forEach(u -> u.books().forEach(b -> unitOfBook.put(b.id(), u.identity())));
-        Map<String, CompareUnits.Unit> byIdentity = new LinkedHashMap<>();
-        units.forEach(u -> byIdentity.put(u.identity(), u));
+        Map<String, AuthorUnits.Unit> byKey = new LinkedHashMap<>();
+        for (AuthorUnits.Unit u : units) {
+            byKey.put(u.key(), u);
+            u.bookIds().forEach(id -> unitOfBook.put(id, u.key()));
+        }
 
         // the passages in the order the search ranked them; an author's first passage orders the authors
         Map<String, List<FoundPassage>> found = new LinkedHashMap<>();
         for (FoundPassage p : relevant) {
             String unit = unitOfBook.get(p.book().id());
+            if (unit == null) {
+                log.warn("A passage of book {} is outside the books the scope consults; it is not used", p.book().id());
+                continue;
+            }
             List<FoundPassage> list = found.computeIfAbsent(unit, k -> new ArrayList<>());
             if (list.size() < PASSAGES_PER_AUTHOR) {
                 list.add(p);
@@ -161,61 +168,89 @@ public class CompareService {
         List<String> withEvidence = new ArrayList<>(found.keySet());
         List<String> shown = new ArrayList<>(withEvidence.subList(0, Math.min(MAX_AUTHORS, withEvidence.size())));
         List<String> omitted = withEvidence.subList(shown.size(), withEvidence.size());
-        List<String> without = new ArrayList<>();
-        for (CompareUnits.Unit u : units) {
-            if (!found.containsKey(u.identity())) {
-                without.add(u.identity());
-            }
-        }
-        // the columns that are empty fill up the places the authors with passages leave, in the order of the scope
+        // the units that are empty fill up the places the authors with passages leave, in the order of the scope
         List<String> empty = new ArrayList<>();
-        for (String identity : without) {
+        List<String> notShown = new ArrayList<>();
+        for (AuthorUnits.Unit u : units) {
+            if (found.containsKey(u.key())) {
+                continue;
+            }
             if (shown.size() + empty.size() < MAX_AUTHORS) {
-                empty.add(identity);
+                empty.add(u.key());
+            } else {
+                notShown.add(u.key());
             }
         }
-        List<String> notShown = new ArrayList<>(without);
-        notShown.removeAll(empty);
+
+        // titles are needed for the books of the empty columns and for naming a unit without authors
+        Set<UUID> needTitles = new LinkedHashSet<>();
+        for (String key : empty) {
+            byKey.get(key).bookIds().stream().limit(MAX_BOOKS_OF_EMPTY_COLUMN).forEach(needTitles::add);
+        }
+        Stream.concat(omitted.stream().limit(Comparison.ComparisonCoverage.LISTED_NAMES),
+                        notShown.stream().limit(Comparison.ComparisonCoverage.LISTED_NAMES)).map(byKey::get).filter(u -> u.authorNames().isEmpty()).forEach(u -> needTitles.add(u.bookIds().get(0)));
+        for (String key : shown) {
+            AuthorUnits.Unit u = byKey.get(key);
+            if (u.authorNames().isEmpty()) {
+                needTitles.add(u.bookIds().get(0));
+            }
+        }
+        Map<UUID, String> titles = new HashMap<>();
+        found.values().forEach(l -> l.forEach(p -> titles.put(p.book().id(), p.book().title())));
+        Set<UUID> missing = new LinkedHashSet<>(needTitles);
+        missing.removeAll(titles.keySet());
+        catalog.citations(missing).forEach((id, book) -> titles.put(id, book.title()));
 
         List<Voice> voices = new ArrayList<>();
         List<AnswerComposer.Labelled> labelled = new ArrayList<>();
         int number = 0;
-        for (String identity : shown) {
-            CompareUnits.Unit unit = byIdentity.get(identity);
+        for (String key : shown) {
+            AuthorUnits.Unit unit = byKey.get(key);
             List<AnswerComposer.Labelled> passages = new ArrayList<>();
-            for (FoundPassage p : found.get(identity)) {
+            for (FoundPassage p : found.get(key)) {
                 passages.add(new AnswerComposer.Labelled("P" + (labelled.size() + passages.size() + 1), p));
             }
             labelled.addAll(passages);
-            voices.add(new Voice("A" + (++number), unit.name(), booksWith(unit, found.get(identity)), passages));
+            voices.add(new Voice("A" + (++number), nameOf(unit, titles), booksWith(unit, found.get(key)), passages));
         }
-        for (String identity : empty) {
-            CompareUnits.Unit unit = byIdentity.get(identity);
-            voices.add(new Voice("A" + (++number), unit.name(), unit.refs(), List.of()));
+        for (String key : empty) {
+            AuthorUnits.Unit unit = byKey.get(key);
+            voices.add(new Voice("A" + (++number), nameOf(unit, titles), unit.bookIds().stream()
+                    .limit(MAX_BOOKS_OF_EMPTY_COLUMN).map(id -> new Comparison.ComparedBook(id, titles.get(id))).toList(),
+                    List.of()));
         }
-        Comparison.Coverage coverage = new Comparison.Coverage(resolution.bookCount(), units.size(), MAX_AUTHORS,
-                PASSAGES_PER_AUTHOR, names(notShown, byIdentity), notShown.size(), names(omitted, byIdentity),
-                omitted.size());
+        Comparison.ComparisonCoverage coverage = new Comparison.ComparisonCoverage(resolution.bookCount(), units.size(),
+                MAX_AUTHORS, PASSAGES_PER_AUTHOR, names(notShown, byKey, titles), notShown.size(),
+                names(omitted, byKey, titles), omitted.size());
         return new Gathered(result, ran, List.copyOf(voices), List.copyOf(labelled), coverage);
     }
 
-    private static List<Comparison.ComparedBook> booksWith(CompareUnits.Unit unit, List<FoundPassage> passages) {
-        Set<UUID> ids = new LinkedHashSet<>();
-        passages.forEach(p -> ids.add(p.book().id()));
-        return unit.books().stream().filter(b -> ids.contains(b.id()))
-                .map(b -> new Comparison.ComparedBook(b.id(), b.title())).toList();
+    /** The authors of the unit as the catalog names them; the title of the book for a book without authors. */
+    private static String nameOf(AuthorUnits.Unit unit, Map<UUID, String> titles) {
+        if (unit.authorNames().isEmpty()) {
+            String title = titles.get(unit.bookIds().get(0));
+            return title == null ? "?" : title;
+        }
+        return String.join(", ", unit.authorNames());
     }
 
-    private static List<String> names(List<String> identities, Map<String, CompareUnits.Unit> byIdentity) {
-        return identities.stream().limit(Comparison.Coverage.LISTED_NAMES).map(i -> byIdentity.get(i).name()).toList();
+    private static List<Comparison.ComparedBook> booksWith(AuthorUnits.Unit unit, List<FoundPassage> passages) {
+        Map<UUID, String> byId = new LinkedHashMap<>();
+        passages.forEach(p -> byId.putIfAbsent(p.book().id(), p.book().title()));
+        return unit.bookIds().stream().filter(byId::containsKey)
+                .map(id -> new Comparison.ComparedBook(id, byId.get(id))).toList();
+    }
+
+    private static List<String> names(List<String> keys, Map<String, AuthorUnits.Unit> byKey, Map<UUID, String> titles) {
+        return keys.stream().limit(Comparison.ComparisonCoverage.LISTED_NAMES).map(k -> nameOf(byKey.get(k), titles)).toList();
     }
 
     /** The comparison of a search that found no passage of any author: nothing is generated. */
     public Made nothingFound(Gathered gathered, GroundingMode mode) {
-        List<Comparison.Voice> voices = gathered.voices().stream().map(v -> emptyVoice(v)).toList();
-        Comparison comparison = new Comparison(Comparison.CURRENT_VERSION, Comparison.Outcome.NOTHING_FOUND, null, null, null,
+        List<Comparison.ComparedVoice> voices = gathered.voices().stream().map(v -> emptyVoice(v)).toList();
+        Comparison comparison = new Comparison(Comparison.CURRENT_VERSION, Comparison.ComparisonOutcome.NOTHING_FOUND, null, null, null,
                 voices, List.of(), List.of(), List.of(), gathered.coverage(), checks(0, List.of(), 0,
-                        Comparison.CheckStatus.SKIPPED, 0, 0, false, 0, 0, null, 0, 0, 0, Comparison.CheckStatus.SKIPPED,
+                        Comparison.ComparisonCheckStatus.SKIPPED, 0, 0, false, 0, 0, null, 0, 0, 0, Comparison.ComparisonCheckStatus.SKIPPED,
                         null));
         ComparisonText.Rendered rendered = ComparisonText.render(comparison);
         ParsedAnswer answer = composer.parse(rendered.text(), Set.of(), mode);
@@ -224,21 +259,48 @@ public class CompareService {
         return new Made(comparison, answer, List.of(), support, null);
     }
 
-    private static Comparison.Voice emptyVoice(Voice v) {
-        return new Comparison.Voice(v.key(), v.name(), v.books(), 0, false, List.of(), List.of(), List.of(), List.of());
+    private static Comparison.ComparedVoice emptyVoice(Voice v) {
+        return new Comparison.ComparedVoice(v.key(), v.name(), v.books(), 0, false, List.of(), List.of(), List.of(), List.of());
+    }
+
+    /**
+     * The question as it is put to the model.
+     *
+     * @param history        the earlier turns of the conversation (the text of earlier answers has no citation markers)
+     * @param answerLanguage the language directive of the answer ({@code QuestionLanguage.directive})
+     * @param override       the model the owner chose for the answer; null for the default
+     */
+    public record Request(String question, List<Map<String, Object>> history, GroundingMode mode, String answerLanguage,
+            ModelOverride override) {
+    }
+
+    /**
+     * What the answer in progress offers the comparison.
+     *
+     * @param status  receives the phase that starts ({@code GENERATING}, {@code CHECKING}, {@code REPAIRING},
+     *                {@code VERIFYING})
+     * @param context the call context of a purpose
+     * @param child   the call context of a purpose and the call it follows
+     */
+    public record Calls(Consumer<String> status, Function<String, CallContext> context,
+            BiFunction<String, UUID, CallContext> child) {
     }
 
     /**
      * Asks the model for the comparison and checks it as described above.
      *
-     * @param status     receives the phase that starts ({@code GENERATING}, {@code CHECKING}, {@code REPAIRING}, {@code VERIFYING})
-     * @param context    the call context of a purpose and the call it follows (null for none)
      * @throws ApiException {@code COMPARISON_INVALID}: the model did not return a comparison that satisfies the schema in two
      *                      tries; the vendor's own failures pass through
      */
-    public Made compare(Gathered gathered, String question, List<Map<String, Object>> history, GroundingMode mode,
-            String answerLanguage, ModelOverride override, Consumer<String> status,
-            Function<String, CallContext> context, java.util.function.BiFunction<String, UUID, CallContext> childContext) {
+    public Made compare(Gathered gathered, Request request, Calls calls) {
+        String question = request.question();
+        List<Map<String, Object>> history = request.history();
+        GroundingMode mode = request.mode();
+        String answerLanguage = request.answerLanguage();
+        ModelOverride override = request.override();
+        Consumer<String> status = calls.status();
+        Function<String, CallContext> context = calls.context();
+        BiFunction<String, UUID, CallContext> childContext = calls.child();
         List<Voice> withEvidence = gathered.voices().stream().filter(Voice::hasEvidence).toList();
         Map<String, String> labelOwner = new HashMap<>();
         Map<String, AnswerComposer.Labelled> byLabel = new LinkedHashMap<>();
@@ -294,12 +356,12 @@ public class CompareService {
                         LinkedHashSet::new)), itemLimit);
 
         // items by author and category, mutable while they are checked
-        Map<String, Map<Category, List<Item>>> items = valid.items();
-        List<Comparison.DroppedItem> dropped = new ArrayList<>(valid.dropped());
+        Map<String, Map<ItemCategory, List<ComparedItem>>> items = valid.items();
+        List<Comparison.ComparedDroppedItem> dropped = new ArrayList<>(valid.dropped());
 
         // ----- the claim check (strict mode)
         AnswerReport.Support support = null;
-        Comparison.CheckStatus claimStatus = Comparison.CheckStatus.SKIPPED;
+        Comparison.ComparisonCheckStatus claimStatus = Comparison.ComparisonCheckStatus.SKIPPED;
         String claimReason = null;
         int checked = 0;
         int flaggedFirst = 0;
@@ -312,11 +374,11 @@ public class CompareService {
             ClaimSupport.ItemResult first = claims.checkItems(all, checkPassages,
                     childContext.apply("answer.support-check", generationCall));
             if (!first.ran()) {
-                claimStatus = Comparison.CheckStatus.UNAVAILABLE;
+                claimStatus = Comparison.ComparisonCheckStatus.UNAVAILABLE;
                 claimReason = first.reason();
                 support = new AnswerReport.Support(AnswerReport.SupportStatus.UNAVAILABLE, 0, 0, false, 0, first.reason());
             } else {
-                claimStatus = Comparison.CheckStatus.DONE;
+                claimStatus = Comparison.ComparisonCheckStatus.DONE;
                 checked = first.checked();
                 flaggedFirst = first.unsupported().size();
                 Map<String, Double> doubted = new LinkedHashMap<>(first.unsupported());
@@ -334,13 +396,13 @@ public class CompareService {
                     } else {
                         note = (note == null ? "" : note + "; ") + repair.failure() + "; the items are kept as first written, "
                                 + "with those that were flagged";
-                        claimStatus = Comparison.CheckStatus.UNAVAILABLE;
+                        claimStatus = Comparison.ComparisonCheckStatus.UNAVAILABLE;
                         claimReason = repair.failure();
                     }
                 }
                 mark(items, doubted, unchecked);
                 uncheckedItems = unchecked.size();
-                AnswerReport.SupportStatus s = claimStatus == Comparison.CheckStatus.UNAVAILABLE
+                AnswerReport.SupportStatus s = claimStatus == Comparison.ComparisonCheckStatus.UNAVAILABLE
                         ? AnswerReport.SupportStatus.UNAVAILABLE : uncheckedItems > 0 ? AnswerReport.SupportStatus.PARTIAL
                         : AnswerReport.SupportStatus.CHECKED;
                 support = new AnswerReport.Support(s, checked, flaggedFirst, repaired, uncheckedItems, note);
@@ -348,11 +410,11 @@ public class CompareService {
         }
 
         // ----- the disagreements
-        List<Comparison.ProposedDisagreement> accepted = new ArrayList<>();
-        List<Comparison.ProposedDisagreement> rejected = new ArrayList<>();
-        Comparison.CheckStatus stanceStatus = Comparison.CheckStatus.SKIPPED;
+        List<Comparison.ComparedDisagreement> accepted = new ArrayList<>();
+        List<Comparison.ComparedDisagreement> rejected = new ArrayList<>();
+        Comparison.ComparisonCheckStatus stanceStatus = Comparison.ComparisonCheckStatus.SKIPPED;
         String stanceReason = null;
-        Map<String, Item> byId = new LinkedHashMap<>();
+        Map<String, ComparedItem> byId = new LinkedHashMap<>();
         Map<String, Voice> voiceByKey = new LinkedHashMap<>();
         withEvidence.forEach(v -> voiceByKey.put(v.key(), v));
         items.values().forEach(m -> m.values().forEach(l -> l.forEach(i -> byId.put(i.id(), i))));
@@ -363,14 +425,14 @@ public class CompareService {
             int n = 0;
             for (CompareResultValidator.Proposal p : valid.proposals()) {
                 String id = "D" + (++n);
-                Item left = byId.get(p.leftId());
-                Item right = byId.get(p.rightId());
+                ComparedItem left = byId.get(p.leftId());
+                ComparedItem right = byId.get(p.rightId());
                 if (left == null || right == null) { // an item that the repair pass removed
                     continue;
                 }
-                if (left.support() == Support.UNSUPPORTED || right.support() == Support.UNSUPPORTED) {
+                if (left.support() == ItemSupport.UNSUPPORTED || right.support() == ItemSupport.UNSUPPORTED) {
                     rejected.add(disagreement(id, p, left, right, voiceByKey, null, null,
-                            Comparison.RejectReason.SIDE_UNSUPPORTED, null));
+                            Comparison.DisagreementRejectReason.SIDE_UNSUPPORTED, null));
                     continue;
                 }
                 pending.put(id, p);
@@ -381,56 +443,60 @@ public class CompareService {
                 try {
                     List<PositionStances.Verdict> verdicts = stances.judge(valid.topic() == null ? question : valid.topic(),
                             pairs, childContext.apply("answer.stance", generationCall));
-                    stanceStatus = Comparison.CheckStatus.DONE;
+                    stanceStatus = Comparison.ComparisonCheckStatus.DONE;
                     for (PositionStances.Verdict v : verdicts) {
                         CompareResultValidator.Proposal p = pending.get(v.key());
-                        Item left = byId.get(p.leftId());
-                        Item right = byId.get(p.rightId());
+                        ComparedItem left = byId.get(p.leftId());
+                        ComparedItem right = byId.get(p.rightId());
                         if (v.problem() != null) {
                             rejected.add(disagreement(v.key(), p, left, right, voiceByKey, null, null,
-                                    Comparison.RejectReason.NOT_VERIFIED, v.problem()));
+                                    Comparison.DisagreementRejectReason.NOT_VERIFIED, v.problem()));
                         } else if (v.conflicting()) {
-                            accepted.add(disagreement(v.key(), p, left, right, voiceByKey, Comparison.Stance.CONFLICTING,
+                            accepted.add(disagreement(v.key(), p, left, right, voiceByKey, Comparison.DisagreementStance.CONFLICTING,
                                     v.confidence(), null, null));
                         } else {
                             rejected.add(disagreement(v.key(), p, left, right, voiceByKey,
-                                    Comparison.Stance.valueOf(v.stance().name()), v.confidence(),
-                                    v.stance() == PositionStances.Stance.CONFLICTING ? Comparison.RejectReason.NOT_SURE
-                                            : Comparison.RejectReason.OTHER_STANCE, null));
+                                    Comparison.DisagreementStance.valueOf(v.stance().name()), v.confidence(),
+                                    v.stance() == PositionStances.Stance.CONFLICTING ? Comparison.DisagreementRejectReason.NOT_SURE
+                                            : Comparison.DisagreementRejectReason.OTHER_STANCE, null));
                         }
                     }
                 } catch (ModelException e) {
                     if (e.code() != null && e.code().startsWith("PROMPT_")) {
                         throw e; // the decision file is wrong: a bug, not an outage
                     }
-                    stanceStatus = Comparison.CheckStatus.UNAVAILABLE;
+                    stanceStatus = Comparison.ComparisonCheckStatus.UNAVAILABLE;
                     String why = e.code() + ": " + e.getMessage();
                     stanceReason = why;
                     pending.forEach((id, p) -> rejected.add(disagreement(id, p, byId.get(p.leftId()), byId.get(p.rightId()),
-                            voiceByKey, null, null, Comparison.RejectReason.NOT_VERIFIED, why)));
+                            voiceByKey, null, null, Comparison.DisagreementRejectReason.NOT_VERIFIED, why)));
                 }
             }
         }
 
         // ----- the comparison, its text and its citations
-        List<Comparison.Voice> voices = new ArrayList<>();
+        List<Comparison.ComparedVoice> voices = new ArrayList<>();
         for (Voice v : gathered.voices()) {
-            Map<Category, List<Item>> mine = items.get(v.key());
-            voices.add(mine == null ? emptyVoice(v) : new Comparison.Voice(v.key(), v.name(), v.books(), v.passages().size(),
-                    true, mine.get(Category.DEFINITION), mine.get(Category.ASSUMPTION), mine.get(Category.LIMITATION),
-                    mine.get(Category.POSITION)));
+            Map<ItemCategory, List<ComparedItem>> mine = items.get(v.key());
+            voices.add(mine == null ? emptyVoice(v) : new Comparison.ComparedVoice(v.key(), v.name(), v.books(), v.passages().size(),
+                    true, mine.get(ItemCategory.DEFINITION), mine.get(ItemCategory.ASSUMPTION), mine.get(ItemCategory.LIMITATION),
+                    mine.get(ItemCategory.POSITION)));
         }
+        // an author whose passages gave no statement that kept its citations is no more a side than one without passages
+        long withStatements = voices.stream().filter(Comparison.ComparedVoice::hasItems).count();
         boolean two = withEvidence.size() >= 2;
-        Comparison.Outcome outcome = two ? Comparison.Outcome.COMPARED : Comparison.Outcome.ONE_SIDED;
+        boolean compared = withStatements >= 2;
+        Comparison.ComparisonOutcome outcome = compared ? Comparison.ComparisonOutcome.COMPARED
+                : two ? Comparison.ComparisonOutcome.INCOMPLETE : Comparison.ComparisonOutcome.ONE_SIDED;
         List<UnsupportedClaim> unsupported = new ArrayList<>();
-        items.values().forEach(m -> m.values().forEach(l -> l.stream().filter(i -> i.support() == Support.UNSUPPORTED)
+        items.values().forEach(m -> m.values().forEach(l -> l.stream().filter(i -> i.support() == ItemSupport.UNSUPPORTED)
                 .forEach(i -> unsupported.add(new UnsupportedClaim(i.text(), i.labels(), i.labels().isEmpty() ? "UNCITED"
                         : "UNSUPPORTED", i.supportProbability())))));
-        Comparison.Checks checks = checks(valid.foreignRemoved(), dropped, valid.overLimit(), claimStatus, checked,
+        Comparison.ComparisonChecks checks = checks(valid.foreignRemoved(), dropped, valid.overLimit(), claimStatus, checked,
                 flaggedFirst, repaired, unsupported.size(), uncheckedItems, claimReason, valid.proposals().size(),
                 valid.malformedProposals(), valid.proposalsOverLimit(), stanceStatus, stanceReason);
         Comparison draft = new Comparison(Comparison.CURRENT_VERSION, outcome, valid.topic(),
-                two ? valid.relation() : null, valid.note(), voices, accepted, rejected, dropped, gathered.coverage(), checks);
+                compared ? valid.relation() : null, valid.note(), voices, accepted, rejected, dropped, gathered.coverage(), checks);
 
         ComparisonText.Rendered rendered = ComparisonText.render(draft);
         ParsedAnswer answer = composer.parse(rendered.text(), byLabel.keySet(), mode);
@@ -476,7 +542,7 @@ public class CompareService {
         return passages;
     }
 
-    private static List<ClaimSupport.ClaimItem> claimItems(Map<String, Map<Category, List<Item>>> items) {
+    private static List<ClaimSupport.ClaimItem> claimItems(Map<String, Map<ItemCategory, List<ComparedItem>>> items) {
         List<ClaimSupport.ClaimItem> all = new ArrayList<>();
         items.values().forEach(m -> m.values().forEach(l -> l.forEach(i -> all.add(
                 new ClaimSupport.ClaimItem(i.id(), (i.term() == null ? "" : i.term() + ": ") + i.text(), i.labels())))));
@@ -499,15 +565,15 @@ public class CompareService {
      * Items without a usable revision stay as they were and stay doubted. Nothing here fails the answer.
      */
     private RepairOutcome repair(String question, List<Map<String, Object>> units,
-            Map<String, Map<Category, List<Item>>> items, Map<String, Double> doubted, GroundingMode mode,
+            Map<String, Map<ItemCategory, List<ComparedItem>>> items, Map<String, Double> doubted, GroundingMode mode,
             String answerLanguage, ModelOverride override, String boundary, CallContext repairContext,
-            java.util.function.BiFunction<String, UUID, CallContext> childContext, UUID generationCall,
-            List<Map<String, Object>> checkPassages, List<Comparison.DroppedItem> dropped, List<Voice> voices) {
-        Map<String, Item> byId = new LinkedHashMap<>();
+            BiFunction<String, UUID, CallContext> childContext, UUID generationCall,
+            List<Map<String, Object>> checkPassages, List<Comparison.ComparedDroppedItem> dropped, List<Voice> voices) {
+        Map<String, ComparedItem> byId = new LinkedHashMap<>();
         items.values().forEach(m -> m.values().forEach(l -> l.forEach(i -> byId.put(i.id(), i))));
         List<Map<String, Object>> flagged = new ArrayList<>();
         doubted.forEach((id, probability) -> {
-            Item item = byId.get(id);
+            ComparedItem item = byId.get(id);
             if (item != null) {
                 flagged.add(Map.of("id", id, "author", CompareResultValidator.ownerOf(id), "category",
                         CompareResultValidator.categoryOf(id).name().toLowerCase(java.util.Locale.ROOT), "labels",
@@ -551,19 +617,19 @@ public class CompareService {
                     Set.of());
         }
         Map<String, Double> still = new LinkedHashMap<>(doubted);
-        Map<String, Item> changed = new LinkedHashMap<>();
+        Map<String, ComparedItem> changed = new LinkedHashMap<>();
         for (Revision revision : revisions) {
             String id = revision.id();
-            Item old = byId.get(id);
+            ComparedItem old = byId.get(id);
             if (old == null || !doubted.containsKey(id)) {
                 continue; // only the flagged items are revised
             }
             if (revision.remove()) {
                 removeItem(items, old);
                 still.remove(id);
-                dropped.add(new Comparison.DroppedItem(CompareResultValidator.ownerOf(id),
+                dropped.add(new Comparison.ComparedDroppedItem(CompareResultValidator.ownerOf(id),
                         CompareResultValidator.categoryOf(id), old.text(), old.labels(),
-                        Comparison.DropReason.REMOVED_BY_REPAIR));
+                        Comparison.ItemDropReason.REMOVED_BY_REPAIR));
                 continue;
             }
             List<String> own = new ArrayList<>();
@@ -576,9 +642,9 @@ public class CompareService {
                 continue; // not a usable revision: the item stays doubted
             }
             String term = old.term() == null || !revision.hasTerm() ? old.term() : revision.term();
-            Item revised = new Item(id, term == null || term.isEmpty() ? null : Texts.cut(term, 120),
+            ComparedItem revised = new ComparedItem(id, term == null || term.isEmpty() ? null : Texts.cut(term, 120),
                     Texts.cut(revision.text().replaceAll("\\[\\s*[Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*\\s*\\]", ""),
-                            CompareResultValidator.MAX_TEXT_CHARS), List.copyOf(own), List.of(), Support.NOT_CHECKED, null);
+                            CompareResultValidator.MAX_TEXT_CHARS), List.copyOf(own), List.of(), ItemSupport.NOT_CHECKED, null);
             replaceItem(items, old, revised);
             changed.put(id, revised);
         }
@@ -608,13 +674,13 @@ public class CompareService {
         return new RepairOutcome(null, still, unchecked);
     }
 
-    private static void removeItem(Map<String, Map<Category, List<Item>>> items, Item item) {
+    private static void removeItem(Map<String, Map<ItemCategory, List<ComparedItem>>> items, ComparedItem item) {
         items.get(CompareResultValidator.ownerOf(item.id())).get(CompareResultValidator.categoryOf(item.id()))
                 .remove(item);
     }
 
-    private static void replaceItem(Map<String, Map<Category, List<Item>>> items, Item old, Item revised) {
-        List<Item> list = items.get(CompareResultValidator.ownerOf(old.id())).get(CompareResultValidator.categoryOf(old.id()));
+    private static void replaceItem(Map<String, Map<ItemCategory, List<ComparedItem>>> items, ComparedItem old, ComparedItem revised) {
+        List<ComparedItem> list = items.get(CompareResultValidator.ownerOf(old.id())).get(CompareResultValidator.categoryOf(old.id()));
         int at = list.indexOf(old);
         if (at >= 0) {
             list.set(at, revised);
@@ -622,16 +688,16 @@ public class CompareService {
     }
 
     /** Writes the verdict of the claim check on the items: doubted ones unsupported, unchecked ones not checked, the rest supported. */
-    private static void mark(Map<String, Map<Category, List<Item>>> items, Map<String, Double> doubted, Set<String> unchecked) {
+    private static void mark(Map<String, Map<ItemCategory, List<ComparedItem>>> items, Map<String, Double> doubted, Set<String> unchecked) {
         items.values().forEach(m -> m.values().forEach(list -> {
             for (int i = 0; i < list.size(); i++) {
-                Item item = list.get(i);
+                ComparedItem item = list.get(i);
                 if (doubted.containsKey(item.id())) {
-                    list.set(i, item.withSupport(Support.UNSUPPORTED, doubted.get(item.id())));
+                    list.set(i, item.withSupport(ItemSupport.UNSUPPORTED, doubted.get(item.id())));
                 } else if (unchecked.contains(item.id())) {
-                    list.set(i, item.withSupport(Support.NOT_CHECKED, null));
+                    list.set(i, item.withSupport(ItemSupport.NOT_CHECKED, null));
                 } else {
-                    list.set(i, item.withSupport(Support.SUPPORTED, null));
+                    list.set(i, item.withSupport(ItemSupport.SUPPORTED, null));
                 }
             }
         }));
@@ -639,52 +705,89 @@ public class CompareService {
 
     // ----- disagreements
 
-    private static PositionStances.Statement statement(Item item, Map<String, Voice> voices,
+    private static PositionStances.Statement statement(ComparedItem item, Map<String, Voice> voices,
             Map<String, AnswerComposer.Labelled> byLabel) {
-        List<PositionStances.Passage> passages = new ArrayList<>();
+        // the decision reads at most PositionStances.MAX_PASSAGES passages of a statement: the ones that share most words with
+        // it (ties in the order the item cites them), not the first ones by label
+        List<AnswerComposer.Labelled> cited = new ArrayList<>();
         for (String label : item.labels()) {
             AnswerComposer.Labelled p = byLabel.get(label);
-            if (p != null) {
-                passages.add(new PositionStances.Passage(label, AnswerComposer.header(p.passage()), p.shownText()));
+            if (p != null && !cited.contains(p)) {
+                cited.add(p);
             }
+        }
+        List<PositionStances.Passage> passages = new ArrayList<>();
+        for (AnswerComposer.Labelled p : bestFirst(cited, AnswerComposer.Labelled::shownText,
+                (item.term() == null ? "" : item.term() + " ") + item.text())) {
+            passages.add(new PositionStances.Passage(p.label(), AnswerComposer.header(p.passage()), p.shownText()));
         }
         return new PositionStances.Statement(voices.get(CompareResultValidator.ownerOf(item.id())).name(),
                 (item.term() == null ? "" : item.term() + ": ") + item.text(), passages);
     }
 
-    private static Comparison.ProposedDisagreement disagreement(String id, CompareResultValidator.Proposal p, Item left,
-            Item right, Map<String, Voice> voices, Comparison.Stance stance, Double confidence,
-            Comparison.RejectReason reason, String problem) {
-        return new Comparison.ProposedDisagreement(id, p.topic(), p.summary(), side(left, voices), side(right, voices),
+    private static final java.util.regex.Pattern NOT_WORD = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
+
+    /** The words of four letters or more, folded: what a statement and its passage can share. */
+    static Set<String> words(String text) {
+        Set<String> words = new LinkedHashSet<>();
+        for (String w : NOT_WORD.split(com.personallibrary.shared.TextFolding.fold(text))) {
+            if (w.length() >= 4) {
+                words.add(w);
+            }
+        }
+        return words;
+    }
+
+    /**
+     * The passages ordered by how many words (of four letters or more) they share with the statement, the most first; passages
+     * that share equally many stay in the order given.
+     */
+    static <T> List<T> bestFirst(List<T> passages, Function<T, String> textOf, String statement) {
+        Set<String> wanted = words(statement);
+        List<T> ordered = new ArrayList<>(passages);
+        ordered.sort(java.util.Comparator.comparingInt((T p) -> -overlap(wanted, textOf.apply(p))));
+        return ordered;
+    }
+
+    private static int overlap(Set<String> wanted, String passage) {
+        Set<String> shared = words(passage);
+        shared.retainAll(wanted);
+        return shared.size();
+    }
+
+    private static Comparison.ComparedDisagreement disagreement(String id, CompareResultValidator.Proposal p, ComparedItem left,
+            ComparedItem right, Map<String, Voice> voices, Comparison.DisagreementStance stance, Double confidence,
+            Comparison.DisagreementRejectReason reason, String problem) {
+        return new Comparison.ComparedDisagreement(id, p.topic(), p.summary(), side(left, voices), side(right, voices),
                 stance, confidence, reason, problem);
     }
 
-    private static Comparison.Side side(Item item, Map<String, Voice> voices) {
+    private static Comparison.ComparedSide side(ComparedItem item, Map<String, Voice> voices) {
         String key = CompareResultValidator.ownerOf(item.id());
-        return new Comparison.Side(key, voices.get(key).name(), item.id(),
+        return new Comparison.ComparedSide(key, voices.get(key).name(), item.id(),
                 (item.term() == null ? "" : item.term() + ": ") + item.text(), List.of());
     }
 
     // ----- assembly
 
-    private static Comparison.Checks checks(int foreign, List<Comparison.DroppedItem> dropped, int overLimit,
-            Comparison.CheckStatus claimStatus, int checked, int flaggedFirst, boolean repaired, int unsupported,
+    private static Comparison.ComparisonChecks checks(int foreign, List<Comparison.ComparedDroppedItem> dropped, int overLimit,
+            Comparison.ComparisonCheckStatus claimStatus, int checked, int flaggedFirst, boolean repaired, int unsupported,
             int unchecked, String claimReason, int proposed, int malformed, int proposalsOver,
-            Comparison.CheckStatus stanceStatus, String stanceReason) {
-        return new Comparison.Checks(foreign, dropped.size(), overLimit, claimStatus, checked, flaggedFirst, repaired,
+            Comparison.ComparisonCheckStatus stanceStatus, String stanceReason) {
+        return new Comparison.ComparisonChecks(foreign, dropped.size(), overLimit, claimStatus, checked, flaggedFirst, repaired,
                 unsupported, unchecked, claimReason, proposed, malformed, proposalsOver, stanceStatus, stanceReason);
     }
 
     /** The comparison with the ordinals of the citations written on its items and on the sides of its disagreements. */
     private static Comparison withCitations(Comparison c, Map<String, List<Integer>> ordinals) {
         Map<String, List<Integer>> byItem = new HashMap<>(ordinals);
-        List<Comparison.Voice> voices = new ArrayList<>();
-        for (Comparison.Voice v : c.authors()) {
-            voices.add(new Comparison.Voice(v.key(), v.name(), v.books(), v.passageCount(), v.hasEvidence(),
+        List<Comparison.ComparedVoice> voices = new ArrayList<>();
+        for (Comparison.ComparedVoice v : c.authors()) {
+            voices.add(new Comparison.ComparedVoice(v.key(), v.name(), v.books(), v.passageCount(), v.hasEvidence(),
                     cited(v.definitions(), byItem), cited(v.assumptions(), byItem), cited(v.limitations(), byItem),
                     cited(v.positions(), byItem)));
         }
-        Function<Comparison.ProposedDisagreement, Comparison.ProposedDisagreement> cite = d -> new Comparison.ProposedDisagreement(
+        Function<Comparison.ComparedDisagreement, Comparison.ComparedDisagreement> cite = d -> new Comparison.ComparedDisagreement(
                 d.id(), d.topic(), d.summary(), side(d.left(), byItem), side(d.right(), byItem), d.stance(),
                 d.confidence(), d.reason(), d.problem());
         return new Comparison(c.version(), c.outcome(), c.topic(), c.topicRelation(), c.relationNote(), voices,
@@ -692,11 +795,11 @@ public class CompareService {
                 c.droppedItems(), c.coverage(), c.checks());
     }
 
-    private static Comparison.Side side(Comparison.Side s, Map<String, List<Integer>> byItem) {
-        return new Comparison.Side(s.author(), s.authorName(), s.itemId(), s.text(), byItem.getOrDefault(s.itemId(), List.of()));
+    private static Comparison.ComparedSide side(Comparison.ComparedSide s, Map<String, List<Integer>> byItem) {
+        return new Comparison.ComparedSide(s.author(), s.authorName(), s.itemId(), s.text(), byItem.getOrDefault(s.itemId(), List.of()));
     }
 
-    private static List<Item> cited(List<Item> items, Map<String, List<Integer>> byItem) {
+    private static List<ComparedItem> cited(List<ComparedItem> items, Map<String, List<Integer>> byItem) {
         return items.stream().map(i -> i.withCitations(byItem.getOrDefault(i.id(), List.of()))).toList();
     }
 }

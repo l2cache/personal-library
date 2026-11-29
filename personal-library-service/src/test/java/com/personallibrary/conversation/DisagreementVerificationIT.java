@@ -16,7 +16,7 @@ class DisagreementVerificationIT extends AbstractCompareIT {
         assertThat(c.disagreements()).hasSize(1);
         assertThat(c.rejectedDisagreements()).isEmpty();
         assertThat(c.checks().disagreementsProposed()).isEqualTo(1);
-        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.CheckStatus.DONE);
+        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.ComparisonCheckStatus.DONE);
         assertThat(c.disagreements().get(0).confidence()).isGreaterThanOrEqualTo(0.6);
     }
 
@@ -26,9 +26,9 @@ class DisagreementVerificationIT extends AbstractCompareIT {
 
         assertThat(c.disagreements()).isEmpty();
         assertThat(c.rejectedDisagreements()).hasSize(1);
-        Comparison.ProposedDisagreement rejected = c.rejectedDisagreements().get(0);
-        assertThat(rejected.stance()).isEqualTo(Comparison.Stance.AGREEING);
-        assertThat(rejected.reason()).isEqualTo(Comparison.RejectReason.OTHER_STANCE);
+        Comparison.ComparedDisagreement rejected = c.rejectedDisagreements().get(0);
+        assertThat(rejected.stance()).isEqualTo(Comparison.DisagreementStance.AGREEING);
+        assertThat(rejected.reason()).isEqualTo(Comparison.DisagreementRejectReason.OTHER_STANCE);
         assertThat(rejected.left().citations()).isNotEmpty();
         assertThat(rejected.right().citations()).isNotEmpty();
     }
@@ -39,7 +39,7 @@ class DisagreementVerificationIT extends AbstractCompareIT {
             Comparison c = compare(threeAuthors(), word).answer().comparison();
             assertThat(c.disagreements()).as(word).isEmpty();
             assertThat(c.rejectedDisagreements().get(0).stance()).as(word)
-                    .isEqualTo(Comparison.Stance.valueOf(word));
+                    .isEqualTo(Comparison.DisagreementStance.valueOf(word));
         }
     }
 
@@ -48,9 +48,9 @@ class DisagreementVerificationIT extends AbstractCompareIT {
         Comparison c = compare(threeAuthors(), "UNSURE").answer().comparison();
 
         assertThat(c.disagreements()).isEmpty();
-        Comparison.ProposedDisagreement rejected = c.rejectedDisagreements().get(0);
-        assertThat(rejected.stance()).isEqualTo(Comparison.Stance.CONFLICTING);
-        assertThat(rejected.reason()).isEqualTo(Comparison.RejectReason.NOT_SURE);
+        Comparison.ComparedDisagreement rejected = c.rejectedDisagreements().get(0);
+        assertThat(rejected.stance()).isEqualTo(Comparison.DisagreementStance.CONFLICTING);
+        assertThat(rejected.reason()).isEqualTo(Comparison.DisagreementRejectReason.NOT_SURE);
         assertThat(rejected.confidence()).isLessThan(0.6);
     }
 
@@ -61,8 +61,8 @@ class DisagreementVerificationIT extends AbstractCompareIT {
         Comparison c = asked.answer().comparison();
         assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
         assertThat(c.disagreements()).isEmpty();
-        Comparison.ProposedDisagreement rejected = c.rejectedDisagreements().get(0);
-        assertThat(rejected.reason()).isEqualTo(Comparison.RejectReason.NOT_VERIFIED);
+        Comparison.ComparedDisagreement rejected = c.rejectedDisagreements().get(0);
+        assertThat(rejected.reason()).isEqualTo(Comparison.DisagreementRejectReason.NOT_VERIFIED);
         assertThat(rejected.stance()).isNull();
         assertThat(rejected.problem()).contains("refused");
     }
@@ -84,6 +84,6 @@ class DisagreementVerificationIT extends AbstractCompareIT {
         Comparison c = compare(threeAuthors(), "DIFFERENTTOPICS").answer().comparison();
 
         assertThat(c.checks().disagreementsProposed()).isZero();
-        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.CheckStatus.SKIPPED);
+        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.ComparisonCheckStatus.SKIPPED);
     }
 }

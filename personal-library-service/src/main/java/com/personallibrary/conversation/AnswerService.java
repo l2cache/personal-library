@@ -343,7 +343,7 @@ public class AnswerService {
                     : "A summary needs the scope of one book or one section; this question is asked about "
                             + resolution.scope().kind());
         }
-        if (intent == Intent.COMPARE && !IntentRouter.hasSeveralAuthors(resolution)) {
+        if (intent == Intent.COMPARE && !router.hasSeveralAuthors(resolution)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED", "A comparison needs books of at "
                     + "least two different authors in the scope; the books of this scope have one");
         }
@@ -491,7 +491,7 @@ public class AnswerService {
                 routed = router.route(question, resolution, context("answer.route", null));
             } else {
                 routed = new IntentRouter.Routed(Intent.ANSWER, new MessageSnapshot.Routing(
-                        IntentRouter.options(resolution), null, null, false,
+                        router.options(resolution), null, null, false,
                         "the scope cannot be used, so the question was not routed", null));
             }
             intent = routed.intent();
@@ -678,10 +678,10 @@ public class AnswerService {
             if (passages.isEmpty()) {
                 made = compareService.nothingFound(gathered, mode);
             } else {
-                made = compareService.compare(gathered, question, history, mode,
-                        QuestionLanguage.directive(QuestionLanguage.detect(question)), model.override(),
-                        phase -> emit(new AnswerEvent.Status(phase)), purpose -> context(purpose, null),
-                        (purpose, parent) -> context(purpose, parent));
+                made = compareService.compare(gathered, new CompareService.Request(question, history, mode,
+                        QuestionLanguage.directive(QuestionLanguage.detect(question)), model.override()),
+                        new CompareService.Calls(phase -> emit(new AnswerEvent.Status(phase)),
+                                purpose -> context(purpose, null), (purpose, parent) -> context(purpose, parent)));
             }
             generationCallId = made.generated() == null ? null : made.generated().callId();
             written.append(made.answer().text());

@@ -11,12 +11,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * {@code message.structured} next to the rendered text ({@code message.content}) and the citations of the same answer
  * version; reopening a conversation shows it from stored data only.
  *
- * <p>The unit of comparison is the <em>author</em> ({@link Voice}): the books of the scope that have the same authors
- * are one voice, and a book with other authors is another voice. Every item of a voice cites passages of that voice's
+ * <p>The unit of comparison is the <em>author unit</em> of the catalog ({@code AuthorUnits}, {@link ComparedVoice}): the books of
+ * the scope that have exactly the same authors are one voice, and a book with other authors (also a co-authored one) is
+ * another voice. Every item of a voice cites passages of that voice's
  * books only; an item that could not keep such a citation is not in the result but in {@link #droppedItems}.
  *
- * @param outcome        {@code COMPARED} (at least two authors have passages), {@code ONE_SIDED} (one has), {@code NOTHING_FOUND}
- *                       (none has: nothing was generated)
+ * @param outcome        see {@link ComparisonOutcome}
  * @param topic          the subject the passages were compared on, in the language of the answer; null when nothing was
  *                       compared
  * @param topicRelation  whether the authors' passages are about the same subject; null unless two authors were compared
@@ -28,11 +28,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param coverage       which authors of the scope are in the comparison and which are not
  * @param checks         what was checked by rule and by model decision, with the counts
  */
-public record Comparison(int version, Outcome outcome, @Schema(nullable = true) String topic,
-        @Schema(nullable = true) TopicRelation topicRelation, @Schema(nullable = true) String relationNote,
-        List<Voice> authors, List<ProposedDisagreement> disagreements,
-        List<ProposedDisagreement> rejectedDisagreements, List<DroppedItem> droppedItems, Coverage coverage,
-        Checks checks) {
+public record Comparison(int version, ComparisonOutcome outcome, @Schema(nullable = true) String topic,
+        @Schema(nullable = true) ComparisonTopicRelation topicRelation, @Schema(nullable = true) String relationNote,
+        List<ComparedVoice> authors, List<ComparedDisagreement> disagreements,
+        List<ComparedDisagreement> rejectedDisagreements, List<ComparedDroppedItem> droppedItems, ComparisonCoverage coverage,
+        ComparisonChecks checks) {
 
     public static final int CURRENT_VERSION = 1;
 
@@ -43,14 +43,23 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
         droppedItems = List.copyOf(droppedItems);
     }
 
-    public enum Outcome { COMPARED, ONE_SIDED, NOTHING_FOUND }
+    public enum ComparisonOutcome {
+        /** At least two authors have statements: they are set side by side. */
+        COMPARED,
+        /** Only one author has passages on the question. */
+        ONE_SIDED,
+        /** Several authors have passages, but fewer than two yielded a statement that kept its citations. */
+        INCOMPLETE,
+        /** No author has a passage: nothing was generated. */
+        NOTHING_FOUND
+    }
 
-    public enum TopicRelation { SAME_TOPIC, RELATED, DIFFERENT_TOPICS }
+    public enum ComparisonTopicRelation { SAME_TOPIC, RELATED, DIFFERENT_TOPICS }
 
-    public enum Category { DEFINITION, ASSUMPTION, LIMITATION, POSITION }
+    public enum ItemCategory { DEFINITION, ASSUMPTION, LIMITATION, POSITION }
 
     /** Whether the claim check judged the item supported by the passages it cites. */
-    public enum Support {
+    public enum ItemSupport {
         /** Strict mode: the cited passages (as the model was shown them) support the item. */
         SUPPORTED,
         /** Strict mode: the check doubts it after the repair pass; it stays visible and says so. */
@@ -72,9 +81,9 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * @param passageCount passages of its books the model was given
      * @param hasEvidence at least one passage was found
      */
-    public record Voice(String key, String name, List<ComparedBook> books, int passageCount, boolean hasEvidence,
-            List<Item> definitions, List<Item> assumptions, List<Item> limitations, List<Item> positions) {
-        public Voice {
+    public record ComparedVoice(String key, String name, List<ComparedBook> books, int passageCount, boolean hasEvidence,
+            List<ComparedItem> definitions, List<ComparedItem> assumptions, List<ComparedItem> limitations, List<ComparedItem> positions) {
+        public ComparedVoice {
             books = List.copyOf(books);
             definitions = List.copyOf(definitions);
             assumptions = List.copyOf(assumptions);
@@ -82,7 +91,12 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
             positions = List.copyOf(positions);
         }
 
-        public List<Item> items(Category category) {
+        /** At least one statement kept its citations. */
+        public boolean hasItems() {
+            return !definitions.isEmpty() || !assumptions.isEmpty() || !limitations.isEmpty() || !positions.isEmpty();
+        }
+
+        public List<ComparedItem> items(ItemCategory category) {
             return switch (category) {
                 case DEFINITION -> definitions;
                 case ASSUMPTION -> assumptions;
@@ -100,32 +114,32 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * @param labels    the passages it cites, all of its author's books
      * @param citations the ordinals of the citations of this answer made from those labels (what the reader opens)
      */
-    public record Item(String id, @Schema(nullable = true) String term, String text, List<String> labels,
-            List<Integer> citations, Support support, @Schema(nullable = true) Double supportProbability) {
-        public Item {
+    public record ComparedItem(String id, @Schema(nullable = true) String term, String text, List<String> labels,
+            List<Integer> citations, ItemSupport support, @Schema(nullable = true) Double supportProbability) {
+        public ComparedItem {
             labels = List.copyOf(labels);
             citations = List.copyOf(citations);
         }
 
-        public Item withCitations(List<Integer> citations) {
-            return new Item(id, term, text, labels, citations, support, supportProbability);
+        public ComparedItem withCitations(List<Integer> citations) {
+            return new ComparedItem(id, term, text, labels, citations, support, supportProbability);
         }
 
-        public Item withSupport(Support support, Double probability) {
-            return new Item(id, term, text, labels, citations, support, probability);
+        public ComparedItem withSupport(ItemSupport support, Double probability) {
+            return new ComparedItem(id, term, text, labels, citations, support, probability);
         }
     }
 
     /** One side of a disagreement: an item of one author. */
-    public record Side(String author, String authorName, String itemId, String text, List<Integer> citations) {
-        public Side {
+    public record ComparedSide(String author, String authorName, String itemId, String text, List<Integer> citations) {
+        public ComparedSide {
             citations = List.copyOf(citations);
         }
     }
 
-    public enum Stance { CONFLICTING, ALTERNATIVE, AGREEING, UNRELATED }
+    public enum DisagreementStance { CONFLICTING, ALTERNATIVE, AGREEING, UNRELATED }
 
-    public enum RejectReason {
+    public enum DisagreementRejectReason {
         /** The stance decision chose another stance with enough confidence. */
         OTHER_STANCE,
         /** The stance decision leaned to "conflicting" without enough confidence. */
@@ -147,12 +161,12 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * @param reason     why it is rejected; null for an accepted disagreement
      * @param problem    why the decision could not be made ({@code NOT_VERIFIED}); null otherwise
      */
-    public record ProposedDisagreement(String id, String topic, String summary, Side left, Side right,
-            @Schema(nullable = true) Stance stance, @Schema(nullable = true) Double confidence,
-            @Schema(nullable = true) RejectReason reason, @Schema(nullable = true) String problem) {
+    public record ComparedDisagreement(String id, String topic, String summary, ComparedSide left, ComparedSide right,
+            @Schema(nullable = true) DisagreementStance stance, @Schema(nullable = true) Double confidence,
+            @Schema(nullable = true) DisagreementRejectReason reason, @Schema(nullable = true) String problem) {
     }
 
-    public enum DropReason {
+    public enum ItemDropReason {
         /** After the citations of other authors were removed the item cited no passage of its own author. */
         NO_OWN_CITATION,
         /** The item names no author of the comparison, or no text. */
@@ -169,9 +183,9 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * @param author  key of the author it was written for; null when it named none
      * @param labels  the labels it cited, as the model wrote them
      */
-    public record DroppedItem(@Schema(nullable = true) String author, @Schema(nullable = true) Category category,
-            String text, List<String> labels, DropReason reason) {
-        public DroppedItem {
+    public record ComparedDroppedItem(@Schema(nullable = true) String author, @Schema(nullable = true) ItemCategory category,
+            String text, List<String> labels, ItemDropReason reason) {
+        public ComparedDroppedItem {
             labels = List.copyOf(labels);
         }
     }
@@ -180,23 +194,23 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * Which authors of the scope are in the comparison.
      *
      * @param booksInScope        books the scope consults
-     * @param authorsInScope      authors (voices) among the books listed by the scope
+     * @param authorsInScope      author units among all the books the scope consults
      * @param maxAuthors          the most authors one comparison holds
      * @param passagesPerAuthor   the most passages of one author's books the model is given
-     * @param withoutEvidence     names of authors without relevant passages that are not shown as a column (at most {@value #LISTED_NAMES}); {@code withoutEvidenceCount} is the total
+     * @param withoutEvidence     names of author units without relevant passages that are not shown as a column (at most {@value #LISTED_NAMES}); {@code withoutEvidenceCount} is the total
      * @param omitted             names of authors with passages that did not fit {@code maxAuthors}, weakest first omitted (at most {@value #LISTED_NAMES})
      */
-    public record Coverage(int booksInScope, int authorsInScope, int maxAuthors, int passagesPerAuthor,
+    public record ComparisonCoverage(int booksInScope, int authorsInScope, int maxAuthors, int passagesPerAuthor,
             List<String> withoutEvidence, int withoutEvidenceCount, List<String> omitted, int omittedCount) {
         public static final int LISTED_NAMES = 10;
 
-        public Coverage {
+        public ComparisonCoverage {
             withoutEvidence = List.copyOf(withoutEvidence);
             omitted = List.copyOf(omitted);
         }
     }
 
-    public enum CheckStatus {
+    public enum ComparisonCheckStatus {
         /** Made and usable. */
         DONE,
         /** Could not be made (vendor failure, no usable verdict): {@code reason} says why; nothing is claimed about what was not checked. */
@@ -224,9 +238,9 @@ public record Comparison(int version, Outcome outcome, @Schema(nullable = true) 
      * @param stanceCheck             the stance decision over the proposals
      * @param stanceReason            why it could not be made; null otherwise
      */
-    public record Checks(int foreignCitationsRemoved, int itemsDropped, int itemsOverLimit, CheckStatus claimCheck,
+    public record ComparisonChecks(int foreignCitationsRemoved, int itemsDropped, int itemsOverLimit, ComparisonCheckStatus claimCheck,
             int itemsChecked, int itemsFlaggedFirst, boolean repaired, int itemsUnsupported, int itemsUnchecked,
             @Schema(nullable = true) String claimCheckReason, int disagreementsProposed, int disagreementsMalformed,
-            int disagreementsOverLimit, CheckStatus stanceCheck, @Schema(nullable = true) String stanceReason) {
+            int disagreementsOverLimit, ComparisonCheckStatus stanceCheck, @Schema(nullable = true) String stanceReason) {
     }
 }

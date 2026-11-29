@@ -30,7 +30,7 @@ check, citations, events) is that of [answering-and-grounding.md](answering-and-
 | `RESEARCH` | what the model's tool calls return | none | up to `AnswerService.RESEARCH_ROUNDS` (8) rounds and 24 tool calls; needs a usable scope |
 | `COMPARE` | a quota of passages from each author's own books | none | scope with at least two authors (`INTENT_SCOPE_UNSUPPORTED` otherwise); structured result in `message.structured`; see [comparison.md](comparison.md) |
 
-Auto offers COMPARE only when the resolved scope holds the books of at least two authors (`IntentRouter.options`); the other intents are options for every usable scope that fits them. The `route-intent` prompt (version 2) tells the model that a request to set several books or authors side by side is a comparison.
+Auto offers COMPARE only when the resolved scope holds the books of at least two author units, counted over all the books the scope consults (`IntentRouter.options`, `catalog/AuthorUnits`); the other intents are options for every usable scope that fits them. The `route-intent` prompt (version 2) tells the model that a request to set several books or authors side by side is a comparison.
 
 All of them are answered under the grounding mode of the question; in strict mode the claim check and the repair pass run
 on the text with the passages that were labelled, exactly as for `ANSWER`.

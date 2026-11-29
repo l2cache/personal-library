@@ -86,6 +86,50 @@ describe('ComparisonView', () => {
     expect(screen.queryByTestId('evidence-panel')).not.toBeInTheDocument()
   })
 
+  it('says that nothing could be extracted from an author whose statements were all dropped, with a link to the left-out list', async () => {
+    const base = comparison()
+    const silent = { ...base.authors[1]!, assumptions: [], positions: [] }
+    show({
+      authors: [base.authors[0]!, silent],
+      droppedItems: [
+        { author: 'A2', category: 'POSITION', text: 'Dropped one.', labels: ['P1'], reason: 'NO_OWN_CITATION' },
+        { author: 'A2', category: 'ASSUMPTION', text: 'Dropped two.', labels: ['P1'], reason: 'NO_OWN_CITATION' },
+        { author: 'A1', category: 'POSITION', text: 'Other author.', labels: ['P3'], reason: 'NO_OWN_CITATION' },
+      ],
+    })
+
+    const columns = screen.getAllByTestId('voice-column')
+    expect(within(columns[0]!).queryByTestId('voice-nothing-extracted')).not.toBeInTheDocument()
+    const nothing = within(columns[1]!).getByTestId('voice-nothing-extracted')
+    expect(nothing).toHaveTextContent('Nothing could be extracted from this author')
+    expect(nothing).toHaveTextContent('2 statements left out')
+    expect(within(columns[1]!).queryByTestId('voice-empty')).not.toBeInTheDocument()
+    await userEvent.setup().click(within(nothing).getByTestId('show-left-out'))
+    expect(await screen.findAllByTestId('dropped-item')).toHaveLength(3)
+  })
+
+  it('does not present a comparison as made when only one author has statements', () => {
+    const base = comparison()
+    const silent = { ...base.authors[1]!, definitions: [], assumptions: [], limitations: [], positions: [] }
+    show({
+      outcome: 'INCOMPLETE',
+      topicRelation: null,
+      authors: [base.authors[0]!, silent],
+      disagreements: [],
+      rejectedDisagreements: [],
+    })
+
+    expect(screen.getByTestId('comparison-banner')).toHaveAttribute('data-kind', 'incomplete')
+    expect(screen.getByTestId('comparison-banner')).toHaveTextContent('Only Alice Author could be set out')
+    expect(screen.queryByTestId('disagreements')).not.toBeInTheDocument()
+  })
+
+  it('says beside the disagreements that the statements were not checked when the grounding mode makes no claim check', () => {
+    const base = comparison()
+    show({ checks: { ...base.checks, claimCheck: 'SKIPPED' } })
+    expect(screen.getByTestId('disagreements-unchecked')).toHaveTextContent('not checked against their passages')
+  })
+
   it('names the authors left out and those without passages, and the statements that were left out', async () => {
     const base = comparison()
     show({

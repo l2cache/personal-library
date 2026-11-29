@@ -86,6 +86,9 @@ never changed by the mode.
 | `LIBRARY_FIRST` | the books lead; general knowledge only where they do not cover, wrapped in `<gk>` | kept | no | off |
 | `GENERAL` | general knowledge leads, wrapped in `<gk>`; what is said about the books is attributed with labels | kept | no | off |
 
+COMPARE is the one intent that is library-bound in every mode (no general-knowledge statement, no `<gk>`); see
+[comparison.md](comparison.md#grounding-modes).
+
 Paid calls per question: embedding of the query (1), relevance decision when on (1 request, at most 50 passages),
 generation (1 streamed). A follow-up adds the condense call (1 generation, low effort, at most 300 output tokens). Strict
 mode adds the claim-support decision (1 request, two questions per sentence, at most 120 sentences) and, when something is

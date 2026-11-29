@@ -23,7 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  * cites only the second author's passage), {@code OVERLIMIT} (seven more definitions), {@code UNSUPPORTED} (the first
  * author's position is one the claim check does not accept), {@code DIFFERENTTOPICS} (relation DIFFERENT_TOPICS, no
  * disagreement), {@code BADREF} and {@code SAMEAUTHOR} (a proposal that names an unknown item, or two items of one author),
- * {@code MANYDISAGREE} (eight proposals), {@code BADJSON} (never valid JSON), {@code BADJSONONCE} (not valid on the first
+ * {@code MANYDISAGREE} (eight proposals), {@code NOSTATEMENTS} (every statement of the second author cites only the first
+ * author's passage), {@code BADJSON} (never valid JSON), {@code BADJSONONCE} (not valid on the first
  * try), {@code TRUNCATE} (cut off at the output limit on the first try); {@code AGREEING}, {@code ALTERNATIVE},
  * {@code UNRELATED}, {@code UNSURE} and {@code STANCEFAIL} are put into the second author's position, where the stance stub
  * reads them.
@@ -173,6 +174,14 @@ class CompareStubs {
         if (authors.size() >= 2 && question.contains("CROSSCITE")) {
             ((List<Map<String, Object>>) authors.get(0).get("positions")).get(0)
                     .put("labels", List.of(firstLabels.get(0)[1], firstLabels.get(1)[1]));
+        }
+        if (authors.size() >= 2 && question.contains("NOSTATEMENTS")) {
+            // every statement of the second author cites only the first author's passage, so none of them survives
+            for (String category : List.of("definitions", "assumptions", "limitations", "positions")) {
+                for (Object i : (List<Object>) authors.get(1).get(category)) {
+                    ((Map<String, Object>) i).put("labels", List.of(firstLabels.get(0)[1]));
+                }
+            }
         }
         if (authors.size() >= 2 && question.contains("ONLYFOREIGN")) {
             ((List<Object>) authors.get(0).get("limitations")).add(item("a1lx", null,

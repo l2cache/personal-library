@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.personallibrary.conversation.ConversationFixture.Asked;
+import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.retrieval.SourceScope;
 import com.personallibrary.shared.ApiException;
 
@@ -24,15 +25,15 @@ class CompareIT extends AbstractCompareIT {
         assertThat(answer.status()).isEqualTo(Message.Status.COMPLETE);
         Comparison comparison = store.findMessage(answer.id()).orElseThrow().comparison();
         assertThat(comparison).isNotNull();
-        assertThat(comparison.outcome()).isEqualTo(Comparison.Outcome.COMPARED);
+        assertThat(comparison.outcome()).isEqualTo(Comparison.ComparisonOutcome.COMPARED);
         assertThat(comparison.authors()).hasSize(3);
         Map<Integer, Citation> citations = byOrdinal(asked);
-        for (Comparison.Voice voice : comparison.authors()) {
+        for (Comparison.ComparedVoice voice : comparison.authors()) {
             assertThat(voice.hasEvidence()).isTrue();
             assertThat(voice.definitions()).isNotEmpty();
             assertThat(citesOnlyOwnBooks(voice, citations)).as(voice.name()).isTrue();
-            for (Comparison.Category category : Comparison.Category.values()) {
-                voice.items(category).forEach(i -> assertThat(i.support()).isEqualTo(Comparison.Support.SUPPORTED));
+            for (Comparison.ItemCategory category : Comparison.ItemCategory.values()) {
+                voice.items(category).forEach(i -> assertThat(i.support()).isEqualTo(Comparison.ItemSupport.SUPPORTED));
             }
         }
         // only the passages of the selected books
@@ -42,17 +43,18 @@ class CompareIT extends AbstractCompareIT {
         AnswerReport.Support support = answer.report().support();
         assertThat(support.status()).isEqualTo(AnswerReport.SupportStatus.CHECKED);
         assertThat(support.checkedSentences()).isEqualTo(comparison.checks().itemsChecked()).isPositive();
-        assertThat(answer.content()).contains("### ").contains("#### Definitions");
+        comparison.authors().forEach(v -> assertThat(answer.content()).contains("### " + v.name()));
+        assertThat(answer.content()).doesNotContain("Definitions", "Positions", "####");
         assertThat(answer.snapshot().promptVersions()).containsKeys("answer/compare", "knowledge/position-stance",
                 "answer/claim-support", "answer/repair-comparison");
         assertThat(answer.intent()).isEqualTo(Intent.COMPARE);
         // the one accepted disagreement joins two different authors and keeps the citations of both sides
         assertThat(comparison.disagreements()).hasSize(1);
-        Comparison.ProposedDisagreement d = comparison.disagreements().get(0);
+        Comparison.ComparedDisagreement d = comparison.disagreements().get(0);
         assertThat(d.left().author()).isNotEqualTo(d.right().author());
         assertThat(d.left().citations()).isNotEmpty();
         assertThat(d.right().citations()).isNotEmpty();
-        assertThat(d.stance()).isEqualTo(Comparison.Stance.CONFLICTING);
+        assertThat(d.stance()).isEqualTo(Comparison.DisagreementStance.CONFLICTING);
     }
 
     @Test
@@ -63,7 +65,7 @@ class CompareIT extends AbstractCompareIT {
 
         Comparison comparison = asked.answer().comparison();
         assertThat(comparison.authors()).hasSize(2);
-        Comparison.Voice alice = comparison.authors().stream().filter(v -> v.name().contains("Alice")).findFirst()
+        Comparison.ComparedVoice alice = comparison.authors().stream().filter(v -> v.name().contains("Alice")).findFirst()
                 .orElseThrow();
         assertThat(alice.books()).extracting(Comparison.ComparedBook::id).contains(builders, buildersTwo);
         assertThat(citesOnlyOwnBooks(alice, byOrdinal(asked))).isTrue();
@@ -75,14 +77,14 @@ class CompareIT extends AbstractCompareIT {
 
         Comparison comparison = asked.answer().comparison();
         assertThat(comparison.checks().foreignCitationsRemoved()).isGreaterThanOrEqualTo(2);
-        assertThat(comparison.droppedItems()).extracting(Comparison.DroppedItem::reason)
-                .contains(Comparison.DropReason.NO_OWN_CITATION);
+        assertThat(comparison.droppedItems()).extracting(Comparison.ComparedDroppedItem::reason)
+                .contains(Comparison.ItemDropReason.NO_OWN_CITATION);
         assertThat(comparison.checks().itemsDropped()).isEqualTo(comparison.droppedItems().size());
         Map<Integer, Citation> citations = byOrdinal(asked);
         comparison.authors().forEach(v -> assertThat(citesOnlyOwnBooks(v, citations)).as(v.name()).isTrue());
         // the dropped item is neither in a column nor in the text
         assertThat(comparison.authors().stream().flatMap(v -> v.limitations().stream())
-                .map(Comparison.Item::text)).noneMatch(t -> t.contains("only the other author's passage"));
+                .map(Comparison.ComparedItem::text)).noneMatch(t -> t.contains("only the other author's passage"));
     }
 
     @Test
@@ -99,20 +101,22 @@ class CompareIT extends AbstractCompareIT {
         Comparison k = kept.answer().comparison();
         assertThat(k.checks().itemsUnsupported()).isEqualTo(1);
         assertThat(kept.answer().unsupportedClaims()).hasSize(1);
+        // a reader of the plain text is told too
+        assertThat(kept.answer().content()).contains("(⚠ not supported by its passage) ");
         assertThat(kept.answer().unsupportedClaims().get(0).sentence()).contains("UNSUPPORTED");
         assertThat(k.authors().stream().flatMap(v -> v.positions().stream())
-                .filter(i -> i.support() == Comparison.Support.UNSUPPORTED)).hasSize(1);
+                .filter(i -> i.support() == Comparison.ItemSupport.UNSUPPORTED)).hasSize(1);
         // an unsupported item cannot carry a disagreement
         assertThat(k.disagreements()).isEmpty();
-        assertThat(k.rejectedDisagreements()).extracting(Comparison.ProposedDisagreement::reason)
-                .contains(Comparison.RejectReason.SIDE_UNSUPPORTED);
+        assertThat(k.rejectedDisagreements()).extracting(Comparison.ComparedDisagreement::reason)
+                .contains(Comparison.DisagreementRejectReason.SIDE_UNSUPPORTED);
     }
 
     @Test
     void theRepairCanRemoveAnItemAndAnUnusableRepairLeavesItFlagged() {
         Comparison removed = compare(threeAuthors(), "UNSUPPORTED REMOVEITEM").answer().comparison();
-        assertThat(removed.droppedItems()).extracting(Comparison.DroppedItem::reason)
-                .contains(Comparison.DropReason.REMOVED_BY_REPAIR);
+        assertThat(removed.droppedItems()).extracting(Comparison.ComparedDroppedItem::reason)
+                .contains(Comparison.ItemDropReason.REMOVED_BY_REPAIR);
         assertThat(removed.checks().itemsUnsupported()).isZero();
 
         Asked failed = compare(threeAuthors(), "UNSUPPORTED REPAIRFAIL");
@@ -133,9 +137,9 @@ class CompareIT extends AbstractCompareIT {
         Message answer = asked.answer();
         assertThat(answer.report().support()).isNull();
         Comparison c = answer.comparison();
-        assertThat(c.checks().claimCheck()).isEqualTo(Comparison.CheckStatus.SKIPPED);
+        assertThat(c.checks().claimCheck()).isEqualTo(Comparison.ComparisonCheckStatus.SKIPPED);
         assertThat(c.authors().stream().flatMap(v -> v.definitions().stream()))
-                .allSatisfy(i -> assertThat(i.support()).isEqualTo(Comparison.Support.NOT_CHECKED));
+                .allSatisfy(i -> assertThat(i.support()).isEqualTo(Comparison.ItemSupport.NOT_CHECKED));
         assertThat(c.checks().foreignCitationsRemoved()).isPositive();
         assertThat(answer.report().unsourced()).isEmpty();
     }
@@ -144,7 +148,7 @@ class CompareIT extends AbstractCompareIT {
     void authorsThatDoNotAddressTheSameTopicAreAFirstClassOutcome() {
         Comparison c = compare(threeAuthors(), "DIFFERENTTOPICS").answer().comparison();
 
-        assertThat(c.topicRelation()).isEqualTo(Comparison.TopicRelation.DIFFERENT_TOPICS);
+        assertThat(c.topicRelation()).isEqualTo(Comparison.ComparisonTopicRelation.DIFFERENT_TOPICS);
         assertThat(c.relationNote()).contains("different subjects");
         assertThat(c.disagreements()).isEmpty();
         assertThat(c.rejectedDisagreements()).isEmpty();
@@ -158,16 +162,16 @@ class CompareIT extends AbstractCompareIT {
         Asked asked = compare(scope, "");
 
         Comparison c = asked.answer().comparison();
-        assertThat(c.outcome()).isEqualTo(Comparison.Outcome.ONE_SIDED);
+        assertThat(c.outcome()).isEqualTo(Comparison.ComparisonOutcome.ONE_SIDED);
         assertThat(c.topicRelation()).isNull();
         assertThat(c.authors()).hasSize(2);
         assertThat(c.authors().get(0).hasEvidence()).isTrue();
-        Comparison.Voice empty = c.authors().get(1);
+        Comparison.ComparedVoice empty = c.authors().get(1);
         assertThat(empty.hasEvidence()).isFalse();
         assertThat(empty.books()).extracting(Comparison.ComparedBook::id).containsExactly(garden);
         assertThat(c.disagreements()).isEmpty();
-        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.CheckStatus.SKIPPED);
-        assertThat(asked.answer().content()).contains("No relevant passage was found in the books of this author");
+        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.ComparisonCheckStatus.SKIPPED);
+        assertThat(asked.answer().content()).contains("### " + empty.name()).contains("—");
     }
 
     @Test
@@ -178,7 +182,7 @@ class CompareIT extends AbstractCompareIT {
 
         Message answer = asked.answer();
         assertThat(answer.status()).isEqualTo(Message.Status.COMPLETE);
-        assertThat(answer.comparison().outcome()).isEqualTo(Comparison.Outcome.NOTHING_FOUND);
+        assertThat(answer.comparison().outcome()).isEqualTo(Comparison.ComparisonOutcome.NOTHING_FOUND);
         assertThat(answer.content()).contains("nothing to compare");
         assertThat(answer.snapshot().answer()).isNull();
         assertThat(answer.report().support().status()).isEqualTo(AnswerReport.SupportStatus.SKIPPED);
@@ -207,7 +211,7 @@ class CompareIT extends AbstractCompareIT {
 
         assertThat(c.authors().get(0).definitions()).hasSize(CompareLimits.MAX_ITEMS);
         assertThat(c.checks().itemsOverLimit()).isEqualTo(3);
-        assertThat(c.droppedItems()).filteredOn(d -> d.reason() == Comparison.DropReason.OVER_LIMIT).hasSize(3);
+        assertThat(c.droppedItems()).filteredOn(d -> d.reason() == Comparison.ItemDropReason.OVER_LIMIT).hasSize(3);
     }
 
     @Test
@@ -257,6 +261,102 @@ class CompareIT extends AbstractCompareIT {
                 .orElseThrow();
         assertThat(shown.message().comparison()).isEqualTo(before);
         assertThat(shown.citations()).hasSize(first.done().citations().size());
+    }
+
+    @Test
+    void anAuthorWhoseStatementsAllWereDroppedIsNotASideAndTheComparisonSaysSo() {
+        SourceScope two = new SourceScope.SelectedBooks(List.of(builders, testing));
+
+        Asked asked = compare(two, "NOSTATEMENTS");
+
+        Comparison c = asked.answer().comparison();
+        assertThat(c.outcome()).isEqualTo(Comparison.ComparisonOutcome.INCOMPLETE);
+        assertThat(c.topicRelation()).isNull();
+        Comparison.ComparedVoice silent = c.authors().get(1);
+        assertThat(silent.hasEvidence()).isTrue();
+        assertThat(silent.hasItems()).isFalse();
+        assertThat(c.droppedItems()).filteredOn(d -> d.author().equals(silent.key())).isNotEmpty()
+                .allSatisfy(d -> assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.NO_OWN_CITATION));
+        assertThat(c.disagreements()).isEmpty();
+        assertThat(c.checks().stanceCheck()).isEqualTo(Comparison.ComparisonCheckStatus.SKIPPED);
+        assertThat(asked.answer().content()).contains("No comparison could be made");
+        // with a third author who does have statements the other two are still compared
+        Comparison three = compare(threeAuthors(), "NOSTATEMENTS").answer().comparison();
+        assertThat(three.outcome()).isEqualTo(Comparison.ComparisonOutcome.COMPARED);
+        assertThat(three.authors().stream().filter(Comparison.ComparedVoice::hasItems)).hasSize(2);
+    }
+
+    @Test
+    void theStoredTextHoldsStatementsNotBoilerplateSoThatSearchAndFollowUpsReadWell() {
+        Asked first = compare(threeAuthors(), "UNSUPPORTED KEEPME");
+        UUID conversation = first.answer().conversationId();
+
+        // the list of conversations, searched for words of a statement, shows the statement
+        var found = store.list(10, "Alice Author", ConversationStore.Order.RECENT);
+        assertThat(found).filteredOn(s -> s.id().equals(conversation)).singleElement().satisfies(s -> {
+            assertThat(s.snippet()).contains("Alice Author");
+            assertThat(s.snippet()).doesNotContain("[P", "Definitions", "Positions", "####");
+        });
+        var statement = store.list(10, "holds that", ConversationStore.Order.RECENT);
+        assertThat(statement).filteredOn(s -> s.id().equals(conversation)).singleElement()
+                .satisfies(s -> assertThat(s.snippet()).contains("holds that").doesNotContain("[P"));
+
+        // a follow-up question sees the answer without live citation labels
+        Asked follow = ask(conversation, QUESTION + " and what else", Intent.ANSWER, null, false);
+        String user = jdbc.queryForObject("SELECT request->>'user' FROM llm_call WHERE message_id = ?"
+                + " AND prompt_id = 'answer/answer'", String.class, follow.answer().id());
+        String earlier = user.substring(0, user.indexOf("Passages:")); // the earlier turns come before the new passages
+        assertThat(earlier).contains("Earlier in this conversation (your answer)", "holds that")
+                .doesNotContain("[P1]", "[P2]", "[P3]");
+    }
+
+    @Test
+    void aStoredComparisonThatCannotBeReadIsReportedAndTheTextStays() {
+        Asked asked = compare(threeAuthors(), "");
+        UUID id = asked.answer().id();
+        assertThat(store.findMessage(id).orElseThrow().comparisonProblem()).isNull();
+
+        jdbc.update("UPDATE message SET structured = CAST(? AS jsonb) WHERE id = ?", "{\"version\":\"not a number\"}", id);
+
+        Message reread = store.findMessage(id).orElseThrow();
+        assertThat(reread.comparison()).isNull();
+        assertThat(reread.comparisonProblem()).isEqualTo(Message.COMPARISON_UNREADABLE);
+        assertThat(reread.content()).isNotBlank();
+        var shown = conversations.detail(asked.answer().conversationId()).messages().stream()
+                .filter(m -> m.message().id().equals(id)).findFirst().orElseThrow();
+        assertThat(shown.message().comparisonProblem()).isEqualTo(Message.COMPARISON_UNREADABLE);
+        assertThat(shown.citations()).isNotEmpty();
+    }
+
+    @Test
+    void theStanceDecisionIsLoggedWithItsOwnPurposeAfterTheGenerationCall() {
+        Asked asked = compare(threeAuthors(), "");
+
+        var rows = jdbc.queryForList("""
+                SELECT s.purpose, s.role, p.prompt_id AS parent_prompt FROM llm_call s
+                JOIN llm_call p ON p.id = s.parent_call_id
+                WHERE s.message_id = ? AND s.prompt_id = 'knowledge/position-stance'""", asked.answer().id());
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.get("purpose")).isEqualTo("answer.stance");
+            assertThat(row.get("parent_prompt")).isEqualTo("answer/compare");
+        });
+    }
+
+    @Test
+    void inLibraryFirstAndGeneralModeAnItemStillCitesItsOwnAuthorsPassagesAndNothingIsCheckedByModel() {
+        for (GroundingMode mode : new GroundingMode[] {GroundingMode.LIBRARY_FIRST, GroundingMode.GENERAL}) {
+            Asked asked = compare(threeAuthors(), mode, QUESTION + " CROSSCITE");
+
+            Comparison c = asked.answer().comparison();
+            assertThat(c.checks().claimCheck()).as(mode.name()).isEqualTo(Comparison.ComparisonCheckStatus.SKIPPED);
+            assertThat(c.checks().foreignCitationsRemoved()).as(mode.name()).isPositive();
+            Map<Integer, Citation> citations = byOrdinal(asked);
+            c.authors().forEach(v -> assertThat(citesOnlyOwnBooks(v, citations)).as(v.name()).isTrue());
+            // the stance decision runs on the statements that were not claim-checked
+            assertThat(c.checks().stanceCheck()).as(mode.name()).isEqualTo(Comparison.ComparisonCheckStatus.DONE);
+            assertThat(c.authors().stream().flatMap(v -> v.positions().stream())).as(mode.name())
+                    .allSatisfy(i -> assertThat(i.support()).isEqualTo(Comparison.ItemSupport.NOT_CHECKED));
+        }
     }
 
     /** The limit of items per category and author, as the validator holds it. */

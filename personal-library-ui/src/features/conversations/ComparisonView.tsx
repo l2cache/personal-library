@@ -1,5 +1,5 @@
-import { Accordion, Alert, Badge, Box, Card, Group, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
-import type { ReactNode } from 'react'
+import { Accordion, Alert, Anchor, Badge, Box, Card, Group, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core'
+import { useState, type ReactNode } from 'react'
 import type { Citation, Comparison, ComparisonDisagreement, ComparisonItem, ComparisonVoice } from '../../api/client'
 import { CitationChip } from './CitationChip'
 import { EvidencePanel } from './EvidencePanel'
@@ -63,7 +63,18 @@ function Item({ item, citations }: { item: ComparisonItem; citations: Map<number
   )
 }
 
-function Column({ voice, citations }: { voice: ComparisonVoice; citations: Map<number, Citation> }) {
+function Column({
+  voice,
+  citations,
+  leftOut,
+  onShowLeftOut,
+}: {
+  voice: ComparisonVoice
+  citations: Map<number, Citation>
+  leftOut: number
+  onShowLeftOut: () => void
+}) {
+  const hasItems = CATEGORIES.some(({ key }) => voice[key].length > 0)
   return (
     <Card withBorder padding="sm" data-testid="voice-column" data-voice={voice.key}>
       <Stack gap="xs">
@@ -76,6 +87,21 @@ function Column({ voice, citations }: { voice: ComparisonVoice; citations: Map<n
         {!voice.hasEvidence ? (
           <Text size="sm" c="dimmed" data-testid="voice-empty">
             No relevant passage was found in this author&apos;s books.
+          </Text>
+        ) : !hasItems ? (
+          <Text size="sm" c="dimmed" data-testid="voice-nothing-extracted">
+            Nothing could be extracted from this author&apos;s passages
+            {leftOut > 0 ? (
+              <>
+                {' '}
+                (
+                <Anchor component="button" type="button" size="sm" onClick={onShowLeftOut} data-testid="show-left-out">
+                  {leftOut} {leftOut === 1 ? 'statement' : 'statements'} left out
+                </Anchor>
+                )
+              </>
+            ) : null}
+            .
           </Text>
         ) : (
           CATEGORIES.map(({ key, title }) =>
@@ -117,10 +143,20 @@ function names(list: string[], total: number): string {
 /** What is said before the columns about how the authors relate. */
 function Banner({ comparison }: { comparison: Comparison }) {
   const named = comparison.authors.filter((v) => v.hasEvidence)
+  const set = comparison.authors.filter((v) => CATEGORIES.some(({ key }) => v[key].length > 0)).map((v) => v.name)
   if (comparison.outcome === 'NOTHING_FOUND') {
     return (
       <Alert color="gray" title="Nothing to compare" data-testid="comparison-banner" data-kind="nothing">
         None of the selected books has a passage that bears on this question, so there is nothing to compare.
+      </Alert>
+    )
+  }
+  if (comparison.outcome === 'INCOMPLETE') {
+    return (
+      <Alert color="yellow" title="Not enough to compare" data-testid="comparison-banner" data-kind="incomplete">
+        {set.length > 0 ? `Only ${set.join(', ')} could be set out` : 'No author could be set out'}: the passages of the
+        other authors gave no statement that kept its citations to its own author&apos;s books, so there is nothing to set
+        against.
       </Alert>
     )
   }
@@ -157,6 +193,8 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
   const cover = comparison.coverage
   const checks = comparison.checks
   const columns = Math.min(Math.max(comparison.authors.length, 1), 3)
+  const [open, setOpen] = useState<string[]>([])
+  const showLeftOut = () => setOpen((current) => (current.includes('dropped') ? current : [...current, 'dropped']))
   const notes: ReactNode[] = []
   if (cover.omittedCount > 0) {
     notes.push(
@@ -179,7 +217,13 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
       {comparison.outcome !== 'NOTHING_FOUND' && (
         <SimpleGrid cols={{ base: 1, md: columns }} data-testid="voice-columns">
           {comparison.authors.map((voice) => (
-            <Column key={voice.key} voice={voice} citations={byOrdinal} />
+            <Column
+              key={voice.key}
+              voice={voice}
+              citations={byOrdinal}
+              leftOut={comparison.droppedItems.filter((d) => d.author === voice.key).length}
+              onShowLeftOut={showLeftOut}
+            />
           ))}
         </SimpleGrid>
       )}
@@ -187,6 +231,12 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
       {comparison.outcome === 'COMPARED' && (
         <Stack gap={4} data-testid="disagreements">
           <Title order={5}>Disagreements</Title>
+          {checks.claimCheck !== 'DONE' && (
+            <Text size="xs" c="orange.8" data-testid="disagreements-unchecked">
+              The statements were not checked against their passages in this grounding mode, so a disagreement rests on the
+              check of the two statements alone.
+            </Text>
+          )}
           {comparison.disagreements.length === 0 ? (
             <Text size="sm" c="dimmed" data-testid="no-disagreements">
               {checks.stanceCheck === 'UNAVAILABLE'
@@ -227,7 +277,7 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
         </Stack>
       )}
       {(comparison.rejectedDisagreements.length > 0 || comparison.droppedItems.length > 0) && (
-        <Accordion variant="contained" multiple data-testid="comparison-left-out">
+        <Accordion variant="contained" multiple value={open} onChange={setOpen} data-testid="comparison-left-out">
           {comparison.rejectedDisagreements.length > 0 && (
             <Accordion.Item value="rejected">
               <Accordion.Control data-testid="rejected-control">
@@ -295,6 +345,6 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
 const DROP_TEXT: Record<Comparison['droppedItems'][number]['reason'], string> = {
   NO_OWN_CITATION: 'cited no passage of its own author',
   INVALID: 'named no author of this comparison or had no text',
-  OVER_LIMIT: 'more than one author may have in a category',
+  OVER_LIMIT: 'beyond the number of statements one author keeps in a category',
   REMOVED_BY_REPAIR: 'removed because the passages do not support it',
 }

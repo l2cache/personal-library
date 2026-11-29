@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.personallibrary.conversation.Comparison;
-import com.personallibrary.conversation.Comparison.Category;
+import com.personallibrary.conversation.Comparison.ItemCategory;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
@@ -38,7 +38,7 @@ class CompareResultValidatorTest {
     void aCitationOfAnotherAuthorIsRemovedAndTheItemKeepsItsOwn() {
         var v = validate(result(item("x", "Claim one.", "P1", "P3"), item("y", "Claim two.", "P3"), ""));
 
-        assertThat(v.items().get("A1").get(Category.POSITION)).singleElement()
+        assertThat(v.items().get("A1").get(ItemCategory.POSITION)).singleElement()
                 .satisfies(i -> assertThat(i.labels()).containsExactly("P1"));
         assertThat(v.foreignRemoved()).isEqualTo(1);
     }
@@ -47,10 +47,10 @@ class CompareResultValidatorTest {
     void anItemThatCitesOnlyAnotherAuthorIsDroppedAndNotMovedToThatAuthor() {
         var v = validate(result(item("x", "Claim one.", "P3", "P4"), item("y", "Claim two.", "P3"), ""));
 
-        assertThat(v.items().get("A1").get(Category.POSITION)).isEmpty();
-        assertThat(v.items().get("A2").get(Category.POSITION)).extracting(Comparison.Item::text).containsExactly("Claim two.");
+        assertThat(v.items().get("A1").get(ItemCategory.POSITION)).isEmpty();
+        assertThat(v.items().get("A2").get(ItemCategory.POSITION)).extracting(Comparison.ComparedItem::text).containsExactly("Claim two.");
         assertThat(v.dropped()).singleElement().satisfies(d -> {
-            assertThat(d.reason()).isEqualTo(Comparison.DropReason.NO_OWN_CITATION);
+            assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.NO_OWN_CITATION);
             assertThat(d.author()).isEqualTo("A1");
             assertThat(d.labels()).containsExactly("P3", "P4");
         });
@@ -61,7 +61,7 @@ class CompareResultValidatorTest {
     void unknownLabelsLabelsInBracketsAndRepeatsAreHandled() {
         var v = validate(result(item("x", "Claim [P3] one.", "[p1]", "P9", "P1"), item("y", "Claim two.", "P3"), ""));
 
-        var items = v.items().get("A1").get(Category.POSITION);
+        var items = v.items().get("A1").get(ItemCategory.POSITION);
         assertThat(items).singleElement().satisfies(i -> {
             assertThat(i.labels()).containsExactly("P1");
             assertThat(i.text()).isEqualTo("Claim one.");
@@ -75,13 +75,13 @@ class CompareResultValidatorTest {
                 .mapToObj(i -> item("m" + i, "Position number " + i + ".", "P1")).toList());
         var v = validate(result(many + "," + item("e", "  ", "P1"), "", ""));
 
-        assertThat(v.items().get("A1").get(Category.POSITION)).hasSize(5);
+        assertThat(v.items().get("A1").get(ItemCategory.POSITION)).hasSize(5);
         assertThat(v.overLimit()).isEqualTo(2);
-        assertThat(v.dropped()).extracting(Comparison.DroppedItem::reason).containsOnly(Comparison.DropReason.OVER_LIMIT,
-                Comparison.DropReason.INVALID);
+        assertThat(v.dropped()).extracting(Comparison.ComparedDroppedItem::reason).containsOnly(Comparison.ItemDropReason.OVER_LIMIT,
+                Comparison.ItemDropReason.INVALID);
         var other = CompareResultValidator.validate(JSON, result("", item("x", "Claim.", "P3"), "").replace("\"A2\"", "\"A7\""),
                 OWNER, new LinkedHashSet<>(List.of("A1", "A2")), 5);
-        assertThat(other.dropped()).singleElement().satisfies(d -> assertThat(d.reason()).isEqualTo(Comparison.DropReason.INVALID));
+        assertThat(other.dropped()).singleElement().satisfies(d -> assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.INVALID));
     }
 
     @Test

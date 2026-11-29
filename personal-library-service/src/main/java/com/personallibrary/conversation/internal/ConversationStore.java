@@ -303,6 +303,8 @@ public class ConversationStore {
         String snapshot = rs.getString(9);
         String report = rs.getString(10);
         Timestamp completed = rs.getTimestamp(16);
+        String structured = rs.getString(18);
+        Comparison comparison = comparison(rs.getObject(1, UUID.class), structured);
         return new Message(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                 Message.Role.valueOf(rs.getString(4)), intent == null ? null : Intent.valueOf(intent), rs.getString(6),
                 rs.getString(7), json.readValue(rs.getString(8), new TypeReference<List<UnsupportedClaim>>() { }),
@@ -312,7 +314,7 @@ public class ConversationStore {
                 rs.getObject(14, UUID.class), rs.getTimestamp(15).toInstant(),
                 completed == null ? null : completed.toInstant(),
                 inputs(rs.getObject(1, UUID.class), rs.getString(17)),
-                comparison(rs.getObject(1, UUID.class), rs.getString(18)));
+                comparison, structured != null && comparison == null ? Message.COMPARISON_UNREADABLE : null);
     }
 
     /**

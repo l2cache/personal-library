@@ -40,6 +40,8 @@ export interface AnswerView {
   research: MessageSnapshot['research'] | null
   /** The structured result of a comparison; the text of the answer is its rendering. */
   comparison: Comparison | null
+  /** Set when a comparison is stored for the answer but could not be read: the text is all there is. */
+  comparisonProblem: string | null
 }
 
 export function viewOfMessage({ message, citations, passages }: MessageView): AnswerView {
@@ -60,11 +62,12 @@ export function viewOfMessage({ message, citations, passages }: MessageView): An
     routing: message.snapshot?.routing ?? null,
     research: message.snapshot?.research ?? null,
     comparison: message.comparison ?? null,
+    comparisonProblem: message.comparisonProblem ?? null,
   }
 }
 
 export function viewOfStream(answer: StreamedAnswer): AnswerView {
-  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null, research: null, comparison: null }
+  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null, research: null, comparison: null, comparisonProblem: null }
 }
 
 export function QuestionBubble({
@@ -108,6 +111,11 @@ export function AnswerCard({ view }: { view: AnswerView }) {
           </Group>
         )}
         <IntentLine view={view} />
+        {view.comparisonProblem && !streaming && (
+          <Alert color="yellow" data-testid="comparison-unreadable">
+            The structured comparison stored with this answer could not be read, so only its text is shown.
+          </Alert>
+        )}
         {view.comparison && !streaming ? (
           <ComparisonView comparison={view.comparison} citations={view.citations} />
         ) : view.content ? (

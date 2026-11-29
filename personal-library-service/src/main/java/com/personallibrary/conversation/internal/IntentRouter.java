@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.personallibrary.catalog.AuthorUnits;
 import com.personallibrary.conversation.Intent;
 import com.personallibrary.conversation.MessageSnapshot;
 import com.personallibrary.model.CallContext;
@@ -36,9 +37,11 @@ public class IntentRouter {
     static final int QUESTION_CHARS = 2000;
 
     private final ClassificationGateway classification;
+    private final AuthorUnits authors;
 
-    IntentRouter(ClassificationGateway classification) {
+    IntentRouter(ClassificationGateway classification, AuthorUnits authors) {
         this.classification = classification;
+        this.authors = authors;
     }
 
     /** The intents a question about a scope of this kind can be routed to. */
@@ -50,7 +53,7 @@ public class IntentRouter {
      * The intents a question about this resolved scope can be routed to: those of its kind, and a comparison only when the
      * books consulted have at least two different authors (see {@link #hasSeveralAuthors}).
      */
-    public static List<Intent> options(ScopeResolution resolution) {
+    public List<Intent> options(ScopeResolution resolution) {
         List<Intent> options = options(resolution.scope().kind());
         if (!hasSeveralAuthors(resolution)) {
             options = options.stream().filter(i -> i != Intent.COMPARE).toList();
@@ -59,12 +62,12 @@ public class IntentRouter {
     }
 
     /**
-     * Whether the books of the scope belong to at least two authors ({@link CompareUnits}: books with the same authors are
-     * one). Decided from the books the resolution lists (at most {@value ScopeResolution#LISTED_BOOKS}).
+     * Whether the books of the scope belong to at least two author units ({@link AuthorUnits}: books with exactly the same
+     * authors are one). Decided over all the books the scope consults, not only the {@value ScopeResolution#LISTED_BOOKS}
+     * the resolution lists, with one counting query; a scope that cannot be used has no books and no authors.
      */
-    public static boolean hasSeveralAuthors(ScopeResolution resolution) {
-        return CompareUnits.of(resolution.books().stream()
-                .map(b -> new CompareUnits.BookInfo(b.bookId(), b.title(), b.authors())).toList()).size() >= 2;
+    public boolean hasSeveralAuthors(ScopeResolution resolution) {
+        return resolution.usable() && authors.countUnits(resolution.bookIds(), 2) >= 2;
     }
 
     /** What the owner reads in the decision about what the question is asked about. */

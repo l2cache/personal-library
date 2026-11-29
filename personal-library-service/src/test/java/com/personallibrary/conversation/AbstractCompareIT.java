@@ -71,10 +71,10 @@ abstract class AbstractCompareIT extends AbstractIntentIT {
     }
 
     /** Every citation an item of the voice names is of one of the voice's books. */
-    boolean citesOnlyOwnBooks(Comparison.Voice voice, Map<Integer, Citation> citations) {
+    boolean citesOnlyOwnBooks(Comparison.ComparedVoice voice, Map<Integer, Citation> citations) {
         List<UUID> own = voice.books().stream().map(Comparison.ComparedBook::id).toList();
-        for (Comparison.Category category : Comparison.Category.values()) {
-            for (Comparison.Item item : voice.items(category)) {
+        for (Comparison.ItemCategory category : Comparison.ItemCategory.values()) {
+            for (Comparison.ComparedItem item : voice.items(category)) {
                 if (item.citations().isEmpty()) {
                     return false;
                 }
