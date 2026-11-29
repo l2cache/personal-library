@@ -19,6 +19,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/citations.md](features/citations.md) | Changing the citation chip and card: pages, excerpt, gaps in words, the reader link |
 | [shared/readiness.md](shared/readiness.md) | Changing `ReadinessBadge`: what the badge says about a book, in which cases "Ready for questions" shows, and the embedding-space line |
 | [features/book-processing.md](features/book-processing.md) | Changing the Processing panel on the book page, its polling, the readiness badge texts or the stage display names |
+| [testing/unit-tests.md](testing/unit-tests.md) | Writing or running a Vitest test; the worker pool, fake time for polling, why a test timed out under load |
 | [testing/e2e.md](testing/e2e.md) | Writing or running a Playwright spec; the e2e data conventions (unique data, specs that need an empty library) |
 | [structure.md](structure.md) | Adding a screen, route, API call or test; deciding where a file belongs |
 | [features/settings.md](features/settings.md) | Changing the owner's settings on the Settings page (the explanation language) |

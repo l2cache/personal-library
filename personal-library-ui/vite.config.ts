@@ -59,5 +59,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // Every test file runs in its own isolated worker, each with a jsdom of its own. With one worker per logical CPU
+    // (23 here) the files starve each other and, with a Gradle build running beside them, a 1.3 s test took over 5 s and timed
+    // out; a few workers finish the whole run in the same wall time and every test in about the time it takes alone.
+    maxWorkers: 6,
   },
 })

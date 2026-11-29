@@ -1,9 +1,9 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { processingHandler, sampleBook, sampleProcessing, type ProcessingState } from '../../test/handlers'
 import { server } from '../../test/server'
 import { ProcessingPanel } from './ProcessingPanel'
@@ -31,7 +31,25 @@ const running: ProcessingState = {
   ),
 }
 
+/**
+ * The panel polls every 2 s (30 s while a model batch is awaited). The tests that look at polling run on fake time that
+ * also follows the real clock, so that requests and renders still complete, and move it forward instead of waiting.
+ */
+function fakeTime() {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+}
+
+async function passTime(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
 describe('ProcessingPanel', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('lists the stages with status, findings and duration', async () => {
     server.use(processingHandler())
     renderPanel()
@@ -54,6 +72,7 @@ describe('ProcessingPanel', () => {
   })
 
   it('polls while processing and stops once the book is ready', async () => {
+    fakeTime()
     let calls = 0
     server.use(
       http.get('/api/books/:id/processing', () => {
@@ -64,11 +83,10 @@ describe('ProcessingPanel', () => {
     renderPanel()
 
     expect(await screen.findByTestId('processing-progress')).toHaveTextContent('1 of 4 stages finished')
-    await waitFor(() => expect(screen.getByTestId('processing-progress')).toHaveTextContent('4 of 4 stages finished'), {
-      timeout: 5000,
-    })
+    await passTime(2000)
+    await waitFor(() => expect(screen.getByTestId('processing-progress')).toHaveTextContent('4 of 4 stages finished'))
     const settledCalls = calls
-    await new Promise((resolve) => setTimeout(resolve, 2500))
+    await passTime(2500)
     expect(calls).toBe(settledCalls)
   })
 
@@ -102,6 +120,7 @@ describe('ProcessingPanel', () => {
   })
 
   it('keeps polling after the book is ready while the classification still runs', async () => {
+    fakeTime()
     let calls = 0
     const classifying = (status: string) => ({
       ...sampleProcessing,
@@ -119,13 +138,14 @@ describe('ProcessingPanel', () => {
     renderPanel()
 
     expect(await screen.findByTestId('stage-CLASSIFY')).toBeInTheDocument()
-    await waitFor(
-      () => expect(within(screen.getByTestId('stage-CLASSIFY')).getByTestId('stage-status')).toHaveTextContent('Done'),
-      { timeout: 5000 },
+    await passTime(2000)
+    await waitFor(() =>
+      expect(within(screen.getByTestId('stage-CLASSIFY')).getByTestId('stage-status')).toHaveTextContent('Done'),
     )
   })
 
   it('polls slowly while a model batch is awaited instead of every two seconds', async () => {
+    fakeTime()
     let calls = 0
     server.use(
       http.get('/api/books/:id/processing', () => {
@@ -136,11 +156,14 @@ describe('ProcessingPanel', () => {
     renderPanel()
 
     expect(await screen.findByTestId('processing-progress')).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 4500))
+    await passTime(4500)
     expect(calls).toBe(1)
+    await passTime(26_000)
+    await waitFor(() => expect(calls).toBe(2))
   })
 
   it('stops polling when nothing can go on without the owner and says what is waited for', async () => {
+    fakeTime()
     let calls = 0
     const undecided: ProcessingState = {
       ...sampleProcessing,
@@ -171,7 +194,7 @@ describe('ProcessingPanel', () => {
     const classify = await screen.findByTestId('stage-CLASSIFY')
     expect(within(classify).getByTestId('stage-waiting-owner')).toHaveTextContent('Waiting for your decision')
     expect(within(classify).getByTestId('stage-classify-online')).toHaveTextContent('about 4 small calls')
-    await new Promise((resolve) => setTimeout(resolve, 2600))
+    await passTime(2600)
     expect(calls).toBe(1)
   })
 

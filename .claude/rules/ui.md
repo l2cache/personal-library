@@ -18,6 +18,9 @@ Each rule below was a review finding in Steps 05, 07, 09, 12 or 13.
 - `src/api/schema.ts` is generated: never edit it by hand; after an API change run `pl.ps1 api` and commit it.
 - Unit tests mock the API with the MSW handlers in `src/test/handlers.ts`; no fixed waits (use `findBy*`/`waitFor` or
   fake timers); do not assert on generated class names.
+- A test never waits for an interval in real time: polling and timers run on fake time (`vi.useFakeTimers({ shouldAdvanceTime: true })`
+  and `advanceTimersByTimeAsync`); the worker pool is bounded in `vite.config.ts`, see
+  `personal-library-ui/documentation/testing/unit-tests.md`.
 - Playwright specs run only through `scripts\e2e.ps1 -Instance <name>` (`pl.ps1 e2e`): the config refuses to start
   without `PL_BASE_URL` and refuses port 8080.
 - No half-wired UI: an unfinished feature is absent, not disabled.
