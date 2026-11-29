@@ -62,6 +62,8 @@ abstract class AbstractClassifyIT extends AbstractIntegrationTest {
     /** The vocabulary and the taxonomy are shared by every test of the JVM; these tests need to know what is in them. */
     @org.junit.jupiter.api.BeforeEach
     void emptyVocabulary() {
+        // the engine runs every due job of the database: a test sees only its own books
+        jdbc.execute("TRUNCATE book CASCADE");
         for (var page = tagService.list(null, null, 500); !page.items().isEmpty();
                 page = tagService.list(null, null, 500)) {
             page.items().forEach(t -> tagService.delete(t.id()));

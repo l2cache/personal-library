@@ -37,6 +37,16 @@ abstract class AbstractPipelineIT extends AbstractIntegrationTest {
     @Autowired
     StageRegistry registry;
 
+    /**
+     * The engine runs every due job of the database, and the stub vendor's switches are global to the context: a test
+     * sees only its own books. (The library is emptied for every class by {@code AbstractIntegrationTest}; here also
+     * between the tests of a class.)
+     */
+    @org.junit.jupiter.api.BeforeEach
+    void emptyLibraryBeforeEachTest() {
+        jdbc.execute("TRUNCATE book CASCADE");
+    }
+
     /** Uploads a PDF (owner-supplied title and author, so no model call) and waits until its jobs are queued. */
     UUID upload(byte[] pdf, String extraMetadata) throws Exception {
         String metadata = "{\"title\":\"Pipeline test\",\"authors\":[\"Test Author\"]"

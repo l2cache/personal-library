@@ -9,6 +9,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * Job engine settings.
  *
  * @param workersEnabled whether this process polls for jobs (tests that drive the engine themselves turn it off)
+ * @param startupEnqueue whether the application, once started, queues the missing jobs of every catalog-ready book
+ *                       ({@link ProcessingStarter}); switch it off for a process that must not touch the existing
+ *                       books on startup (a second instance, maintenance, tests that share one database)
  * @param workers        number of worker threads
  * @param pollInterval   pause of an idle worker
  * @param lease          how long a claimed job stays reserved without a heartbeat before another worker may retake it
@@ -24,6 +27,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("personal-library.processing")
 public record ProcessingProperties(
         @DefaultValue("true") boolean workersEnabled,
+        @DefaultValue("true") boolean startupEnqueue,
         @DefaultValue("2") int workers,
         @DefaultValue("1s") Duration pollInterval,
         @DefaultValue("60s") Duration lease,

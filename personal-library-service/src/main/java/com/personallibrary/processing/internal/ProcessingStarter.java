@@ -21,6 +21,7 @@ class ProcessingStarter {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessingStarter.class);
 
+    private final ProcessingProperties properties;
     private final JobEngine engine;
     private final IndexingProgress catalog;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -30,7 +31,9 @@ class ProcessingStarter {
 
     ProcessingStarter(JobEngine engine, IndexingProgress catalog, org.springframework.jdbc.core.JdbcTemplate jdbc,
             com.personallibrary.processing.EmbeddingSpaces spaces, EmbeddingStates states,
-            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+            org.springframework.transaction.PlatformTransactionManager transactionManager,
+            ProcessingProperties properties) {
+        this.properties = properties;
         this.engine = engine;
         this.catalog = catalog;
         this.jdbc = jdbc;
@@ -61,6 +64,10 @@ class ProcessingStarter {
 
     @EventListener(ApplicationReadyEvent.class)
     void onStartup() {
+        if (!properties.startupEnqueue()) {
+            log.info("Startup queueing of the existing books is switched off");
+            return;
+        }
         Thread.ofPlatform().name("processing-bootstrap").daemon().start(this::enqueueAll);
     }
 

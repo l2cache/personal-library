@@ -142,8 +142,6 @@ class StageFencingIT extends AbstractPipelineIT {
     void isolate() {
         jdbc.execute("CREATE TABLE IF NOT EXISTS fence_test_output (book_id uuid, step text)");
         jdbc.update("DELETE FROM fence_test_output");
-        // other tests may have left work behind; this class runs only the jobs it sets up
-        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE status IN ('PENDING', 'RUNNING')");
         FaultyJobs.fault = null;
         fenceStage.invocations.set(0);
         fenceStage.script = ctx -> StageOutcome.done("default");

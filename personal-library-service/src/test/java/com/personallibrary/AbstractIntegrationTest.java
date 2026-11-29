@@ -4,7 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -24,7 +29,7 @@ import org.testcontainers.utility.DockerImageName;
 public abstract class AbstractIntegrationTest {
 
     @ServiceConnection
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
             DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"))
             // many application contexts stay cached at once, each with its own connection pool
             .withCommand("postgres", "-c", "max_connections=500");
@@ -41,12 +46,29 @@ public abstract class AbstractIntegrationTest {
         }
     }
 
+    /**
+     * Every test class starts with an empty library. The database is shared by all classes of the JVM; a book of an
+     * earlier class (with its jobs, chunks and batches) would otherwise be picked up by the job engine of a later one
+     * and change what that test observes. Runs before the class's own {@code @BeforeAll} seeding and before its
+     * application context is created, so no context ever sees the old books.
+     */
+    @BeforeAll
+    static void emptyLibrary() throws SQLException {
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+                POSTGRES.getPassword()); Statement statement = connection.createStatement()) {
+            statement.execute("DO $$ BEGIN IF to_regclass('book') IS NOT NULL THEN TRUNCATE book CASCADE; END IF; END $$");
+        }
+    }
+
     @DynamicPropertySource
     static void cacheDirectory(DynamicPropertyRegistry registry) {
         registry.add("personal-library.cache.directory", CACHE_DIR::toString);
         // The job engine is driven by the tests that need it (JobEngine.runUntilIdle); no polling threads in the
         // many cached application contexts that share the database.
         registry.add("personal-library.processing.workers-enabled", () -> "false");
+        // The books of the shared database are not queued again whenever another context starts; a test that checks the
+        // startup pass calls ProcessingStarter.enqueueAll itself.
+        registry.add("personal-library.processing.startup-enqueue", () -> "false");
         // The batch poller is driven by the tests that need it (BatchGateway.pollDue); no waiting between polls.
         registry.add("personal-library.models.batch.poller-enabled", () -> "false");
         registry.add("personal-library.models.batch.min-poll", () -> "0s");
