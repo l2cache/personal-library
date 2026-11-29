@@ -11,8 +11,6 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * {@code V100_1} and the Java migration {@code V100_2} applied to a database that has the schema of {@code V060_1}
@@ -26,9 +24,7 @@ class OrganizationMigrationIT {
 
     @Test
     void booksOfTheProcessingStepGetCardsAndFacets() throws SQLException {
-        try (PostgreSQLContainer postgres = new PostgreSQLContainer(
-                DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"))) {
-            postgres.start();
+        try (com.personallibrary.FreshDatabase postgres = com.personallibrary.FreshDatabase.create()) {
             Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                     .locations("classpath:db/migration").target("30.2").load().migrate();
 

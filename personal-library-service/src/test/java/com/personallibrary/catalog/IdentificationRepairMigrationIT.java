@@ -11,8 +11,6 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * {@code V101_1} and {@code V101_2}: books recorded as IDENTIFIED without a title from the owner or the model (title still
@@ -22,9 +20,7 @@ class IdentificationRepairMigrationIT {
 
     @Test
     void identifiedBooksWithoutAnythingFromTheModelBecomeFallback() throws SQLException {
-        try (PostgreSQLContainer postgres = new PostgreSQLContainer(
-                DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"))) {
-            postgres.start();
+        try (com.personallibrary.FreshDatabase postgres = com.personallibrary.FreshDatabase.create()) {
             Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                     .locations("classpath:db/migration").target("100.1").load().migrate();
 
