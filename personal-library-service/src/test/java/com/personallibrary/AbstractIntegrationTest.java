@@ -32,7 +32,9 @@ public abstract class AbstractIntegrationTest {
     public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
             DockerImageName.parse("pgvector/pgvector:0.8.7-pg18").asCompatibleSubstituteFor("postgres"))
             // many application contexts stay cached at once, each with its own connection pool
-            .withCommand("postgres", "-c", "max_connections=500");
+            // A throw-away database: nothing has to survive a crash, so no commit waits for the disk.
+            .withCommand("postgres", "-c", "max_connections=500", "-c", "fsync=off", "-c", "synchronous_commit=off",
+                    "-c", "full_page_writes=off");
 
     /** Cache directory of the application under test; tests may delete it, it is recreated on demand. */
     protected static final Path CACHE_DIR;

@@ -64,13 +64,9 @@ abstract class AbstractClassifyIT extends AbstractIntegrationTest {
     void emptyVocabulary() {
         // the engine runs every due job of the database: a test sees only its own books
         jdbc.execute("TRUNCATE book CASCADE");
-        for (var page = tagService.list(null, null, 500); !page.items().isEmpty();
-                page = tagService.list(null, null, 500)) {
-            page.items().forEach(t -> tagService.delete(t.id()));
-        }
-        // orphans of the model are hidden from the list, so the loop above does not see them
-        jdbc.update("DELETE FROM book_tag WHERE rejected_by_user");
-        jdbc.update("DELETE FROM tag WHERE NOT EXISTS (SELECT 1 FROM book_tag b WHERE b.tag_id = tag.id)");
+        // no book is left, so no tag is in use; deleting the tags one by one through the service took seconds after a
+        // test that created a large vocabulary
+        jdbc.update("DELETE FROM tag");
         categoryService.tree().forEach(c -> categoryService.delete(c.id()));
         jdbc.update("DELETE FROM category_suggestion");
         jdbc.update("DELETE FROM category_suggestion_ban");
