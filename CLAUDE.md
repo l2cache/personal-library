@@ -17,7 +17,11 @@ During project development, do not store project-related information in memory. 
 repository.
 
 - Use `CLAUDE.md` to store information on common processes;
-- Use the `.claude` directory to store rules, skills, hooks and agents;
+- Use the `.claude` directory to store rules, skills, hooks and agents. Exception: the step agents
+  (`step-developer`, `step-reviewer`) and the lead's `settings.json` live in the project home
+  `D:\projects\PERSONAL-LIBRARY\.claude`, because Claude Code reads agents and project settings from the directory
+  the session starts in (and its parents), and the lead starts there; they call the hook scripts of this repository.
+  This repository's `.claude/settings.json` serves sessions started in the repository;
 - Use the `documentation` directory inside the corresponding part of the personal library:
 
 ```
@@ -53,6 +57,10 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | Timing tests (passage search on 450,000 chunks, 6-9 minutes; scoped retrieval on 90,000 chunks, about 4 minutes; not part of `check`; narrow with `--tests "*ScopedSearchTimingIT"`) | `cd personal-library-service; .\gradlew.bat timingTest` |
 | Opt-in live model tests (real key loaded into the process, a few tokens; `BatchLiveTest` follows one real batch per vendor for `PL_LIVE_BATCH_WAIT_SECONDS`, default 240, then cancels it) | `cd personal-library-service; .\gradlew.bat liveTest` |
 | Dev loop | `docker compose up -d postgres`, `.\gradlew.bat bootRun --args="--spring.profiles.active=local"`, `npm run dev` |
+
+**Verification helper.** `pwsh -NoProfile -File .claude\skills\pl-verify\scripts\pl.ps1 <check|tests -Tests "*X"|ui|api|e2e -Instance <name>|cleanup -Instance <name>>`
+runs one job in the foreground (Node 26 set, full log in `%TEMP%\pl-verify`) and prints a summary; see
+`.claude/skills/pl-verify/SKILL.md`. Hook tests: `pwsh -NoProfile -File .claude\hooks\test-hooks.ps1`.
 
 **Gradle caches.** `personal-library-service/gradle.properties` turns on the build cache and the configuration cache. A test task whose
 inputs did not change is `UP-TO-DATE` or `FROM-CACHE` and does not run again, so a green `check` can mean "nothing changed". When a test
