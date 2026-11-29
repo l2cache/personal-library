@@ -42,12 +42,14 @@ class ConversationHistoryApiIT extends AbstractTreeIT {
         assertThat(c.title()).isNull();
 
         Asked first = fixture.ask(c.id(), FIRST);
-        // titled by the model (the stub: "About:" and the first words of the question)
-        assertThat(conversations.get(c.id()).title()).isEqualTo("About: Where do quokkas hop across mudflats");
+        // titled by the model after the answer (the stub: "About:" and the first words of the question)
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                .until(() -> "About: Where do quokkas hop across mudflats".equals(conversations.get(c.id()).title()));
         assertThat(calls(first.answer().id(), "conversation/title")).isEqualTo(1);
         // later answers do not title it again
-        fixture.ask(c.id(), SECOND);
+        Asked second = fixture.ask(c.id(), SECOND);
         assertThat(conversations.get(c.id()).title()).isEqualTo("About: Where do quokkas hop across mudflats");
+        assertThat(calls(second.answer().id(), "conversation/title")).isZero();
 
         // a conversation the owner renamed before its first answer completed keeps the name
         Conversation named = conversation();
@@ -58,7 +60,9 @@ class ConversationHistoryApiIT extends AbstractTreeIT {
 
         // a title that cannot be made leaves the one cut from the question
         Conversation failing = conversation();
-        fixture.ask(failing.id(), FIRST + " TITLEFAIL");
+        Asked failed = fixture.ask(failing.id(), FIRST + " TITLEFAIL");
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(20))
+                .until(() -> calls(failed.answer().id(), "conversation/title") == 1);
         assertThat(conversations.get(failing.id()).title()).startsWith("Where do quokkas hop across mudflats");
     }
 

@@ -65,8 +65,8 @@ The columns of `message` are in `V116_2__conversations.sql`. Ids are UUIDv7, so 
 
 - `parent_id` is the question a message answers, or for a question the message it follows. A question without
   `parentId` follows the conversation's `active_leaf_message_id` (the root when the conversation is empty); an unknown
-  `parentId` is `PARENT_NOT_FOUND`. `conversation.active_leaf_message_id` moves to the answer when it ends, whatever its
-  status. The API returns the whole tree (`GET /api/conversations/{id}`, oldest first) and a reader follows `parentId` from
+  `parentId` is `PARENT_NOT_FOUND`. `conversation.active_leaf_message_id` moves to the answer of a new question when the
+  question is stored, and to a regeneration when it is complete (a failed one never takes it). The API returns the whole tree (`GET /api/conversations/{id}`, oldest first) and a reader follows `parentId` from
   the active leaf. Branches, regenerated versions of an answer, the active path and its rules are in
   [history.md](history.md).
 - The answers of one conversation are made one at a time: asking, regenerating and choosing another path lock the
@@ -98,7 +98,8 @@ Frozen when the question is asked; later changes of the conversation never alter
 - `answer` (filled when the generation finished): the `llm_call` id, vendor, model, the id the vendor reports, prompt
   version.
 - `settings`: the `ConversationSettings` the question was asked with (the conversation's merged with the question's
-  override, normalised): the input a regeneration starts from. Null in answers stored before it was kept.
+  override, normalised, with the relevance filter written out as a value): the input a regeneration starts from, and what
+  the follow-ups of a regenerated answer are asked with. Null in answers stored before it was kept.
 - `regeneratedFrom`: the answer this one was made again from; null for an answer to a question as first asked.
 
 Capabilities are those of the requested catalog model, so "unsupported temperature recorded as ignored" holds under the
@@ -115,12 +116,12 @@ when a book is processed again. `GET /api/conversations/{id}` returns the passag
 | Endpoint | Behaviour |
 |---|---|
 | `POST /api/conversations` | `{title?, settings?}`, 201; settings checked as above |
-| `GET /api/conversations` | at most 200, with question count, grounding, scope kind and the newest question; `q` searches, `order` sorts ([history.md](history.md#the-list)) |
+| `GET /api/conversations` | at most 200 (`more` when there are others), with question count, grounding, scope kind and the newest question; `q` searches, `order` sorts ([history.md](history.md#the-list)) |
 | `PUT /api/conversations/{id}/active-leaf` | `{messageId}`: shows the path through that message ([history.md](history.md)) |
-| `POST /api/messages/{id}/regenerate` | another answer to the question of that answer, streamed like a question ([history.md](history.md#regeneration)) |
+| `POST /api/messages/{id}/regenerate` | another answer to the question of that answer, streamed like a question; the settings change field by field and never the scope (`SCOPE_NOT_REGENERABLE`) ([history.md](history.md#regeneration)) |
 | `GET /api/conversations/{id}` | the conversation and every message with its citations and passages; 404 `CONVERSATION_NOT_FOUND`; 500 `CONVERSATION_SETTINGS_CORRUPT` |
 | `PATCH /api/conversations/{id}` | rename (the title is then the owner's) and/or merge settings |
-| `DELETE /api/conversations/{id}` | removes messages, passages and citations (cascade) |
+| `DELETE /api/conversations/{id}` | removes messages, passages and citations (cascade); the links to its citations end with it |
 | `GET /api/conversation-defaults` | what a conversation falls back on |
 | `POST /api/conversations/{id}/messages` | asks; see [answering-and-grounding.md](answering-and-grounding.md) |
 | `GET /api/citations/{id}` | one citation ([citations.md](citations.md)) |

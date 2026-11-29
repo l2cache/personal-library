@@ -59,6 +59,31 @@ public record ConversationSettings(@Schema(nullable = true) Integer version, @Sc
                 override.relevanceFilter != null ? override.relevanceFilter : relevanceFilter);
     }
 
+    /**
+     * These settings changed by what an answer is made again with: only what the override names changes. The retrieval
+     * settings change field by field (so {@code {"limit": 2}} changes the limit and nothing else), the model part by part,
+     * and the scope never.
+     */
+    public ConversationSettings regeneratedWith(RegenerateOverride override) {
+        if (override == null) {
+            return this;
+        }
+        RetrievalSettings base = retrieval == null ? RetrievalSettings.defaults() : retrieval;
+        return new ConversationSettings(version, scope, override.grounding() != null ? override.grounding() : grounding,
+                model == null ? override.model() : model.merge(override.model()),
+                override.retrieval() == null ? retrieval : override.retrieval().applyTo(base),
+                override.relevanceFilter() != null ? override.relevanceFilter() : relevanceFilter);
+    }
+
+    /**
+     * The same settings with the relevance filter written out as a value. A conversation leaves it to the grounding mode (on
+     * in {@code STRICT_LIBRARY}); an answer keeps what it was made with, so that making it again in another grounding mode
+     * changes the filter only when the owner says so, and a comparison can show it.
+     */
+    public ConversationSettings withRelevanceFilterWrittenOut() {
+        return new ConversationSettings(version, scope, grounding, model, retrieval, relevanceEnabled());
+    }
+
     /** Whether the relevance filter runs for this grounding mode. */
     public boolean relevanceEnabled() {
         return relevanceFilter != null ? relevanceFilter : grounding == null || grounding == GroundingMode.STRICT_LIBRARY;

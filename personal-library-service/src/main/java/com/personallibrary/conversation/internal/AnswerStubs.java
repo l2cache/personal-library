@@ -25,7 +25,8 @@ import org.springframework.context.annotation.Configuration;
  *       Words in the question switch behaviours that tests need: {@code UNSUPPORTED} adds a cited sentence the claim
  *       check does not accept, {@code UNCITED} adds a claim without a citation, {@code KEEPME} makes the repair keep
  *       a flagged sentence, {@code MARKERS} adds a group {@code [P1, P2]} and a label that does not exist, {@code META} adds two uncited
- *       remarks (how the question was read, what the passages do not say) that are not claims.</li>
+ *       remarks (how the question was read, what the passages do not say) that are not claims. {@code GENFAIL} makes
+ *       the answer call fail in general mode only, so one question can complete in one mode and fail in another.</li>
  *   <li>{@code UNMARKED} adds a sentence that states something and names no passage, {@code SLOWCHECK} adds a cited
  *       sentence the claim check takes a moment to judge (a silent phase for the keep-alive test), {@code MANY} adds
  *       130 cited sentences (more than the claim check takes), {@code REPAIRFAIL} makes the repair call fail and
@@ -97,6 +98,9 @@ class AnswerStubs {
                 if (question.contains("TITLEFAIL")) {
                     throw new com.personallibrary.model.ModelException(org.springframework.http.HttpStatus.BAD_REQUEST,
                             "MODEL_REQUEST_REJECTED", "The stub refuses to title this conversation");
+                }
+                if (question.contains("TITLEHOLD")) {
+                    StubTitleGate.pass();
                 }
                 String[] words = question.strip().split("\s+");
                 return "About: " + String.join(" ", java.util.Arrays.copyOf(words, Math.min(6, words.length)));
@@ -220,6 +224,10 @@ class AnswerStubs {
     static String answer(Map<String, Object> variables, boolean explain) {
         String question = text(variables.get("question"));
         String mode = text(variables.get("mode"));
+        if (question.contains("GENFAIL") && "GENERAL".equals(mode)) {
+            throw new com.personallibrary.model.ModelException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "MODEL_REQUEST_REJECTED", "The stub refuses to answer in general mode");
+        }
         List<?> passages = list(variables.get("passages"));
         boolean strict = "STRICT_LIBRARY".equals(mode);
         if (strict && Boolean.TRUE.equals(variables.get("weakEvidence"))) {

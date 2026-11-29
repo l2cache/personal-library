@@ -19,6 +19,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { ConversationListItem, ConversationOrder } from '../../api/client'
 import { formatInstant } from '../../shared/format'
+import { problemText } from './problemText'
 import { useConversations, useDeleteConversation, useRenameConversation } from './useConversations'
 
 const GROUNDING_LABEL: Record<string, string> = {
@@ -51,7 +52,7 @@ export function ConversationsPage() {
   const [q] = useDebouncedValue(search, 250)
   const list = useConversations({ q, order })
   const remove = useDeleteConversation()
-  const items = list.data ?? []
+  const items = list.data?.items ?? []
   const searching = q.trim().length > 0
   return (
     <Stack p="md" maw={1000} data-testid="conversations-page">
@@ -88,6 +89,11 @@ export function ConversationsPage() {
         </Center>
       )}
       {list.isError && <Alert color="red">The conversations could not be loaded.</Alert>}
+      {remove.isError && (
+        <Alert color="red" withCloseButton onClose={() => remove.reset()} data-testid="conversation-delete-problem">
+          {problemText('The conversation could not be deleted', remove.error)}
+        </Alert>
+      )}
       {list.isSuccess && items.length === 0 && (
         <Text c="dimmed" data-testid="conversations-empty">
           {searching ? 'No conversation has that text.' : 'No conversations yet. Start one to ask about your books.'}
@@ -117,6 +123,11 @@ export function ConversationsPage() {
             ))}
           </Table.Tbody>
         </Table>
+      )}
+      {list.data?.more && (
+        <Text size="sm" c="dimmed" data-testid="conversations-more">
+          Only the first {items.length} conversations are shown. Search, or order them differently, to find the others.
+        </Text>
       )}
     </Stack>
   )
@@ -170,6 +181,11 @@ function ConversationRow({
                 Cancel
               </Button>
             </Group>
+            {rename.isError && (
+              <Text c="red" size="xs" data-testid="rename-problem">
+                {problemText('The title could not be saved', rename.error)}
+              </Text>
+            )}
           </form>
         ) : (
           <Stack gap={0}>
@@ -214,7 +230,12 @@ function ConversationRow({
             aria-label={`Delete ${item.title ?? 'conversation'}`}
             loading={deleting}
             onClick={() => {
-              if (window.confirm('Delete this conversation and its answers?')) onDelete()
+              if (
+                window.confirm(
+                  'Delete this conversation and its answers? The links to the passages its answers cited stop working too: a citation link lives as long as its conversation.',
+                )
+              )
+                onDelete()
             }}
           >
             ✕

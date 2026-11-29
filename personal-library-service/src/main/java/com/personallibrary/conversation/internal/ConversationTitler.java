@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Names a conversation after its first complete answer ({@code conversation/title}). Until then (and when the call
+ * Names a conversation after its first answer that found passages ({@code conversation/title}). Until then (and when the call
  * fails) the title is the first question, cut at a word. A title the owner typed is never replaced: the update applies only
  * while the title is still the one made from the question.
  */
@@ -37,15 +37,16 @@ public class ConversationTitler {
     }
 
     /**
-     * Titles the conversation when this is its first complete answer. Never fails the caller: a title that cannot be made
-     * leaves the one from the question.
+     * Titles the conversation after an answer with passages while its title is still the one cut from the question (a title
+     * the owner gave, or one already generated, is never asked for again). Never fails the caller: a title that cannot be
+     * made leaves the one from the question, and the next answer tries again.
      *
      * @return the title that was set, or null
      */
     public String titleAfterFirstAnswer(UUID conversationId, String question, String answerText, UUID trace,
             UUID answerId) {
         try {
-            if (store.completeAnswers(conversationId) != 1) {
+            if (!store.titleIsFromQuestion(conversationId)) {
                 return null;
             }
             Map<String, Object> variables = new LinkedHashMap<>();

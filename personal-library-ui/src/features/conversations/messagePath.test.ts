@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { branchPosition, pathToLeaf, siblingsOf } from './messagePath'
+import { branchPosition, branchSettings, pathToLeaf, siblingsOf } from './messagePath'
 
 const m = (id: string, parentId: string | null) => ({ message: { id, parentId } })
 
@@ -29,7 +29,14 @@ describe('pathToLeaf', () => {
 
 describe('siblingsOf and branchPosition', () => {
   const node = (id: string, parentId: string | null) => ({ message: { id, parentId } })
-  const tree = [node('q1', null), node('a1', 'q1'), node('a1b', 'q1'), node('q2', 'a1'), node('q3', 'a1'), node('r1', null)]
+  const tree = [
+    node('q1', null),
+    node('a1', 'q1'),
+    node('a1b', 'q1'),
+    node('q2', 'a1'),
+    node('q3', 'a1'),
+    node('r1', null),
+  ]
 
   it('lists the messages that share a parent, in the order of the list, itself included', () => {
     expect(siblingsOf(tree, 'q3').map((m) => m.message.id)).toEqual(['q2', 'q3'])
@@ -42,5 +49,31 @@ describe('siblingsOf and branchPosition', () => {
     expect(branchPosition(tree, 'q3')).toMatchObject({ index: 1, count: 2 })
     expect(branchPosition(tree, 'q2')).toMatchObject({ index: 0, count: 2 })
     expect(branchPosition(tree, 'a1b')).toMatchObject({ index: 1, count: 2 })
+  })
+})
+
+describe('branchSettings', () => {
+  const answer = (id: string, snapshot: object | null) => ({
+    message: { id, role: 'ASSISTANT', snapshot: snapshot as never },
+  })
+  const question = (id: string) => ({ message: { id, role: 'USER' } })
+
+  it('is the settings of the nearest answer on the path that was made again', () => {
+    const path = [
+      question('q1'),
+      answer('a1', { settings: { grounding: 'STRICT_LIBRARY' } }),
+      question('q2'),
+      answer('a2', { regeneratedFrom: 'a1', settings: { grounding: 'GENERAL' } }),
+      question('q3'),
+      answer('a3', { settings: { grounding: 'GENERAL', retrieval: { limit: 1 } } }),
+    ]
+
+    expect(branchSettings(path)).toEqual({ answerId: 'a2', settings: { grounding: 'GENERAL' } })
+  })
+
+  it('is nothing for a path without such an answer, or whose such answer kept no settings', () => {
+    expect(branchSettings([question('q1'), answer('a1', { settings: { grounding: 'GENERAL' } })])).toBeNull()
+    expect(branchSettings([question('q1'), answer('a1', { regeneratedFrom: 'a0' })])).toBeNull()
+    expect(branchSettings([])).toBeNull()
   })
 })

@@ -12,6 +12,7 @@ import com.personallibrary.conversation.AnswerEvent;
 import com.personallibrary.conversation.AnswerService;
 import com.personallibrary.conversation.ClientDisconnectedException;
 import com.personallibrary.conversation.ConversationSettings;
+import com.personallibrary.conversation.RegenerateOverride;
 import com.personallibrary.conversation.Intent;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -43,8 +44,10 @@ class AnswerController {
      *                 that already has a follow-up is a new branch
      * @param atRoot   true: the question follows no message (another first question); not together with parentId
      * @param intent   null: {@code ANSWER}; {@code EXPLAIN} answers in plain language
-     * @param settings overrides the conversation's settings for this question only (its snapshot records them; the
-     *                 conversation keeps its own, which change through the update of the conversation): scope,
+     * @param settings overrides the settings this question is asked with, for this question only (its snapshot records
+     *                 them; the conversation keeps its own, which change through the update of the conversation). Those
+     *                 are the conversation's, or, after an answer that was made again with other settings, that answer's:
+     *                 scope,
      *                 grounding, model (vendor, model, effort, temperature; a part left out stays as the conversation
      *                 has it), retrieval
      */
@@ -54,9 +57,10 @@ class AnswerController {
 
     /**
      * @param settings what the new answer is made with, over the settings of the answer it is made again from: only what
-     *                 is named changes (retrieval, model, effort, temperature, grounding, scope, relevance filter)
+     *                 is named changes (retrieval field by field, model, effort, temperature, grounding, relevance
+     *                 filter); the scope never does
      */
-    public record RegenerateBody(@Schema(nullable = true) ConversationSettings settings) {
+    public record RegenerateBody(@Schema(nullable = true) RegenerateOverride settings) {
     }
 
     /**
@@ -114,8 +118,9 @@ class AnswerController {
             description = "The new answer is a sibling of the given one under the same question; the given one is kept."
                     + " It starts from the settings that answer was made with, changed by the settings of the body, and"
                     + " the model sees the turns before the question only. It becomes the end of the conversation's"
-                    + " active path when it ends. The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400"
-                    + " MESSAGE_NOT_AN_ANSWER, 409 ANSWER_IN_PROGRESS and the settings errors.")
+                    + " active path when it is complete (a failed or cancelled one does not: the answer that was good stays). The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400"
+                    + " MESSAGE_NOT_AN_ANSWER, SCOPE_NOT_REGENERABLE (a scope in the body: another scope is another question), 409"
+                    + " ANSWER_IN_PROGRESS and the settings errors.")
     @ApiResponse(responseCode = "200", content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
             schema = @Schema(implementation = AnswerStream.class)))
     @PostMapping(path = "/api/messages/{id}/regenerate", consumes = MediaType.APPLICATION_JSON_VALUE,

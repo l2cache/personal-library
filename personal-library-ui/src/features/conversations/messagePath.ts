@@ -51,3 +51,22 @@ export function branchPosition<T extends Node>(
     siblings,
   }
 }
+
+/**
+ * The settings the next question after the end of `path` is asked with when the path holds an answer that was made again
+ * with settings of its own: those of the nearest such answer (a branch keeps how it was asked). Null: the conversation's
+ * own settings. The service decides the same way (`MessageTree.branchSettings`); this is what the composer shows.
+ */
+export function branchSettings<
+  T extends {
+    message: { id: string; role: string; snapshot?: { regeneratedFrom?: string | null; settings?: unknown } | null }
+  },
+>(path: T[]): { answerId: string; settings: NonNullable<NonNullable<T['message']['snapshot']>['settings']> } | null {
+  for (let i = path.length - 1; i >= 0; i--) {
+    const m = path[i]!.message
+    if (m.role === 'ASSISTANT' && m.snapshot?.regeneratedFrom && m.snapshot.settings) {
+      return { answerId: m.id, settings: m.snapshot.settings as never }
+    }
+  }
+  return null
+}

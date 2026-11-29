@@ -45,7 +45,8 @@ class ConversationController {
     public record SelectPath(UUID messageId) {
     }
 
-    public record ConversationList(List<ConversationListItem> items) {
+    /** @param more true when more conversations match than the 200 listed: narrow the search to see them */
+    public record ConversationList(List<ConversationListItem> items, boolean more) {
     }
 
     /** @param settings missing parts are the defaults: the whole library, strict grounding, the prompt's model */
@@ -67,29 +68,19 @@ class ConversationController {
         this.conversations = conversations;
     }
 
-    @Operation(summary = "The conversations, most recently used first unless another order is asked for",
-            description = "At most 200, with the number of questions (of every branch), the grounding mode, the scope"
+    @Operation(operationId = "listConversations",
+            summary = "The conversations, most recently used first unless another order is asked for",
+            description = "At most 200 (`more` says there are others), with the number of questions (of every branch), the grounding mode, the scope"
                     + " kind and the newest question. `q` keeps the conversations that have that text in their title or"
                     + " in any question or answer of any branch, and `snippet` is the first message that holds it."
                     + " `order`: RECENT (last used first, the default), CREATED (newest first), TITLE (A to Z).")
     @GetMapping(path = "/api/conversations", produces = MediaType.APPLICATION_JSON_VALUE)
     ConversationList list(@RequestParam(required = false) String q, @RequestParam(required = false) ListOrder order) {
         ConversationStore.Order sort = order == null ? null : ConversationStore.Order.valueOf(order.name());
-        return new ConversationList(conversations.list(q, sort).stream().map(s -> new ConversationListItem(s.id(),
-                s.title(), s.createdAt(), s.updatedAt(), s.questions(), s.grounding(), s.scopeKind(), s.lastQuestion(),
-                snippet(s.snippet(), q))).toList());
-    }
-
-    /** The part of the matching message around the searched text. */
-    private static String snippet(String message, String q) {
-        if (message == null || q == null || q.isBlank()) {
-            return null;
-        }
-        String flat = message.replaceAll("\\s+", " ");
-        int at = flat.toLowerCase(java.util.Locale.ROOT).indexOf(q.strip().toLowerCase(java.util.Locale.ROOT));
-        int from = Math.max(0, at < 0 ? 0 : at - 60);
-        int to = Math.min(flat.length(), from + 200);
-        return (from > 0 ? "…" : "") + flat.substring(from, to) + (to < flat.length() ? "…" : "");
+        ConversationService.Listing found = conversations.list(q, sort);
+        return new ConversationList(found.items().stream().map(s -> new ConversationListItem(s.id(), s.title(),
+                s.createdAt(), s.updatedAt(), s.questions(), s.grounding(), s.scopeKind(), s.lastQuestion(),
+                s.snippet())).toList(), found.more());
     }
 
     @Operation(summary = "What a conversation does when its settings leave something out",
@@ -137,7 +128,9 @@ class ConversationController {
         return conversations.selectPath(id, body.messageId());
     }
 
-    @Operation(summary = "Deletes a conversation with its messages and citations")
+    @Operation(summary = "Deletes a conversation with its messages and citations",
+            description = "Citation links live as long as their conversation: after this, the links of its answers"
+                    + " (/api/citations/{id}) answer 404 CITATION_NOT_FOUND.")
     @DeleteMapping("/api/conversations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@PathVariable UUID id) {

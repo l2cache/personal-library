@@ -18,7 +18,7 @@ class RegenerateWithDifferentRetrievalIT extends AbstractTreeIT {
         assertThat(passageRows(first.answer().id())).hasSize(3);
 
         Asked again = fixture.regenerate(first.answer().id(),
-                ConversationFixture.retrieval("{\"neighbours\":0,\"limit\":1}"));
+                ConversationFixture.override("{\"neighbours\":0,\"limit\":1}"));
 
         // a sibling under the same question; the original is untouched
         assertThat(again.answer().parentId()).isEqualTo(first.answer().parentId());
@@ -52,8 +52,7 @@ class RegenerateWithDifferentRetrievalIT extends AbstractTreeIT {
         Conversation c = conversation();
         Asked first = fixture.ask(c.id(), FIRST, ConversationFixture.retrieval("{\"neighbours\":0,\"limit\":2}"), null);
 
-        Asked again = fixture.regenerate(first.answer().id(), new ConversationSettings(null, null,
-                GroundingMode.GENERAL, null, null, null));
+        Asked again = fixture.regenerate(first.answer().id(), ConversationFixture.override(GroundingMode.GENERAL));
         Asked third = fixture.regenerate(again.answer().id(), null);
 
         // the first answer was asked with a per-question limit of 2; the regenerations keep it
@@ -93,7 +92,7 @@ class RegenerateWithDifferentRetrievalIT extends AbstractTreeIT {
         assertThat(follow.answer().snapshot().search().source()).isEqualTo(MessageSnapshot.SearchQuery.Source.CONDENSED);
 
         Asked typed = fixture.regenerate(follow.answer().id(),
-                ConversationFixture.retrieval("{\"neighbours\":0,\"limit\":3,\"rewriteQuery\":false}"));
+                ConversationFixture.override("{\"neighbours\":0,\"limit\":3,\"rewriteQuery\":false}"));
 
         assertThat(typed.answer().snapshot().search().source()).isEqualTo(MessageSnapshot.SearchQuery.Source.TYPED);
         assertThat(typed.answer().snapshot().search().used()).isEqualTo(SECOND);

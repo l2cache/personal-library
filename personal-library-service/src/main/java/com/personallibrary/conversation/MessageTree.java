@@ -91,6 +91,24 @@ public final class MessageTree {
         return at;
     }
 
+    /**
+     * The settings the questions that follow {@code leafId} are asked with when the path to it holds an answer that was made
+     * again with settings of its own (a regeneration): those of the nearest such answer. A branch keeps how it was asked; a
+     * path without one is asked with the conversation's own settings, which are the defaults of every new root, so this is
+     * empty for it. Answers from before the settings were stored have none and do not count.
+     */
+    public Optional<ConversationSettings> branchSettings(UUID leafId) {
+        List<Message> path = path(leafId);
+        for (int i = path.size() - 1; i >= 0; i--) {
+            Message m = path.get(i);
+            if (m.role() == Message.Role.ASSISTANT && m.snapshot() != null && m.snapshot().regeneratedFrom() != null
+                    && m.snapshot().settings() != null) {
+                return Optional.of(m.snapshot().settings());
+            }
+        }
+        return Optional.empty();
+    }
+
     /** The newest message with no child, or null for an empty tree. */
     public UUID newestLeaf() {
         UUID best = null;

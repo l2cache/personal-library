@@ -21,8 +21,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *               made
  * @param answer who answered; filled when the generation finished, null before and when it failed
  * @param settings the settings the question was asked with (the conversation's merged with the question's override,
- *               normalised), exactly as they were given to the answer; a regeneration starts from them. Null in answers
- *               stored before it was kept.
+ *               normalised, the relevance filter written out as a value), exactly as they were given to the answer; a
+ *               regeneration starts from them (and changes only what it names, retrieval field by field), and so do the
+ *               questions that follow an answer that was made again. Null in answers stored before it was kept.
  * @param regeneratedFrom the answer this one is another version of (a regeneration of the same question); null for an
  *               answer to a question as first asked
  */

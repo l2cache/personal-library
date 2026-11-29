@@ -202,6 +202,8 @@ establish no answer. Words in the question switch behaviour for tests:
 | `RECHECKFAIL` | the repaired answer holds a sentence whose check fails |
 | `CONDENSEFAIL` | the condense call fails |
 | `TITLEFAIL` | the title call fails (the title stays the one cut from the question) |
+| `TITLEHOLD` | the title call waits while a test holds `StubTitleGate` closed (the answer must not wait for it) |
+| `GENFAIL` | the answer call fails in general mode only (a question that completes in one mode and fails in another) |
 
 The stub for `answer/condense-question` returns the owner's last earlier question followed by the new question. The stub
 decision of `answer/claim-support` treats a sentence of at least four words as substantive and one containing

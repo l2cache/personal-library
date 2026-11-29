@@ -1,6 +1,7 @@
 package com.personallibrary.conversation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.UUID;
@@ -58,8 +59,11 @@ class FollowUpRespectsScopeIT extends AbstractTreeIT {
         // a regeneration of the first answer still uses the scope that answer had, unless the owner changes it
         Asked again = fixture.regenerate(a1.answer().id(), null);
         assertThat(booksOf(again.answer().id())).containsExactly(bookA);
-        Asked moved = fixture.regenerate(a1.answer().id(), ConversationFixture.settings(new SourceScope.OneBook(bookB),
-                GroundingMode.LIBRARY_FIRST));
-        assertThat(booksOf(moved.answer().id())).containsExactly(bookB);
+        // the scope is not something an answer can be made again with: another scope is another question
+        assertThatThrownBy(() -> fixture.regenerate(a1.answer().id(), new RegenerateOverride(null, null, null, null,
+                new SourceScope.OneBook(bookB).document())))
+                .isInstanceOfSatisfying(com.personallibrary.shared.ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("SCOPE_NOT_REGENERABLE"));
+        assertThat(tree(c.id()).siblings(a1.answer().id())).hasSize(2); // nothing was stored by the refused request
     }
 }

@@ -217,7 +217,7 @@ export interface paths {
         put?: never;
         /**
          * Makes another answer to the question an answer belongs to, and streams it
-         * @description The new answer is a sibling of the given one under the same question; the given one is kept. It starts from the settings that answer was made with, changed by the settings of the body, and the model sees the turns before the question only. It becomes the end of the conversation's active path when it ends. The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400 MESSAGE_NOT_AN_ANSWER, 409 ANSWER_IN_PROGRESS and the settings errors.
+         * @description The new answer is a sibling of the given one under the same question; the given one is kept. It starts from the settings that answer was made with, changed by the settings of the body, and the model sees the turns before the question only. It becomes the end of the conversation's active path when it is complete (a failed or cancelled one does not: the answer that was good stays). The stream is that of asking a question. 404 MESSAGE_NOT_FOUND, 400 MESSAGE_NOT_AN_ANSWER, SCOPE_NOT_REGENERABLE (a scope in the body: another scope is another question), 409 ANSWER_IN_PROGRESS and the settings errors.
          */
         post: operations["regenerate"];
         delete?: never;
@@ -255,9 +255,9 @@ export interface paths {
         };
         /**
          * The conversations, most recently used first unless another order is asked for
-         * @description At most 200, with the number of questions (of every branch), the grounding mode, the scope kind and the newest question. `q` keeps the conversations that have that text in their title or in any question or answer of any branch, and `snippet` is the first message that holds it. `order`: RECENT (last used first, the default), CREATED (newest first), TITLE (A to Z).
+         * @description At most 200 (`more` says there are others), with the number of questions (of every branch), the grounding mode, the scope kind and the newest question. `q` keeps the conversations that have that text in their title or in any question or answer of any branch, and `snippet` is the first message that holds it. `order`: RECENT (last used first, the default), CREATED (newest first), TITLE (A to Z).
          */
-        get: operations["list_1"];
+        get: operations["listConversations"];
         put?: never;
         /**
          * Starts a conversation
@@ -298,7 +298,7 @@ export interface paths {
             cookie?: never;
         };
         /** The collections by name, each with its current book count */
-        get: operations["list_2"];
+        get: operations["list_1"];
         put?: never;
         /**
          * Creates a manual collection, or a smart one from catalog criteria
@@ -419,7 +419,7 @@ export interface paths {
          * Catalog-ready books that match the criteria, one page at a time
          * @description Every parameter narrows the result. q searches title, subtitle and authors (word beginnings, typo-tolerant); author, category, readingStatus, language and indexingStatus match any of the values given, tag requires all. sort defaults to RELEVANCE with q and ADDED (newest first) without.
          */
-        get: operations["list_3"];
+        get: operations["list_2"];
         put?: never;
         /**
          * Uploads a PDF; the optional JSON part 'metadata' carries what the owner knows
@@ -593,7 +593,10 @@ export interface paths {
         get: operations["get_3"];
         put?: never;
         post?: never;
-        /** Deletes a conversation with its messages and citations */
+        /**
+         * Deletes a conversation with its messages and citations
+         * @description Citation links live as long as their conversation: after this, the links of its answers (/api/citations/{id}) answer 404 CITATION_NOT_FOUND.
+         */
         delete: operations["delete_1"];
         options?: never;
         head?: never;
@@ -702,7 +705,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_4"];
+        get: operations["list_3"];
         put?: never;
         post?: never;
         delete?: never;
@@ -766,7 +769,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_5"];
+        get: operations["list_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -862,7 +865,7 @@ export interface paths {
          * Lists the categories the model proposed
          * @description Newest first. status narrows to OPEN, ACCEPTED or DISMISSED; bookId to one book.
          */
-        get: operations["list_6"];
+        get: operations["list_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1040,7 +1043,7 @@ export interface paths {
          * Authors of catalog-ready books with their book counts, by sort name
          * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
          */
-        get: operations["list_7"];
+        get: operations["list_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1540,7 +1543,55 @@ export interface components {
             error?: string | null;
         };
         RegenerateBody: {
-            settings?: components["schemas"]["ConversationSettings"];
+            settings?: components["schemas"]["RegenerateOverride"];
+        };
+        RegenerateOverride: {
+            /** @enum {string|null} */
+            grounding?: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL" | null;
+            model?: components["schemas"]["ModelSelection"];
+            retrieval?: components["schemas"]["RetrievalPatch"];
+            relevanceFilter?: boolean | null;
+            /** @description Not allowed: another scope is another question */
+            scope?: components["schemas"]["ScopeDocument"];
+        };
+        RelevancePatch: {
+            enabled?: boolean | null;
+            /** Format: double */
+            threshold?: number | null;
+            vendor?: string | null;
+            /** Format: int32 */
+            maxCandidates?: number | null;
+            /** Format: int32 */
+            minKept?: number | null;
+        };
+        RetrievalPatch: {
+            /** @enum {string|null} */
+            mode?: "HYBRID" | "VECTOR" | "FULL_TEXT" | null;
+            /** Format: int32 */
+            limit?: number | null;
+            /** Format: int32 */
+            candidates?: number | null;
+            /** Format: double */
+            vectorWeight?: number | null;
+            /** Format: double */
+            textWeight?: number | null;
+            /** Format: int32 */
+            rrfK?: number | null;
+            diversify?: boolean | null;
+            /** Format: int32 */
+            perBookMin?: number | null;
+            /** Format: int32 */
+            perBookMax?: number | null;
+            /** Format: int32 */
+            neighbours?: number | null;
+            /** Format: int32 */
+            maxMergedChunks?: number | null;
+            includeBibliography?: boolean | null;
+            includePublisherMatter?: boolean | null;
+            /** Format: double */
+            perBookFloor?: number | null;
+            relevance?: components["schemas"]["RelevancePatch"];
+            rewriteQuery?: boolean | null;
         };
         AnswerReport: {
             /** @enum {string|null} */
@@ -2159,6 +2210,7 @@ export interface components {
         };
         ConversationList: {
             items: components["schemas"]["ConversationListItem"][];
+            more: boolean;
         };
         ConversationListItem: {
             /** Format: uuid */
@@ -2914,7 +2966,7 @@ export interface operations {
             };
         };
     };
-    list_1: {
+    listConversations: {
         parameters: {
             query?: {
                 q?: string;
@@ -2987,7 +3039,7 @@ export interface operations {
             };
         };
     };
-    list_2: {
+    list_1: {
         parameters: {
             query?: {
                 kind?: "MANUAL" | "SMART";
@@ -3169,7 +3221,7 @@ export interface operations {
             };
         };
     };
-    list_3: {
+    list_2: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -3805,7 +3857,7 @@ export interface operations {
             };
         };
     };
-    list_4: {
+    list_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -3889,7 +3941,7 @@ export interface operations {
             };
         };
     };
-    list_5: {
+    list_4: {
         parameters: {
             query?: {
                 purpose?: string;
@@ -4013,7 +4065,7 @@ export interface operations {
             };
         };
     };
-    list_6: {
+    list_5: {
         parameters: {
             query?: {
                 status?: "OPEN" | "ACCEPTED" | "DISMISSED";
@@ -4243,7 +4295,7 @@ export interface operations {
             };
         };
     };
-    list_7: {
+    list_6: {
         parameters: {
             query?: {
                 q?: string;

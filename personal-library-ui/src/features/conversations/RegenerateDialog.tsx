@@ -1,6 +1,6 @@
 import { Button, Group, Modal, NumberInput, Radio, Select, Stack, Switch, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { ConversationSettings, Grounding, MessageSnapshot, RetrievalSettings } from '../../api/client'
+import type { Grounding, MessageSnapshot, RegenerateOverride, RetrievalPatch } from '../../api/client'
 import { useGenerationModels } from '../settings/useModels'
 import { GROUNDING_OPTIONS, capabilitiesOf, modelKey } from './composerSettings'
 import { MODE_LABEL } from './settingsDiff'
@@ -36,40 +36,25 @@ function draftOf(snapshot: MessageSnapshot | null | undefined): Draft {
 }
 
 /**
- * The settings the new answer is made with, as the part the owner changed: only the parts that differ from what the
- * answer had are sent, so everything else stays as that answer had it (the service starts from the answer's settings).
+ * What the new answer is made with, as the part the owner changed: only the fields that differ from what the answer had
+ * are sent, and the service changes just those (retrieval field by field), so everything else stays as that answer had it.
+ * A new limit with no new per-book cap leaves the cap to be derived from the new limit.
  */
 export function regenerateSettings(
   before: MessageSnapshot | null | undefined,
   draft: Draft,
   supportsEffort: boolean,
   supportsTemperature: boolean,
-): ConversationSettings {
+): RegenerateOverride {
   const was = draftOf(before)
-  const settings: ConversationSettings = {}
-  const r: RetrievalSettings = { ...(before?.retrieval ?? {}) }
-  let retrievalChanged = false
-  const set = <K extends keyof RetrievalSettings>(key: K, value: RetrievalSettings[K], changed: boolean) => {
-    if (changed) {
-      r[key] = value
-      retrievalChanged = true
-    }
-  }
-  set('limit', draft.limit, draft.limit !== was.limit)
-  set('perBookMax', draft.perBookMax === '' ? null : draft.perBookMax, draft.perBookMax !== was.perBookMax)
-  set('mode', draft.mode as RetrievalSettings['mode'], draft.mode !== was.mode)
-  // the stored cap is the one derived from the old limit; a new limit without a new cap derives its own
-  if (draft.limit !== was.limit && draft.perBookMax === was.perBookMax) set('perBookMax', null, true)
-  set('neighbours', draft.neighbours, draft.neighbours !== was.neighbours)
-  set('rewriteQuery', draft.rewrite, draft.rewrite !== was.rewrite)
-  if (retrievalChanged) {
-    // candidates must stay at least the limit; the service validates the rest
-    if ((r.candidates ?? 0) < (r.limit ?? 10)) r.candidates = Math.max(r.limit ?? 10, 60)
-    // a per-book cap above the limit is not valid; it is the effective value of the old limit when it was not set
-    if (r.perBookMax != null && r.perBookMax > (r.limit ?? 10)) r.perBookMax = r.limit
-    if (r.perBookMin != null && r.perBookMin > (r.limit ?? 10)) r.perBookMin = r.limit
-    settings.retrieval = r
-  }
+  const settings: RegenerateOverride = {}
+  const r: RetrievalPatch = {}
+  if (draft.limit !== was.limit) r.limit = draft.limit
+  if (draft.perBookMax !== '' && draft.perBookMax !== was.perBookMax) r.perBookMax = draft.perBookMax
+  if (draft.mode !== was.mode) r.mode = draft.mode as RetrievalPatch['mode']
+  if (draft.neighbours !== was.neighbours) r.neighbours = draft.neighbours
+  if (draft.rewrite !== was.rewrite) r.rewriteQuery = draft.rewrite
+  if (Object.keys(r).length > 0) settings.retrieval = r
   if (draft.grounding !== was.grounding) settings.grounding = draft.grounding
   const modelChanged =
     draft.modelKey !== was.modelKey ||
@@ -105,7 +90,7 @@ export function RegenerateDialog({
   opened: boolean
   snapshot: MessageSnapshot | null | undefined
   onClose: () => void
-  onRegenerate: (settings: ConversationSettings) => void
+  onRegenerate: (settings: RegenerateOverride) => void
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(snapshot))
   const models = useGenerationModels()

@@ -12,7 +12,9 @@ Code: `src/features/conversations/`. The service side is described in the servic
 - `ConversationsPage.tsx` - the list: a search box (debounced; the service searches titles and the questions and answers of
   every branch and returns a snippet of the first match), an order (last used, newest, title), per row the title (the way
   to reopen it), the newest question or the matching snippet, number of questions, grounding, scope kind, last activity,
-  rename (inline), delete (with confirmation) and "New conversation".
+  rename (inline), delete (the confirmation says the links to the conversation's citations stop working with it) and "New
+  conversation". A line says when the service lists only the first 200 (`more`); a failed rename or delete is explained in
+  words (`problemText`: refused, no longer there, service not reached), not dropped.
 - `ConversationPage.tsx` - the view and the asking logic (see below). `AnswerCard.tsx` - question bubble and answer card
   (`AnswerView` is what a card shows, built from a stored message or from a streamed answer). `ReportInfo.tsx` - what the
   answer report and the settings snapshot say.
@@ -70,15 +72,27 @@ or another visit shows the same one. In the path:
   question was asked.
 - "Regenerate..." under an answer opens `RegenerateDialog`: top K, at most per book, neighbouring chunks, search mode, the
   rewrite switch, grounding, model, effort and temperature, prefilled from the answer's snapshot (`snapshot.retrieval`,
-  `snapshot.settings.model`). `regenerateSettings` sends only the parts that differ (retrieval as a whole when any of it
-  differs, so the rest stays as the answer had it; a new limit without a new per-book cap lets the service derive one) to
+  `snapshot.settings.model`). `regenerateSettings` sends only the fields that differ (retrieval field by field: the service changes just those, so the
+  rest stays as the answer had it; a new limit without a new per-book cap lets the service derive one; there is no scope: a
+  regeneration cannot change it) to
   `POST /api/messages/{id}/regenerate` (`regenerateStream`, same stream as asking). While it is written the path is shown only
   up to the question (`Live.after`) and the new answer appears under it; afterwards the new version is the end of the path.
 - With more than one version "Compare versions" shows two versions side by side (`CompareAnswers`), each with its
   retrieval line (top K, per-book cap, mode, neighbours, rewriting) and the list of what differs
-  (`settingsDiff`: passages, per-book cap, mode, neighbours, rewriting, relevance filter, grounding, model, books consulted).
+  (`settingsDiff`: passages, per-book cap, mode, neighbours, rewriting, relevance filter, grounding, model, and for the
+  scope the kind, the section, the collection and which books, not only how many).
   "How this was answered" of every answer also lists its retrieval settings.
-- The title in the header has a rename button (`PATCH`; a title the owner typed is never replaced by a generated one).
+- The title in the header has a rename button (`PATCH`; a title the owner typed is never replaced by a generated one). The
+  service names the conversation after the first answer in the background, so the page looks again for the title a few
+  seconds after that answer.
+- **A regenerated branch keeps how it was made.** When the path holds an answer that was made again (`branchSettings`,
+  the nearest one), the questions that follow are asked with that answer's settings. A line beside the composer says what
+  differs from the conversation's defaults (`branchDifferences`), the composer's controls start from those settings, and what
+  the owner changes there goes with that one question (`settings` in the ask) instead of to the conversation (`PATCH`).
+- Switching branch can fail (a 409 while an answer is written, a 404, no connection): the reason is shown in the alert above
+  the composer (`problemText`) and the path stays as it was.
+- A failed answer, also one cut off by a restart, is on the path with its state; "Regenerate..." under it is the retry. A
+  regeneration that fails does not take the path.
 
 ## Asking
 
@@ -168,7 +182,8 @@ anything else stays text, and React escapes it.
 citations, emoji before a marker, markers in code, unsourced sentences), `CitationChip.test.tsx`, `Composer.test.tsx`,
 `composerSettings.test.ts` (what is sent to the conversation), `ReportInfo.test.tsx`, `ExcerptPolicyControl.test.tsx`,
 `ConversationsPage.test.tsx` (also search, order, rename), `BranchSwitcher.test.tsx`, `RegenerateDialog.test.tsx`,
-`ConversationTree.test.tsx` (switching, comparing, branching, editing, regenerating), `settingsDiff.test.ts`,
+`ConversationTree.test.tsx` (switching and its failure, comparing, branching, editing, regenerating, the settings of a
+  regenerated branch), `settingsDiff.test.ts` (also scope and branch differences), `messagePath.test.ts`,
 `ConversationPage.test.tsx` (stored path, report, failed and stopped answers, asking with
 a mocked stream, stop, refusal, 409, the PATCH before the question, the composer kept after the first question, the
 search query, an unreadable conversation), `LibraryPage.test.tsx` (select books), `ScopePicker.test.tsx` (initial

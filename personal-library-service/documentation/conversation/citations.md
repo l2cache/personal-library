@@ -133,6 +133,10 @@ not recomputed after a recreation; only a citation that has none (or an outdated
 materialised from PostgreSQL into the empty cache. `CitationLinkAfterCacheWipeIT` and the Playwright spec
 `recreation/citation-link.spec.ts` (recreation with an empty cache) prove it.
 
+A citation lives as long as its conversation: it belongs to a message and is removed with it, so **deleting a conversation ends
+the links to its citations** (`GET /api/citations/{id}` answers 404 `CITATION_NOT_FOUND`). The delete confirmation in the UI
+says so. A book that is deleted does not end them (above).
+
 **Rule.** Nothing a citation shows or needs to be followed MUST come from the cache or from a file. Reason: the link is
 opened after the containers were recreated.
 

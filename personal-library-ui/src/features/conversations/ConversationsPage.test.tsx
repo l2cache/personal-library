@@ -85,7 +85,14 @@ describe('ConversationsPage', () => {
         const q = url.searchParams.get('q')
         return HttpResponse.json({
           items: q
-            ? [item({ id: 'c9', title: 'Repositories', snippet: '…a repository loads whole aggregates…', lastQuestion: 'Newest' })]
+            ? [
+                item({
+                  id: 'c9',
+                  title: 'Repositories',
+                  snippet: '…a repository loads whole aggregates…',
+                  lastQuestion: 'Newest',
+                }),
+              ]
             : [item({ lastQuestion: 'How does an aggregate guard its boundary?' })],
         })
       }),
@@ -135,5 +142,60 @@ describe('ConversationsPage', () => {
     await user.click(screen.getByTestId('rename-save'))
 
     await waitFor(() => expect(renamed).toEqual([{ title: 'Boundaries of aggregates' }]))
+  })
+
+  it('says so when the list is cut at what the service shows', async () => {
+    server.use(http.get('/api/conversations', () => HttpResponse.json({ items: [item({})], more: true })))
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    expect(await screen.findByTestId('conversations-more')).toHaveTextContent(
+      'Only the first 1 conversations are shown',
+    )
+  })
+
+  it('warns in the confirmation that the citation links of the conversation stop working', async () => {
+    server.use(http.get('/api/conversations', () => HttpResponse.json({ items: [item({})], more: false })))
+    const asked: string[] = []
+    const confirm = window.confirm
+    window.confirm = (message?: string) => {
+      asked.push(message ?? '')
+      return false
+    }
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    try {
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Delete Aggregates' }))
+      expect(asked[0]).toContain('citation link lives as long as its conversation')
+    } finally {
+      window.confirm = confirm
+    }
+  })
+
+  it('tells the owner when deleting or renaming did not work, and why', async () => {
+    server.use(
+      http.get('/api/conversations', () => HttpResponse.json({ items: [item({})], more: false })),
+      http.delete('/api/conversations/c1', () =>
+        HttpResponse.json(
+          { code: 'CONVERSATION_NOT_FOUND', detail: 'No such conversation', status: 404 },
+          { status: 404 },
+        ),
+      ),
+      http.patch('/api/conversations/c1', () => HttpResponse.error()),
+    )
+    const confirm = window.confirm
+    window.confirm = () => true
+    const user = userEvent.setup()
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Delete Aggregates' }))
+      expect(await screen.findByTestId('conversation-delete-problem')).toHaveTextContent('no longer there')
+      await user.click(screen.getByTestId('rename-conversation'))
+      await user.type(screen.getByTestId('rename-input'), ' again')
+      await user.click(screen.getByTestId('rename-save'))
+      expect(await screen.findByTestId('rename-problem')).toHaveTextContent('could not be reached')
+    } finally {
+      window.confirm = confirm
+    }
   })
 })

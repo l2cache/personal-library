@@ -55,13 +55,19 @@ public class ConversationService {
     }
 
     /**
-     * The conversations, at most 200.
+     * The conversations, at most 200 ({@code more}: there are others the list does not show).
      *
      * @param search null or blank: all; else those with this text in the title or in a question or answer of any branch
      * @param order  null: last used first
      */
-    public List<ConversationStore.Summary> list(String search, ConversationStore.Order order) {
-        return store.list(LIST_LIMIT, search, order == null ? ConversationStore.Order.RECENT : order);
+    public Listing list(String search, ConversationStore.Order order) {
+        List<ConversationStore.Summary> found = store.list(LIST_LIMIT + 1, search,
+                order == null ? ConversationStore.Order.RECENT : order);
+        return found.size() > LIST_LIMIT ? new Listing(found.subList(0, LIST_LIMIT), true) : new Listing(found, false);
+    }
+
+    /** @param more whether more conversations match than the {@value #LIST_LIMIT} listed */
+    public record Listing(List<ConversationStore.Summary> items, boolean more) {
     }
 
     /**

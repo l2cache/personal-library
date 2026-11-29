@@ -1,4 +1,4 @@
-import type { components } from './schema'
+import type { components, operations } from './schema'
 
 export type SystemInfo = components['schemas']['SystemInfo']
 export type BookDetail = components['schemas']['BookDetail']
@@ -73,7 +73,12 @@ export type Message = components['schemas']['Message']
 export type MessageSnapshot = components['schemas']['MessageSnapshot']
 export type AskBody = components['schemas']['AskBody']
 export type RegenerateBody = components['schemas']['RegenerateBody']
-export type ConversationOrder = 'RECENT' | 'CREATED' | 'TITLE'
+export type RegenerateOverride = NonNullable<RegenerateBody['settings']>
+export type RetrievalPatch = NonNullable<RegenerateOverride['retrieval']>
+export type ConversationOrder = NonNullable<
+  NonNullable<operations['listConversations']['parameters']['query']>['order']
+>
+export type ConversationList = components['schemas']['ConversationList']
 export type Intent = NonNullable<AskBody['intent']>
 export type Citation = components['schemas']['Citation']
 export type CitationGap = Citation['gaps'][number]
@@ -458,7 +463,7 @@ export const api = {
     if (filter.q?.trim()) params.set('q', filter.q.trim())
     if (filter.order && filter.order !== 'RECENT') params.set('order', filter.order)
     const query = params.toString()
-    return getJson<{ items: ConversationListItem[] }>(`/api/conversations${query ? `?${query}` : ''}`)
+    return getJson<ConversationList>(`/api/conversations${query ? `?${query}` : ''}`)
   },
   /** Shows another path of the tree: the active leaf becomes the leaf the path through the message ends in. */
   selectPath: (id: string, messageId: string) =>

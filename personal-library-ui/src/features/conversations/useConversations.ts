@@ -8,7 +8,6 @@ export function useConversations(filter: { q?: string; order?: ConversationOrder
   return useQuery({
     queryKey: [...conversationsKey, filter.q ?? '', filter.order ?? 'RECENT'],
     queryFn: () => api.conversations(filter),
-    select: (list) => list.items,
   })
 }
 

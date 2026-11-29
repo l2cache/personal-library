@@ -95,6 +95,9 @@ public class AnswerService {
     private final CitationHighlighter highlighter;
     private final ConversationTitler titler;
     private final TransactionTemplate tx;
+    /** Work that follows an answer and must not hold it (the conversation's title). */
+    private final java.util.concurrent.ExecutorService background = java.util.concurrent.Executors
+            .newVirtualThreadPerTaskExecutor();
 
     AnswerService(ConversationStore store, ConversationService conversations, ScopeResolver scopes,
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
@@ -113,6 +116,11 @@ public class AnswerService {
         this.condenser = condenser;
         this.highlighter = highlighter;
         this.tx = tx;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void close() {
+        background.shutdownNow();
     }
 
     /**
@@ -159,15 +167,21 @@ public class AnswerService {
 
     /**
      * Makes another answer to the question that {@code answerId} answers, with the settings of that answer changed by
-     * {@code override} (what the override leaves out stays as that answer had it, so the two answers differ only in what
-     * the owner changed). The new answer is a sibling of the old one under the same question, the old one is kept, and
+     * {@code override} (what the override leaves out stays as that answer had it, field by field, so the two answers
+     * differ only in what the owner changed; the scope cannot change). The new answer is a sibling of the old one under the same question, the old one is kept, and
      * the new one becomes the end of the conversation's active path when it ends. The model sees the same earlier turns
      * the first answer saw: the path to the question, not what came after it.
      *
-     * @throws ApiException {@code MESSAGE_NOT_FOUND} (404), {@code MESSAGE_NOT_AN_ANSWER} (400), {@code ANSWER_IN_PROGRESS}
-     *                      (409), {@code CONVERSATION_SETTINGS_CORRUPT} (500) and the validation errors of the settings
+     * @throws ApiException {@code MESSAGE_NOT_FOUND} (404), {@code MESSAGE_NOT_AN_ANSWER} (400),
+     *                      {@code SCOPE_NOT_REGENERABLE} (400), {@code ANSWER_IN_PROGRESS} (409),
+     *                      {@code CONVERSATION_SETTINGS_CORRUPT} (500) and the validation errors of the settings
      */
-    public Pending regenerate(UUID answerId, ConversationSettings override) {
+    public Pending regenerate(UUID answerId, RegenerateOverride override) {
+        if (override != null && override.scope() != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SCOPE_NOT_REGENERABLE",
+                    "An answer cannot be made again from other books: another scope is another question. Ask it as a new "
+                            + "question on a branch, or in a new conversation");
+        }
         Message target = store.findMessage(answerId).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                 "MESSAGE_NOT_FOUND", "No such message"));
         if (target.role() != Message.Role.ASSISTANT || target.parentId() == null) {
@@ -176,7 +190,7 @@ public class AnswerService {
         return tx.execute(status -> prepareRegeneration(target, override));
     }
 
-    private Run prepareRegeneration(Message target, ConversationSettings override) {
+    private Run prepareRegeneration(Message target, RegenerateOverride override) {
         if (!store.lock(target.conversationId())) {
             throw ConversationService.notFound();
         }
@@ -186,7 +200,7 @@ public class AnswerService {
                 HttpStatus.NOT_FOUND, "MESSAGE_NOT_FOUND", "The question of this answer is gone"));
         ConversationSettings base = target.snapshot() != null && target.snapshot().settings() != null
                 ? target.snapshot().settings() : conversation.settings();
-        ConversationSettings settings = conversations.normalise(base.merge(override));
+        ConversationSettings settings = conversations.normalise(base.regeneratedWith(override));
         Intent intent = question.intent() == null ? Intent.ANSWER : question.intent();
         return open(conversation, question.parentId(), question.id(), question.content(), intent, settings, target.id());
     }
@@ -201,7 +215,9 @@ public class AnswerService {
     /**
      * Everything that decides what the question is asked with, in one transaction that holds the conversation: the
      * parent, the busy check, the settings and the scope are read after the lock, so two questions cannot follow the same
-     * message and a change of settings cannot slip in between.
+     * message and a change of settings cannot slip in between. The settings are the conversation's, unless the question
+     * follows an answer that was made again with other settings: a branch keeps how it was asked
+     * ({@link MessageTree#branchSettings}); the settings of the question itself come over either.
      */
     private Run prepare(Ask ask, String question) {
         if (!store.lock(ask.conversationId())) {
@@ -210,7 +226,9 @@ public class AnswerService {
         Conversation conversation = conversations.get(ask.conversationId());
         refuseWhileAnswering(conversation);
         UUID parent = parent(conversation, ask);
-        ConversationSettings settings = conversations.normalise(conversation.settings().merge(ask.settings()));
+        ConversationSettings base = new MessageTree(store.messages(conversation.id())).branchSettings(parent)
+                .orElse(conversation.settings());
+        ConversationSettings settings = conversations.normalise(base.merge(ask.settings()));
         Intent intent = ask.intent() == null ? Intent.ANSWER : ask.intent();
         return open(conversation, parent, null, question, intent, settings, null);
     }
@@ -235,7 +253,8 @@ public class AnswerService {
         boolean condensing = !history.isEmpty() && retrieval.rewriteQuery();
         MessageSnapshot snapshot = new MessageSnapshot(MessageSnapshot.CURRENT_VERSION, intent, settings.grounding(),
                 MessageSnapshot.ScopeSnapshot.of(resolution), model.snapshot(), retrieval.effective(),
-                composer.promptVersions(intent, settings, condensing), null, null, settings, regeneratedFrom);
+                composer.promptVersions(intent, settings, condensing), null, null, settings.withRelevanceFilterWrittenOut(),
+                regeneratedFrom);
         if (existingQuestion == null) {
             store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
                     Message.Status.COMPLETE, null, trace);
@@ -244,6 +263,10 @@ public class AnswerService {
                 Message.Status.STREAMING, snapshot, trace);
         if (existingQuestion == null) {
             store.asked(conversation.id(), AnswerComposer.titleOf(question));
+            // The answer being written is on the path from the start: a reader that opens the conversation meanwhile, or
+            // after a restart that interrupted it, finds it there with its state. Another version of an answer is not:
+            // it becomes the end of the path when it is complete, so a failed one never hides the answer that was good.
+            store.setActiveLeafQuietly(conversation.id(), answerId);
         } else {
             store.touch(conversation.id());
         }
@@ -523,8 +546,13 @@ public class AnswerService {
             } catch (RuntimeException e) {
                 log.debug("Answer {} is complete; the reader did not receive all of its last events", answerId);
             }
-            // After the events: the owner already has the answer; the title follows when the first one is complete.
-            titler.titleAfterFirstAnswer(conversationId, question, answer.text(), trace, answerId);
+            // After the events, and not in this thread: the owner already has the answer and the stream ends now. The title
+            // is a paid call of its own; however long it takes or however it ends, the answer and the conversation (which
+            // is no longer answering) are not affected. An answer without passages (nothing found) names nothing.
+            if (!passages.isEmpty()) {
+                String text = answer.text();
+                background.execute(() -> titler.titleAfterFirstAnswer(conversationId, question, text, trace, answerId));
+            }
         }
 
         /**
@@ -574,8 +602,7 @@ public class AnswerService {
                             message)) {
                         return false;
                     }
-                    store.setActiveLeaf(conversationId, answerId);
-                    return true;
+                    return true; // the leaf was set when a new question was stored; a failed regeneration never takes it
                 });
                 return Boolean.TRUE.equals(ended);
             } catch (RuntimeException e) {

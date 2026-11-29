@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
-import type { ConversationSettings, MessageSnapshot } from '../../api/client'
+import type { MessageSnapshot, RegenerateOverride } from '../../api/client'
 import { server } from '../../test/server'
 import { RegenerateDialog, regenerateSettings } from './RegenerateDialog'
 import { renderWithProviders } from './testRender'
@@ -32,20 +32,20 @@ describe('regenerateSettings', () => {
     expect(regenerateSettings(before, draft, true, true)).toEqual({})
   })
 
-  it('sends the complete retrieval settings when one of them changes, so the rest stays as the answer had it', () => {
+  it('sends only the retrieval fields that changed: the service keeps the rest as the answer had it', () => {
     const settings = regenerateSettings(before, { ...draft, mode: 'VECTOR', neighbours: 0 }, true, true)
 
-    expect(settings.retrieval).toMatchObject({ limit: 10, candidates: 60, perBookMin: 2, perBookMax: 5, mode: 'VECTOR', neighbours: 0 })
+    expect(settings.retrieval).toEqual({ mode: 'VECTOR', neighbours: 0 })
     expect(settings.grounding).toBeUndefined()
     expect(settings.model).toBeUndefined()
   })
 
-  it('lets a new limit derive its own per-book cap and keeps the rest valid', () => {
-    const settings = regenerateSettings(before, { ...draft, limit: 1 }, true, true)
-
-    expect(settings.retrieval?.limit).toBe(1)
-    expect(settings.retrieval?.perBookMax).toBeNull()
-    expect(settings.retrieval?.perBookMin).toBe(1)
+  it('lets a new limit derive its own per-book cap: the cap is not sent unless the owner changed it', () => {
+    expect(regenerateSettings(before, { ...draft, limit: 1 }, true, true).retrieval).toEqual({ limit: 1 })
+    expect(regenerateSettings(before, { ...draft, limit: 20, perBookMax: 8 }, true, true).retrieval).toEqual({
+      limit: 20,
+      perBookMax: 8,
+    })
   })
 
   it('names rewriting the question as a retrieval setting', () => {
@@ -74,10 +74,18 @@ describe('RegenerateDialog', () => {
     const user = userEvent.setup()
     server.use(
       http.get('/api/models', () =>
-        HttpResponse.json({ profile: 'stub', strictVendors: false, vendors: [], roleSwitches: [], substitutions: [], models: [], classification: { substituted: false } }),
+        HttpResponse.json({
+          profile: 'stub',
+          strictVendors: false,
+          vendors: [],
+          roleSwitches: [],
+          substitutions: [],
+          models: [],
+          classification: { substituted: false },
+        }),
       ),
     )
-    const onRegenerate = vi.fn<(settings: ConversationSettings) => void>()
+    const onRegenerate = vi.fn<(settings: RegenerateOverride) => void>()
     const onClose = vi.fn()
     renderWithProviders(<RegenerateDialog opened snapshot={before} onClose={onClose} onRegenerate={onRegenerate} />)
 
@@ -91,7 +99,7 @@ describe('RegenerateDialog', () => {
     await user.click(within(dialog).getByTestId('regen-submit'))
 
     expect(onRegenerate).toHaveBeenCalledTimes(1)
-    expect(onRegenerate.mock.calls[0]![0].retrieval).toMatchObject({ limit: 10, neighbours: 3, rewriteQuery: false })
+    expect(onRegenerate.mock.calls[0]![0].retrieval).toEqual({ neighbours: 3, rewriteQuery: false })
     expect(onRegenerate.mock.calls[0]![0].grounding).toBeUndefined()
     expect(onClose).toHaveBeenCalled()
   })

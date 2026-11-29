@@ -14,8 +14,22 @@ function snapshot(limit: number, overrides: Partial<MessageSnapshot> = {}): Mess
     version: 1,
     intent: 'ANSWER',
     grounding: 'STRICT_LIBRARY',
-    scope: { spaceKey: 'k', resolvedAt: '2026-11-29T10:00:00Z', usable: true, books: [], bookCount: 2, excluded: [], excludedCount: 0 },
-    model: { vendor: 'anthropic', model: 'claude-sonnet-5-5', effortApplied: null, temperatureApplied: null, ignored: {} },
+    scope: {
+      spaceKey: 'k',
+      resolvedAt: '2026-11-29T10:00:00Z',
+      usable: true,
+      books: [],
+      bookCount: 2,
+      excluded: [],
+      excludedCount: 0,
+    },
+    model: {
+      vendor: 'anthropic',
+      model: 'claude-sonnet-5-5',
+      effortApplied: null,
+      temperatureApplied: null,
+      ignored: {},
+    },
     retrieval: { limit, mode: 'HYBRID', neighbours: 1, perBookMax: Math.ceil(limit / 2) },
     promptVersions: {},
     settings: { grounding: 'STRICT_LIBRARY', retrieval: { limit } },
@@ -28,7 +42,12 @@ const q = (id: string, parentId: string | null, content: string): MessageView =>
   citations: [],
   passages: [],
 })
-const a = (id: string, parentId: string, content: string, extra: Partial<MessageView['message']> = {}): MessageView => ({
+const a = (
+  id: string,
+  parentId: string,
+  content: string,
+  extra: Partial<MessageView['message']> = {},
+): MessageView => ({
   message: message({ id, parentId, role: 'ASSISTANT', intent: null, content, report: report(), ...extra }),
   citations: [citation({ id: `c-${id}`, messageId: id, markerStart: content.length - 5 })],
   passages: [],
@@ -245,5 +264,106 @@ describe('ConversationPage: the message tree', () => {
     expect(screen.getByTestId('edit-question')).toBeDisabled()
     expect(screen.queryByTestId('regenerate')).not.toBeInTheDocument() // the old answer is hidden while the new one is written
     expect(screen.queryByText('And repositories?')).not.toBeInTheDocument() // the path ends at the question being answered again
+  })
+
+  it('says when switching to another branch did not work, and why', async () => {
+    const user = userEvent.setup()
+    renderTree('a2')
+    server.use(
+      http.put('/api/conversations/conv-1/active-leaf', () =>
+        HttpResponse.json({ code: 'ANSWER_IN_PROGRESS', detail: 'busy', status: 409 }, { status: 409 }),
+      ),
+    )
+    await screen.findAllByTestId('answer')
+
+    await user.click(within(screen.getAllByTestId('question-block')[1]!).getByTestId('branch-next'))
+
+    expect(await screen.findByTestId('ask-problem')).toHaveTextContent('still answering')
+    expect(screen.getByText('And repositories?')).toBeInTheDocument() // nothing moved
+  })
+})
+
+describe('ConversationPage: a branch that was made again keeps how it was made', () => {
+  const regenerated = [
+    q('q1', null, 'What is an aggregate?'),
+    a('a1', 'q1', 'First version [P1].', { snapshot: snapshot(10) }),
+    a('a1b', 'q1', 'Second version [P1].', {
+      snapshot: snapshot(3, {
+        regeneratedFrom: 'a1',
+        grounding: 'GENERAL',
+        settings: { scope: { kind: 'LIBRARY' }, grounding: 'GENERAL', retrieval: { limit: 3 } },
+      }),
+    }),
+  ]
+
+  function renderBranch() {
+    const asked: AskBody[] = []
+    const patched: unknown[] = []
+    server.use(
+      http.get('/api/models', () =>
+        HttpResponse.json({
+          profile: 'stub',
+          strictVendors: false,
+          vendors: [],
+          roleSwitches: [],
+          substitutions: [],
+          models: [],
+          classification: { substituted: false },
+        }),
+      ),
+      http.post('/api/scopes/resolve', async ({ request }) =>
+        HttpResponse.json(resolutionFor((await request.json()) as ScopeDocument)),
+      ),
+      http.get('/api/conversations/conv-1', () => HttpResponse.json(detail(regenerated, { activeLeafId: 'a1b' }))),
+      http.patch('/api/conversations/conv-1', async ({ request }) => {
+        patched.push(await request.json())
+        return HttpResponse.json(detail(regenerated).conversation)
+      }),
+      http.post('/api/conversations/conv-1/messages', async ({ request }) => {
+        asked.push((await request.json()) as AskBody)
+        return sseResponse(answerEvents(), 11)
+      }),
+    )
+    renderRoutes({ '/conversations/:conversationId': <ConversationPage /> }, '/conversations/conv-1')
+    return { asked, patched }
+  }
+
+  it('says beside the composer what the next question is asked with, and the composer stands for it', async () => {
+    const user = userEvent.setup()
+    renderBranch()
+
+    const note = await screen.findByTestId('branch-settings')
+    expect(note).toHaveTextContent('grounding general')
+    expect(note).toHaveTextContent('top 3 passages')
+    await user.click(screen.getByTestId('composer-settings-toggle'))
+    expect(await screen.findByRole('radio', { name: /General/ })).toBeChecked()
+  })
+
+  it('asks without settings of its own when the owner changes nothing, and does not change the conversation', async () => {
+    const user = userEvent.setup()
+    const { asked, patched } = renderBranch()
+    await screen.findByTestId('branch-settings')
+
+    await user.type(screen.getByTestId('composer-text'), 'And factories?')
+    await user.click(screen.getByTestId('composer-send'))
+
+    await waitFor(() => expect(asked).toHaveLength(1))
+    expect(asked[0]!.settings).toBeUndefined()
+    expect(patched).toEqual([])
+  })
+
+  it('what the owner changes in the composer is for that question only: it goes with the question, not to the conversation', async () => {
+    const user = userEvent.setup()
+    const { asked, patched } = renderBranch()
+    await screen.findByTestId('branch-settings')
+
+    await user.click(screen.getByTestId('composer-settings-toggle'))
+    await user.click(await screen.findByRole('radio', { name: /Strict library/ }))
+    await user.type(screen.getByTestId('composer-text'), 'And factories?')
+    await user.click(screen.getByTestId('composer-send'))
+
+    await waitFor(() => expect(asked).toHaveLength(1))
+    expect(asked[0]!.settings?.grounding).toBe('STRICT_LIBRARY')
+    expect(patched).toEqual([])
   })
 })

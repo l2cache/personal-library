@@ -2,7 +2,14 @@ import { ActionIcon, Alert, Button, Center, Group, Loader, Stack, Text, TextInpu
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ApiProblem, api, type ConversationDetail, type ConversationSettings, type MessageView } from '../../api/client'
+import {
+  ApiProblem,
+  api,
+  type ConversationDetail,
+  type ConversationSettings,
+  type MessageView,
+  type RegenerateOverride,
+} from '../../api/client'
 import { scopeFromParams } from '../search/scope'
 import { useGenerationModels } from '../settings/useModels'
 import { AnswerCard, QuestionBubble, viewOfMessage, viewOfStream } from './AnswerCard'
@@ -18,7 +25,9 @@ import {
   settingsChanges,
   type ComposerState,
 } from './composerSettings'
-import { branchPosition, pathToLeaf } from './messagePath'
+import { branchPosition, branchSettings, pathToLeaf } from './messagePath'
+import { problemText } from './problemText'
+import { branchDifferences } from './settingsDiff'
 import {
   breakAnswer,
   cancelAnswer,
@@ -64,7 +73,7 @@ type SendRequest =
       kind: 'regenerate'
       answerId: string
       questionId: string
-      settings: ConversationSettings
+      settings: RegenerateOverride
     }
 
 /**
@@ -111,6 +120,8 @@ export function ConversationPage() {
     [detail.data],
   )
   const busy = live?.answer.state === 'streaming'
+  /** The settings the next question is asked with, when the path holds an answer that was made again with its own. */
+  const branchBase = useMemo(() => branchSettings(path), [path])
 
   /** The path as it is shown: while an answer is written after an earlier message, what follows that message is hidden. */
   const shown = useMemo(() => {
@@ -136,6 +147,11 @@ export function ConversationPage() {
     const question = regenerate ? null : text
     setLive({ question, intent: state.intent, answer, after })
     let target = isNew ? created.current : conversationId
+    /** What this question alone is asked with, over the settings of its branch (the composer stands for the branch). */
+    let ownSettings: ConversationSettings | undefined
+    const firstAnswer = !(detail.data?.messages ?? []).some(
+      (m) => m.message.role === 'ASSISTANT' && m.message.status === 'COMPLETE',
+    )
     try {
       if (regenerate) {
         // the conversation's own settings do not change: the new answer carries its own
@@ -144,6 +160,11 @@ export function ConversationPage() {
         created.current = target
         createdSettings.current = settings
         setAdopted(target)
+      } else if (!isNew && branchBase) {
+        // this branch has settings of its own: what the owner changed in the composer is for this question only
+        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, state.intent)
+        const changes = settingsChanges(branchBase.settings, settings, capsOf, defaults)
+        if (changes.length > 0) ownSettings = Object.assign({}, ...changes) as ConversationSettings
       } else {
         const current = isNew ? createdSettings.current : detail.data?.conversation.settings
         const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, state.intent)
@@ -171,7 +192,12 @@ export function ConversationPage() {
             ? { parentId: request.branch.parentId }
             : { atRoot: true }
           : {}
-        await askStream(target as string, { text, intent: state.intent, ...where }, onFrame, controller.signal)
+        await askStream(
+          target as string,
+          { text, intent: state.intent, ...where, ...(ownSettings ? { settings: ownSettings } : {}) },
+          onFrame,
+          controller.signal,
+        )
       }
       answer = breakAnswer(answer, 'The answer stream ended before the answer was complete.')
     } catch (error) {
@@ -208,6 +234,15 @@ export function ConversationPage() {
         // the page shows what the service says when it loads the conversation
       }
       setLive(null)
+      if (firstAnswer && answer.state === 'complete') {
+        // the title is made after the answer, in the background: look again for it a little later
+        for (const ms of [3000, 9000]) {
+          setTimeout(() => {
+            void queryClient.invalidateQueries({ queryKey: conversationsKey })
+            void queryClient.invalidateQueries({ queryKey: conversationKey(target) })
+          }, ms)
+        }
+      }
       if (isNew) {
         created.current = null
         createdSettings.current = null
@@ -218,9 +253,13 @@ export function ConversationPage() {
 
   const composer = useMemo(() => {
     if (isNew) return initialComposer(scopeFromParams(params) ?? undefined)
-    return detail.data ? composerFromSettings(detail.data.conversation.settings) : null
+    return detail.data ? composerFromSettings(branchBase?.settings ?? detail.data.conversation.settings) : null
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNew, conversationId, detail.data?.conversation.id])
+  }, [isNew, conversationId, detail.data?.conversation.id, branchBase?.answerId])
+  const branchNote = useMemo(
+    () => (branchBase && detail.data ? branchDifferences(branchBase.settings, detail.data.conversation.settings) : []),
+    [branchBase, detail.data],
+  )
 
   if (!isNew && detail.isPending) {
     return (
@@ -289,7 +328,11 @@ export function ConversationPage() {
         path={shown}
         live={live}
         busy={!!busy}
-        onSelect={(id) => selectPath.mutate(id)}
+        onSelect={(id) =>
+          selectPath.mutate(id, {
+            onError: (error) => setProblem(problemText('The branch could not be shown', error)),
+          })
+        }
         onRegenerate={(view) => setRegenerating(view)}
         onBranch={(view) =>
           setBranch({
@@ -336,9 +379,16 @@ export function ConversationPage() {
           arrows.
         </Alert>
       )}
+      {branchNote.length > 0 && (
+        <Text size="sm" c="dimmed" data-testid="branch-settings">
+          The next question on this branch is asked as the answer it follows was made: {branchNote.join(', ')}. The
+          conversation&apos;s own settings apply to new first questions. What you change below is for the next question
+          only.
+        </Text>
+      )}
       {composer && (
         <Composer
-          key={isNew || conversationId === adopted ? 'draft' : conversationId}
+          key={`${isNew || conversationId === adopted ? 'draft' : conversationId}:${branchBase?.answerId ?? ''}`}
           restore={restore}
           initial={composer}
           busy={!!busy}

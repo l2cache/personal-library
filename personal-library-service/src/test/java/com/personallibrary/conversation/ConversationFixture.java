@@ -102,10 +102,21 @@ final class ConversationFixture {
     }
 
     /** Makes another answer to the question of {@code answerId}. */
-    Asked regenerate(UUID answerId, ConversationSettings override) {
+    Asked regenerate(UUID answerId, RegenerateOverride override) {
         List<AnswerEvent> events = new ArrayList<>();
         Message answer = answers.regenerate(answerId, override).run(events::add);
         return new Asked(answer, events);
+    }
+
+    /** A regeneration that changes only the retrieval fields of the JSON (a patch: what it leaves out stays). */
+    static RegenerateOverride override(String retrievalPatchJson) {
+        return new RegenerateOverride(null, null,
+                new tools.jackson.databind.json.JsonMapper().readValue(retrievalPatchJson,
+                        com.personallibrary.retrieval.RetrievalPatch.class), null, null);
+    }
+
+    static RegenerateOverride override(GroundingMode grounding) {
+        return new RegenerateOverride(grounding, null, null, null, null);
     }
 
     static ConversationSettings retrieval(String retrievalJson) {

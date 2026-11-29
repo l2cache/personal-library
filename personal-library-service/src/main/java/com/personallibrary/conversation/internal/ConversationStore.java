@@ -79,7 +79,11 @@ public class ConversationStore {
     // ----- conversations
 
     public void insertConversation(UUID id, String title, ConversationSettings settings) {
-        jdbc.sql("INSERT INTO conversation (id, title, settings) VALUES (:id, :title, CAST(:settings AS jsonb))")
+        // a title given at creation is the owner's: only a title cut from the first question may be replaced by a generated one
+        jdbc.sql("""
+                INSERT INTO conversation (id, title, title_source, settings)
+                VALUES (:id, :title, CASE WHEN CAST(:title AS text) IS NULL THEN 'QUESTION' ELSE 'OWNER' END,
+                        CAST(:settings AS jsonb))""")
                 .param("id", id).param("title", title).param("settings", settings.toJson()).update();
     }
 
@@ -94,31 +98,45 @@ public class ConversationStore {
                 rs.getObject(4, UUID.class), rs.getTimestamp(5).toInstant(), rs.getTimestamp(6).toInstant());
     }
 
+    /** Characters of the question and of the snippet that the list shows. */
+    static final int LIST_TEXT_CHARS = 200;
+    private static final int SNIPPET_BEFORE = 60;
+    /** The citation markers ({@code [P1]}, {@code [P1, P3]}) and the general-knowledge tags of an answer: not words of it. */
+    private static final String MARKUP = "'[\\[]\\s*[Pp][0-9]+(\\s*[,;]\\s*[Pp][0-9]+)*\\s*[\\]]|</?[Gg][Kk]>'";
+
     /**
      * The conversations in the given order. A search keeps those whose title, or any question or answer of any branch,
-     * contains the text (case and accents as typed; {@code %} and {@code _} are ordinary characters).
+     * contains the text (case as typed; {@code %} and {@code _} are ordinary characters). Answers are searched without
+     * their citation markers and tags, so a search for {@code P1} does not find every answer that cites a passage, and
+     * the snippet (cut here, around the text, at {@value #LIST_TEXT_CHARS} characters) never shows them.
      */
     public List<Summary> list(int limit, String search, Order order) {
-        String pattern = search == null || search.isBlank() ? null : "%" + escapeLike(search.strip()) + "%";
+        String text = search == null || search.isBlank() ? null : search.strip();
+        String pattern = text == null ? null : "%" + escapeLike(text) + "%";
         return jdbc.sql("""
                 SELECT c.id, c.title, c.created_at, c.updated_at,
                        (SELECT count(*) FROM message m WHERE m.conversation_id = c.id AND m.role = 'USER'),
                        c.settings->>'grounding', c.settings->'scope'->>'kind',
-                       (SELECT m.content FROM message m WHERE m.conversation_id = c.id AND m.role = 'USER'
-                        ORDER BY m.id DESC LIMIT 1),
-                       CASE WHEN CAST(:pattern AS text) IS NULL THEN NULL ELSE
-                           (SELECT m.content FROM message m WHERE m.conversation_id = c.id
-                            AND m.content ILIKE CAST(:pattern AS text) ORDER BY m.id LIMIT 1) END
+                       (SELECT CASE WHEN length(m.content) > %1$d THEN left(m.content, %1$d - 1) || '…' ELSE m.content END
+                        FROM message m WHERE m.conversation_id = c.id AND m.role = 'USER' ORDER BY m.id DESC LIMIT 1),
+                       CASE WHEN hit.flat IS NULL THEN NULL ELSE
+                           (CASE WHEN strpos(lower(hit.flat), lower(CAST(:text AS text))) > %2$d + 1 THEN '…' ELSE '' END)
+                           || substr(hit.flat, greatest(1, strpos(lower(hit.flat), lower(CAST(:text AS text))) - %2$d), %1$d)
+                           || (CASE WHEN greatest(1, strpos(lower(hit.flat), lower(CAST(:text AS text))) - %2$d) + %1$d
+                                         <= length(hit.flat) THEN '…' ELSE '' END) END
                 FROM conversation c
-                WHERE CAST(:pattern AS text) IS NULL OR c.title ILIKE CAST(:pattern AS text)
-                   OR EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id
-                              AND m.content ILIKE CAST(:pattern AS text))
-                ORDER BY""" + " " + order.sql + " LIMIT :limit")
-                .param("pattern", pattern).param("limit", limit)
+                LEFT JOIN LATERAL (
+                    SELECT f.flat FROM (
+                        SELECT m.id, regexp_replace(regexp_replace(m.content, %3$s, '', 'g'), '\\s+', ' ', 'g') AS flat
+                        FROM message m WHERE m.conversation_id = c.id AND m.content ILIKE CAST(:pattern AS text)) f
+                    WHERE f.flat ILIKE CAST(:pattern AS text) ORDER BY f.id LIMIT 1) hit
+                    ON CAST(:pattern AS text) IS NOT NULL
+                WHERE CAST(:pattern AS text) IS NULL OR c.title ILIKE CAST(:pattern AS text) OR hit.flat IS NOT NULL
+                ORDER BY %4$s LIMIT :limit""".formatted(LIST_TEXT_CHARS, SNIPPET_BEFORE, MARKUP, order.sql))
+                .param("pattern", pattern).param("text", text).param("limit", limit)
                 .query((rs, n) -> new Summary(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getTimestamp(3).toInstant(), rs.getTimestamp(4).toInstant(), rs.getInt(5), rs.getString(6),
-                        rs.getString(7), rs.getString(8) == null ? null : Texts.cut(rs.getString(8), 200),
-                        rs.getString(9)))
+                        rs.getString(7), rs.getString(8), rs.getString(9)))
                 .list();
     }
 
@@ -153,11 +171,10 @@ public class ConversationStore {
                 WHERE id = :id AND title_source = 'QUESTION'""").param("id", id).param("title", title).update() > 0;
     }
 
-    /** How many answers of the conversation are complete, whatever branch they are on. */
-    public int completeAnswers(UUID conversationId) {
-        return jdbc.sql("""
-                SELECT count(*) FROM message WHERE conversation_id = :id AND role = 'ASSISTANT' AND status = 'COMPLETE'""")
-                .param("id", conversationId).query(Integer.class).single();
+    /** Whether the title of the conversation is still the one cut from its first question (so a generated one may replace it). */
+    public boolean titleIsFromQuestion(UUID id) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM conversation WHERE id = :id AND title_source = 'QUESTION')")
+                .param("id", id).query(Boolean.class).single();
     }
 
     /** The conversation was used (an answer was made again): it moves to the top of the recent list. */
