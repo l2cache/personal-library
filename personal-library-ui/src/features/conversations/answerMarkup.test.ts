@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { parseAnswer, type Block, type Inline } from './answerMarkup'
+import { holdBackIncomplete, markerStarts, parseAnswer, type Block, type Inline } from './answerMarkup'
 
 function markers(nodes: Inline[]): { label: string; index: number }[] {
   return nodes.flatMap((n): { label: string; index: number }[] => {
     if (n.t === 'marker') return [{ label: n.label, index: n.index }]
-    if (n.t === 'bold' || n.t === 'em' || n.t === 'gk') return markers(n.children)
+    if (n.t === 'bold' || n.t === 'em' || n.t === 'gk' || n.t === 'unsourced') return markers(n.children)
     return []
   })
 }
@@ -86,5 +86,62 @@ describe('parseAnswer', () => {
     expect(blocks[1]).toMatchObject({
       children: [{ t: 'gk', children: [{ t: 'text', text: 'And Y.' }] }, { t: 'text', text: ' Back.' }],
     })
+  })
+})
+
+describe('markerStarts', () => {
+  it('gives the position and label of every marker in reading order, groups as one position per label', () => {
+    const content = 'One [P1]. Two [P2][P3]. Three [P1, P4].'
+
+    expect(markerStarts(content)).toEqual([
+      { start: 4, label: 'P1' },
+      { start: 14, label: 'P2' },
+      { start: 18, label: 'P3' },
+      { start: 30, label: 'P1' },
+      { start: 30, label: 'P4' },
+    ])
+  })
+
+  it('counts in UTF-16 units, as the service does', () => {
+    expect(markerStarts('\u{1F600}[P1]')).toEqual([{ start: 2, label: 'P1' }])
+  })
+
+  it('lists as many markers as the parser reports', () => {
+    const content = 'Text `[P1]` and **bold [P2]** and [P3, P4].\n\n```\n[P5]\n```\n- item [P6]'
+    const parsed = allMarkersOf(parseAnswer(content))
+
+    expect(markerStarts(content).map((m) => m.label)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5', 'P6'])
+    expect(parsed.map((m) => m.label)).toEqual(['P2', 'P3', 'P4', 'P6'])
+    expect(parsed.map((m) => m.index)).toEqual([2, 3, 4, 6])
+  })
+})
+
+function allMarkersOf(blocks: Block[]) {
+  return blocks.flatMap((b) =>
+    b.t === 'list' ? b.items.flatMap(markers) : b.t === 'code' ? [] : markers(b.children),
+  )
+}
+
+describe('holdBackIncomplete', () => {
+  const full = 'First <gk>general</gk> claim [P1] and then [P2][P3] and [P4, P5] end.'
+
+  it('never ends a streamed prefix inside a tag or a marker, at any cut point', () => {
+    for (let cut = 0; cut <= full.length; cut++) {
+      const shown = holdBackIncomplete(full.slice(0, cut))
+      expect(full.startsWith(shown)).toBe(true)
+      expect(shown).not.toMatch(/<\/?g?k?$/)
+      expect(shown).not.toMatch(/\[\s*(?:P\d*(?:\s*[,;]\s*P?\d*)*)?\s*$/)
+    }
+  })
+
+  it('shows the text up to the incomplete token and everything once the token is complete', () => {
+    expect(holdBackIncomplete('Claim [P1, P')).toBe('Claim ')
+    expect(holdBackIncomplete('Claim [P')).toBe('Claim ')
+    expect(holdBackIncomplete('Claim <')).toBe('Claim ')
+    expect(holdBackIncomplete('Claim </gk')).toBe('Claim ')
+    expect(holdBackIncomplete('Claim [P1]')).toBe('Claim [P1]')
+    expect(holdBackIncomplete('Claim <gk>')).toBe('Claim <gk>')
+    expect(holdBackIncomplete('Claim [P1, P2]')).toBe('Claim [P1, P2]')
+    expect(holdBackIncomplete('A [see below')).toBe('A [see below')
   })
 })

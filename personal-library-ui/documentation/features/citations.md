@@ -1,8 +1,9 @@
 # Citations
 
 A citation is the passage behind a claim of an answer. In the text it is a small numbered chip; clicking it opens a card.
-Code: `src/features/conversations/CitationChip.tsx`, `citationText.ts`, `AnswerBody.tsx`. See
-[conversations.md](conversations.md) for how markers become chips.
+Code: `src/features/conversations/CitationChip.tsx`, `citationText.ts`, `AnswerBody.tsx`, `ExcerptPolicyControl.tsx`. See
+[conversations.md](conversations.md) for how markers become chips: a chip stands where the service says the citation's
+marker is, and nowhere else.
 
 ## The card
 
@@ -19,17 +20,26 @@ Code: `src/features/conversations/CitationChip.tsx`, `citationText.ts`, `AnswerB
 - "Open in the reader": a router link to `citation.readerPath`, used exactly as the service gives it.
 
 While the answer is written a marker is a `ProvisionalChip` (outlined, with the label) built from the `passages` event;
-it has no card because the citation does not exist yet.
+it has no card because the citation is not made while the answer is written.
 
 ## Reader link
 
 `readerPath` is `/books/<id>/read?page=<first PDF page>&citation=<id>&hl=<charStart>-<charEnd>&gen=<text generation>`.
 What the reader does with it is in [reader.md](reader.md): it opens the PDF page; the other parameters are kept in the
-address and not used yet (the highlight is a later step).
+address while the owner stays on that page.
+
+## Excerpts in citations
+
+How much of a passage a citation quotes is a setting of the book: full, short (at most 400 characters) or none (the
+citation names the place only and carries the gap `EXCERPT_NOT_PERMITTED`). `ExcerptPolicyControl` is a section of the
+book page (`bookPageSection.tsx`, area body) with the three choices and a sentence for each; it reads and writes
+`/api/books/{id}/excerpt-policy`. The policy is copied into each citation when the answer is made: changing it affects
+the answers made afterwards, not the stored citations.
 
 ## Tests
 
 `CitationChip.test.tsx` (both page numbers, PDF page only with its gap, excerpt not permitted, all gaps, ranges),
-`AnswerBody.test.tsx` (n-th marker is ordinal n, unknown ordinal is plain text, provisional chips);
+`AnswerBody.test.tsx` (a chip only at the position the service gives, plain text otherwise, provisional chips),
+`ExcerptPolicyControl.test.tsx`;
 e2e `e2e/ask.spec.ts` (fixture book whose printed page is its PDF page minus two; the card shows both numbers and the
 link opens the reader at the PDF page).

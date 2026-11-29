@@ -64,8 +64,9 @@ class StrictModeRepairIT extends AbstractIntegrationTest {
     }
 
     private Asked ask(String question, GroundingMode mode) {
-        return fixture.ask(fixture.conversation(ConversationFixture.settings(new SourceScope.OneBook(book), mode)).id(),
-                question);
+        // the relevance filter is off: these tests are about the claim check, not about which passages are kept
+        return fixture.ask(fixture.conversation(ConversationFixture.settings(new SourceScope.OneBook(book), mode, null,
+                null, false)).id(), question);
     }
 
     private List<Map<String, Object>> calls(UUID answer, String promptId) {

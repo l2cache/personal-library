@@ -64,6 +64,8 @@ class CitationSnapshotIT extends AbstractIntegrationTest {
     PassageRetriever retriever;
     @Autowired
     AnswerComposer composer;
+    @Autowired
+    com.personallibrary.conversation.internal.ConversationStore store;
 
     ConversationFixture fixture;
     String u = String.valueOf(System.nanoTime());
@@ -237,6 +239,51 @@ class CitationSnapshotIT extends AbstractIntegrationTest {
                 answer)).isPositive();
         // a citation is only ids and numbers: nothing in it names a file or the cache
         assertThat(read.toString()).doesNotContain("cache").doesNotContain(".pdf");
+    }
+
+    @Test
+    void theMarkerPositionIsWhereTheMarkerStandsInTheStoredText() throws Exception {
+        Asked asked = fixture.ask(fixture.conversation(ConversationFixture.settings(new SourceScope.OneBook(offset),
+                GroundingMode.LIBRARY_FIRST, null, null, false)).id(), QUESTION + " MARKERS");
+
+        String content = asked.answer().content();
+        assertThat(content).doesNotContain("P99");
+        assertThat(asked.done().citations()).hasSizeGreaterThanOrEqualTo(2);
+        for (Citation citation : asked.done().citations()) {
+            assertThat(content.startsWith("[" + citation.label() + "]", citation.markerStart()))
+                    .as("marker %d (%s) at %d", citation.ordinal(), citation.label(), citation.markerStart()).isTrue();
+        }
+        // in order, and each marker is a different place
+        assertThat(asked.done().citations()).extracting(Citation::markerStart).isSorted().doesNotHaveDuplicates();
+        // the same positions come back from the stored conversation and from the single citation
+        var stored = conversations.detail(asked.answer().conversationId()).messages().stream()
+                .filter(m -> m.message().id().equals(asked.answer().id())).findFirst().orElseThrow().citations();
+        assertThat(stored).extracting(Citation::markerStart)
+                .containsExactlyElementsOf(asked.done().citations().stream().map(Citation::markerStart).toList());
+        JsonNode read = citation(asked.done().citations().get(0).id());
+        assertThat(read.get("markerStart").asInt()).isEqualTo(asked.done().citations().get(0).markerStart());
+        assertThat(read.has("anchor")).isFalse();
+    }
+
+    @Test
+    void theAnchorKeepsTheSpanForFindingItAgainWhateverTheExcerptPolicy() throws Exception {
+        setPolicy(longBook, "NONE");
+
+        Citation none = ask(longBook).done().citations().get(0);
+
+        assertThat(none.excerpt()).isNull();
+        var anchor = store.anchor(none.id()).orElseThrow();
+        assertThat(anchor.text()).startsWith("The aggregate root guards the consistency boundary");
+        assertThat(anchor.sha256()).isEqualTo(java.util.HexFormat.of().formatHex(java.security.MessageDigest
+                .getInstance("SHA-256").digest(anchor.text().getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        // the span and what stands around it are, in this order, in the text of the passage the model was given
+        String passage = jdbc.queryForObject("""
+                SELECT passage->>'text' FROM message_passage WHERE message_id = ? AND label = ?""", String.class,
+                none.messageId(), none.label());
+        assertThat(passage).contains(anchor.before() + anchor.text() + anchor.after());
+        assertThat(anchor.text().length()).isEqualTo((int) (none.charEnd() - none.charStart()));
+        // never sent
+        assertThat(citation(none.id()).toString()).doesNotContain(anchor.sha256());
     }
 
     private void setPolicy(UUID book, String policy) throws Exception {

@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Collapse, Group, List, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { AnswerReport, MessageSnapshot } from '../../api/client'
+import type { AnswerReport, MessageSnapshot, SearchQuery } from '../../api/client'
 import { EXCLUSION_LABEL } from '../search/scope'
 
 type Note = AnswerReport['notes'][number]
@@ -23,6 +23,18 @@ const GROUNDING_TEXT = {
   GENERAL: 'General',
 }
 
+/** The query the passages were searched with, when it is not the question as typed. */
+export function SearchLine({ search }: { search: SearchQuery | null | undefined }) {
+  if (!search || search.source === 'TYPED') return null
+  return (
+    <Text size="xs" c="dimmed" data-testid="search-query">
+      {search.source === 'CONDENSED'
+        ? `Searched for: ${search.used}`
+        : `The question could not be condensed${search.reason ? ` (${search.reason})` : ''}; searched as typed.`}
+    </Text>
+  )
+}
+
 /**
  * What the owner must not miss about an answer, always visible: a failed support check, the answer that rests on no
  * passage at all, a scope that could not be used.
@@ -41,9 +53,23 @@ export function ReportAlerts({ report }: { report: AnswerReport | null | undefin
           The chosen books cannot be searched right now.
         </Alert>
       )}
+      {report.weakEvidence && (
+        <Alert color="yellow" p="xs" data-testid="report-weak-evidence">
+          The passages found were kept only to give the answer something to work with; the relevance check judged none of
+          them to bear on the question.
+        </Alert>
+      )}
       {report.support?.status === 'UNAVAILABLE' && (
         <Alert color="orange" p="xs" title="Support check UNAVAILABLE" data-testid="report-support-unavailable">
-          The claims of this answer were not checked against the passages
+          {report.support.repaired || report.support.flaggedFirst > 0
+            ? 'The check could not be completed'
+            : 'The claims of this answer were not checked against the passages'}
+          {report.support.reason ? `: ${report.support.reason}` : '.'}
+        </Alert>
+      )}
+      {report.support?.status === 'PARTIAL' && (
+        <Alert color="yellow" p="xs" title="Claim check incomplete" data-testid="report-support-partial">
+          {report.support.unchecked} sentence{report.support.unchecked === 1 ? ' was' : 's were'} not checked
           {report.support.reason ? `: ${report.support.reason}` : '.'}
         </Alert>
       )}
@@ -136,9 +162,25 @@ export function ReportDetails({
           )}
           {report?.support && report.support.status !== 'UNAVAILABLE' && (
             <Text size="sm" data-testid="report-support">
-              {report.support.status === 'CHECKED'
-                ? `Claim check: ${report.support.checkedSentences} sentences checked, ${report.support.flaggedFirst} flagged${report.support.repaired ? ', repaired once' : ''}${report.support.unchecked > 0 ? `, ${report.support.unchecked} not checked` : ''}.`
-                : 'Claim check: not run in this grounding mode.'}
+              {report.support.status === 'SKIPPED'
+                ? 'Claim check: not needed, there was nothing to check against the passages.'
+                : `Claim check: ${report.support.checkedSentences} sentences checked, ${report.support.flaggedFirst} flagged${report.support.repaired ? ', repaired once' : ''}${report.support.unchecked > 0 ? `, ${report.support.unchecked} not checked` : ''}.`}
+            </Text>
+          )}
+          {report && !report.support && snapshot && snapshot.grounding !== 'STRICT_LIBRARY' && (
+            <Text size="sm" data-testid="report-support">
+              Claim check: not run in this grounding mode.
+            </Text>
+          )}
+          {report && report.unsourced.length > 0 && (
+            <Text size="sm" data-testid="report-unsourced">
+              {report.unsourced.length} sentence{report.unsourced.length === 1 ? '' : 's'} state something without
+              naming a source.
+            </Text>
+          )}
+          {snapshot?.search && snapshot.search.source !== 'TYPED' && (
+            <Text size="sm" data-testid="report-search">
+              <b>Searched for:</b> {snapshot.search.used}
             </Text>
           )}
           {report && report.unknownLabels.length > 0 && (

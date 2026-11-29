@@ -35,8 +35,8 @@ class CitationGapTest {
     void theReaderPathOfACitationIsAlwaysDerived() {
         UUID book = UUID.randomUUID();
         UUID id = UUID.randomUUID();
-        Citation citation = new Citation(id, UUID.randomUUID(), 1, "P1", null, book, null, "T", List.of(), null, null,
-                null, null, "23", null, 41, 41, 3L, 10L, 20L, null, null, List.of(), null, java.time.Instant.now(),
+        Citation citation = new Citation(id, UUID.randomUUID(), 1, "P1", 0, null, book, null, "T", List.of(), null, null,
+                null, null, "23", null, 41, 41, 3L, 10L, 20L, null, null, List.of(), null, null, java.time.Instant.now(),
                 "/somewhere/else");
 
         assertThat(citation.readerPath()).isEqualTo(Citation.readerPath(id, book, 41, 3L, 10L, 20L));

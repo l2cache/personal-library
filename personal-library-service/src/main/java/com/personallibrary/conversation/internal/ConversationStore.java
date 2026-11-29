@@ -16,6 +16,7 @@ import java.util.UUID;
 import com.personallibrary.catalog.SqlArrays;
 import com.personallibrary.conversation.AnswerReport;
 import com.personallibrary.conversation.Citation;
+import com.personallibrary.conversation.CitationAnchor;
 import com.personallibrary.conversation.CitationGap;
 import com.personallibrary.conversation.Conversation;
 import com.personallibrary.conversation.ConversationSettings;
@@ -29,7 +30,6 @@ import com.personallibrary.retrieval.FoundPassage;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** The tables of the conversation module: conversations, their message tree, the passages and the citations. */
@@ -96,12 +96,24 @@ public class ConversationStore {
                 .param("settings", settings == null ? null : settings.toJson()).update() > 0;
     }
 
-    /** The conversation's next-question settings after a message was asked with them; names it after its first question. */
-    public void asked(UUID id, ConversationSettings settings, String titleIfEmpty) {
-        jdbc.sql("""
-                UPDATE conversation SET settings = CAST(:settings AS jsonb), updated_at = now(),
-                       title = coalesce(title, :title) WHERE id = :id""")
-                .param("id", id).param("settings", settings.toJson()).param("title", titleIfEmpty).update();
+    /** A question was asked: the conversation is used now and, when it has no title, is named after the question. */
+    public void asked(UUID id, String titleIfEmpty) {
+        jdbc.sql("UPDATE conversation SET updated_at = now(), title = coalesce(title, :title) WHERE id = :id")
+                .param("id", id).param("title", titleIfEmpty).update();
+    }
+
+    /**
+     * Locks the conversation row for the rest of the transaction, so that the questions of one conversation are taken one
+     * at a time. False when there is no such conversation.
+     */
+    public boolean lock(UUID id) {
+        return jdbc.sql("SELECT id FROM conversation WHERE id = :id FOR UPDATE").param("id", id).query(UUID.class)
+                .optional().isPresent();
+    }
+
+    public boolean hasStreamingAnswer(UUID conversationId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM message WHERE conversation_id = :id AND status = 'STREAMING')")
+                .param("id", conversationId).query(Boolean.class).single();
     }
 
     public void setActiveLeaf(UUID conversationId, UUID messageId) {
@@ -129,19 +141,22 @@ public class ConversationStore {
                 .param("trace", traceId).update();
     }
 
-    /** Ends an assistant message: its text, what it was made with and what was reported, or why it failed. */
-    public void finishAnswer(UUID id, Message.Status status, String content, List<UnsupportedClaim> claims,
+    /**
+     * Ends an assistant message that is still being written: its text, what it was made with and what was reported, or why
+     * it failed. A message that has ended stays as it is; the result says whether this call ended it.
+     */
+    public boolean finishAnswer(UUID id, Message.Status status, String content, List<UnsupportedClaim> claims,
             MessageSnapshot snapshot, AnswerReport report, String errorCode, String errorMessage) {
-        jdbc.sql("""
+        return jdbc.sql("""
                 UPDATE message SET status = :status, content = :content,
                        unsupported_claims = CAST(:claims AS jsonb), settings_snapshot = CAST(:snapshot AS jsonb),
                        report = CAST(:report AS jsonb), error_code = :code, error_message = :message,
                        completed_at = now()
-                WHERE id = :id""").param("id", id).param("status", status.name()).param("content", content)
+                WHERE id = :id AND status = 'STREAMING'""").param("id", id).param("status", status.name()).param("content", content)
                 .param("claims", json.writeValueAsString(claims))
                 .param("snapshot", snapshot == null ? null : json.writeValueAsString(snapshot))
                 .param("report", report == null ? null : json.writeValueAsString(report))
-                .param("code", errorCode).param("message", errorMessage).update();
+                .param("code", errorCode).param("message", errorMessage).update() > 0;
     }
 
     public Optional<Message> findMessage(UUID id) {
@@ -221,16 +236,16 @@ public class ConversationStore {
     public void insertCitations(List<Citation> citations) {
         for (Citation c : citations) {
             jdbc.sql("""
-                    INSERT INTO citation (id, message_id, ordinal, label, chunk_id, book_id, section_id, title, authors,
+                    INSERT INTO citation (id, message_id, ordinal, label, marker_start, chunk_id, book_id, section_id, title, authors,
                         edition, chapter_title, section_title, heading_path, printed_page_label, printed_page_end,
                         pdf_page, pdf_page_end, text_generation, char_start, char_end, claim, excerpt, gaps, highlight,
-                        created_at)
-                    VALUES (:id, :message, :ordinal, :label, :chunk, :book, :section, :title,
+                        anchor, created_at)
+                    VALUES (:id, :message, :ordinal, :label, :markerStart, (SELECT id FROM chunk WHERE id = :chunk), :book, :section, :title,
                         CAST(:authors AS text[]), :edition, :chapter, :sectionTitle, :path, :printed, :printedEnd,
                         :page, :pageEnd, :generation, :charStart, :charEnd, :claim, :excerpt,
-                        CAST(:gaps AS text[]), CAST(:highlight AS jsonb), :createdAt)""")
+                        CAST(:gaps AS text[]), CAST(:highlight AS jsonb), CAST(:anchor AS jsonb), :createdAt)""")
                     .param("id", c.id()).param("message", c.messageId()).param("ordinal", c.ordinal())
-                    .param("label", c.label()).param("chunk", c.chunkId()).param("book", c.bookId())
+                    .param("label", c.label()).param("markerStart", c.markerStart()).param("chunk", c.chunkId()).param("book", c.bookId())
                     .param("section", c.sectionId()).param("title", c.title())
                     .param("authors", SqlArrays.texts(c.authors())).param("edition", c.edition())
                     .param("chapter", c.chapterTitle()).param("sectionTitle", c.sectionTitle())
@@ -240,12 +255,20 @@ public class ConversationStore {
                     .param("charEnd", c.charEnd()).param("claim", c.claim()).param("excerpt", c.excerpt())
                     .param("gaps", SqlArrays.texts(c.gaps().stream().map(CitationGap::name).toList()))
                     .param("highlight", c.highlight() == null ? null : json.writeValueAsString(c.highlight()))
+                    .param("anchor", c.anchor() == null ? null : json.writeValueAsString(c.anchor()))
                     .param("createdAt", java.sql.Timestamp.from(c.createdAt())).update();
         }
     }
 
     public Optional<Citation> findCitation(UUID id) {
         return jdbc.sql(CITATION_SELECT + " WHERE id = :id").param("id", id).query(this::citation).optional();
+    }
+
+    /** What is kept to find a citation's span again; empty for a citation made without one. */
+    public Optional<CitationAnchor> anchor(UUID citationId) {
+        return jdbc.sql("SELECT anchor::text FROM citation WHERE id = :id AND anchor IS NOT NULL")
+                .param("id", citationId).query((rs, n) -> json.readValue(rs.getString(1), CitationAnchor.class))
+                .optional();
     }
 
     /** The citations of messages by message, in marker order. */
@@ -261,22 +284,26 @@ public class ConversationStore {
     }
 
     private static final String CITATION_SELECT = """
-            SELECT id, message_id, ordinal, label, chunk_id, book_id, section_id, title, authors, edition, chapter_title,
+            SELECT id, message_id, ordinal, label, marker_start, chunk_id, book_id, section_id, title, authors, edition, chapter_title,
                    section_title, heading_path, printed_page_label, printed_page_end, pdf_page, pdf_page_end,
-                   text_generation, char_start, char_end, claim, excerpt, gaps, highlight::text, created_at
+                   text_generation, char_start, char_end, claim, excerpt, gaps, highlight::text AS highlight,
+                   created_at
             FROM citation""";
 
     private Citation citation(ResultSet rs, int n) throws SQLException {
-        Array authors = rs.getArray(9);
-        Array gaps = rs.getArray(23);
-        String highlight = rs.getString(24);
-        JsonNode highlightNode = highlight == null ? null : json.readTree(highlight);
-        return new Citation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3), rs.getString(4),
-                rs.getObject(5, UUID.class), rs.getObject(6, UUID.class), rs.getObject(7, UUID.class), rs.getString(8),
-                List.of((String[]) authors.getArray()), rs.getString(10), rs.getString(11), rs.getString(12),
-                rs.getString(13), rs.getString(14), rs.getString(15), rs.getInt(16), rs.getInt(17),
-                (Long) rs.getObject(18), (Long) rs.getObject(19), (Long) rs.getObject(20), rs.getString(21),
-                rs.getString(22), java.util.Arrays.stream((String[]) gaps.getArray()).map(CitationGap::valueOf).toList(),
-                highlightNode, rs.getTimestamp(25).toInstant(), null);
+        Array authors = rs.getArray("authors");
+        Array gaps = rs.getArray("gaps");
+        String highlight = rs.getString("highlight");
+        return new Citation(rs.getObject("id", UUID.class), rs.getObject("message_id", UUID.class), rs.getInt("ordinal"),
+                rs.getString("label"), rs.getInt("marker_start"), rs.getObject("chunk_id", UUID.class),
+                rs.getObject("book_id", UUID.class), rs.getObject("section_id", UUID.class), rs.getString("title"),
+                List.of((String[]) authors.getArray()), rs.getString("edition"), rs.getString("chapter_title"),
+                rs.getString("section_title"), rs.getString("heading_path"), rs.getString("printed_page_label"),
+                rs.getString("printed_page_end"), rs.getInt("pdf_page"), rs.getInt("pdf_page_end"),
+                (Long) rs.getObject("text_generation"), (Long) rs.getObject("char_start"),
+                (Long) rs.getObject("char_end"), rs.getString("claim"), rs.getString("excerpt"),
+                java.util.Arrays.stream((String[]) gaps.getArray()).map(CitationGap::valueOf).toList(),
+                highlight == null ? null : json.readTree(highlight), null, rs.getTimestamp("created_at").toInstant(),
+                null);
     }
 }

@@ -84,11 +84,11 @@ of `pdfjs-dist` are copied into the build under `/pdfjs/` by the `pdfjsAssets` p
 ## Links from passages and citations
 
 The reader is opened by the passage search (`?page=N&hl=A-B&gen=G`) and by citation cards (`?page=N&citation=ID&hl=A-B&gen=G`,
-the path comes from the service as `citation.readerPath`). Today it uses only `page`. `citation`, `hl` and `gen` are
-tolerated: they stay in the address while the owner is on that page, and are dropped when the owner moves to another page, because they describe one passage on the page it was opened at. A
-page that is out of range is corrected as before and keeps the other parameters. Highlighting the passage from them
-(`hl` is a character range of text generation `gen`) is not implemented yet and belongs to a later step; `ReaderPage`
-passes no rectangles to the overlay. Test: `ReaderPage.test.tsx` ("a passage link").
+the path comes from the service as `citation.readerPath`). It uses only `page`. `citation`, `hl` and `gen` are
+tolerated: they stay in the address while the owner is on that page, and are dropped when the owner moves to another
+page, because they describe one passage on the page it was opened at. A page that is out of range is corrected as before
+and keeps the other parameters. The passage is not marked on the page: `hl` is a character range of text generation
+`gen`, and `ReaderPage` passes no rectangles to the overlay. Test: `ReaderPage.test.tsx` ("a passage link").
 
 ## Highlight overlay
 

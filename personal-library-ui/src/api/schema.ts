@@ -241,7 +241,7 @@ export interface paths {
         put?: never;
         /**
          * Asks a question and streams the answer
-         * @description The question and an empty answer are stored first; a malformed request is refused with an ordinary error (404 CONVERSATION_NOT_FOUND, PARENT_NOT_FOUND; 400 QUESTION_EMPTY, QUESTION_TOO_LONG and the settings errors of the conversation). Then the response is a stream of events named message (the ids), status (RETRIEVING, GENERATING, CHECKING, REPAIRING), passages, delta (text as it is written), citation (one per valid marker), and done or error. A failure after the stream started is the error event; the message is then stored as FAILED. Closing the connection cancels the answer.
+         * @description The question and an empty answer are stored first; a malformed request is refused with an ordinary error (404 CONVERSATION_NOT_FOUND, PARENT_NOT_FOUND; 400 QUESTION_EMPTY, QUESTION_TOO_LONG and the settings errors of the conversation). Then the response is a stream of events named message (the ids), status (RETRIEVING, GENERATING, CHECKING, REPAIRING), passages, delta (text as it is written), citation (one per valid marker), and done or error. Comment frames (:keep-alive) are sent now and then while nothing else is. 409 ANSWER_IN_PROGRESS while the conversation is still answering. A failure after the stream started is the error event; the message is then stored as FAILED. Closing the connection cancels the answer.
          */
         post: operations["ask"];
         delete?: never;
@@ -743,6 +743,26 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_7"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversation-defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a conversation does when its settings leave something out
+         * @description The grounding mode, whether the relevance filter runs in each mode, and the model each intent answers with (the model of its prompt file).
+         */
+        get: operations["defaults_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1484,6 +1504,8 @@ export interface components {
             support?: components["schemas"]["Support"];
             /** Format: uuid */
             searchTraceId?: string | null;
+            unsourced: components["schemas"]["UnsourcedSentence"][];
+            weakEvidence: boolean;
         };
         AnswerStream: {
             message: components["schemas"]["Started"];
@@ -1502,6 +1524,8 @@ export interface components {
             /** Format: int32 */
             ordinal: number;
             label: string;
+            /** Format: int32 */
+            markerStart: number;
             /** Format: uuid */
             chunkId?: string | null;
             /** Format: uuid */
@@ -1579,6 +1603,16 @@ export interface components {
         Passages: {
             passages: components["schemas"]["PassageView"][];
             report: components["schemas"]["AnswerReport"];
+            search: components["schemas"]["SearchQuery"];
+        };
+        SearchQuery: {
+            typed: string;
+            used: string;
+            /** @enum {string} */
+            source: "TYPED" | "CONDENSED" | "FALLBACK";
+            reason?: string | null;
+            /** Format: uuid */
+            callId?: string | null;
         };
         Started: {
             /** Format: uuid */
@@ -1595,7 +1629,7 @@ export interface components {
         };
         Support: {
             /** @enum {string} */
-            status: "CHECKED" | "UNAVAILABLE" | "SKIPPED";
+            status: "CHECKED" | "PARTIAL" | "UNAVAILABLE" | "SKIPPED";
             /** Format: int32 */
             checkedSentences: number;
             /** Format: int32 */
@@ -1604,6 +1638,13 @@ export interface components {
             /** Format: int32 */
             unchecked: number;
             reason?: string | null;
+        };
+        UnsourcedSentence: {
+            /** Format: int32 */
+            start: number;
+            /** Format: int32 */
+            end: number;
+            text: string;
         };
         UnsupportedClaim: {
             sentence: string;
@@ -2083,6 +2124,7 @@ export interface components {
             promptVersions: {
                 [key: string]: number;
             };
+            search?: components["schemas"]["SearchQuery"];
             answer?: components["schemas"]["AnswerSnapshot"];
         };
         MessageView: {
@@ -2119,6 +2161,23 @@ export interface components {
             excludedCount: number;
             section?: components["schemas"]["SectionSpan"];
             collection?: components["schemas"]["CollectionInfo"];
+        };
+        ConversationDefaults: {
+            /** @enum {string} */
+            grounding: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
+            groundings: components["schemas"]["GroundingDefault"][];
+            models: components["schemas"]["IntentModel"][];
+        };
+        GroundingDefault: {
+            /** @enum {string} */
+            mode: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
+            relevanceFilter: boolean;
+        };
+        IntentModel: {
+            /** @enum {string} */
+            intent: "ANSWER" | "EXPLAIN";
+            vendor: string;
+            model: string;
         };
         CollectionListResponse: {
             items: components["schemas"]["CollectionResponse"][];
@@ -3715,6 +3774,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmCallDetail"];
+                };
+            };
+        };
+    };
+    defaults_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationDefaults"];
                 };
             };
         };

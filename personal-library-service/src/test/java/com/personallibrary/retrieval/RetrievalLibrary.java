@@ -153,6 +153,10 @@ public final class RetrievalLibrary {
 
     public void clear(UUID book) {
         EmbeddingSpace space = spaces.active();
+        // the uploaded file's own jobs would index the book again, and a job engine that runs later in the same JVM
+        // would run them (and use up what other tests arm at the stub vendor): the seeded data is the book's index
+        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id = ? AND status IN ('PENDING', "
+                + "'AWAITING_BATCH')", book);
         jdbc.update("DELETE FROM chunk WHERE book_id = ?", book);
         jdbc.update("DELETE FROM chunk_set WHERE book_id = ?", book);
         jdbc.update("DELETE FROM book_embedding_state WHERE book_id = ? AND space_id = ?", book, space.id());

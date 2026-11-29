@@ -143,7 +143,7 @@ class ScopeAndModeIndependenceIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void aMessageCanChangeTheGroundingAndTheScopeAndThenTheConversationKeepsThem() {
+    void aMessageCanChangeTheGroundingAndTheScopeForItselfOnly() {
         Conversation conversation = fixture.conversation(
                 ConversationFixture.settings(new SourceScope.OneBook(first), GroundingMode.STRICT_LIBRARY));
 
@@ -153,10 +153,20 @@ class ScopeAndModeIndependenceIT extends AbstractIntegrationTest {
 
         assertThat(books(asked)).containsExactly(third);
         assertThat(asked.answer().snapshot().grounding()).isEqualTo(GroundingMode.LIBRARY_FIRST);
-        assertThat(books(next)).containsExactly(third);
-        assertThat(next.answer().snapshot().grounding()).isEqualTo(GroundingMode.LIBRARY_FIRST);
-        // the earlier snapshot is unchanged by the later change of settings
-        assertThat(conversations.get(conversation.id()).settings().grounding()).isEqualTo(GroundingMode.LIBRARY_FIRST);
+        // the override belonged to that answer: the conversation's own settings were not touched
+        assertThat(books(next)).containsExactly(first);
+        assertThat(next.answer().snapshot().grounding()).isEqualTo(GroundingMode.STRICT_LIBRARY);
+        assertThat(conversations.get(conversation.id()).settings().grounding()).isEqualTo(GroundingMode.STRICT_LIBRARY);
+        assertThat(conversations.get(conversation.id()).settings().scope())
+                .isEqualTo(new SourceScope.OneBook(first).document());
+        // a change of the conversation is a change of the conversation
+        conversations.update(conversation.id(), null,
+                ConversationFixture.settings(new SourceScope.OneBook(third), GroundingMode.LIBRARY_FIRST));
+        Asked after = fixture.ask(conversation.id(), QUESTION);
+        assertThat(books(after)).containsExactly(third);
+        assertThat(after.answer().snapshot().grounding()).isEqualTo(GroundingMode.LIBRARY_FIRST);
+        // the earlier snapshots are unchanged
+        assertThat(next.answer().snapshot().grounding()).isEqualTo(GroundingMode.STRICT_LIBRARY);
     }
 
     @Test

@@ -137,7 +137,7 @@ class AskQuestionIT extends AbstractIntegrationTest {
         assertThat(snapshot.get("scope").get("bookCount").asInt()).isEqualTo(2);
         assertThat(snapshot.get("scope").get("books").findValuesAsString("title"))
                 .contains("Aggregate Design " + u, "Garden Notes " + u);
-        assertThat(snapshot.get("promptVersions").get("answer/answer").asInt()).isEqualTo(1);
+        assertThat(snapshot.get("promptVersions").get("answer/answer").asInt()).isEqualTo(2);
         assertThat(snapshot.get("answer").get("vendor").asText()).isEqualTo("stub");
         assertThat(snapshot.get("retrieval").get("relevance").get("enabled").asBoolean()).isTrue();
 

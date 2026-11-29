@@ -7,6 +7,7 @@ import com.personallibrary.retrieval.SourceScope;
 import com.personallibrary.shared.ApiException;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -15,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  * generation model and the retrieval settings. Stored as versioned JSON; every component may be null (the default is
  * the whole library, strict grounding, the prompt's model, default retrieval), so {@code {}} is valid and old stored
  * values stay readable when components are added. A message can carry its own settings; they win for that message and
- * become the conversation's.
+ * belong to that message's snapshot only; the conversation's own settings change through an update of the conversation.
  *
  * @param scope          as the owner chose it; a stored section scope carries its locator ({@code ScopeResolver.anchor})
  * @param relevanceFilter whether the relevance filter drops passages that do not bear on the question; null: on in
@@ -53,7 +54,7 @@ public record ConversationSettings(@Schema(nullable = true) Integer version, @Sc
         }
         return new ConversationSettings(version, override.scope != null ? override.scope : scope,
                 override.grounding != null ? override.grounding : grounding,
-                override.model != null ? override.model : model,
+                model == null ? override.model : model.merge(override.model),
                 override.retrieval != null ? override.retrieval : retrieval,
                 override.relevanceFilter != null ? override.relevanceFilter : relevanceFilter);
     }
@@ -67,13 +68,23 @@ public record ConversationSettings(@Schema(nullable = true) Integer version, @Sc
         return JSON.writeValueAsString(this);
     }
 
-    /** Never throws: unreadable stored settings read as the defaults. */
+    /**
+     * Reads stored settings. A value that cannot be read is an error, never "the defaults": a damaged scope read as the
+     * whole library would answer from books the owner did not choose.
+     *
+     * @throws ApiException {@code CONVERSATION_SETTINGS_CORRUPT} (500)
+     */
     public static ConversationSettings fromJson(String json) {
         try {
             ConversationSettings read = JSON.readValue(json, ConversationSettings.class);
-            return read == null ? new ConversationSettings(null, null, null, null, null, null) : read;
+            if (read == null) {
+                throw new IllegalStateException("the stored settings are empty");
+            }
+            return read;
         } catch (RuntimeException e) {
-            return new ConversationSettings(null, null, null, null, null, null);
+            LoggerFactory.getLogger(ConversationSettings.class).error("Stored conversation settings are unreadable", e);
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "CONVERSATION_SETTINGS_CORRUPT",
+                    "The stored settings of this conversation cannot be read. The conversation can still be deleted.");
         }
     }
 }

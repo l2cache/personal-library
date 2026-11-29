@@ -23,7 +23,7 @@ Page `/search` (sidebar "Search inside books"; the book page has a "Search insid
 
 `/books/:id/read?page=<first PDF page>&hl=<coreStart>-<charEnd>&gen=<text generation>`. The reader opens the page; the
 range and generation travel in the URL as the description of that passage on that page. The reader does not use them
-yet (see [reader.md](reader.md)).
+(see [reader.md](reader.md)).
 
 ## Tests
 

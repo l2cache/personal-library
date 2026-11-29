@@ -51,7 +51,10 @@ describe('ConversationPage: a stored conversation', () => {
       { message: message({ id: 'q3', parentId: 'a1', content: 'And factories?' }), citations: [], passages: [] },
       {
         message: message({ id: 'a3', parentId: 'q3', role: 'ASSISTANT', intent: null, content: 'Factories build aggregates [P1][P2].', report: report() }),
-        citations: [citation({ id: 'c1', ordinal: 1 }), citation({ id: 'c2', ordinal: 2, label: 'P2', title: 'Implementing DDD' })],
+        citations: [
+          citation({ id: 'c1', ordinal: 1, markerStart: 'Factories build aggregates '.length }),
+          citation({ id: 'c2', ordinal: 2, label: 'P2', title: 'Implementing DDD', markerStart: 'Factories build aggregates [P1]'.length }),
+        ],
         passages: [],
       },
     ]
@@ -184,11 +187,8 @@ describe('ConversationPage: asking', () => {
     expect(created).toHaveLength(1)
     expect(created[0]!.settings).toMatchObject({ scope: { kind: 'BOOK', bookId: 'b1' }, grounding: 'STRICT_LIBRARY', relevanceFilter: true })
     expect(asked).toHaveLength(1)
-    expect(asked[0]).toMatchObject({
-      text: 'How does an aggregate guard its boundary?',
-      intent: 'ANSWER',
-      settings: { scope: { kind: 'BOOK', bookId: 'b1' }, grounding: 'STRICT_LIBRARY' },
-    })
+    // the question is asked without settings of its own: the conversation was created with them
+    expect(asked[0]).toEqual({ text: 'How does an aggregate guard its boundary?', intent: 'ANSWER' })
   })
 
   it('shows the phase and provisional chips while the answer is written, and stops it on request', async () => {
@@ -283,5 +283,192 @@ describe('ConversationPage: asking', () => {
     expect(failed).toHaveTextContent('MODEL_FAILED')
     expect(failed).toHaveTextContent('The model broke')
     expect(screen.getAllByTestId('answer-body')[1]).toHaveTextContent('Partial text')
+  })
+})
+
+describe('ConversationPage: the composer and the conversation settings', () => {
+  function open(settingsConversation = conversation()) {
+    const patches: unknown[] = []
+    const asked: AskBody[] = []
+    const order: string[] = []
+    server.use(
+      http.get('/api/conversations/conv-1', () => HttpResponse.json(detail(undefined, settingsConversation))),
+      http.patch('/api/conversations/conv-1', async ({ request }) => {
+        patches.push(await request.json())
+        order.push('patch')
+        return HttpResponse.json(settingsConversation)
+      }),
+      http.post('/api/conversations/conv-1/messages', async ({ request }) => {
+        asked.push((await request.json()) as AskBody)
+        order.push('ask')
+        return sseResponse(answerEvents(), 40)
+      }),
+    )
+    renderConversation('conv-1')
+    return { patches, asked, order }
+  }
+
+  it('asks without changing anything when the controls were not touched', async () => {
+    const user = userEvent.setup()
+    const { patches, asked } = open()
+    await screen.findAllByTestId('answer')
+
+    await user.type(screen.getByTestId('composer-text'), 'Next?')
+    await user.click(screen.getByTestId('composer-send'))
+
+    await waitFor(() => expect(asked).toHaveLength(1))
+    expect(patches).toEqual([])
+    expect(asked[0]).toEqual({ text: 'Next?', intent: 'ANSWER' })
+  })
+
+  it('sends what the owner changed to the conversation first and then asks without settings of its own', async () => {
+    const user = userEvent.setup()
+    const { patches, asked, order } = open()
+    await screen.findAllByTestId('answer')
+
+    await user.click(screen.getByTestId('composer-settings-toggle'))
+    await user.click(screen.getByRole('radio', { name: /Library first/ }))
+    await user.type(screen.getByTestId('composer-text'), 'Next?')
+    await user.click(screen.getByTestId('composer-send'))
+
+    await waitFor(() => expect(asked).toHaveLength(1))
+    expect(patches).toEqual([{ settings: { grounding: 'LIBRARY_FIRST', relevanceFilter: false } }])
+    expect(order).toEqual(['patch', 'ask'])
+    expect(asked[0]).toEqual({ text: 'Next?', intent: 'ANSWER' })
+  })
+
+  it('does not ask when the conversation could not be changed, and gives the question back', async () => {
+    const user = userEvent.setup()
+    const { asked } = open()
+    server.use(
+      http.patch('/api/conversations/conv-1', () =>
+        HttpResponse.json(
+          { status: 400, code: 'SCOPE_INVALID', detail: 'The scope is not valid' },
+          { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    await screen.findAllByTestId('answer')
+
+    await user.click(screen.getByTestId('composer-settings-toggle'))
+    await user.click(screen.getByRole('radio', { name: /General/ }))
+    await user.type(screen.getByTestId('composer-text'), 'Keep this question')
+    await user.click(screen.getByTestId('composer-send'))
+
+    expect(await screen.findByTestId('ask-problem')).toHaveTextContent('SCOPE_INVALID')
+    expect(asked).toEqual([])
+    await waitFor(() => expect(screen.getByTestId('composer-text')).toHaveValue('Keep this question'))
+  })
+
+  it('says that the conversation is still answering and keeps the typed question', async () => {
+    const user = userEvent.setup()
+    open()
+    server.use(
+      http.post('/api/conversations/conv-1/messages', () =>
+        HttpResponse.json(
+          { status: 409, code: 'ANSWER_IN_PROGRESS', detail: 'This conversation is still answering the previous question' },
+          { status: 409, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    await screen.findAllByTestId('answer')
+
+    await user.type(screen.getByTestId('composer-text'), 'Too early')
+    await user.click(screen.getByTestId('composer-send'))
+
+    expect(await screen.findByTestId('ask-problem')).toHaveTextContent(
+      'The conversation is still answering the previous question.',
+    )
+    await waitFor(() => expect(screen.getByTestId('composer-text')).toHaveValue('Too early'))
+    expect(screen.getAllByTestId('answer')).toHaveLength(1)
+  })
+
+  it('keeps the composer, with the answer style the owner chose, after the first question of a new conversation', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.post('/api/conversations', () => HttpResponse.json(conversation({ activeLeafId: null }), { status: 201 })),
+      http.post('/api/conversations/conv-1/messages', () => sseResponse(answerEvents(), 40)),
+      http.get('/api/conversations/conv-1', () => HttpResponse.json(detail())),
+    )
+    renderConversation('new')
+    await screen.findByRole('heading', { name: 'New conversation' })
+
+    await user.click(screen.getByText('Explain'))
+    await user.type(screen.getByTestId('composer-text'), 'Explain aggregates')
+    await user.click(screen.getByTestId('composer-send'))
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/conversations/conv-1'))
+    await screen.findByTestId('citation-chip')
+
+    expect(screen.getByRole('radio', { name: 'Explain' })).toBeChecked()
+    expect(screen.getByTestId('composer-settings')).toBeInTheDocument()
+  })
+
+  it('shows the query a follow-up was searched for, from the stream and from the stored answer', async () => {
+    const user = userEvent.setup()
+    const search = { typed: 'and the second?', used: 'what does the second book say about aggregates', source: 'CONDENSED' as const }
+    const stored = exchange('An aggregate guards a boundary [P1].', [citation()], {
+      snapshot: {
+        version: 1,
+        intent: 'ANSWER',
+        grounding: 'STRICT_LIBRARY',
+        scope: { spaceKey: 'k', resolvedAt: '2026-11-29T10:00:00Z', usable: true, books: [], bookCount: 1, excluded: [], excludedCount: 0 },
+        model: { vendor: 'stub', model: 'stub', effortApplied: null, temperatureApplied: null, ignored: {}, willAnswer: 'stub/stub' },
+        retrieval: {},
+        promptVersions: {},
+        search,
+      } as never,
+    })
+    server.use(
+      http.get('/api/conversations/conv-1', () => HttpResponse.json(detail(stored))),
+      http.post('/api/conversations/conv-1/messages', () =>
+        sseResponse(
+          [
+            { name: 'message', data: { conversationId: 'conv-1', questionId: 'q2', answerId: 'a2', traceId: 't' } },
+            { name: 'status', data: { phase: 'CONDENSING' } },
+            { name: 'passages', data: { passages: [], report: report(), search } },
+          ],
+          40,
+          true,
+        ),
+      ),
+    )
+    renderConversation('conv-1')
+    await screen.findAllByTestId('answer')
+    expect(screen.getByTestId('search-query')).toHaveTextContent('Searched for: what does the second book say about aggregates')
+
+    await user.type(screen.getByTestId('composer-text'), 'and the second?')
+    await user.click(screen.getByTestId('composer-send'))
+
+    await waitFor(() => expect(screen.getAllByTestId('search-query')).toHaveLength(2))
+  })
+
+  it('shows what the owner can do about a conversation whose stored settings cannot be read', async () => {
+    const user = userEvent.setup()
+    let deleted = false
+    server.use(
+      http.get('/api/conversations/conv-1', () =>
+        HttpResponse.json(
+          { status: 500, code: 'CONVERSATION_SETTINGS_CORRUPT', detail: 'cannot be read' },
+          { status: 500, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+      http.delete('/api/conversations/conv-1', () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.get('/api/conversations', () => HttpResponse.json({ items: [] })),
+    )
+    renderRoutes(
+      { '/conversations/:conversationId': <ConversationPage />, '/conversations': <div data-testid="list" /> },
+      '/conversations/conv-1',
+    )
+
+    expect(await screen.findByTestId('conversation-error')).toHaveTextContent('settings stored with this conversation cannot be read')
+    expect(screen.getByRole('link', { name: 'Back to the conversations' })).toBeInTheDocument()
+    expect(screen.queryByTestId('composer')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('conversation-delete'))
+
+    await waitFor(() => expect(deleted).toBe(true))
+    expect(await screen.findByTestId('list')).toBeInTheDocument()
   })
 })

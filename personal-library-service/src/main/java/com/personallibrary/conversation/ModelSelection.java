@@ -1,5 +1,6 @@
 package com.personallibrary.conversation;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.personallibrary.model.Effort;
 
@@ -18,4 +19,28 @@ public record ModelSelection(@Schema(nullable = true) String vendor, @Schema(nul
         @Schema(nullable = true) Effort effort, @Schema(nullable = true) Double temperature) {
 
     public static final ModelSelection DEFAULT = new ModelSelection(null, null, null, null);
+
+    /** Nothing chosen: the prompt file's model and no effort or temperature. */
+    @JsonIgnore
+    public boolean isEmpty() {
+        return vendor == null && model == null && effort == null && temperature == null;
+    }
+
+    /**
+     * This selection changed by a partial one. Naming a vendor or a model replaces both (they belong together); effort and
+     * temperature replace each on its own, so an override of one value does not ask the sender for the others. An empty
+     * override ({@code {}}) is an explicit "nothing chosen" and resets everything to the prompt's own model.
+     */
+    public ModelSelection merge(ModelSelection override) {
+        if (override == null) {
+            return this;
+        }
+        if (override.isEmpty()) {
+            return DEFAULT;
+        }
+        boolean names = override.vendor != null || override.model != null;
+        return new ModelSelection(names ? override.vendor : vendor, names ? override.model : model,
+                override.effort != null ? override.effort : effort,
+                override.temperature != null ? override.temperature : temperature);
+    }
 }

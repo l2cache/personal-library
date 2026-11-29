@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -13,16 +14,21 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param ordinal       1-based position among the citations of the message; the n-th valid {@code [Pn]} marker of the
  *                      answer text is citation n
  * @param label         the passage label the answer cited ({@code P3})
+ * @param markerStart   index in the answer text (UTF-16 units, as in a browser) of this citation's {@code [Pn]} marker;
+ *                      -1 when unknown. The service owns marker positions: a reader draws the chip at this index
  * @param chunkId       the chunk the passage started with, null once that chunk was replaced
  * @param pdfPage       the PDF ("book") page where the supporting text starts; {@code pdfPageEnd} where it ends
  * @param printedPage   the printed label of that page, null when the book shows none ({@link CitationGap#NO_PRINTED_PAGE})
  * @param charStart     the supporting span in the text of generation {@code textGeneration} (code points); null when unknown
  * @param claim         the sentence of the answer the citation supports
  * @param excerpt       the supporting text as far as the book's excerpt policy permits it, else null
- * @param highlight     rectangles of the span on its pages, null until computed
+ * @param highlight     rectangles of the span on its pages, null when none were computed
+ * @param anchor        what is needed to find the span again in another text generation ({@link CitationAnchor});
+ *                      stored, never sent
  * @param readerPath    the route that opens the book at the cited page with the span marked (see {@link #readerPath})
  */
-public record Citation(UUID id, UUID messageId, int ordinal, String label, @Schema(nullable = true) UUID chunkId,
+public record Citation(UUID id, UUID messageId, int ordinal, String label, int markerStart,
+        @Schema(nullable = true) UUID chunkId,
         UUID bookId, @Schema(nullable = true) UUID sectionId, String title, List<String> authors,
         @Schema(nullable = true) String edition, @Schema(nullable = true) String chapterTitle,
         @Schema(nullable = true) String sectionTitle, @Schema(nullable = true) String headingPath,
@@ -30,7 +36,8 @@ public record Citation(UUID id, UUID messageId, int ordinal, String label, @Sche
         int pdfPageEnd, @Schema(nullable = true) Long textGeneration, @Schema(nullable = true) Long charStart,
         @Schema(nullable = true) Long charEnd, @Schema(nullable = true) String claim,
         @Schema(nullable = true) String excerpt, List<CitationGap> gaps,
-        @Schema(nullable = true) tools.jackson.databind.JsonNode highlight, Instant createdAt, String readerPath) {
+        @Schema(nullable = true) tools.jackson.databind.JsonNode highlight,
+        @JsonIgnore @Schema(hidden = true) CitationAnchor anchor, Instant createdAt, String readerPath) {
 
     public Citation {
         authors = List.copyOf(authors);

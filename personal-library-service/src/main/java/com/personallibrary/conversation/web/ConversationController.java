@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.personallibrary.conversation.Citation;
 import com.personallibrary.conversation.Conversation;
+import com.personallibrary.conversation.ConversationDefaults;
 import com.personallibrary.conversation.ConversationDetail;
 import com.personallibrary.conversation.ConversationService;
 import com.personallibrary.conversation.ConversationSettings;
@@ -41,7 +42,10 @@ class ConversationController {
             @Schema(nullable = true) ConversationSettings settings) {
     }
 
-    /** Parts that are null stay as they are; settings given are merged over the current ones. */
+    /**
+     * Parts that are null stay as they are; settings given are merged over the current ones, part by part (a model
+     * selection that names only an effort keeps the vendor and model; {@code model: {}} resets it to the prompt's own).
+     */
     public record UpdateConversation(@Schema(nullable = true) String title,
             @Schema(nullable = true) ConversationSettings settings) {
     }
@@ -58,6 +62,14 @@ class ConversationController {
     ConversationList list() {
         return new ConversationList(conversations.list().stream().map(s -> new ConversationListItem(s.id(), s.title(),
                 s.createdAt(), s.updatedAt(), s.questions(), s.grounding(), s.scopeKind())).toList());
+    }
+
+    @Operation(summary = "What a conversation does when its settings leave something out",
+            description = "The grounding mode, whether the relevance filter runs in each mode, and the model each intent"
+                    + " answers with (the model of its prompt file).")
+    @GetMapping(path = "/api/conversation-defaults", produces = MediaType.APPLICATION_JSON_VALUE)
+    ConversationDefaults defaults() {
+        return conversations.defaults();
     }
 
     @Operation(summary = "Starts a conversation",

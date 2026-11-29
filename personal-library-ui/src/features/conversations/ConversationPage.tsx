@@ -4,12 +4,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiProblem, api, type ConversationDetail, type ConversationSettings } from '../../api/client'
 import { scopeFromParams } from '../search/scope'
+import { useGenerationModels } from '../settings/useModels'
 import { AnswerCard, QuestionBubble, viewOfMessage, viewOfStream } from './AnswerCard'
 import { askStream } from './askStream'
 import { Composer } from './Composer'
 import {
+  capabilitiesOf,
   composerFromSettings,
   initialComposer,
+  settingsChanges,
   type ComposerState,
 } from './composerSettings'
 import { pathToLeaf } from './messagePath'
@@ -21,7 +24,13 @@ import {
   startedAnswer,
   type StreamedAnswer,
 } from './StreamedAnswer'
-import { conversationKey, conversationsKey, useConversation } from './useConversations'
+import {
+  conversationKey,
+  conversationsKey,
+  useConversation,
+  useConversationDefaults,
+  useDeleteConversation,
+} from './useConversations'
 
 interface Live {
   question: string
@@ -32,7 +41,8 @@ interface Live {
 /**
  * `/conversations/:conversationId` (and `/conversations/new`): the path of messages from the first question to the
  * active leaf, the answer being written, and the composer. A new conversation is created together with its first
- * question; the settings of every question become the conversation's.
+ * question. The composer shows the conversation's settings: what the owner changes there is sent to the conversation
+ * (it stays changed whether or not the answer succeeds), and the question is asked without settings of its own.
  */
 export function ConversationPage() {
   const { conversationId = 'new' } = useParams()
@@ -43,9 +53,18 @@ export function ConversationPage() {
   const detail = useConversation(isNew ? null : conversationId)
   const [live, setLive] = useState<Live | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  /** A question that was refused goes back to the text field. */
+  const [restore, setRestore] = useState<{ id: number; text: string } | null>(null)
+  /** The conversation this page created for its first question: the composer stays as it is when the address changes to it. */
+  const [adopted, setAdopted] = useState<string | null>(null)
+  const models = useGenerationModels()
+  const defaults = useConversationDefaults().data
+  const remove = useDeleteConversation()
   const abort = useRef<AbortController | null>(null)
   /** The conversation created for the first question; a retry after a refusal asks in it instead of creating another. */
   const created = useRef<string | null>(null)
+  /** The settings of that conversation as the owner last made them. */
+  const createdSettings = useRef<ConversationSettings | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
 
   useEffect(() => () => abort.current?.abort(), [])
@@ -70,10 +89,21 @@ export function ConversationPage() {
       if (!target) {
         target = (await api.createConversation({ settings })).id
         created.current = target
+        createdSettings.current = settings
+        setAdopted(target)
+      } else {
+        const current = isNew ? createdSettings.current : detail.data?.conversation.settings
+        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, state.intent)
+        const changes = current ? settingsChanges(current, settings, capsOf, defaults) : []
+        for (const change of changes) await api.updateConversation(target, { settings: change })
+        if (changes.length > 0) {
+          if (isNew) createdSettings.current = settings
+          else await queryClient.invalidateQueries({ queryKey: conversationKey(target) })
+        }
       }
       await askStream(
         target,
-        { text, intent: state.intent, settings },
+        { text, intent: state.intent },
         (frame) => {
           const event = decodeFrame(frame)
           if (!event) return
@@ -87,9 +117,14 @@ export function ConversationPage() {
       if (controller.signal.aborted) {
         answer = cancelAnswer(answer)
       } else if (error instanceof ApiProblem && error.status > 0 && answer.questionId === null) {
-        // refused before the stream: nothing was stored
+        // refused before the stream: nothing was stored, and the question can be sent again
         setLive(null)
-        setProblem(`${error.code}: ${error.message}`)
+        setProblem(
+          error.code === 'ANSWER_IN_PROGRESS'
+            ? 'The conversation is still answering the previous question.'
+            : `${error.code}: ${error.message}`,
+        )
+        setRestore((previous) => ({ id: (previous?.id ?? 0) + 1, text }))
         return
       } else {
         answer = breakAnswer(answer, error instanceof Error ? error.message : 'The answer broke off.')
@@ -100,10 +135,16 @@ export function ConversationPage() {
     setLive({ question: text, intent: state.intent, answer })
     if (target) {
       await queryClient.invalidateQueries({ queryKey: conversationsKey })
-      await queryClient.invalidateQueries({ queryKey: conversationKey(target) })
+      try {
+        // the stored conversation is in the cache before the address changes to it, so nothing flashes or reloads
+        await queryClient.fetchQuery({ queryKey: conversationKey(target), queryFn: () => api.conversation(target), staleTime: 0 })
+      } catch {
+        // the page shows what the service says when it loads the conversation
+      }
       setLive(null)
       if (isNew) {
         created.current = null
+        createdSettings.current = null
         void navigate(`/conversations/${target}`, { replace: true })
       }
     }
@@ -123,13 +164,30 @@ export function ConversationPage() {
     )
   }
   if (!isNew && detail.isError) {
+    const code = detail.error instanceof ApiProblem ? detail.error.code : ''
+    const corrupt = code === 'CONVERSATION_SETTINGS_CORRUPT'
     return (
       <Stack>
         <Alert color="red" data-testid="conversation-error">
           {detail.error instanceof ApiProblem && detail.error.status === 404
             ? 'This conversation could not be found.'
-            : 'The conversation could not be loaded.'}
+            : corrupt
+              ? 'The settings stored with this conversation cannot be read, so it cannot be opened or continued. Deleting it removes it with its messages.'
+              : 'The conversation could not be loaded.'}
         </Alert>
+        {corrupt && (
+          <Group>
+            <Button
+              color="red"
+              variant="light"
+              loading={remove.isPending}
+              data-testid="conversation-delete"
+              onClick={() => remove.mutate(conversationId, { onSuccess: () => void navigate('/conversations') })}
+            >
+              Delete this conversation
+            </Button>
+          </Group>
+        )}
         <Text component={Link} to="/conversations">
           Back to the conversations
         </Text>
@@ -160,7 +218,8 @@ export function ConversationPage() {
       <div ref={bottom} />
       {composer && (
         <Composer
-          key={isNew ? 'new' : conversationId}
+          key={isNew || conversationId === adopted ? 'draft' : conversationId}
+          restore={restore}
           initial={composer}
           busy={!!busy}
           onSend={(text, state, settings) => void send(text, state, settings)}

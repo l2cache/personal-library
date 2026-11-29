@@ -13,6 +13,7 @@ import com.personallibrary.conversation.internal.AnswerComposer;
 import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.conversation.internal.ParsedAnswer;
+import com.personallibrary.conversation.internal.QueryCondenser;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.GenerationGateway;
 import com.personallibrary.model.GenerationResult;
@@ -40,6 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ol>
  *   <li>the settings of the question (the conversation's, overridden by the question's) are checked, the scope is resolved
  *       now, and the question and its (still empty) answer are stored with a snapshot of all of it;</li>
+ *   <li>a follow-up question is turned into a search query that stands on its own ({@code answer/condense-question});</li>
  *   <li>the passages are retrieved in the scope, filtered for relevance when the settings say so (strict grounding by
  *       default), and labelled {@code P1} to {@code Pn};</li>
  *   <li>the answer is generated and streamed ({@code answer/answer} or {@code answer/explain} with the grounding block of
@@ -50,7 +52,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </ol>
  *
  * No database transaction is open while a model is called. A failure or a reader that went away ends the answer as
- * {@code FAILED} or {@code CANCELLED} with the text written so far; the question stays.
+ * {@code FAILED} or {@code CANCELLED} with the text written so far; the question stays. An answer that is stored as
+ * complete is final: nothing that happens afterwards (a reader that went away while the last events were sent) changes it.
+ * The questions of one conversation are taken one at a time ({@code ANSWER_IN_PROGRESS}).
  */
 @Service
 public class AnswerService {
@@ -60,7 +64,7 @@ public class AnswerService {
     /**
      * @param parentId the message the question follows; null: the conversation's active leaf (or the root of an empty one)
      * @param intent   null: {@code ANSWER}
-     * @param settings overrides the conversation's settings for this question and is kept as the conversation's
+     * @param settings overrides the conversation's settings for this question only; the conversation keeps its own
      */
     public record Ask(UUID conversationId, UUID parentId, String text, Intent intent, ConversationSettings settings) {
     }
@@ -76,11 +80,13 @@ public class AnswerService {
     private final ModelSelections models;
     private final AnswerComposer composer;
     private final ExcerptPolicies excerptPolicies;
+    private final QueryCondenser condenser;
     private final TransactionTemplate tx;
 
     AnswerService(ConversationStore store, ConversationService conversations, ScopeResolver scopes,
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
-            AnswerComposer composer, ExcerptPolicies excerptPolicies, TransactionTemplate tx) {
+            AnswerComposer composer, ExcerptPolicies excerptPolicies, QueryCondenser condenser,
+            TransactionTemplate tx) {
         this.store = store;
         this.conversations = conversations;
         this.scopes = scopes;
@@ -90,6 +96,7 @@ public class AnswerService {
         this.models = models;
         this.composer = composer;
         this.excerptPolicies = excerptPolicies;
+        this.condenser = condenser;
         this.tx = tx;
     }
 
@@ -120,7 +127,8 @@ public class AnswerService {
      * the answer. Everything that can be refused is refused here, before any model is called, so an HTTP endpoint can
      * answer a malformed request with a plain error.
      *
-     * @throws ApiException see {@link #ask}
+     * @throws ApiException see {@link #ask}; also {@code ANSWER_IN_PROGRESS} (409) while the conversation is still answering
+     *                      and {@code CONVERSATION_SETTINGS_CORRUPT} (500)
      */
     public Pending start(Ask ask) {
         String question = ask.text() == null ? "" : ask.text().strip();
@@ -131,11 +139,25 @@ public class AnswerService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "QUESTION_TOO_LONG",
                     "The question has more than " + MAX_QUESTION_CHARS + " characters");
         }
+        return tx.execute(status -> prepare(ask, question));
+    }
+
+    /**
+     * Everything that decides what the question is asked with, in one transaction that holds the conversation: the
+     * parent, the busy check, the settings and the scope are read after the lock, so two questions cannot follow the same
+     * message and a change of settings cannot slip in between.
+     */
+    private Run prepare(Ask ask, String question) {
+        if (!store.lock(ask.conversationId())) {
+            throw ConversationService.notFound();
+        }
         Conversation conversation = conversations.get(ask.conversationId());
+        if (store.hasStreamingAnswer(conversation.id())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ANSWER_IN_PROGRESS",
+                    "This conversation is still answering the previous question");
+        }
         UUID parent = parent(conversation, ask.parentId());
-        ConversationSettings settings = ask.settings() == null ? conversation.settings()
-                : conversation.settings().merge(ask.settings());
-        settings = conversations.normalise(settings);
+        ConversationSettings settings = conversations.normalise(conversation.settings().merge(ask.settings()));
         Intent intent = ask.intent() == null ? Intent.ANSWER : ask.intent();
         ModelSelections.Applied model = models.apply(settings.model(), intent.promptId());
         RetrievalSettings retrieval = AnswerComposer.retrieval(settings);
@@ -143,23 +165,21 @@ public class AnswerService {
 
         UUID questionId = UuidV7.generate();
         UUID answerId = UuidV7.generate();
+        while (answerId.toString().compareTo(questionId.toString()) <= 0) {
+            answerId = UuidV7.generate(); // inside one millisecond the ids need not rise: the answer must follow its question
+        }
         UUID trace = UuidV7.generate();
+        List<Map<String, Object>> history = composer.history(store.messages(conversation.id()), parent);
         MessageSnapshot snapshot = new MessageSnapshot(MessageSnapshot.CURRENT_VERSION, intent, settings.grounding(),
                 MessageSnapshot.ScopeSnapshot.of(resolution), model.snapshot(), retrieval.effective(),
-                composer.promptVersions(intent, settings), null);
-        List<Map<String, Object>> history = composer.history(store.messages(conversation.id()), parent);
-        ConversationSettings kept = settings;
-        tx.executeWithoutResult(status -> {
-            store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
-                    Message.Status.COMPLETE, null, trace);
-            store.insertMessage(answerId, conversation.id(), questionId, Message.Role.ASSISTANT, null, null, "",
-                    Message.Status.STREAMING, snapshot, trace);
-            store.asked(conversation.id(), kept, AnswerComposer.titleOf(question));
-        });
-
-        Run run = new Run(conversation.id(), questionId, answerId, trace, question, intent, settings, retrieval, model,
+                composer.promptVersions(intent, settings, !history.isEmpty()), null, null);
+        store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
+                Message.Status.COMPLETE, null, trace);
+        store.insertMessage(answerId, conversation.id(), questionId, Message.Role.ASSISTANT, null, null, "",
+                Message.Status.STREAMING, snapshot, trace);
+        store.asked(conversation.id(), AnswerComposer.titleOf(question));
+        return new Run(conversation.id(), questionId, answerId, trace, question, intent, settings, retrieval, model,
                 resolution, snapshot, history);
-        return run;
     }
 
     private UUID parent(Conversation conversation, UUID requested) {
@@ -185,7 +205,7 @@ public class AnswerService {
         private final RetrievalSettings retrieval;
         private final ModelSelections.Applied model;
         private final ScopeResolution resolution;
-        private final MessageSnapshot snapshot;
+        private MessageSnapshot snapshot;
         private final List<Map<String, Object>> history;
         private Consumer<AnswerEvent> events;
         private final StringBuilder written = new StringBuilder();
@@ -207,7 +227,7 @@ public class AnswerService {
             this.resolution = resolution;
             this.snapshot = snapshot;
             this.history = history;
-            this.report = new AnswerReport(null, List.of(), List.of(), 0, null, 0, List.of(), null, trace);
+            this.report = AnswerReport.started(trace);
         }
 
         @Override
@@ -249,29 +269,36 @@ public class AnswerService {
 
         void execute() {
             GroundingMode mode = settings.grounding();
-            emit(new AnswerEvent.Status("RETRIEVING"));
             List<FoundPassage> found = List.of();
+            MessageSnapshot.SearchQuery search = new MessageSnapshot.SearchQuery(question, question,
+                    MessageSnapshot.SearchQuery.Source.TYPED, null, null);
+            boolean weak = false;
             if (!resolution.usable()) {
-                report = new AnswerReport(RetrievalResult.Outcome.SCOPE_UNUSABLE, List.of(), List.of(), 0, null, 0,
-                        List.of(), null, trace);
+                emit(new AnswerEvent.Status("RETRIEVING"));
+                report = report.scopeUnusable();
                 if (mode != GroundingMode.GENERAL) {
                     String problem = resolution.problem() == null ? "The scope cannot be used"
                             : resolution.problem().message();
                     throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SCOPE_UNUSABLE", problem);
                 }
             } else {
-                RetrievalResult result = retriever.retrieve(question, resolution, retrieval,
+                if (!history.isEmpty()) {
+                    emit(new AnswerEvent.Status("CONDENSING"));
+                }
+                search = condenser.condense(question, history, context("answer.condense", null));
+                emit(new AnswerEvent.Status("RETRIEVING"));
+                RetrievalResult result = retriever.retrieve(search.used(), resolution, retrieval,
                         context("answer.retrieve", null));
                 found = result.passages();
-                report = new AnswerReport(result.outcome(), result.notes(), result.booksWithoutEvidence(),
-                        result.dropped().size(), result.relevance(), found.size(), List.of(), null,
-                        result.stats().traceId());
+                weak = weakEvidence(result);
+                report = report.searched(result, found.size(), weak);
             }
+            snapshot = snapshot.withSearch(search);
             List<AnswerComposer.Labelled> passages = composer.label(found);
             store.insertPassages(answerId, passages.stream()
                     .map(p -> new ConversationStore.LabelledPassage(p.label(), p.passage())).toList());
             emit(new AnswerEvent.Passages(passages.stream().map(p -> PassageView.of(p.label(), p.passage())).toList(),
-                    report));
+                    report, search));
 
             if (passages.isEmpty() && mode == GroundingMode.STRICT_LIBRARY) {
                 complete(AnswerComposer.nothingFound(report), List.of(), List.of(),
@@ -280,7 +307,7 @@ public class AnswerService {
             }
 
             emit(new AnswerEvent.Status("GENERATING"));
-            Map<String, Object> variables = composer.variables(question, passages, history, settings.grounding());
+            Map<String, Object> variables = composer.variables(question, passages, history, settings.grounding(), weak);
             PromptCall call = new PromptCall(intent.promptId(), variables, model.override(),
                     context("answer.generate", null));
             GenerationResult first = generation.stream(call, delta -> {
@@ -298,13 +325,21 @@ public class AnswerService {
                 unsupported = checked.unsupported();
                 support = checked.support();
             }
-            report = new AnswerReport(report.outcome(), report.notes(), report.booksWithoutEvidence(),
-                    report.droppedPassages(), report.relevance(), report.passageCount(), answer.unknownLabels(), support,
-                    report.searchTraceId());
             complete(answer, unsupported, passages, support, first);
         }
 
-        /** The claim check, one repair pass when it flags something, and the check of the repaired answer. */
+        /** The relevance filter ran and kept passages only to keep its minimum: none of them was judged relevant. */
+        private boolean weakEvidence(RetrievalResult result) {
+            return result.relevance() != null && result.relevance().applied() && !result.passages().isEmpty()
+                    && result.passages().stream().allMatch(p -> p.relevance() != null
+                            && p.relevance().status() == FoundPassage.RelevanceVerdict.Status.KEPT_ANYWAY);
+        }
+
+        /**
+         * The claim check, one repair pass when it flags something, and the check of the repaired answer. Whatever goes
+         * wrong after the first check leaves the answer as first written with its flags: the text that was paid for is
+         * never dropped, and the support status says what could not be done.
+         */
         private AnswerComposer.Checked checkAndRepair(ParsedAnswer first, List<AnswerComposer.Labelled> passages,
                 Map<String, Object> variables, Map<String, FoundPassage> byLabel) {
             emit(new AnswerEvent.Status("CHECKING"));
@@ -315,8 +350,8 @@ public class AnswerService {
             }
             if (checkedFirst.flagged().isEmpty()) {
                 return new AnswerComposer.Checked(first, List.of(), new AnswerReport.Support(
-                        AnswerReport.SupportStatus.CHECKED, checkedFirst.checked(), 0, false, checkedFirst.unchecked(),
-                        null));
+                        status(checkedFirst), checkedFirst.checked(), 0, false, checkedFirst.unchecked(),
+                        checkedFirst.reason()));
             }
             emit(new AnswerEvent.Status("REPAIRING"));
             ParsedAnswer repaired;
@@ -327,25 +362,46 @@ public class AnswerService {
                         context("answer.repair", generationCallId)));
                 repairCall = result.callId();
                 repaired = composer.parse(result.text(), byLabel.keySet(), settings.grounding());
-            } catch (com.personallibrary.model.ModelException e) {
+            } catch (ClientDisconnectedException e) {
+                throw e;
+            } catch (RuntimeException e) {
                 log.warn("The repair pass of answer {} failed: {}", answerId, e.getMessage());
-                return new AnswerComposer.Checked(first, checkedFirst.flagged(), new AnswerReport.Support(
-                        AnswerReport.SupportStatus.CHECKED, checkedFirst.checked(), checkedFirst.flagged().size(), false,
-                        checkedFirst.unchecked(), "The repair pass failed: " + e.code()));
+                return keepFirst(first, checkedFirst, "The repair pass could not be made (" + describe(e) + ")");
             }
             emit(new AnswerEvent.Status("CHECKING"));
-            var checkedSecond = composer.check(repaired, variables, context("answer.support-check", repairCall));
-            List<UnsupportedClaim> surviving;
-            if (checkedSecond.ran()) {
-                surviving = checkedSecond.flagged();
-            } else {
-                // the repaired answer could not be checked: what is known is that these sentences are still in it
-                surviving = checkedFirst.flagged().stream().filter(c -> repaired.text().contains(c.sentence())).toList();
+            AnswerComposer.CheckResult checkedSecond;
+            try {
+                checkedSecond = composer.check(repaired, variables, context("answer.support-check", repairCall));
+            } catch (ClientDisconnectedException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn("The check of the repaired answer {} failed: {}", answerId, e.getMessage());
+                return keepFirst(first, checkedFirst, "The repaired answer could not be checked (" + describe(e) + ")");
             }
-            return new AnswerComposer.Checked(repaired, surviving, new AnswerReport.Support(
-                    checkedSecond.ran() ? AnswerReport.SupportStatus.CHECKED : AnswerReport.SupportStatus.UNAVAILABLE,
-                    checkedSecond.checked(), checkedFirst.flagged().size(), true, checkedSecond.unchecked(),
-                    checkedSecond.reason()));
+            if (!checkedSecond.ran()) {
+                return keepFirst(first, checkedFirst, "The repaired answer could not be checked ("
+                        + checkedSecond.reason() + ")");
+            }
+            return new AnswerComposer.Checked(repaired, checkedSecond.flagged(), new AnswerReport.Support(
+                    status(checkedSecond), checkedSecond.checked(), checkedFirst.flagged().size(), true,
+                    checkedSecond.unchecked(), checkedSecond.reason()));
+        }
+
+        /** The answer as first written, with the sentences the first check flagged. */
+        private AnswerComposer.Checked keepFirst(ParsedAnswer first, AnswerComposer.CheckResult checkedFirst,
+                String why) {
+            return new AnswerComposer.Checked(first, checkedFirst.flagged(), new AnswerReport.Support(
+                    AnswerReport.SupportStatus.UNAVAILABLE, checkedFirst.checked(), checkedFirst.flagged().size(), false,
+                    checkedFirst.unchecked(), why + "; the answer is kept as first written, with the sentences that were "
+                            + "flagged"));
+        }
+
+        private AnswerReport.SupportStatus status(AnswerComposer.CheckResult result) {
+            return result.unchecked() > 0 ? AnswerReport.SupportStatus.PARTIAL : AnswerReport.SupportStatus.CHECKED;
+        }
+
+        private String describe(RuntimeException e) {
+            return e instanceof ApiException api ? api.code() : e.getClass().getSimpleName();
         }
 
         private AnswerReport.Support withSupport(AnswerReport.SupportStatus status, int checked, int flagged,
@@ -358,23 +414,34 @@ public class AnswerService {
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
             List<Citation> citations = composer.citations(answerId, answer, byLabel,
                     excerptPolicies.of(byLabel.values().stream().map(p -> p.book().id()).distinct().toList()));
-            AnswerReport finalReport = new AnswerReport(report.outcome(), report.notes(), report.booksWithoutEvidence(),
-                    report.droppedPassages(), report.relevance(), report.passageCount(), answer.unknownLabels(),
-                    support, report.searchTraceId());
+            AnswerReport finalReport = report.answered(answer.unknownLabels(), support,
+                    AnswerComposer.unsourced(answer, settings.grounding()));
             MessageSnapshot done = generated == null ? snapshot : snapshot.withAnswer(
                     new MessageSnapshot.AnswerSnapshot(generated.callId(), generated.model().vendor(),
                             generated.model().model(), generated.answeringModel(), generated.promptVersion()));
-            tx.executeWithoutResult(status -> {
+            Boolean stored = tx.execute(status -> {
+                if (!store.finishAnswer(answerId, Message.Status.COMPLETE, answer.text(), unsupported, done, finalReport,
+                        null, null)) {
+                    return false;
+                }
                 store.insertCitations(citations);
-                store.finishAnswer(answerId, Message.Status.COMPLETE, answer.text(), unsupported, done, finalReport,
-                        null, null);
                 store.setActiveLeaf(conversationId, answerId);
+                return true;
             });
-            for (Citation citation : citations) {
-                emit(new AnswerEvent.CitationMade(citation));
+            if (!Boolean.TRUE.equals(stored)) {
+                return;
             }
-            emit(new AnswerEvent.Done(answerId, answer.text(), citations, unsupported, finalReport,
-                    Message.Status.COMPLETE));
+            // The answer is stored and final. A reader that went away now has missed the end of a complete answer; that
+            // changes nothing about it.
+            try {
+                for (Citation citation : citations) {
+                    emit(new AnswerEvent.CitationMade(citation));
+                }
+                emit(new AnswerEvent.Done(answerId, answer.text(), citations, unsupported, finalReport,
+                        Message.Status.COMPLETE));
+            } catch (RuntimeException e) {
+                log.debug("Answer {} is complete; the reader did not receive all of its last events", answerId);
+            }
         }
 
         void cancel() {
@@ -389,7 +456,9 @@ public class AnswerService {
             } else {
                 log.warn("Answer {} failed: {} {}", answerId, code, e.getMessage());
             }
-            finish(Message.Status.FAILED, code, message);
+            if (!finish(Message.Status.FAILED, code, message)) {
+                return; // the answer had already ended; there is nothing to report
+            }
             try {
                 emit(new AnswerEvent.Failed(answerId, code, message, written.isEmpty() ? null : written.toString()));
             } catch (RuntimeException ignored) {
@@ -397,14 +466,21 @@ public class AnswerService {
             }
         }
 
-        private void finish(Message.Status status, String code, String message) {
+        /** Ends the answer that is still being written; false when it had already ended (or could not be stored). */
+        private boolean finish(Message.Status status, String code, String message) {
             try {
-                tx.executeWithoutResult(s -> {
-                    store.finishAnswer(answerId, status, written.toString(), List.of(), snapshot, report, code, message);
+                Boolean ended = tx.execute(s -> {
+                    if (!store.finishAnswer(answerId, status, written.toString(), List.of(), snapshot, report, code,
+                            message)) {
+                        return false;
+                    }
                     store.setActiveLeaf(conversationId, answerId);
+                    return true;
                 });
+                return Boolean.TRUE.equals(ended);
             } catch (RuntimeException e) {
                 log.error("Answer {} could not be stored as {}", answerId, status, e);
+                return false;
             }
         }
     }

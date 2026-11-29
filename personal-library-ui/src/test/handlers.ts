@@ -398,3 +398,26 @@ export const sampleProcessing: ProcessingState = {
 export function processingHandler(state: ProcessingState = sampleProcessing) {
   return http.get('/api/books/:id/processing', () => HttpResponse.json(state))
 }
+
+export const sampleConversationDefaults: components['schemas']['ConversationDefaults'] = {
+  grounding: 'STRICT_LIBRARY',
+  groundings: [
+    { mode: 'STRICT_LIBRARY', relevanceFilter: true },
+    { mode: 'LIBRARY_FIRST', relevanceFilter: false },
+    { mode: 'GENERAL', relevanceFilter: false },
+  ],
+  models: [
+    { intent: 'ANSWER', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+    { intent: 'EXPLAIN', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+  ],
+}
+
+/** What a conversation falls back on: the prompt files' model for each intent, the relevance filter of each grounding mode. */
+export function conversationDefaultsHandler(defaults = sampleConversationDefaults) {
+  return http.get('/api/conversation-defaults', () => HttpResponse.json(defaults))
+}
+
+/** How much of a passage the citations of any book may quote: the default of the service. */
+export function excerptPolicyHandler(policy: 'FULL' | 'SHORT' | 'NONE' = 'SHORT') {
+  return http.get('/api/books/:id/excerpt-policy', () => HttpResponse.json({ policy }))
+}

@@ -24,7 +24,10 @@ public sealed interface AnswerEvent {
         }
     }
 
-    /** The phase that starts: {@code RETRIEVING}, {@code GENERATING}, {@code CHECKING}, {@code REPAIRING}. */
+    /**
+     * The phase that starts: {@code CONDENSING} (a follow-up is turned into a search query), {@code RETRIEVING},
+     * {@code GENERATING}, {@code CHECKING}, {@code REPAIRING}.
+     */
     record Status(String phase) implements AnswerEvent {
         @Override
         public String name() {
@@ -32,8 +35,9 @@ public sealed interface AnswerEvent {
         }
     }
 
-    /** The passages the model is given, labelled {@code P1} to {@code Pn}. */
-    record Passages(List<PassageView> passages, AnswerReport report) implements AnswerEvent {
+    /** The passages the model is given, labelled {@code P1} to {@code Pn}, and the query they were searched with. */
+    record Passages(List<PassageView> passages, AnswerReport report, MessageSnapshot.SearchQuery search)
+            implements AnswerEvent {
         public Passages {
             passages = List.copyOf(passages);
         }

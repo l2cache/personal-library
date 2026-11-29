@@ -16,10 +16,11 @@ import type { ConversationSettings, Grounding, Intent } from '../../api/client'
 import { ScopePicker } from '../search/ScopePicker'
 import { isComplete } from '../search/scope'
 import { useGenerationModels } from '../settings/useModels'
+import { useConversationDefaults } from './useConversations'
 import {
-  DEFAULT_MODEL,
   GROUNDING_OPTIONS,
   capabilitiesOf,
+  defaultModelKey,
   modelKey,
   relevanceDefault,
   toSettings,
@@ -29,8 +30,9 @@ import {
 
 /**
  * The place where a question is written and its settings chosen: scope, grounding, intent (answer or explain), model,
- * effort, temperature and the relevance filter. The settings apply to this question and become the conversation's.
- * `onSend` gets the text and the choices; while an answer is written the send button is a stop button.
+ * effort, temperature and the relevance filter. The controls stand for the conversation's settings: `onSend` gets the
+ * text, the choices and the settings they stand for; while an answer is written the send button is a stop button. The
+ * text is cleared when it is sent; a refusal gives it back through `restore`.
  */
 export function Composer({
   initial,
@@ -38,12 +40,15 @@ export function Composer({
   onSend,
   onStop,
   settingsOpen = false,
+  restore = null,
 }: {
   initial: ComposerState
   busy: boolean
   onSend: (text: string, state: ComposerState, settings: ConversationSettings) => void
   onStop: () => void
   settingsOpen?: boolean
+  /** A question that was not asked (refused): it goes back into the text field; a new `id` puts it back again. */
+  restore?: { id: number; text: string } | null
 }) {
   const [state, setState] = useState<ComposerState>(initial)
   const [text, setText] = useState('')
@@ -51,23 +56,31 @@ export function Composer({
   /** What is typed in the temperature field ("0." is not a number yet). */
   const [temperatureDraft, setTemperatureDraft] = useState<number | string>(initial.temperature ?? '')
   const models = useGenerationModels()
+  const defaults = useConversationDefaults().data
   const catalog = models.data ?? []
-  const caps = capabilitiesOf(catalog, state.modelKey)
+  const caps = capabilitiesOf(catalog, state.modelKey, defaults, state.intent)
   const patch = (change: Partial<ComposerState>) => setState((previous) => ({ ...previous, ...change }))
 
   const ready = text.trim().length > 0 && isComplete(state.scope)
-  const defaultName = `${DEFAULT_MODEL.vendor}/${DEFAULT_MODEL.model}`
+  const defaultName = defaultModelKey(defaults, state.intent)
+
+  // a question that was refused is given back once per `restore.id` (state adjusted while rendering, not in an effect)
+  const [restored, setRestored] = useState(0)
+  if (restore && restore.id !== restored) {
+    setRestored(restore.id)
+    setText(restore.text)
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (busy || !ready) return
-    onSend(text.trim(), state, toSettings(state, catalog))
+    onSend(text.trim(), state, toSettings(state, catalog, defaults))
     setText('')
   }
 
   function chooseModel(key: string | null) {
     const next = key ?? ''
-    const entry = capabilitiesOf(catalog, next)
+    const entry = capabilitiesOf(catalog, next, defaults, state.intent)
     patch({
       modelKey: next,
       // a level the new model does not offer is dropped instead of being sent to be moved
@@ -101,7 +114,7 @@ export function Composer({
               <Select
                 label="Model"
                 data={[
-                  { value: '', label: `Prompt default (${defaultName})` },
+                  { value: '', label: defaultName ? `Prompt default (${defaultName})` : 'Prompt default' },
                   ...catalog.map((m) => ({ value: modelKey(m), label: modelKey(m) })),
                 ]}
                 value={state.modelKey}
@@ -154,7 +167,7 @@ export function Composer({
                   value={state.relevance}
                   onChange={(value) => patch({ relevance: value as RelevanceChoice })}
                   data={[
-                    { value: 'default', label: `Default (${relevanceDefault(state.grounding) ? 'on' : 'off'})` },
+                    { value: 'default', label: `Default (${relevanceDefault(state.grounding, defaults) ? 'on' : 'off'})` },
                     { value: 'on', label: 'On' },
                     { value: 'off', label: 'Off' },
                   ]}

@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.personallibrary.catalog.ExcerptPolicy;
 import com.personallibrary.conversation.Citation;
+import com.personallibrary.conversation.CitationAnchor;
 import com.personallibrary.conversation.CitationGap;
 import com.personallibrary.processing.BookIndex;
 import com.personallibrary.retrieval.FoundPassage;
@@ -72,11 +73,24 @@ class CitationBuilder {
             }
         }
         String excerpt = policy.apply(span);
-        return new Citation(UuidV7.generate(), messageId, marker.ordinal(), marker.label(), passage.chunkId(),
+        CitationAnchor anchor = new CitationAnchor(span,
+                Texts.tail(core.substring(0, range.start()), CitationAnchor.CONTEXT_CHARS),
+                Texts.cut(core.substring(range.end()), CitationAnchor.CONTEXT_CHARS), sha256(span));
+        return new Citation(UuidV7.generate(), messageId, marker.ordinal(), marker.label(), marker.position(),
+                passage.chunkId(),
                 passage.book().id(), passage.place().sectionId(), passage.book().title(), passage.book().authors(),
                 passage.book().edition(), passage.place().chapterTitle(), passage.place().sectionTitle(),
                 passage.place().headingPath(), printed, printedEnd, pdfPage, pdfPageEnd, passage.textGeneration(),
-                charStart, charEnd, claim, excerpt, gaps(passage, printed, policy), null, now, null);
+                charStart, charEnd, claim, excerpt, gaps(passage, printed, policy), null, anchor, now, null);
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The passage's own text: what the chunk adds, without the overlap it repeats from the chunk before. */

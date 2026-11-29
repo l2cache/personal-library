@@ -82,14 +82,17 @@ public class AnswerComposer {
             return flat;
         }
         int space = flat.lastIndexOf(' ', TITLE_CHARS);
-        return flat.substring(0, space > TITLE_CHARS / 2 ? space : TITLE_CHARS).stripTrailing() + "…";
+        return Texts.cut(flat, space > TITLE_CHARS / 2 ? space : TITLE_CHARS).stripTrailing() + "…";
     }
 
     /** The versions of the prompt files a question uses. */
-    public Map<String, Integer> promptVersions(Intent intent, ConversationSettings settings) {
+    public Map<String, Integer> promptVersions(Intent intent, ConversationSettings settings, boolean followUp) {
         Map<String, Integer> versions = new LinkedHashMap<>();
         for (String id : List.of(intent.promptId(), settings.grounding().promptId())) {
             versions.put(id, prompts.get(id).version());
+        }
+        if (followUp) {
+            versions.put(QueryCondenser.PROMPT, prompts.get(QueryCondenser.PROMPT).version());
         }
         if (settings.grounding() == GroundingMode.STRICT_LIBRARY) {
             for (String id : List.of("answer/claim-support", "answer/repair")) {
@@ -122,7 +125,7 @@ public class AnswerComposer {
         for (Message m : last) {
             String text = m.role() == Message.Role.USER ? m.content() : CitationMarkerParser.claim(m.content());
             turns.add(Map.of("role", m.role() == Message.Role.USER ? "the owner's question" : "your answer",
-                    "text", text.length() > HISTORY_CHARS ? text.substring(0, HISTORY_CHARS) : text));
+                    "text", Texts.cut(text, HISTORY_CHARS)));
         }
         return turns;
     }
@@ -144,7 +147,7 @@ public class AnswerComposer {
 
     /** The variables of {@code answer/answer} and {@code answer/explain}. */
     public Map<String, Object> variables(String question, List<Labelled> passages, List<Map<String, Object>> history,
-            GroundingMode mode) {
+            GroundingMode mode, boolean weakEvidence) {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Labelled p : passages) {
             String text = CitationBuilder.coreText(p.passage());
@@ -152,7 +155,7 @@ public class AnswerComposer {
             item.put("label", p.label());
             item.put("title", p.passage().book().title());
             item.put("header", header(p.passage()));
-            item.put("text", text.length() > PASSAGE_PROMPT_CHARS ? text.substring(0, PASSAGE_PROMPT_CHARS) : text);
+            item.put("text", Texts.cut(text, PASSAGE_PROMPT_CHARS));
             items.add(item);
         }
         Map<String, Object> variables = new LinkedHashMap<>();
@@ -162,6 +165,7 @@ public class AnswerComposer {
         variables.put("grounding", prompts.get(mode.promptId()).body().strip());
         variables.put("history", history);
         variables.put("mode", mode.name());
+        variables.put("weakEvidence", weakEvidence);
         return variables;
     }
 
@@ -192,6 +196,46 @@ public class AnswerComposer {
         return CitationMarkerParser.parse(raw, labels, mode.allowsGeneralKnowledge());
     }
 
+    /**
+     * The sentences of a library-first or general answer that state something and name no passage without being marked as
+     * general knowledge: the answer does not say where they come from. No model is asked; strict answers have the claim
+     * check instead.
+     */
+    public static List<AnswerReport.UnsourcedSentence> unsourced(ParsedAnswer answer, GroundingMode mode) {
+        if (mode == GroundingMode.STRICT_LIBRARY) {
+            return List.of();
+        }
+        Set<Integer> cited = new java.util.HashSet<>();
+        answer.markers().forEach(m -> cited.add(m.sentence()));
+        for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
+            if (s.claim().isBlank() && !s.labels().isEmpty()) {
+                cited.add(s.index() - 1); // a marker on a line of its own cites the sentence before it
+            }
+        }
+        List<AnswerReport.UnsourcedSentence> found = new ArrayList<>();
+        for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
+            if (!s.generalKnowledge() && s.labels().isEmpty() && !cited.contains(s.index()) && states(s.claim())) {
+                found.add(new AnswerReport.UnsourcedSentence(s.start(), s.end(), s.text()));
+            }
+        }
+        return found;
+    }
+
+    /** A sentence that states something: at least four words, not a heading, a question or an introduction. */
+    static boolean states(String claim) {
+        String c = claim.strip();
+        if (c.startsWith("#") || c.endsWith("?") || c.endsWith(":")) {
+            return false;
+        }
+        int words = 0;
+        for (String token : c.split("\\s+")) {
+            if (Sentences.hasLetters(token)) {
+                words++;
+            }
+        }
+        return words >= 4;
+    }
+
     /** What a strict answer says when nothing was found to answer from. */
     public static ParsedAnswer nothingFound(AnswerReport report) {
         String text = "The selected sources contain nothing that bears on this question, so there is no answer to give "
@@ -215,7 +259,7 @@ public class AnswerComposer {
     public Map<String, Object> repairVariables(Map<String, Object> variables, ParsedAnswer draft,
             List<UnsupportedClaim> flagged) {
         Map<String, Object> repair = new LinkedHashMap<>();
-        for (String key : List.of("boundary", "question", "passages", "grounding", "mode")) {
+        for (String key : List.of("boundary", "question", "passages", "grounding", "mode", "weakEvidence")) {
             repair.put(key, variables.get(key));
         }
         repair.put("draft", draft.text());

@@ -1,7 +1,15 @@
 import { Alert, Badge, Card, Group, Loader, Paper, Stack, Text } from '@mantine/core'
-import type { AnswerReport, Citation, MessageSnapshot, MessageView, PassageView, UnsupportedClaim } from '../../api/client'
+import type {
+  AnswerReport,
+  Citation,
+  MessageSnapshot,
+  MessageView,
+  PassageView,
+  SearchQuery,
+  UnsupportedClaim,
+} from '../../api/client'
 import { AnswerBody } from './AnswerBody'
-import { ReportAlerts, ReportDetails } from './ReportInfo'
+import { ReportAlerts, ReportDetails, SearchLine } from './ReportInfo'
 import { PHASE_TEXT, type AnswerPhase, type StreamedAnswer } from './StreamedAnswer'
 
 /** What the card shows of an answer, whether it is stored or still arriving. */
@@ -14,6 +22,8 @@ export interface AnswerView {
   unsupportedClaims: UnsupportedClaim[]
   report: AnswerReport | null
   snapshot: MessageSnapshot | null
+  /** The query the passages were searched with (from the snapshot, or from the stream while the answer is written). */
+  search: SearchQuery | null
   error: { code: string; message: string } | null
 }
 
@@ -27,6 +37,7 @@ export function viewOfMessage({ message, citations, passages }: MessageView): An
     unsupportedClaims: message.unsupportedClaims,
     report: message.report ?? null,
     snapshot: message.snapshot ?? null,
+    search: message.snapshot?.search ?? null,
     error: message.errorCode ? { code: message.errorCode, message: message.errorMessage ?? '' } : null,
   }
 }
@@ -67,7 +78,13 @@ export function AnswerCard({ view }: { view: AnswerView }) {
           </Group>
         )}
         {view.content ? (
-          <AnswerBody content={view.content} citations={view.citations} passages={view.passages} provisional={streaming} />
+          <AnswerBody
+            content={view.content}
+            citations={view.citations}
+            passages={view.passages}
+            provisional={streaming}
+            unsourced={view.report?.unsourced ?? []}
+          />
         ) : (
           !streaming && (
             <Text c="dimmed" data-testid="answer-empty">
@@ -110,6 +127,7 @@ export function AnswerCard({ view }: { view: AnswerView }) {
             </Stack>
           </Alert>
         )}
+        <SearchLine search={view.search} />
         <ReportAlerts report={view.report} />
         {!streaming && <ReportDetails report={view.report} snapshot={view.snapshot} />}
       </Stack>

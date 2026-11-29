@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CatalogModel, ConversationSettings, ModelsOverview, ScopeDocument } from '../../api/client'
+import { conversationDefaultsHandler, sampleConversationDefaults } from '../../test/handlers'
 import { server } from '../../test/server'
 import { resolutionFor } from '../search/fixtures'
 import { Composer } from './Composer'
@@ -44,7 +45,7 @@ function overview(): ModelsOverview {
 
 type Sent = { text: string; state: ComposerState; settings: ConversationSettings }
 
-function renderComposer(options: { initial?: ComposerState; busy?: boolean } = {}) {
+function renderComposer(options: { initial?: ComposerState; busy?: boolean; restore?: { id: number; text: string } } = {}) {
   const sent: Sent[] = []
   const onStop = vi.fn()
   server.use(
@@ -60,6 +61,7 @@ function renderComposer(options: { initial?: ComposerState; busy?: boolean } = {
       onSend={(text, state, settings) => sent.push({ text, state, settings })}
       onStop={onStop}
       settingsOpen
+      restore={options.restore}
     />,
   )
   return { sent, onStop }
@@ -78,7 +80,9 @@ describe('Composer', () => {
     const user = userEvent.setup()
     await waitFor(() => expect(screen.getByTestId('model-select')).toBeEnabled())
 
-    expect(screen.getByTestId('model-select')).toHaveValue('Prompt default (anthropic/claude-sonnet-5-5)')
+    await waitFor(() =>
+      expect(screen.getByTestId('model-select')).toHaveValue('Prompt default (anthropic/claude-sonnet-5-5)'),
+    )
     await user.click(screen.getByTestId('model-select'))
     const options = (await screen.findAllByRole('option')).map((o) => o.textContent)
     expect(options).toEqual([
@@ -175,5 +179,45 @@ describe('Composer', () => {
     await user.click(screen.getByTestId('composer-stop'))
 
     expect(onStop).toHaveBeenCalledOnce()
+  })
+
+  it('takes the capabilities of the default model from the service, not from a fixed name', async () => {
+    server.use(
+      conversationDefaultsHandler({
+        ...sampleConversationDefaults,
+        models: [
+          { intent: 'ANSWER', vendor: 'openai', model: 'gpt-5.5' },
+          { intent: 'EXPLAIN', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+        ],
+      }),
+    )
+    renderComposer()
+    const user = userEvent.setup()
+
+    // the answer prompt's model supports a temperature and has no effort; the explain prompt's model is the reverse
+    await waitFor(() => expect(screen.getByTestId('model-select')).toHaveValue('Prompt default (openai/gpt-5.5)'))
+    expect(screen.getByTestId('temperature-input')).toBeEnabled()
+    expect(screen.getByTestId('effort-select')).toBeDisabled()
+
+    await user.click(screen.getByText('Explain'))
+    await waitFor(() => expect(screen.getByTestId('model-select')).toHaveValue('Prompt default (anthropic/claude-sonnet-5-5)'))
+    expect(screen.getByTestId('temperature-input')).toBeDisabled()
+    expect(screen.getByTestId('effort-select')).toBeEnabled()
+  })
+
+  it('names the default model that does not support a temperature in the tooltip', async () => {
+    renderComposer()
+    const user = userEvent.setup()
+    await waitFor(() => expect(screen.getByTestId('model-select')).toHaveValue('Prompt default (anthropic/claude-sonnet-5-5)'))
+
+    await user.hover(screen.getByTestId('temperature-wrap'))
+
+    expect(await screen.findByText(/anthropic\/claude-sonnet-5-5 does not support a temperature/)).toBeInTheDocument()
+  })
+
+  it('puts a refused question back into the text field', async () => {
+    renderComposer({ restore: { id: 1, text: 'The question that was refused' } })
+
+    expect(screen.getByTestId('composer-text')).toHaveValue('The question that was refused')
   })
 })

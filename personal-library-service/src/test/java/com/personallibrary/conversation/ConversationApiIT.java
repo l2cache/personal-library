@@ -133,6 +133,27 @@ class ConversationApiIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void theDefaultsNameTheModelEachIntentAnswersWithAndWhereTheFilterRuns() throws Exception {
+        JsonNode defaults = fixture.library.get("/api/conversation-defaults");
+
+        assertThat(defaults.get("grounding").asText()).isEqualTo("STRICT_LIBRARY");
+        JsonNode answer = null;
+        for (JsonNode model : defaults.get("models")) {
+            if (model.get("intent").asText().equals("ANSWER")) {
+                answer = model;
+            }
+        }
+        assertThat(answer).isNotNull();
+        assertThat(answer.get("vendor").asText()).isEqualTo("anthropic");
+        assertThat(answer.get("model").asText()).isEqualTo("claude-sonnet-5-5");
+        assertThat(defaults.get("models")).hasSize(2);
+        for (JsonNode grounding : defaults.get("groundings")) {
+            assertThat(grounding.get("relevanceFilter").asBoolean())
+                    .as(grounding.get("mode").asText()).isEqualTo(grounding.get("mode").asText().equals("STRICT_LIBRARY"));
+        }
+    }
+
+    @Test
     void unknownConversationsAndCitationsAreNotFound() throws Exception {
         UUID unknown = UUID.randomUUID();
 

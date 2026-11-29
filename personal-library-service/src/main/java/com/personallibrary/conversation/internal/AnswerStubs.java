@@ -25,6 +25,13 @@ import org.springframework.context.annotation.Configuration;
  *       Words in the question switch behaviours that tests need: {@code UNSUPPORTED} adds a cited sentence the claim
  *       check does not accept, {@code UNCITED} adds a claim without a citation, {@code KEEPME} makes the repair keep
  *       a flagged sentence, {@code MARKERS} adds a group {@code [P1, P2]} and a label that does not exist.</li>
+ *   <li>{@code UNMARKED} adds a sentence that states something and names no passage, {@code SLOWCHECK} adds a cited
+ *       sentence the claim check takes a moment to judge (a silent phase for the keep-alive test), {@code MANY} adds
+ *       130 cited sentences (more than the claim check takes), {@code REPAIRFAIL} makes the repair call fail and
+ *       {@code RECHECKFAIL} makes the repaired answer contain a sentence whose check fails. With
+ *       {@code weakEvidence} a strict answer says that the passages establish no answer.</li>
+ *   <li>{@code answer/condense-question}: the last question of the owner in the history followed by the new question;
+ *       {@code CONDENSEFAIL} in the question makes the call fail.</li>
  *   <li>{@code answer/repair}: the draft without the flagged sentences (except those that contain {@code KEEPME}).</li>
  *   <li>{@code answer/claim-support}: a sentence is substantive when it has at least four words and does not end with a
  *       question mark or a colon; it is not supported when it contains {@code UNSUPPORTED}.</li>
@@ -48,6 +55,33 @@ class AnswerStubs {
     }
 
     @Bean
+    StubResponder condenseStubResponder() {
+        return new StubResponder() {
+            @Override
+            public String promptId() {
+                return QueryCondenser.PROMPT;
+            }
+
+            @Override
+            public String respond(Request request) {
+                String question = text(request.variables().get("question"));
+                if (question.contains("CONDENSEFAIL")) {
+                    throw new com.personallibrary.model.ModelException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "MODEL_REQUEST_REJECTED", "The stub refuses to condense this question");
+                }
+                String last = "";
+                for (Object turn : list(request.variables().get("history"))) {
+                    Map<?, ?> t = map(turn);
+                    if ("the owner's question".equals(text(t.get("role")))) {
+                        last = text(t.get("text"));
+                    }
+                }
+                return last.isBlank() ? question : last + " " + question;
+            }
+        };
+    }
+
+    @Bean
     StubResponder repairStubResponder() {
         return new StubResponder() {
             @Override
@@ -57,12 +91,20 @@ class AnswerStubs {
 
             @Override
             public String respond(Request request) {
+                String asked = text(request.variables().get("question"));
+                if (asked.contains("REPAIRFAIL")) {
+                    throw new com.personallibrary.model.ModelException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "MODEL_REQUEST_REJECTED", "The stub refuses to repair this answer");
+                }
                 String draft = text(request.variables().get("draft"));
                 for (Object flagged : list(request.variables().get("flagged"))) {
                     String sentence = text(map(flagged).get("sentence"));
                     if (!sentence.isBlank() && !sentence.contains("KEEPME")) {
                         draft = draft.replace(sentence, "");
                     }
+                }
+                if (asked.contains("RECHECKFAIL")) {
+                    draft = draft + " The repaired text mentions RECHECKFAIL in a claim about the subject [P1].";
                 }
                 String repaired = draft.replaceAll("[ \\t]{2,}", " ").replaceAll("(?m)^[ \\t]+|[ \\t]+$", "").strip();
                 return repaired.isEmpty() ? "The passages establish nothing further on this question." : repaired;
@@ -98,6 +140,18 @@ class AnswerStubs {
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
                     String sentence = lastFenced(question.text());
+                    if (sentence.contains("RECHECKFAIL")) {
+                        throw new com.personallibrary.model.ModelException(
+                                org.springframework.http.HttpStatus.BAD_REQUEST, "MODEL_REQUEST_REJECTED",
+                                "The stub refuses to judge this sentence");
+                    }
+                    if (sentence.contains("SLOWCHECK")) {
+                        try {
+                            Thread.sleep(500);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                     if (question.key().startsWith(StrictModeCheck.SUBSTANTIVE + "#")) {
                         String[] words = sentence.strip().split("\\s+");
                         boolean substantive = words.length >= 4 && !sentence.strip().endsWith("?")
@@ -145,6 +199,10 @@ class AnswerStubs {
         String mode = text(variables.get("mode"));
         List<?> passages = list(variables.get("passages"));
         boolean strict = "STRICT_LIBRARY".equals(mode);
+        if (strict && Boolean.TRUE.equals(variables.get("weakEvidence"))) {
+            return "The selected sources do not address this question: the passages found establish no answer, and the "
+                    + "evidence ends there.";
+        }
         List<String> sentences = new ArrayList<>();
         if (passages.isEmpty()) {
             sentences.add(strict ? "The selected sources do not address this question."
@@ -164,6 +222,18 @@ class AnswerStubs {
             if (question.contains("UNSUPPORTED") || question.contains("KEEPME")) {
                 sentences.add("This claim is UNSUPPORTED by the passages" + (question.contains("KEEPME") ? " KEEPME" : "")
                         + " [" + text(map(passages.get(0)).get("label")) + "].");
+            }
+            if (question.contains("UNMARKED")) {
+                sentences.add("A plain statement about the subject matter that names no source at all.");
+            }
+            if (question.contains("SLOWCHECK")) {
+                sentences.add("This slow claim is SLOWCHECK in the check [" + text(map(passages.get(0)).get("label"))
+                        + "].");
+            }
+            if (question.contains("MANY")) {
+                for (int i = 1; i <= 130; i++) {
+                    sentences.add("Claim number " + i + " holds about the subject matter [P1].");
+                }
             }
             if (question.contains("UNCITED")) {
                 sentences.add("An uncited statement about the subject matter.");

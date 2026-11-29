@@ -23,3 +23,8 @@ export function useDeleteConversation() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversationsKey }),
   })
 }
+
+/** What a conversation does where its settings say nothing: the default model of each intent, the relevance filter of each mode. */
+export function useConversationDefaults() {
+  return useQuery({ queryKey: ['conversation-defaults'], queryFn: api.conversationDefaults, staleTime: Infinity })
+}

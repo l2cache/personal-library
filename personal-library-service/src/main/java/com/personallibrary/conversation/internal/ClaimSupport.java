@@ -57,9 +57,13 @@ class ClaimSupport {
     Result check(ParsedAnswer answer, List<Map<String, Object>> passages, CallContext context) {
         List<StrictModeCheck.Item> items = new ArrayList<>();
         List<Map<String, Object>> sentences = new ArrayList<>();
+        int beyondLimit = 0;
         for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
-            if (s.generalKnowledge() || s.claim().isBlank() || !Sentences.hasLetters(s.claim())
-                    || items.size() >= MAX_SENTENCES) {
+            if (s.generalKnowledge() || s.claim().isBlank() || !Sentences.hasLetters(s.claim())) {
+                continue;
+            }
+            if (items.size() >= MAX_SENTENCES) {
+                beyondLimit++;
                 continue;
             }
             StrictModeCheck.Item item = new StrictModeCheck.Item(s.index(), s.claim(), s.labels());
@@ -68,7 +72,7 @@ class ClaimSupport {
                     "cited", s.labels().isEmpty() ? "none" : String.join(", ", s.labels())));
         }
         if (items.isEmpty()) {
-            return new Result(true, 0, List.of(), 0, null, List.of());
+            return new Result(true, 0, List.of(), beyondLimit, limitNote(beyondLimit), List.of());
         }
         String boundary = "b" + UuidV7.generate().toString().replace("-", "").substring(20);
         DecisionCall call = DecisionCall.of(DECISION,
@@ -89,7 +93,13 @@ class ClaimSupport {
             ParsedAnswer.AnswerSentence s = answer.sentences().get(flag.sentence());
             flagged.add(new UnsupportedClaim(s.text(), s.labels(), flag.reason(), flag.probability()));
         }
-        return new Result(true, items.size(), flagged, verdict.unchecked().size(), null, outcome.callIds());
+        return new Result(true, items.size(), flagged, verdict.unchecked().size() + beyondLimit, limitNote(beyondLimit),
+                outcome.callIds());
+    }
+
+    private static String limitNote(int beyondLimit) {
+        return beyondLimit == 0 ? null : beyondLimit + " sentences beyond the limit of " + MAX_SENTENCES
+                + " were not checked";
     }
 
     /** The passages of the state, each cut so that together they stay within the state budget. */
@@ -99,7 +109,7 @@ class ClaimSupport {
         for (Map<String, Object> p : passages) {
             String text = String.valueOf(p.get("text"));
             state.add(Map.of("label", p.get("label"), "heading", p.get("header"),
-                    "text", text.length() > each ? text.substring(0, each) : text));
+                    "text", Texts.cut(text, each)));
         }
         return state;
     }

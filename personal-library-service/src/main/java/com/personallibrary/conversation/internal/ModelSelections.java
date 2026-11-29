@@ -71,6 +71,15 @@ public class ModelSelections {
         }
     }
 
+    /** The vendor and model a prompt file asks for. */
+    public record PromptModel(String vendor, String model) {
+    }
+
+    public PromptModel promptModel(String promptId) {
+        var doc = prompts.get(promptId);
+        return new PromptModel(doc.vendor(), doc.model());
+    }
+
     /** What a call of the prompt is made with for this selection (the prompt's own model when it names none). */
     public Applied apply(ModelSelection selection, String promptId) {
         ModelSelection chosen = selection == null ? ModelSelection.DEFAULT : selection;

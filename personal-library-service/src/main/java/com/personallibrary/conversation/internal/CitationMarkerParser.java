@@ -36,12 +36,12 @@ final class CitationMarkerParser {
         String text = dropUnknown(balanced, knownLabels, unknown);
 
         List<Sentences.Span> spans = Sentences.split(text);
-        List<int[]> gk = gkRanges(text);
+        Mask mask = Mask.of(text);
         List<ParsedAnswer.AnswerSentence> sentences = new ArrayList<>();
         for (Sentences.Span span : spans) {
             String sentenceText = span.of(text);
             sentences.add(new ParsedAnswer.AnswerSentence(sentences.size(), span.start(), span.end(), sentenceText,
-                    claim(sentenceText), labels(sentenceText), insideGk(text, span, gk)));
+                    claim(sentenceText), labels(sentenceText), insideGk(text, span, mask)));
         }
         List<ParsedAnswer.Marker> markers = new ArrayList<>();
         Matcher m = ONE.matcher(text);
@@ -125,53 +125,49 @@ final class CitationMarkerParser {
         return out.toString();
     }
 
-    private static List<int[]> gkRanges(String text) {
-        List<int[]> ranges = new ArrayList<>();
-        Matcher m = TAG.matcher(text);
-        int open = -1;
-        while (m.find()) {
-            if (m.group().charAt(1) != '/') {
-                open = m.end();
-            } else if (open >= 0) {
-                ranges.add(new int[] {open, m.start()});
-                open = -1;
+    /** Per character of the text: inside a {@code <gk>} span, and part of a tag or a marker. One pass over the text. */
+    private record Mask(boolean[] insideGk, boolean[] tagOrMarker) {
+        static Mask of(String text) {
+            boolean[] gk = new boolean[text.length()];
+            boolean[] skip = new boolean[text.length()];
+            Matcher tags = TAG.matcher(text);
+            int open = -1;
+            while (tags.find()) {
+                java.util.Arrays.fill(skip, tags.start(), tags.end(), true);
+                if (tags.group().charAt(1) != '/') {
+                    open = tags.end();
+                } else if (open >= 0) {
+                    java.util.Arrays.fill(gk, open, tags.start(), true);
+                    open = -1;
+                }
             }
+            Matcher markers = ONE.matcher(text);
+            while (markers.find()) {
+                java.util.Arrays.fill(skip, markers.start(), markers.end(), true);
+            }
+            return new Mask(gk, skip);
         }
-        return ranges;
     }
 
-    /** True when every letter of the sentence that is not part of a marker or a tag lies inside a gk span. */
-    private static boolean insideGk(String text, Sentences.Span span, List<int[]> gk) {
+    /**
+     * True when every letter of the sentence that is not part of a marker or a tag lies inside a gk span (letters of
+     * "gk" in a tag and the P of a marker are not words of the sentence).
+     */
+    private static boolean insideGk(String text, Sentences.Span span, Mask mask) {
         boolean any = false;
         for (int i = span.start(); i < span.end(); i++) {
-            if (!Character.isLetter(text.charAt(i)) || insideTagOrMarker(text, i)) {
+            if (mask.tagOrMarker()[i]) {
+                continue;
+            }
+            if (!Character.isLetter(text.charAt(i))) {
                 continue;
             }
             any = true;
-            boolean inside = false;
-            for (int[] range : gk) {
-                if (i >= range[0] && i < range[1]) {
-                    inside = true;
-                    break;
-                }
-            }
-            if (!inside) {
+            if (!mask.insideGk()[i]) {
                 return false;
             }
         }
         return any;
-    }
-
-    /** Letters of "gk" in a tag and the P of a marker are not words of the sentence. */
-    private static boolean insideTagOrMarker(String text, int i) {
-        int open = text.lastIndexOf('<', i);
-        if (open >= 0 && text.indexOf('>', open) > i) {
-            return true;
-        }
-        int bracket = text.lastIndexOf('[', i);
-        return bracket >= 0 && text.indexOf(']', bracket) > i
-                && ONE.matcher(text).region(bracket, Math.min(text.length(), text.indexOf(']', bracket) + 1))
-                        .matches();
     }
 
     private static int sentenceAt(List<Sentences.Span> spans, int position) {

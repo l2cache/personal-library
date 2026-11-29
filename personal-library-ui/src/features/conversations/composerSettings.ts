@@ -1,5 +1,6 @@
 import type {
   CatalogModel,
+  ConversationDefaults,
   ConversationSettings,
   Grounding,
   Intent,
@@ -7,9 +8,6 @@ import type {
   ScopeDocument,
 } from '../../api/client'
 import { emptyScope } from '../search/scope'
-
-/** The model a prompt answers with when the owner chooses none (the catalog entry whose capabilities then apply). */
-export const DEFAULT_MODEL = { vendor: 'anthropic', model: 'claude-sonnet-5-5' }
 
 export type RelevanceChoice = 'default' | 'on' | 'off'
 
@@ -55,24 +53,40 @@ export function composerFromSettings(settings: ConversationSettings, scopeFallba
   }
 }
 
-/** The catalog entry whose capabilities apply to the choice ('' is the prompt's default model). */
-export function capabilitiesOf(models: CatalogModel[], key: string): CatalogModel | undefined {
-  const wanted = key || modelKey(DEFAULT_MODEL)
+/** `vendor/model` the prompt of the intent answers with when the owner chooses none ('' while the defaults are not known). */
+export function defaultModelKey(defaults: ConversationDefaults | undefined, intent: Intent): string {
+  const entry = defaults?.models.find((m) => m.intent === intent)
+  return entry ? modelKey(entry) : ''
+}
+
+/** The catalog entry whose capabilities apply to the choice ('' is the intent's default model). */
+export function capabilitiesOf(
+  models: CatalogModel[],
+  key: string,
+  defaults?: ConversationDefaults,
+  intent: Intent = 'ANSWER',
+): CatalogModel | undefined {
+  const wanted = key || defaultModelKey(defaults, intent)
   return models.find((m) => modelKey(m) === wanted)
 }
 
-/** The relevance filter as it is when the owner leaves the choice on default: on in strict grounding, off otherwise. */
-export const relevanceDefault = (grounding: Grounding) => grounding === 'STRICT_LIBRARY'
+/** The relevance filter as it is when the owner leaves the choice on default: what the service says for the grounding. */
+export function relevanceDefault(grounding: Grounding, defaults?: ConversationDefaults): boolean {
+  return defaults?.groundings.find((g) => g.mode === grounding)?.relevanceFilter ?? grounding === 'STRICT_LIBRARY'
+}
 
 /**
- * The settings to send with a question. The model selection replaces the stored one as a whole, so it is always sent
- * (empty for the prompt's own model). A temperature or effort the model does not support is left out instead of being
- * sent to be ignored. The relevance filter cannot be reset to "unset" once a conversation has stored a value (the
- * service keeps what the settings leave null), so the default is sent as what it means for the grounding.
+ * The settings the composer stands for. A temperature or effort the model does not support is left out instead of
+ * being sent to be ignored. The relevance filter cannot be reset to "unset" once a conversation has stored a value (the
+ * service keeps what the settings leave null), so the default is spelled out as what it means for the grounding.
  */
-export function toSettings(state: ComposerState, models: CatalogModel[]): ConversationSettings {
-  const caps = capabilitiesOf(models, state.modelKey)
-  const model: ModelSelection = {}
+export function toSettings(
+  state: ComposerState,
+  models: CatalogModel[],
+  defaults?: ConversationDefaults,
+): ConversationSettings {
+  const caps = capabilitiesOf(models, state.modelKey, defaults, state.intent)
+  const model = {} as ModelSelection
   if (state.modelKey) {
     const [vendor, ...rest] = state.modelKey.split('/')
     model.vendor = vendor
@@ -86,8 +100,71 @@ export function toSettings(state: ComposerState, models: CatalogModel[]): Conver
     scope: state.scope,
     grounding: state.grounding,
     model,
-    relevanceFilter: state.relevance === 'default' ? relevanceDefault(state.grounding) : state.relevance === 'on',
+    relevanceFilter:
+      state.relevance === 'default' ? relevanceDefault(state.grounding, defaults) : state.relevance === 'on',
   }
+}
+
+/** A scope without the locator the service adds when it stores a section scope. */
+function scopeKey(scope: ScopeDocument | null | undefined): string {
+  const fields = { ...((scope ?? {}) as Record<string, unknown>) }
+  delete fields.locator
+  return JSON.stringify(Object.keys(fields).sort().map((k) => [k, fields[k]]))
+}
+
+/** What the model of a selection is asked, without what its catalog entry says it cannot do. */
+function comparableModel(model: ModelSelection | null | undefined, caps: CatalogModel | undefined) {
+  return {
+    vendor: model?.vendor || null,
+    model: model?.model || null,
+    effort: caps && !caps.supportsEffort ? null : (model?.effort ?? null),
+    temperature: caps && !caps.supportsTemperature ? null : (model?.temperature ?? null),
+  }
+}
+
+/**
+ * The changes of a conversation's settings that make them what the composer shows, as the requests to send in order
+ * (none when nothing differs). Settings change part by part, and a model selection merges field by field (naming a
+ * vendor and model replaces both, effort and temperature replace each on its own), so a model that must lose a value
+ * (back to the prompt's own model, no effort, no temperature) is first reset with an empty selection and then set
+ * again to what stays.
+ */
+export function settingsChanges(
+  current: ConversationSettings,
+  desired: ConversationSettings,
+  capsOf: (key: string) => CatalogModel | undefined,
+  defaults?: ConversationDefaults,
+): ConversationSettings[] {
+  const first: ConversationSettings = {}
+  if (scopeKey(current.scope) !== scopeKey(desired.scope)) first.scope = desired.scope
+  if ((current.grounding ?? 'STRICT_LIBRARY') !== desired.grounding) first.grounding = desired.grounding
+  const wasOn = current.relevanceFilter ?? relevanceDefault(current.grounding ?? 'STRICT_LIBRARY', defaults)
+  if (wasOn !== desired.relevanceFilter) first.relevanceFilter = desired.relevanceFilter
+
+  const keyOf = (m: ModelSelection | null | undefined) => (m?.vendor && m.model ? `${m.vendor}/${m.model}` : '')
+  const was = comparableModel(current.model, capsOf(keyOf(current.model)))
+  const want = comparableModel(desired.model, capsOf(keyOf(desired.model)))
+  const modelChanged = JSON.stringify(was) !== JSON.stringify(want)
+  const loses =
+    (was.vendor && !want.vendor) || (was.effort && !want.effort) || (was.temperature !== null && want.temperature === null)
+  const wanted = {} as ModelSelection
+  if (desired.model?.vendor) {
+    wanted.vendor = desired.model.vendor
+    wanted.model = desired.model.model
+  }
+  if (desired.model?.effort) wanted.effort = desired.model.effort
+  if (desired.model?.temperature != null) wanted.temperature = desired.model.temperature
+
+  const changes: ConversationSettings[] = []
+  if (modelChanged && loses) {
+    changes.push({ ...first, model: {} as ModelSelection })
+    if (Object.keys(wanted).length > 0) changes.push({ model: wanted })
+  } else if (modelChanged) {
+    changes.push({ ...first, model: wanted })
+  } else if (Object.keys(first).length > 0) {
+    changes.push(first)
+  }
+  return changes
 }
 
 export const GROUNDING_OPTIONS: { value: Grounding; label: string; hint: string }[] = [

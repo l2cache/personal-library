@@ -94,6 +94,18 @@ public class ConversationService {
                 full.relevanceFilter());
     }
 
+    /** The defaults a conversation falls back on, as the running application has them. */
+    public ConversationDefaults defaults() {
+        List<ConversationDefaults.GroundingDefault> groundings = java.util.Arrays.stream(GroundingMode.values())
+                .map(m -> new ConversationDefaults.GroundingDefault(m, new ConversationSettings(null, null, m, null, null,
+                        null).relevanceEnabled())).toList();
+        List<ConversationDefaults.IntentModel> intents = java.util.Arrays.stream(Intent.values()).map(i -> {
+            ModelSelections.PromptModel model = models.promptModel(i.promptId());
+            return new ConversationDefaults.IntentModel(i, model.vendor(), model.model());
+        }).toList();
+        return new ConversationDefaults(GroundingMode.STRICT_LIBRARY, groundings, intents);
+    }
+
     /** @throws ApiException {@code CITATION_NOT_FOUND} (404) */
     public Citation citation(UUID id) {
         return store.findCitation(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CITATION_NOT_FOUND",
@@ -109,6 +121,6 @@ public class ConversationService {
             return null;
         }
         String clean = title.strip().replaceAll("\\s+", " ");
-        return clean.length() > MAX_TITLE ? clean.substring(0, MAX_TITLE) : clean;
+        return com.personallibrary.conversation.internal.Texts.cut(clean, MAX_TITLE);
     }
 }

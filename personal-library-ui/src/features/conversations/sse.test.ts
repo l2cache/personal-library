@@ -39,3 +39,23 @@ describe('parseSse', () => {
     }
   })
 })
+
+describe('comment frames', () => {
+  it('are ignored wherever they stand, also when a chunk ends inside them', () => {
+    const stream = ':keep-alive\n\nevent: delta\ndata: {"text":"a"}\n\n:keep-alive\n\n: another comment\nevent: done\ndata: 1\n\n:keep-alive\n\n'
+    for (const size of [1, 2, 3, 5, 8, 13]) {
+      const frames: SseFrame[] = []
+      const parser = createSseParser((f) => frames.push(f))
+      for (let i = 0; i < stream.length; i += size) parser.push(stream.slice(i, i + size))
+      parser.end()
+      expect(frames).toEqual([
+        { event: 'delta', data: '{"text":"a"}' },
+        { event: 'done', data: '1' },
+      ])
+    }
+  })
+
+  it('give no frame when the stream holds nothing else', () => {
+    expect(parseSse(':keep-alive\n\n:keep-alive\n\n')).toEqual([])
+  })
+})

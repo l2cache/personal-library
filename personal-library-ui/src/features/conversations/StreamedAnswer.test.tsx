@@ -8,6 +8,7 @@ import {
   reduceAnswer,
   startedAnswer,
   type AnswerEvent,
+  PHASE_TEXT,
   type StreamedAnswer,
 } from './StreamedAnswer'
 import { sseText } from './fixtures'
@@ -102,5 +103,19 @@ describe('reduceAnswer', () => {
     const finished = run(answerEvents())
     expect(cancelAnswer(finished)).toBe(finished)
     expect(breakAnswer(finished, 'late')).toBe(finished)
+  })
+})
+
+describe('the search query of a follow-up', () => {
+  it('is kept from the passages event, and the condensing phase has its words', () => {
+    const search = { typed: 'and the second?', used: 'what does the second book say about aggregates', source: 'CONDENSED' as const }
+    const state = run([
+      { name: 'status', data: { phase: 'CONDENSING' } },
+      { name: 'passages', data: { passages: [], report: report(), search } },
+    ])
+
+    expect(state.search).toEqual(search)
+    expect(PHASE_TEXT.CONDENSING).toBe('Understanding the question')
+    expect(startedAnswer().search).toBeNull()
   })
 })

@@ -2,6 +2,8 @@ import { setupServer } from 'msw/node'
 import {
   booksHandler,
   collectionHandlers,
+  conversationDefaultsHandler,
+  excerptPolicyHandler,
   organizationHandlers,
   processingHandler,
   systemInfoHandler,
@@ -9,6 +11,8 @@ import {
 
 export const server = setupServer(
   systemInfoHandler(),
+  conversationDefaultsHandler(),
+  excerptPolicyHandler(),
   booksHandler(),
   processingHandler(),
   ...organizationHandlers(),

@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import type { AnswerReport, Citation, PassageView, UnsupportedClaim } from '../../api/client'
+import type { AnswerReport, Citation, PassageView, SearchQuery, UnsupportedClaim } from '../../api/client'
 import type { SseFrame } from './sse'
 
 type Stream = components['schemas']['AnswerStream']
@@ -26,7 +26,7 @@ export function decodeFrame(frame: SseFrame): AnswerEvent | null {
   }
 }
 
-export type AnswerPhase = 'RETRIEVING' | 'GENERATING' | 'CHECKING' | 'REPAIRING'
+export type AnswerPhase = 'CONDENSING' | 'RETRIEVING' | 'GENERATING' | 'CHECKING' | 'REPAIRING'
 
 /** What the owner sees of an answer while it is written and after: text so far, the passages, the citations made. */
 export interface StreamedAnswer {
@@ -41,6 +41,8 @@ export interface StreamedAnswer {
   citations: Citation[]
   unsupportedClaims: UnsupportedClaim[]
   report: AnswerReport | null
+  /** The query the passages were searched with, next to the question as typed; null before the search. */
+  search: SearchQuery | null
   error: { code: string; message: string } | null
 }
 
@@ -55,12 +57,14 @@ export function startedAnswer(): StreamedAnswer {
     citations: [],
     unsupportedClaims: [],
     report: null,
+    search: null,
     error: null,
   }
 }
 
 /** Phase codes of the service in the words the owner reads. */
 export const PHASE_TEXT: Record<AnswerPhase, string> = {
+  CONDENSING: 'Understanding the question',
   RETRIEVING: 'Searching',
   GENERATING: 'Writing',
   CHECKING: 'Checking claims',
@@ -79,7 +83,7 @@ export function reduceAnswer(state: StreamedAnswer, event: AnswerEvent): Streame
     case 'status':
       return { ...state, phase: event.data.phase }
     case 'passages':
-      return { ...state, passages: event.data.passages, report: event.data.report }
+      return { ...state, passages: event.data.passages, report: event.data.report, search: event.data.search }
     case 'delta':
       return { ...state, text: state.text + event.data.text }
     case 'citation': {

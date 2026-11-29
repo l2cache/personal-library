@@ -716,8 +716,14 @@ temperature, and get streamed answers whose claims link to citations with full b
 - Marker parsing, `<gk>` spans, strict-mode support check (classification, **yes-no** ×2 per sentence): decision
   `answer/claim-support.md`, state = labelled passages, questions `substantive` and `supported` per sentence →
   flagged sentences trigger a single repair pass (generation); flags that survive are stored in
-  `message.unsupported_claims` and shown. `Citation` construction with snapshots, gaps and `ExcerptPolicy`, highlight
-  rectangles persisted at completion. Decision calls use the interactive retry profile.
+  `message.unsupported_claims` and shown. `Citation` construction with snapshots, gaps and `ExcerptPolicy`, the marker
+  position in the text and an anchor (exact span text, context and hash) kept for finding the span again in a later
+  text generation. Highlight rectangles are not computed here (step 14). Decision calls use the interactive retry
+  profile.
+- Follow-up questions: for a question with earlier turns one generation call (`answer/condense-question`) derives a
+  standalone search query from the history and the question; both the typed question and the query are kept in the
+  message snapshot and shown; the first question costs no call; a failing call falls back to the typed question and
+  records that.
 - `GET /api/citations/{id}`, `GET /api/conversations`, `GET /api/conversations/{id}`.
 - `ModelSelection` validated against `ModelCatalog` (temperature only for supporting models).
 - UI: `/conversations` list, conversation view, composer with `ScopePicker`, grounding mode selector, model + effort +
@@ -759,6 +765,9 @@ after container recreation with an empty cache.
 **In scope**
 - Reader reads `citation` param → `GET /api/citations/{id}` → persisted rectangles → overlay; scrolls passage into view;
   shows "p. 23 · PDF p. 41" and the citation card in a side panel.
+- Highlight rectangles are computed and persisted when an answer is completed (`citation.highlight`), and backfilled
+  for the citations that exist without them, using the anchor stored with each citation (span text, context, hash) to
+  find the span in the current text generation when the one it was made from is gone.
 - Fallback: citation without rectangles (legacy/failed) → computed on demand via highlight endpoint.
 - `recreate.ps1 -WipeCache` documented as the recreation check.
 
@@ -784,10 +793,8 @@ after container recreation with an empty cache.
 different retrieval settings.
 
 **In scope**
-- Follow-up handling: history = path to parent; classification gate (**yes-no**) `answer/needs-context.md` ("does the
-  question depend on the conversation?"; condense unless clearly standalone) before the generation rewrite
-  `answer/condense-query.md` (both logged); scope respected (changing conversation scope applies to subsequent
-  messages only, snapshot per message).
+- Follow-up handling: history = path to parent (follow-up condensing into a standalone search query is done in step
+  13); scope respected (changing conversation scope applies to subsequent messages only, snapshot per message).
 - `POST /api/messages/{id}/regenerate {settings}` (new ASSISTANT sibling), branching (USER message with earlier parent),
   `PUT /api/conversations/{id}/active-leaf`, title auto-generation (`conversation/title.md`) + rename.
 - UI: branch switcher ("2 / 3") on messages, "Branch from here", "Regenerate…" dialog with retrieval settings (topK,
@@ -797,8 +804,7 @@ different retrieval settings.
 
 **Acceptance criteria**
 - Unit: `MessageTreeTest` (path, siblings, active leaf).
-- Integration: `FollowUpRespectsScopeIT`, `StandaloneFollowUpSkipsCondenseIT` (decision says standalone → no
-  condense call), `RegenerateWithDifferentRetrievalIT` (different passages recorded, original kept), `BranchIT`.
+- Integration: `FollowUpRespectsScopeIT`, `RegenerateWithDifferentRetrievalIT` (different passages recorded, original kept), `BranchIT`.
 - UI: `BranchSwitcher.test.tsx`, `RegenerateDialog.test.tsx`.
 - Playwright: `conversation-tree.spec.ts` — reopen conversation after page reload, branch, regenerate.
 

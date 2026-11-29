@@ -114,6 +114,31 @@ class PassageRelevanceFilterIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void whenNoPassageIsJudgedRelevantTheAnswerIsToldTheEvidenceIsWeak() {
+        Asked asked = ask(GroundingMode.STRICT_LIBRARY, null, "Which zebras graze beside volcanoes?");
+
+        assertThat(asked.of(AnswerEvent.Passages.class).get(0).passages()).hasSize(3);
+        assertThat(asked.answer().report().weakEvidence()).isTrue();
+        assertThat(asked.done().report().weakEvidence()).isTrue();
+        // the generation was told (the stub answers that the passages establish no answer), and nothing is cited
+        assertThat(asked.done().content()).contains("evidence ends there");
+        assertThat(asked.done().citations()).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT request->>'system' FROM llm_call WHERE message_id = ? AND prompt_id = 'answer/answer'""",
+                String.class, asked.answer().id())).contains("EVIDENCE WARNING");
+    }
+
+    @Test
+    void passagesThatWereJudgedRelevantAreNotWeak() {
+        Asked asked = ask(GroundingMode.STRICT_LIBRARY, null, "Where can quokkas hop across mudflats near lighthouses?");
+
+        assertThat(asked.answer().report().weakEvidence()).isFalse();
+        assertThat(jdbc.queryForObject("""
+                SELECT request->>'system' FROM llm_call WHERE message_id = ? AND prompt_id = 'answer/answer'""",
+                String.class, asked.answer().id())).doesNotContain("EVIDENCE WARNING");
+    }
+
+    @Test
     void strictModeCanRunWithoutTheFilter() {
         Asked asked = ask(GroundingMode.STRICT_LIBRARY, false, "Where do quokkas hop near lighthouses and mudflats?");
 

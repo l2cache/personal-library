@@ -17,6 +17,7 @@ export function citation(overrides: Partial<Citation> = {}): Citation {
     messageId: 'a1',
     ordinal: 1,
     label: 'P1',
+    markerStart: 31,
     chunkId: 'c1',
     bookId: 'b1',
     sectionId: 's1',
@@ -40,6 +41,10 @@ export function citation(overrides: Partial<Citation> = {}): Citation {
     readerPath: '/books/b1/read?page=41&citation=cit-1&hl=1000-1500&gen=3',
     ...overrides,
   }
+}
+
+export function typedSearch(question = 'How does an aggregate guard its boundary?') {
+  return { typed: question, used: question, source: 'TYPED' as const }
 }
 
 export function passageView(overrides: Partial<PassageView> = {}): PassageView {
@@ -69,6 +74,8 @@ export function report(overrides: Partial<AnswerReport> = {}): AnswerReport {
     relevance: { requested: false, applied: false, unjudged: 0 },
     passageCount: 1,
     unknownLabels: [],
+    unsourced: [],
+    weakEvidence: false,
     support: { status: 'SKIPPED', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 0 },
     ...overrides,
   }
@@ -127,7 +134,7 @@ export function answerEvents(): AnswerEvent[] {
   return [
     { name: 'message', data: { conversationId: 'conv-1', questionId: 'q2', answerId: 'a2', traceId: 't1' } },
     { name: 'status', data: { phase: 'RETRIEVING' } },
-    { name: 'passages', data: { passages: [passageView()], report: report() } },
+    { name: 'passages', data: { passages: [passageView()], report: report(), search: typedSearch() } },
     { name: 'status', data: { phase: 'GENERATING' } },
     { name: 'delta', data: { text: 'An aggregate guards ' } },
     { name: 'delta', data: { text: 'a boundary [P1].' } },

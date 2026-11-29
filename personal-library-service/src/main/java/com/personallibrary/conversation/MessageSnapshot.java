@@ -17,11 +17,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * and what it ignored, the retrieval settings that really ran, and the versions of the prompt files. Changing the
  * conversation's settings afterwards never changes a snapshot.
  *
+ * @param search the query the passages were searched with, next to the question as typed; null before the search is
+ *               made
  * @param answer who answered; filled when the generation finished, null before and when it failed
  */
 public record MessageSnapshot(int version, Intent intent, GroundingMode grounding, ScopeSnapshot scope,
         ModelSnapshot model, RetrievalSettings retrieval, Map<String, Integer> promptVersions,
-        @Schema(nullable = true) AnswerSnapshot answer) {
+        @Schema(nullable = true) SearchQuery search, @Schema(nullable = true) AnswerSnapshot answer) {
 
     public static final int CURRENT_VERSION = 1;
 
@@ -30,7 +32,34 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
     }
 
     public MessageSnapshot withAnswer(AnswerSnapshot answer) {
-        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, answer);
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer);
+    }
+
+    public MessageSnapshot withSearch(SearchQuery search) {
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer);
+    }
+
+    /**
+     * The search query of a question. The first question of a conversation is searched as typed; a follow-up is turned
+     * into a query that stands on its own by one generation call ({@code answer/condense-question}).
+     *
+     * @param typed  the question as the owner wrote it
+     * @param used   the query the passages were searched with
+     * @param source how {@code used} came about
+     * @param reason why the typed question was used although a standalone query was wanted ({@code FALLBACK}); else null
+     * @param callId the {@code llm_call} row that condensed the question; null when none was made
+     */
+    public record SearchQuery(String typed, String used, Source source, @Schema(nullable = true) String reason,
+            @Schema(nullable = true) UUID callId) {
+
+        public enum Source {
+            /** No earlier turn on the path: the question stands alone. */
+            TYPED,
+            /** A follow-up, condensed into a standalone query. */
+            CONDENSED,
+            /** A follow-up whose condensing failed: the typed question was used. */
+            FALLBACK
+        }
     }
 
     /**

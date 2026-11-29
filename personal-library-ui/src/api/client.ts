@@ -79,6 +79,9 @@ export type PassageView = components['schemas']['PassageView']
 export type AnswerReport = components['schemas']['AnswerReport']
 export type UnsupportedClaim = components['schemas']['UnsupportedClaim']
 export type CatalogModel = components['schemas']['CatalogModelInfo']
+export type ConversationDefaults = components['schemas']['ConversationDefaults']
+export type ExcerptPolicy = components['schemas']['ExcerptPolicyBody']['policy']
+export type SearchQuery = components['schemas']['SearchQuery']
 
 /**
  * What the owner can supply with an upload besides the file (the JSON part `metadata`); empty values are not sent.
@@ -449,7 +452,16 @@ export const api = {
   conversation: (id: string) => getJson<ConversationDetail>(`/api/conversations/${id}`),
   createConversation: (body: { title?: string | null; settings?: ConversationSettings }) =>
     postJson<Conversation>('/api/conversations', body),
+  /** Renames and/or changes the settings the conversation's next questions use; parts left out stay as they are. */
+  updateConversation: (id: string, body: { title?: string | null; settings?: ConversationSettings }) =>
+    sendJson<Conversation>('PATCH', `/api/conversations/${id}`, body),
   deleteConversation: (id: string) => sendNoContent('DELETE', `/api/conversations/${id}`),
+  /** What a conversation does when its settings leave something out: the default model of each intent, the relevance filter of each mode. */
+  conversationDefaults: () => getJson<ConversationDefaults>('/api/conversation-defaults'),
+  /** How much of a passage a citation of the book may quote. */
+  excerptPolicy: (bookId: string) => getJson<{ policy: ExcerptPolicy }>(`/api/books/${bookId}/excerpt-policy`),
+  setExcerptPolicy: (bookId: string, policy: ExcerptPolicy) =>
+    sendJson<{ policy: ExcerptPolicy }>('PUT', `/api/books/${bookId}/excerpt-policy`, { policy }),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),

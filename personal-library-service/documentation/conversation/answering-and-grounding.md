@@ -1,55 +1,70 @@
 # Answering and grounding
 
-How a question becomes a streamed, cited answer: retrieval, the relevance filter, the three grounding modes, the claim
-check with its repair pass, and the events. `AnswerService` orchestrates; `AnswerComposer` holds the parts that need no
-orchestration.
+How a question becomes a streamed, cited answer: the search query of a follow-up, retrieval, the relevance filter, the
+three grounding modes, the claim check with its repair pass, and the events. `AnswerService` orchestrates;
+`AnswerComposer` holds the parts that need no orchestration.
 
 ## Code locations
 
 - `conversation/AnswerService` (`start` stores the question, `Pending.run` makes the answer, `ask` does both),
   `AnswerEvent`, `AnswerReport`.
-- `conversation/internal/`: `AnswerComposer` (retrieval settings, labels, prompt variables, history, repair variables),
-  `CitationMarkerParser` / `ParsedAnswer` / `Sentences` (reading the answer), `ClaimSupport` and `StrictModeCheck` (the
-  claim check), `ModelSelections`, `AnswerStubs` (offline answers).
+- `conversation/internal/`: `AnswerComposer` (retrieval settings, labels, prompt variables, history, repair variables,
+  sentences that name no source), `QueryCondenser` (the search query of a follow-up), `CitationMarkerParser` /
+  `ParsedAnswer` / `Sentences` (reading the answer), `ClaimSupport` and `StrictModeCheck` (the claim check),
+  `ModelSelections`, `Texts` (cutting text without splitting a character), `AnswerStubs` (offline answers).
 - `conversation/web/AnswerController` (server-sent events).
-- Prompt files in `src/main/resources/prompts/answer/`: `answer.md`, `explain.md`, `repair.md`, `grounding-strict.md`,
-  `grounding-library-first.md`, `grounding-general.md`, and the decisions `claim-support.md` and (Step 12)
+- Prompt files in `src/main/resources/prompts/answer/`: `answer.md`, `explain.md`, `repair.md`, `condense-question.md`,
+  `grounding-strict.md`, `grounding-library-first.md`, `grounding-general.md`, and the decisions `claim-support.md` and
   `passage-relevance.md`.
 - Tests: `AskQuestionIT`, `ScopeAndModeIndependenceIT`, `StrictModeRepairIT`, `PassageRelevanceFilterIT`,
-  `CitationMarkerParserTest`, `StrictModeCheckTest`.
+  `FollowUpCondensingIT`, `AnswerFinalityIT`, `AnswerRobustnessIT`, `ConversationConcurrencyIT`, `SseKeepAliveIT`,
+  `CitationMarkerParserTest`, `StrictModeCheckTest`, `UnsourcedSentencesTest`, `TextsAndParserLimitsTest`.
 
 ## Flow of one question
 
 1. `AnswerService.start` (request thread, before any stream): the question is stripped (`QUESTION_EMPTY`,
-   `QUESTION_TOO_LONG` over 20,000 characters), the conversation and parent are found, the settings are merged and
-   normalised, the model selection is applied, the scope is resolved **now**, and the question and an empty `STREAMING`
-   answer are stored in one transaction together with the snapshot. Anything that is refused is refused here, so an HTTP
-   client gets an ordinary error and no stream.
-2. `Pending.run` (worker thread): events `message`, then `status RETRIEVING`.
-3. Retrieval: `PassageRetriever.retrieve` with the question as the query and the already resolved scope. The question is
-   searched as typed; the earlier turns reach only the model (history), not the search. The result's notes,
-   `booksWithoutEvidence` and relevance report go into the answer's `AnswerReport`.
-4. Passages are labelled `P1`...`Pn` in retrieval order, stored (`message_passage`) and sent as event `passages`
-   (without text).
-5. `status GENERATING`: the prompt `answer/answer` (intent `ANSWER`) or `answer/explain` (intent `EXPLAIN`) is streamed
-   through `GenerationGateway.stream`; every delta is an event `delta`.
-6. The text is read ([citations.md](citations.md)). Strict mode only: `status CHECKING`, the claim check, and when it flags
+   `QUESTION_TOO_LONG` over 20,000 characters). One transaction locks the conversation row and then reads everything the
+   question depends on: a conversation that is still answering is refused (`ANSWER_IN_PROGRESS`, 409), the parent is the
+   given `parentId` or the conversation's active leaf as it is now (`PARENT_NOT_FOUND`), the settings are the
+   conversation's merged with the question's override and normalised, the model selection is applied, the scope is
+   resolved **now**, and the question and an empty `STREAMING` answer are stored with the snapshot. Anything that is
+   refused is refused here, so an HTTP client gets an ordinary error and no stream. Settings that cannot be read are
+   `CONVERSATION_SETTINGS_CORRUPT` (500); the override of a question is stored in that answer's snapshot only and never
+   changes the conversation.
+2. `Pending.run` (worker thread): event `message`.
+3. Search query: the first question of a path is searched as typed and costs no call. A follow-up (the path has earlier
+   complete messages) gets `status CONDENSING` and one generation call, `answer/condense-question`, from the earlier
+   turns and the question, which returns a query that stands on its own. The call has no model selection of the
+   conversation (it uses the prompt file's model), is logged against the answer and its trace, and its output is cleaned
+   to one line of at most 500 characters. When the call fails or returns nothing, the typed question is the query and the
+   snapshot says `FALLBACK` with the error code. The snapshot's `search` holds the typed question, the query used, how it
+   came about and the call. A scope that cannot be used makes no call.
+4. `status RETRIEVING`: `PassageRetriever.retrieve` with that query and the already resolved scope. The notes,
+   `booksWithoutEvidence` and relevance report of the result go into the answer's `AnswerReport`.
+5. Passages are labelled `P1`...`Pn` in retrieval order, stored (`message_passage`) and sent as event `passages` (without
+   text) together with the search query.
+6. `status GENERATING`: the prompt `answer/answer` (intent `ANSWER`) or `answer/explain` (intent `EXPLAIN`) is streamed
+   through `GenerationGateway.stream`; every delta is an event `delta`. The prompt receives the question as typed, the
+   earlier turns and, when the relevance filter judged no passage relevant, the evidence warning (below).
+7. The text is read ([citations.md](citations.md)). Strict mode only: `status CHECKING`, the claim check, and when it flags
    sentences `status REPAIRING`, one repair call, `CHECKING` again.
-7. Citations are built and stored, the answer is completed in one transaction (`COMPLETE`, the conversation's active leaf
+8. Citations are built and stored, the answer is completed in one transaction (`COMPLETE`, the conversation's active leaf
    moves to it), then the events `citation` (one per marker) and `done` are sent.
 
-No database transaction is open while a model is called. Calls use the context purposes `answer.retrieve`,
-`answer.generate`, `answer.support-check`, `answer.repair`; all carry the answer's message id, the conversation id and
-one trace id. The claim-support calls and the repair call have `parent_call_id` = the generation call; the second
-claim-support call has the repair call as its parent.
+No database transaction is open while a model is called. Calls use the context purposes `answer.condense`,
+`answer.retrieve`, `answer.generate`, `answer.support-check`, `answer.repair`; all carry the answer's message id, the
+conversation id and one trace id. The claim-support calls and the repair call have `parent_call_id` = the generation call;
+the second claim-support call has the repair call as its parent.
 
-## Failure and cancellation
+## Failure, cancellation and finality
 
 - A failure after the stream started (vendor unavailable, `SCOPE_UNUSABLE` in strict and library-first mode, ...) stores
-  the answer as `FAILED` with the code, message and the text written so far, and sends event `error`
-  (`{answerId, code, message, partial}`). The question stays.
+  the answer as `FAILED` with the code, message and the text written so far, and sends event `error`. The question stays.
 - Cancellation: the consumer of the events throws `ClientDisconnectedException` (the HTTP controller does when a send
   fails). The gateway logs the stream call as `CANCELLED`, the answer is stored as `CANCELLED` with its partial text.
+- A stored answer is final. Ending an answer is an update that applies only while the message is `STREAMING`; an answer
+  that is `COMPLETE` is never turned into `CANCELLED` or `FAILED`, whatever happens while its last events (`citation`,
+  `done`) are sent, and a reader that is gone by then misses those events only.
 - In `GENERAL` mode an unusable scope does not fail the answer: it proceeds without passages (`report.outcome =
   SCOPE_UNUSABLE`, the snapshot says why).
 - Strict mode and no passage after retrieval (and the filter): no model call; the answer says that the selected sources
@@ -68,64 +83,99 @@ never changed by the mode.
 | `GENERAL` | general knowledge leads, wrapped in `<gk>`; what is said about the books is attributed with labels | kept | no | off |
 
 Paid calls per question: embedding of the query (1), relevance decision when on (1 request, at most 50 passages),
-generation (1 streamed). Strict mode adds the claim-support decision (1 request, two questions per sentence, at most 120
-sentences) and, when something is flagged, repair (1 generation) and a second claim-support decision.
+generation (1 streamed). A follow-up adds the condense call (1 generation, low effort, at most 300 output tokens). Strict
+mode adds the claim-support decision (1 request, two questions per sentence, at most 120 sentences) and, when something is
+flagged, repair (1 generation) and a second claim-support decision.
+
+## Sentences that name no source
+
+In `LIBRARY_FIRST` and `GENERAL` no claim check runs, so a sentence that states something (at least four words, not a
+heading, a question or an introduction) with neither a marker nor a `<gk>` span would read as if the books said it.
+`AnswerComposer.unsourced` finds them without a model call and `AnswerReport.unsourced` lists each with its position in the
+stored text. A marker on a line of its own cites the sentence before it. The list is empty in strict mode, where the claim
+check flags the same sentences as uncited.
 
 ## Relevance filter
 
-The Step 12 `RelevanceFilter` (decision `answer/passage-relevance`, yes-no per passage, memoised per question and passage
-text) is wired per conversation: `ConversationSettings.relevanceFilter` null means on in strict mode and off otherwise;
+The `RelevanceFilter` (decision `answer/passage-relevance`, yes-no per passage, memoised per question and passage text) is
+wired per conversation: `ConversationSettings.relevanceFilter` null means on in strict mode and off otherwise;
 `AnswerComposer.retrieval` builds the `RetrievalSettings.Relevance` with `enabled` from that, the conversation's
 threshold, vendor and bounds, and `minKept` of at least 3, so the filter never leaves fewer than three passages (the most
 probable ones are kept and marked `KEPT_ANYWAY`). When the decision cannot run the search is not failed: the result is
 unfiltered and `report.relevance.applied` is false. Passages the filter dropped are counted in `report.droppedPassages`.
 
+When the filter ran and every passage that was kept is `KEPT_ANYWAY`, the evidence is weak: `report.weakEvidence` is true
+and the prompts get the variable `weakEvidence`, which renders an evidence warning in `answer.md`, `explain.md` and
+`repair.md`. The warning tells the model that none of the passages was judged to bear on the question, not to present them
+as support, and to say what they establish and where the evidence ends.
+
 ## Claim check and repair (strict mode)
 
-1. `ClaimSupport` puts the sentences of the answer (at most 120; general-knowledge sentences and sentences without letters
-   are skipped) to the decision `answer/claim-support`: state = the labelled passages (each cut so that all stay within
-   about 24,000 estimated tokens), questions `substantive` and `supported` per sentence (item key = sentence index), with
-   the interactive retry profile.
+1. `ClaimSupport` puts the sentences of the answer (general-knowledge sentences and sentences without letters are skipped)
+   to the decision `answer/claim-support`: state = the labelled passages (each cut so that all stay within about 24,000
+   estimated tokens), questions `substantive` and `supported` per sentence (item key = sentence index), with the
+   interactive retry profile. At most 120 sentences are put to it; the rest count as unchecked and the report says so.
 2. `StrictModeCheck.evaluate` combines the answers: not substantive is ignored; substantive without a citation is flagged
    `UNCITED`; substantive and cited but not accepted as supported is flagged `UNSUPPORTED` (with the probability); a
    sentence whose answers are refused or invalid is neither flagged nor passed: it is counted as unchecked.
 3. When something is flagged, one repair call (`answer/repair`: draft, flagged sentences with their reasons, same passages
    and grounding) returns a complete corrected answer. It is never repeated.
 4. The repaired answer is read and checked again. Sentences still flagged are stored in `message.unsupported_claims`
-   (`UnsupportedClaim`: sentence, labels, reason, probability) and shown as unsupported; they are never silently kept.
-   If the second check cannot run, the flagged sentences that are still in the repaired text are kept as flags.
-5. A check that cannot run at all (vendor unavailable, key rejected) leaves the answer as written and says so:
-   `report.support.status = UNAVAILABLE` with the reason. A prompt or decision file error (`PROMPT_*`) is not an outage and
-   fails the answer.
-6. `report.support`: `status` (`CHECKED`, `UNAVAILABLE`, `SKIPPED`), `checkedSentences`, `flaggedFirst`, `repaired`,
-   `unchecked`, `reason`.
+   (`UnsupportedClaim`) and shown as unsupported; they are never silently kept.
+5. The text that was paid for is never dropped. When the repair call fails (any failure), or the check of the repaired
+   answer cannot be made or fails, the answer as first written is kept with the sentences the first check flagged, and
+   `report.support` says `UNAVAILABLE` with the reason and `repaired = false`. A check that cannot run at all (vendor
+   unavailable, key rejected) leaves the answer as written with `UNAVAILABLE` and the reason. A prompt or decision file
+   error (`PROMPT_*`) in the first check is not an outage and fails the answer.
+6. `AnswerReport.Support` holds the status, the counts of checked, flagged and unchecked sentences, whether a repair pass
+   was made, and a reason. Status: `CHECKED`, `PARTIAL` (some sentences could not be checked: more than the limit, or no
+   usable verdict), `UNAVAILABLE`, `SKIPPED` (nothing to check: no sources).
 
 ## Events (`POST /api/conversations/{id}/messages`, `text/event-stream`)
 
-Each event is `event: <name>` and a JSON `data:` line; the payload types are `AnswerEvent` records:
+Each event is `event: <name>` and a JSON `data:` line; the payloads are the `AnswerEvent` records named here:
 
-| Event | Payload |
-|---|---|
-| `message` | `{conversationId, questionId, answerId, traceId}`; always first |
-| `status` | `{phase}`: `RETRIEVING`, `GENERATING`, `CHECKING`, `REPAIRING` |
-| `passages` | `{passages: PassageView[], report}` |
-| `delta` | `{text}` as the model writes it, markers and tags included |
-| `citation` | `{citation}`, one per valid marker, in order |
-| `done` | `{answerId, content, citations, unsupportedClaims, report, status}`; `content` is final (differs from the streamed text after a repair or when unknown labels were dropped) |
-| `error` | `{answerId, code, message, partial}` |
+| Event | Payload | Meaning |
+|---|---|---|
+| `message` | `AnswerEvent.Started` | the ids and the trace; always first |
+| `status` | `AnswerEvent.Status` | the phase that starts: `CONDENSING`, `RETRIEVING`, `GENERATING`, `CHECKING`, `REPAIRING` |
+| `passages` | `AnswerEvent.Passages` | the labelled passages (no text), the report so far and the search query |
+| `delta` | `AnswerEvent.Delta` | text as the model writes it, markers and tags included |
+| `citation` | `AnswerEvent.CitationMade` | one per valid marker, in order |
+| `done` | `AnswerEvent.Done` | the final content (it differs from the streamed text after a repair or when unknown labels were dropped), citations, unsupported claims and report |
+| `error` | `AnswerEvent.Failed` | code, message and the text written so far |
 
-Request body: `{parentId?, text, intent?, settings?}`. The OpenAPI document describes the stream through the schema
-`AnswerStream`. The UI proxy keeps the response unbuffered.
+Request body: `{parentId?, text, intent?, settings?}`; `settings` override the conversation's for this answer only. The
+OpenAPI document describes the stream through the schema `AnswerStream`.
+
+While the answer is silent (the claim check and the repair pass take a while) the controller sends a comment frame,
+`:keep-alive`, every 15 seconds (`pl.conversation.keep-alive-ms`), so that a proxy does not close an idle connection. A
+comment frame is a line of its own between events and carries no data; clients ignore it. The UI proxy keeps the response
+unbuffered.
 
 ## Stub vendor
 
 `AnswerStubs` answers offline: one sentence "According to <title>, <first sentence of the passage> [P1]." for each of the
 first two passages; strict mode without passages says the sources do not address the question; library-first adds a
-`<gk>` sentence after the book sentences, general before them. Words in the question switch behaviour for tests:
-`UNSUPPORTED` (a cited sentence the stub decision does not accept), `UNCITED` (a claim without a citation), `KEEPME` (the
-stub repair keeps the flagged sentence), `MARKERS` (a group `[P1, P2]` and an unknown label). The stub decision of
-`answer/claim-support` treats a sentence of at least four words as substantive and one containing `UNSUPPORTED` as
-unsupported. See [../model/stub-vendor.md](../model/stub-vendor.md).
+`<gk>` sentence after the book sentences, general before them; a strict answer with weak evidence says that the passages
+establish no answer. Words in the question switch behaviour for tests:
+
+| Word | Effect |
+|---|---|
+| `UNSUPPORTED` | a cited sentence the stub decision does not accept |
+| `UNCITED` | a claim without a citation |
+| `UNMARKED` | a sentence that states something and names no source |
+| `KEEPME` | the stub repair keeps the flagged sentence |
+| `MARKERS` | a group `[P1, P2]` and a label that does not exist |
+| `MANY` | 130 cited sentences (more than the claim check takes) |
+| `SLOWCHECK` | a cited sentence the claim check takes half a second to judge |
+| `REPAIRFAIL` | the repair call fails |
+| `RECHECKFAIL` | the repaired answer holds a sentence whose check fails |
+| `CONDENSEFAIL` | the condense call fails |
+
+The stub for `answer/condense-question` returns the owner's last earlier question followed by the new question. The stub
+decision of `answer/claim-support` treats a sentence of at least four words as substantive and one containing
+`UNSUPPORTED` as unsupported. See [../model/stub-vendor.md](../model/stub-vendor.md).
 
 ## How to add a grounding mode or an intent
 
@@ -136,8 +186,9 @@ unsupported. See [../model/stub-vendor.md](../model/stub-vendor.md).
 
 ## Pitfalls
 
-- The prompt files declare their variables; a variable added to `answer/answer` must be added to `explain.md` and
-  `AnswerComposer.variables` together, or the call fails with `PROMPT_VARIABLES_MISMATCH`.
+- The prompt files declare their variables; a variable added to `answer/answer` must be added to `explain.md`, `repair.md`
+  and `AnswerComposer.variables` / `repairVariables` together, or the call fails with `PROMPT_VARIABLES_MISMATCH`.
 - Grounding files are prompt files (the contract test runs them) that are never called on their own.
-- A follow-up question is searched as typed; only the generation sees the history (at most the last six complete
-  messages, answers without markers).
+- The generation sees the question as typed and the history (at most the last six complete messages, answers without
+  markers, each cut at a character boundary); only the search uses the condensed query.
+- The relevance decision is memoised per question and passage text: two tests that ask the same question see one call.

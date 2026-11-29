@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import com.personallibrary.conversation.AnswerEvent;
 import com.personallibrary.conversation.AnswerService;
@@ -18,6 +21,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,8 +41,10 @@ class AnswerController {
     /**
      * @param parentId the message the question follows; null: the conversation's active leaf
      * @param intent   null: {@code ANSWER}; {@code EXPLAIN} answers in plain language
-     * @param settings overrides the conversation's settings for this question and becomes the conversation's: scope,
-     *                 grounding, model (vendor, model, effort, temperature), retrieval
+     * @param settings overrides the conversation's settings for this question only (its snapshot records them; the
+     *                 conversation keeps its own, which change through the update of the conversation): scope,
+     *                 grounding, model (vendor, model, effort, temperature; a part left out stays as the conversation
+     *                 has it), retrieval
      */
     public record AskBody(@Schema(nullable = true) UUID parentId, String text, @Schema(nullable = true) Intent intent,
             @Schema(nullable = true) ConversationSettings settings) {
@@ -56,15 +62,24 @@ class AnswerController {
     private final AnswerService answers;
     private final JsonMapper json;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ScheduledExecutorService keepAlive = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "answer-keep-alive");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final long keepAliveMs;
 
-    AnswerController(AnswerService answers, JsonMapper json) {
+    AnswerController(AnswerService answers, JsonMapper json,
+            @Value("${pl.conversation.keep-alive-ms:15000}") long keepAliveMs) {
         this.answers = answers;
         this.json = json;
+        this.keepAliveMs = keepAliveMs;
     }
 
     @PreDestroy
     void close() {
         executor.shutdownNow();
+        keepAlive.shutdownNow();
     }
 
     @Operation(summary = "Asks a question and streams the answer",
@@ -72,7 +87,9 @@ class AnswerController {
                     + " ordinary error (404 CONVERSATION_NOT_FOUND, PARENT_NOT_FOUND; 400 QUESTION_EMPTY,"
                     + " QUESTION_TOO_LONG and the settings errors of the conversation). Then the response is a stream of"
                     + " events named message (the ids), status (RETRIEVING, GENERATING, CHECKING, REPAIRING), passages,"
-                    + " delta (text as it is written), citation (one per valid marker), and done or error. A failure"
+                    + " delta (text as it is written), citation (one per valid marker), and done or error. Comment frames"
+                    + " (:keep-alive) are sent now and then while nothing else is. 409 ANSWER_IN_PROGRESS while the"
+                    + " conversation is still answering. A failure"
                     + " after the stream started is the error event; the message is then stored as FAILED. Closing the"
                     + " connection cancels the answer.")
     @ApiResponse(responseCode = "200", content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
@@ -84,12 +101,18 @@ class AnswerController {
                 body.intent(), body.settings()));
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
         executor.execute(() -> {
+            // A comment frame now and then, so that a proxy does not drop the connection during the phases that send
+            // nothing (the claim check and the repair pass take a while).
+            ScheduledFuture<?> beat = keepAlive.scheduleAtFixedRate(() -> comment(emitter), keepAliveMs, keepAliveMs,
+                    TimeUnit.MILLISECONDS);
             try {
                 pending.run(event -> send(emitter, event));
                 emitter.complete();
             } catch (RuntimeException e) {
                 log.warn("The answer {} ended abnormally", pending.answerId(), e);
                 emitter.completeWithError(e);
+            } finally {
+                beat.cancel(false);
             }
         });
         return emitter;
@@ -97,10 +120,22 @@ class AnswerController {
 
     private void send(SseEmitter emitter, AnswerEvent event) {
         try {
-            emitter.send(SseEmitter.event().name(event.name()).data(json.writeValueAsString(event),
-                    MediaType.TEXT_PLAIN));
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().name(event.name()).data(json.writeValueAsString(event),
+                        MediaType.TEXT_PLAIN));
+            }
         } catch (IOException | IllegalStateException e) {
             throw new ClientDisconnectedException(e);
+        }
+    }
+
+    private void comment(SseEmitter emitter) {
+        try {
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().comment("keep-alive"));
+            }
+        } catch (IOException | IllegalStateException e) {
+            // the reader is gone: the next event notices and cancels the answer
         }
     }
 }

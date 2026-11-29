@@ -19,22 +19,65 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param passageCount       passages given to the model
  * @param unknownLabels      labels the model cited that it was not given; the markers were dropped
  * @param support            the claim check of a strict answer; null in the other modes
+ * @param unsourced          sentences of a library-first or general answer that state something but name no passage and
+ *                           are not marked as general knowledge: the answer does not say where they come from
+ * @param weakEvidence       the relevance filter ran and judged none of the passages the model was given to bear on the
+ *                           question (they were kept only to keep a minimum); the answer is told so
  */
 public record AnswerReport(@Schema(nullable = true) RetrievalResult.Outcome outcome, List<RetrievalResult.Note> notes,
         List<RetrievalResult.MissingBook> booksWithoutEvidence, int droppedPassages,
         @Schema(nullable = true) RetrievalResult.RelevanceReport relevance, int passageCount, List<String> unknownLabels,
-        @Schema(nullable = true) Support support, @Schema(nullable = true) UUID searchTraceId) {
+        @Schema(nullable = true) Support support, @Schema(nullable = true) UUID searchTraceId,
+        List<UnsourcedSentence> unsourced, boolean weakEvidence) {
 
     public AnswerReport {
         notes = List.copyOf(notes);
         booksWithoutEvidence = List.copyOf(booksWithoutEvidence);
         unknownLabels = List.copyOf(unknownLabels);
+        unsourced = unsourced == null ? List.of() : List.copyOf(unsourced);
+    }
+
+    /** The report of a question that has not searched yet. */
+    public static AnswerReport started(UUID traceId) {
+        return new AnswerReport(null, List.of(), List.of(), 0, null, 0, List.of(), null, traceId, List.of(), false);
+    }
+
+    /** The report with what the search found. */
+    public AnswerReport searched(RetrievalResult result, int passageCount, boolean weakEvidence) {
+        return new AnswerReport(result.outcome(), result.notes(), result.booksWithoutEvidence(), result.dropped().size(),
+                result.relevance(), passageCount, unknownLabels, support, result.stats().traceId(), unsourced,
+                weakEvidence);
+    }
+
+    /** The report of a search that could not be made because the scope cannot be used. */
+    public AnswerReport scopeUnusable() {
+        return new AnswerReport(RetrievalResult.Outcome.SCOPE_UNUSABLE, List.of(), List.of(), 0, null, 0, List.of(), null,
+                searchTraceId, List.of(), false);
+    }
+
+    /** The report with what reading and checking the finished answer found. */
+    public AnswerReport answered(List<String> unknownLabels, Support support, List<UnsourcedSentence> unsourced) {
+        return new AnswerReport(outcome, notes, booksWithoutEvidence, droppedPassages, relevance, passageCount,
+                unknownLabels, support, searchTraceId, unsourced, weakEvidence);
+    }
+
+    /**
+     * A sentence that states something without saying where it comes from.
+     *
+     * @param start index of the sentence in the answer text (UTF-16 units); {@code end} is exclusive
+     */
+    public record UnsourcedSentence(int start, int end, String text) {
     }
 
     public enum SupportStatus {
         /** Every sentence was checked (or none needed checking). */
         CHECKED,
-        /** The check could not be made (vendor unavailable): nothing is claimed about the answer's support. */
+        /** Some sentences could not be checked (more than the limit, or no usable verdict); the rest were. */
+        PARTIAL,
+        /**
+         * The check or the repair pass could not be made (vendor unavailable, a failure): nothing is claimed about what
+         * was not checked; {@code reason} says what.
+         */
         UNAVAILABLE,
         /** No check was made: there was nothing to check or no sources. */
         SKIPPED
