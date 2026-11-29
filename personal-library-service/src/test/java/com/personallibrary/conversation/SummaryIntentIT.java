@@ -208,7 +208,7 @@ class SummaryIntentIT extends AbstractIntentIT {
 
         String system = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
                 + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class, asked.answer().id());
-        assertThat(system).contains("the language the question itself is written in, not the language of quoted titles")
+        assertThat(system).contains("the language the question itself is written in").contains("not the language of quoted titles")
                 .doesNotContain("Language of the answer:");
     }
 

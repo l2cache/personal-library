@@ -64,9 +64,11 @@ Every other intent is told the language of the question as data, as the prompt v
 grounding block; the repair prompt has it once): `QuestionLanguage` names the language from common function words of English,
 German, French, Spanish, Italian, Portuguese and Dutch, without a model call, and only when it is sure. It reads the question without
 quoted text and code spans, needs almost only Latin letters (a Cyrillic or Greek question is never named from English words in it),
-at least three hits that make up more than a third of the words, and a clear margin over the next language. In every other case it
-abstains and the variable holds the plain rule "write in the language the question itself is written in, not the language of quoted
-titles, names or passages": a wrong forced language is worse than the model's own reading. A short imperative such as "Summarise
+at least three hits that make up at least a third of the words (ordinary sentences are full of content words on no list, so the
+share only guards against a few stray words; "Compare how these two books treat automation and the role of tools." has 4 hits in 12
+words and was once missed by a stricter "more than a third"), and a clear margin over the next language. In every other case it
+abstains and the variable holds the plain rule "write in the language the question itself is written in (an English question gets an
+English answer), not the language of quoted titles, names or passages": a wrong forced language is worse than the model's own reading. A short imperative such as "Summarise
 this book." had been answered in Spanish when the prompt left the language to the model. An explanation names its language itself
 (`language`); its repair says "Write the answer in <language>".
 

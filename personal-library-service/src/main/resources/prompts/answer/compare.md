@@ -1,6 +1,6 @@
 ---
 id: answer/compare
-version: 2
+version: 3
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
@@ -31,7 +31,7 @@ Your previous answer could not be used (it was not valid JSON for the schema, or
 Grounding mode: {{mode}}.
 {{grounding}}
 {{answerLanguage}}
-Write every value (topic, relationNote, term, text, summary) in that language; keys, ids, labels and the enumerated values stay as the schema gives them.
+Write every value (topic, relationNote, term, text, summary) in that language, which is the language of the question and never the language of the passages; keys, ids, labels and the enumerated values stay as the schema gives them.
 
 ## User
 {{#history}}

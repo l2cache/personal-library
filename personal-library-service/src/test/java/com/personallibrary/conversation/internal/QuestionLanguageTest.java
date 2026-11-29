@@ -24,6 +24,34 @@ class QuestionLanguageTest {
     }
 
     @Test
+    void ordinaryEnglishSentencesFullOfContentWordsAreNamed() {
+        // observed live: 4 of 12 words on the list was not enough and the model answered in Spanish
+        assertThat(QuestionLanguage.detect("Compare how these two books treat automation and the role of tools."))
+                .isEqualTo("English");
+        assertThat(QuestionLanguage.detect("What are the main differences between the two approaches to testing?"))
+                .isEqualTo("English");
+        assertThat(QuestionLanguage.detect("Summarise this book.")).isEqualTo("English");
+    }
+
+    @Test
+    void shortRealQuestionsAreNamedInEachLanguage() {
+        assertThat(QuestionLanguage.detect("Why does the author recommend small tests for the build?"))
+                .isEqualTo("English");
+        assertThat(QuestionLanguage.detect("Vergleiche, wie diese beiden Bücher die Automatisierung und die Rolle der Werkzeuge behandeln."))
+                .isEqualTo("German");
+        assertThat(QuestionLanguage.detect("Comment ces deux livres traitent-ils l'automatisation et le rôle des outils ?"))
+                .isEqualTo("French");
+        assertThat(QuestionLanguage.detect("Compara cómo estos dos libros tratan la automatización y el papel de las herramientas."))
+                .isEqualTo("Spanish");
+        assertThat(QuestionLanguage.detect("Confronta come questi due libri trattano l'automazione e il ruolo degli strumenti."))
+                .isEqualTo("Italian");
+        assertThat(QuestionLanguage.detect("Compare como estes dois livros tratam a automação e o papel das ferramentas."))
+                .isEqualTo("Portuguese");
+        assertThat(QuestionLanguage.detect("Vergelijk hoe deze twee boeken de automatisering en de rol van tools behandelen."))
+                .isEqualTo("Dutch");
+    }
+
+    @Test
     void aQuestionInAnotherScriptIsNeverNamedFromTheEnglishWordsInIt() {
         assertThat(QuestionLanguage.detect("Что говорит книга \"How to Win Friends and Influence People\" о критике?"))
                 .isNull();
