@@ -40,6 +40,8 @@ abstract class AbstractDecisionContractTest extends AbstractIntegrationTest {
         registry.add("personal-library.vendors.openai.base-url", () -> OPENAI.baseUrl() + "/v1");
         registry.add("personal-library.vendors.anthropic.api-key", () -> "test-anthropic-key");
         registry.add("personal-library.vendors.anthropic.base-url", ANTHROPIC::baseUrl);
+        // Embeddings go to OpenAI (the mock); a Voyage key from the developer's environment must not reach the real vendor.
+        registry.add("personal-library.vendors.voyage.api-key", () -> "");
         registry.add("personal-library.prompts.directory", PROMPTS::toString);
     }
 }

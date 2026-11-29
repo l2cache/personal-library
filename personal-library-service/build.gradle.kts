@@ -123,6 +123,16 @@ val liveTest = tasks.register<Test>("liveTest") {
     outputs.upToDateWhen { false }
 }
 
+// The offline test tasks give the same result whatever the shell holds: the vendor keys of the developer's environment
+// are removed from the test JVM, so no automated test can reach a real vendor. Only liveTest keeps them (it exists to
+// call the vendors).
+tasks.withType<Test>().configureEach {
+    if (name != "liveTest") {
+        listOf("PL_ANTHROPIC_API_KEY", "PL_VOYAGE_API_KEY", "PL_OPENAI_API_KEY", "PL_TYPESAFE_API_KEY",
+            "ANTHROPIC_API_KEY", "OPENAI_API_KEY").forEach { environment.remove(it) }
+    }
+}
+
 // Test logging, in one place for every test task: skipped and failed tests are reported with the full exception, its
 // causes and the stack trace. The tasks that are run for their output (live calls, timings) also list passed tests and
 // show what the tests print.

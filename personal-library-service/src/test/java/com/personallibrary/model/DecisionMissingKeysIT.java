@@ -23,7 +23,8 @@ import com.personallibrary.AbstractIntegrationTest;
 @TestPropertySource(properties = {
         "personal-library.vendors.anthropic.api-key=",
         "personal-library.vendors.openai.api-key=",
-        "personal-library.vendors.typesafe.api-key=" })
+        "personal-library.vendors.typesafe.api-key=",
+        "personal-library.vendors.voyage.api-key=" })
 class DecisionMissingKeysIT extends AbstractIntegrationTest {
 
     @Autowired
