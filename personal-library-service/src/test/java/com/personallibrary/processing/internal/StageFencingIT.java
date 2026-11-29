@@ -301,10 +301,16 @@ class StageFencingIT extends AbstractPipelineIT {
                 throw new DataAccessResourceFailureException("injected connection failure");
             }
         };
+        CountDownLatch finish = new CountDownLatch(1);
         fenceStage.script = ctx -> {
-            for (int i = 0; i < 100; i++) { // 5 s, longer than the 3 s lease
-                ctx.checkActive();
-                sleep(50);
+            // runs until the test has looked at the lease: the length of the run is not a guess of the test
+            try {
+                while (!finish.await(50, TimeUnit.MILLISECONDS)) {
+                    ctx.checkActive();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
             }
             return ctx.complete(t -> {
                 write(t, id, "finished");
@@ -312,9 +318,12 @@ class StageFencingIT extends AbstractPipelineIT {
             });
         };
         var first = pool.submit(() -> runOne("worker-1", id));
-        sleep(4_000);
+        // three heartbeats fail, the fourth renews, two more follow: the run is by now older than the lease (3 s) and
+        // lives on only because the renewals went through
+        Awaitility.await().atMost(Duration.ofSeconds(30)).until(() -> failures.get() >= 6);
 
         assertThat(runOne("worker-2", id)).as("the lease is still valid, nobody may take the job over").isFalse();
+        finish.countDown();
         first.get(20, TimeUnit.SECONDS);
 
         assertThat(failures.get()).isGreaterThan(3);
