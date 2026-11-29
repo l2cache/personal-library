@@ -1,6 +1,6 @@
 ---
 id: answer/compare
-version: 1
+version: 2
 role: generation
 vendor: anthropic
 model: claude-sonnet-5-5
@@ -17,7 +17,7 @@ Answer with the JSON the schema describes, and nothing else. For each author tha
 - assumptions: what the author takes for granted or sets out from;
 - limitations: limits, costs, risks or conditions that the author states for the approach, idea or claim;
 - positions: what the author recommends, concludes or argues about the subject.
-Every item is ONE sentence of at most 40 words, in the language described below, and says only what the author's own passages state or clearly imply. Give each item an "id" that is unique in your answer (a1d1, a1d2, a2p1, ...). Cite in "labels" the labels of the passages that show the item, and only passages of that same author: a label of another author's passage is wrong even when it says something similar. At most {{maxItems}} items per category and author; leave a category empty when the passages say nothing for it, and never invent an item to fill it. Never use general knowledge, whatever the grounding rules below say about it: this is a comparison of what the passages state.
+Every item is ONE sentence of at most 40 words, in the language described below, and says only what the author's own passages state or clearly imply. In "author" write the key of the author exactly as the user message gives it (A1, A2, ...), never the name. Give each item an "id" that is unique in your answer (a1d1, a1d2, a2p1, ...). Cite in "labels" the labels of the passages that show the item, and only passages of that same author: a label of another author's passage is wrong even when it says something similar. At most {{maxItems}} items per category and author; leave a category empty when the passages say nothing for it, and never invent an item to fill it. Never use general knowledge, whatever the grounding rules below say about it: this is a comparison of what the passages state.
 
 "topic" names in a few words the subject you compared. "topicRelation" says whether the authors' passages are about the same subject (SAME_TOPIC), about neighbouring subjects that touch (RELATED) or about different subjects so that they do not address the same question (DIFFERENT_TOPICS); with DIFFERENT_TOPICS, say in "relationNote" in one sentence what each is about instead, and propose no disagreement. Otherwise "relationNote" says in one sentence what the authors share and where they differ.
 

@@ -2,7 +2,6 @@ package com.personallibrary.conversation.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -30,8 +29,15 @@ class CompareResultValidatorTest {
                 + "\"disagreements\":[" + disagreements + "]}";
     }
 
+    private static final java.util.Map<String, String> NAMES = new java.util.LinkedHashMap<>();
+
+    static {
+        NAMES.put("A1", "Anna Author");
+        NAMES.put("A2", "Boris Writer");
+    }
+
     private static CompareResultValidator.Validated validate(String json) {
-        return CompareResultValidator.validate(JSON, json, OWNER, new LinkedHashSet<>(List.of("A1", "A2")), 5);
+        return CompareResultValidator.validate(JSON, json, OWNER, NAMES, 5);
     }
 
     @Test
@@ -78,10 +84,68 @@ class CompareResultValidatorTest {
         assertThat(v.items().get("A1").get(ItemCategory.POSITION)).hasSize(5);
         assertThat(v.overLimit()).isEqualTo(2);
         assertThat(v.dropped()).extracting(Comparison.ComparedDroppedItem::reason).containsOnly(Comparison.ItemDropReason.OVER_LIMIT,
-                Comparison.ItemDropReason.INVALID);
+                Comparison.ItemDropReason.EMPTY_TEXT);
         var other = CompareResultValidator.validate(JSON, result("", item("x", "Claim.", "P3"), "").replace("\"A2\"", "\"A7\""),
-                OWNER, new LinkedHashSet<>(List.of("A1", "A2")), 5);
-        assertThat(other.dropped()).singleElement().satisfies(d -> assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.INVALID));
+                OWNER, NAMES, 5);
+        assertThat(other.dropped()).singleElement().satisfies(d -> {
+            assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.UNKNOWN_AUTHOR);
+            assertThat(d.detail()).contains("\"A7\"").contains("A1, A2");
+        });
+    }
+
+    @Test
+    void anAuthorIsFoundByItsKeyOrByItsName() {
+        var byName = CompareResultValidator.validate(JSON, result("", item("x", "Claim.", "P3"), "")
+                .replace("\"A2\"", "\"boris WRITER\""), OWNER, NAMES, 5);
+
+        assertThat(byName.items().get("A2").get(ItemCategory.POSITION)).hasSize(1);
+        assertThat(byName.dropped()).isEmpty();
+    }
+
+    @Test
+    void aNameThatTwoAuthorsShareFindsNone() {
+        var shared = new java.util.LinkedHashMap<String, String>();
+        shared.put("A1", "Same Name");
+        shared.put("A2", "Same Name");
+
+        var v = CompareResultValidator.validate(JSON, result(item("x", "Claim.", "P1"), "", "")
+                .replace("\"A1\"", "\"Same Name\""), OWNER, shared, 5);
+
+        assertThat(v.dropped()).singleElement().satisfies(d -> assertThat(d.reason())
+                .isEqualTo(Comparison.ItemDropReason.UNKNOWN_AUTHOR));
+    }
+
+    @Test
+    void anUnusableAnswerHasOnlyStatementsDroppedForTheirShape() {
+        var allNames = validate(result(item("x", "Claim.", "P1"), item("y", "Claim.", "P3"), "")
+                .replace("\"A1\"", "\"Nobody\"").replace("\"A2\"", "\"Somebody\""));
+        var noEvidence = validate(result(item("x", "Claim one.", "P3"), "", ""));
+        var empty = validate(result("", "", ""));
+
+        assertThat(CompareResultValidator.unusable(allNames)).isTrue();
+        assertThat(CompareResultValidator.structuralSummary(allNames)).contains("UNKNOWN_AUTHOR").contains("Nobody");
+        assertThat(CompareResultValidator.unusable(noEvidence)).as("dropped for evidence, not for shape").isFalse();
+        assertThat(CompareResultValidator.unusable(empty)).as("nothing was written").isFalse();
+    }
+
+    @Test
+    void aCitationThatIsNoPassageOfTheQuestionIsSaidSo() {
+        var v = validate(result(item("x", "Claim one.", "P9"), item("y", "Claim two.", "P3"), ""));
+
+        assertThat(v.dropped()).singleElement().satisfies(d -> {
+            assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.NO_OWN_CITATION);
+            assertThat(d.detail()).contains("P9").contains("no passage of this question");
+        });
+    }
+
+    @Test
+    void aMarkerAtTheEndOfASentenceLeavesNoSpaceBeforeTheFullStop() {
+        var v = validate(result(item("x", "It enhances quality [P1].", "P1"), item("y", "A [P1] in the middle and [P1, P2] twice.", "P3"), ""));
+
+        assertThat(v.items().get("A1").get(ItemCategory.POSITION)).extracting(Comparison.ComparedItem::text)
+                .containsExactly("It enhances quality.");
+        assertThat(v.items().get("A2").get(ItemCategory.POSITION)).extracting(Comparison.ComparedItem::text)
+                .containsExactly("A in the middle and twice.");
     }
 
     @Test

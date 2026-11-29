@@ -142,4 +142,19 @@ describe('ComparisonView', () => {
     await userEvent.setup().click(screen.getByTestId('dropped-control'))
     expect(await screen.findByTestId('dropped-item')).toHaveTextContent('cited no passage of its own author')
   })
+
+  it('says why a statement was left out, with what the model wrote', async () => {
+    show({
+      droppedItems: [
+        { author: null, category: 'POSITION', text: 'Wrong author.', labels: ['P1'], reason: 'UNKNOWN_AUTHOR', detail: 'the author was given as "Zed", not one of A1, A2' },
+        { author: 'A1', category: 'POSITION', text: 'Odd label.', labels: ['P9'], reason: 'NO_OWN_CITATION', detail: 'it cited P9, which is no passage of this question' },
+      ],
+    })
+
+    await userEvent.setup().click(await screen.findByTestId('dropped-control'))
+
+    const items = await screen.findAllByTestId('dropped-item')
+    expect(items[0]).toHaveTextContent('named no author of this comparison (the author was given as "Zed", not one of A1, A2)')
+    expect(items[1]).toHaveTextContent('(it cited P9, which is no passage of this question)')
+  })
 })

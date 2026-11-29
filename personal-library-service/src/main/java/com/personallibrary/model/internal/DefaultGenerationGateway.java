@@ -174,6 +174,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         if (schemaPath != null) {
             schema = prompts.resource(String.valueOf(schemaPath)).orElseThrow(() -> new ModelException(
                     HttpStatus.INTERNAL_SERVER_ERROR, "PROMPT_INVALID", "Schema file of " + doc.id() + " is missing"));
+            schema = OutputSchemas.withEnums(json, schema, call.schemaEnums());
             entry.request.put("outputSchema", json.readTree(schema));
         }
         if (!tools.isEmpty()) {

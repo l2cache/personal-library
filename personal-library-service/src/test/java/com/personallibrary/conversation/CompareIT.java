@@ -206,6 +206,31 @@ class CompareIT extends AbstractCompareIT {
     }
 
     @Test
+    void anAnswerThatNamesNoAuthorOfTheComparisonFailsHonestlyInsteadOfShowingAnEmptyComparison() {
+        // the schema of the request lists the keys of the authors: a name, as the real model once wrote, does not satisfy it
+        for (String keyword : List.of("AUTHORNAMES", "BADAUTHOR")) {
+            Asked asked = compare(threeAuthors(), keyword);
+
+            Message failed = asked.answer();
+            assertThat(failed.status()).as(keyword).isEqualTo(Message.Status.FAILED);
+            assertThat(failed.errorCode()).isEqualTo("COMPARISON_INVALID");
+            assertThat(failed.comparison()).isNull();
+        }
+    }
+
+    @Test
+    void theSchemaOfTheRequestListsTheKeysOfTheAuthors() {
+        Asked asked = compare(threeAuthors(), "");
+
+        var calls = jdbc.queryForList("""
+                SELECT request->'outputSchema'->'properties'->'authors'->'items'->'properties'->'author' AS author
+                FROM llm_call WHERE prompt_id = 'answer/compare' AND message_id = ?""", asked.answer().id());
+        assertThat(calls).hasSize(1);
+        String author = String.valueOf(calls.get(0).get("author"));
+        assertThat(author).contains("\"enum\"").contains("A1").contains("A2").contains("A3").doesNotContain("x-enum-from");
+    }
+
+    @Test
     void anAuthorHoldsAtMostFiveItemsPerCategory() {
         Comparison c = compare(threeAuthors(), "OVERLIMIT").answer().comparison();
 

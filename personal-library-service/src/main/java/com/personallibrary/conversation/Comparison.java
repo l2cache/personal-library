@@ -169,7 +169,11 @@ public record Comparison(int version, ComparisonOutcome outcome, @Schema(nullabl
     public enum ItemDropReason {
         /** After the citations of other authors were removed the item cited no passage of its own author. */
         NO_OWN_CITATION,
-        /** The item names no author of the comparison, or no text. */
+        /** The item names no author of the comparison: the {@code detail} of the dropped item says what it wrote. */
+        UNKNOWN_AUTHOR,
+        /** The item has no text. */
+        EMPTY_TEXT,
+        /** Written by an earlier version of the service for either of the two reasons above; no longer produced. */
         INVALID,
         /** More items than one category of one author may hold. */
         OVER_LIMIT,
@@ -182,11 +186,24 @@ public record Comparison(int version, ComparisonOutcome outcome, @Schema(nullabl
      *
      * @param author  key of the author it was written for; null when it named none
      * @param labels  the labels it cited, as the model wrote them
+     * @param detail  what is wrong in the reason's terms (the author the model named, the labels that are no passage of the
+     *                question); null when the reason says it all
      */
     public record ComparedDroppedItem(@Schema(nullable = true) String author, @Schema(nullable = true) ItemCategory category,
-            String text, List<String> labels, ItemDropReason reason) {
+            String text, List<String> labels, ItemDropReason reason, @Schema(nullable = true) String detail) {
         public ComparedDroppedItem {
             labels = List.copyOf(labels);
+        }
+
+        public ComparedDroppedItem(String author, ItemCategory category, String text, List<String> labels,
+                ItemDropReason reason) {
+            this(author, category, text, labels, reason, null);
+        }
+
+        /** True when the item was dropped for the shape of the model's answer and not for what its passages say. */
+        public boolean structural() {
+            return reason == ItemDropReason.UNKNOWN_AUTHOR || reason == ItemDropReason.EMPTY_TEXT
+                    || reason == ItemDropReason.INVALID;
         }
     }
 

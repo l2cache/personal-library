@@ -21,7 +21,7 @@ text that was written. Duplicate keys in a mapping are an error, and every mappi
 ## File format
 
 Frontmatter keys: `id`, `version` (integer; bump it on every meaningful edit), `role`, `vendor`, `model`, `effort`,
-`max-tokens`, `output-schema` (a JSON schema file below the prompts root), `variables` (the declared variable names).
+`max-tokens`, `output-schema` (a JSON schema file below the prompts root; a property marked `"x-enum-from": "<name>"` becomes an `enum` of the values the caller gives under that name in `PromptCall.schemaEnums`, resolved in `OutputSchemas` before the schema is logged, validated against and sent; without values it is a plain property), `variables` (the declared variable names).
 The frontmatter is closed by the first line that is exactly `---`. The body has a `## System` and a `## User` section
 rendered with Mustache (JMustache). A call that supplies other variables than the declared ones, or omits one, fails
 with `PROMPT_VARIABLES_MISMATCH`.

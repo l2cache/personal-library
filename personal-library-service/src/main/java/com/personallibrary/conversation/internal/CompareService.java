@@ -290,7 +290,8 @@ public class CompareService {
      * Asks the model for the comparison and checks it as described above.
      *
      * @throws ApiException {@code COMPARISON_INVALID}: the model did not return a comparison that satisfies the schema in two
-     *                      tries; the vendor's own failures pass through
+     *                      tries, or both times every statement it wrote was left out for the shape of the answer (an author
+     *                      that is none of the comparison, no text); the vendor's own failures pass through
      */
     public Made compare(Gathered gathered, Request request, Calls calls) {
         String question = request.question();
@@ -318,10 +319,13 @@ public class CompareService {
 
         status.accept("GENERATING");
         GenerationResult generated = null;
-        ModelException invalid = null;
+        CompareResultValidator.Validated valid = null;
+        String lastProblem = null;
         int maxItems = CompareResultValidator.MAX_ITEMS_FIRST;
         int itemLimit = maxItems;
-        for (int attempt = 0; attempt < 2 && generated == null; attempt++) {
+        Map<String, String> authorNames = new LinkedHashMap<>();
+        withEvidence.forEach(v -> authorNames.put(v.key(), v.name()));
+        for (int attempt = 0; attempt < 2 && valid == null; attempt++) {
             itemLimit = attempt > 0 ? MAX_ITEMS_RETRY : maxItems;
             Map<String, Object> variables = new LinkedHashMap<>();
             variables.put("boundary", boundary);
@@ -336,24 +340,36 @@ public class CompareService {
             variables.put("maxItems", itemLimit);
             try {
                 generated = generation.complete(new PromptCall("answer/compare", variables, override,
-                        context.apply("answer.generate")));
+                        context.apply("answer.generate")).withSchemaEnums(Map.of("authors",
+                                List.copyOf(authorNames.keySet()))));
             } catch (ModelException e) {
                 if (!"MODEL_OUTPUT_INVALID".equals(e.code())) {
                     throw e;
                 }
-                invalid = e;
+                lastProblem = e.truncated() ? "its answer was cut off at the output limit"
+                        : "its answer did not satisfy the schema: " + e.getMessage();
                 log.warn("The comparison of the model was not usable (attempt {}): {}", attempt + 1, e.getMessage());
+                continue;
+            }
+            CompareResultValidator.Validated checked = CompareResultValidator.validate(json, generated.structuredJson(),
+                    labelOwner, authorNames, itemLimit);
+            if (CompareResultValidator.unusable(checked)) {
+                // statements that all fail for the shape of the answer are a failed answer, not a comparison without evidence
+                lastProblem = "all its statements were left out for their shape: "
+                        + CompareResultValidator.structuralSummary(checked);
+                log.warn("The comparison of the model has only statements that are not usable (attempt {}, call {}): {}",
+                        attempt + 1, generated.callId(), lastProblem);
+                generated = null;
+            } else {
+                valid = checked;
             }
         }
-        if (generated == null) {
+        if (valid == null) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "COMPARISON_INVALID", "The model did not return a usable "
-                    + "comparison in two tries" + (invalid != null && invalid.truncated() ? " (its answer was cut off at the "
-                    + "output limit)" : "") + ", so no comparison was made");
+                    + "comparison in two tries" + (lastProblem == null ? "" : " (" + lastProblem + ")")
+                    + ", so no comparison was made");
         }
         UUID generationCall = generated.callId();
-        CompareResultValidator.Validated valid = CompareResultValidator.validate(json, generated.structuredJson(),
-                labelOwner, withEvidence.stream().map(Voice::key).collect(java.util.stream.Collectors.toCollection(
-                        LinkedHashSet::new)), itemLimit);
 
         // items by author and category, mutable while they are checked
         Map<String, Map<ItemCategory, List<ComparedItem>>> items = valid.items();

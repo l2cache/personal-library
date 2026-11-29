@@ -313,6 +313,7 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
                       {d.text || '(no text)'}{' '}
                       <Text span size="xs" c="dimmed">
                         {DROP_TEXT[d.reason]}
+                        {d.detail ? ` (${d.detail})` : ''}
                       </Text>
                     </Text>
                   ))}
@@ -344,6 +345,8 @@ export function ComparisonView({ comparison, citations }: { comparison: Comparis
 
 const DROP_TEXT: Record<Comparison['droppedItems'][number]['reason'], string> = {
   NO_OWN_CITATION: 'cited no passage of its own author',
+  UNKNOWN_AUTHOR: 'named no author of this comparison',
+  EMPTY_TEXT: 'had no text',
   INVALID: 'named no author of this comparison or had no text',
   OVER_LIMIT: 'beyond the number of statements one author keeps in a category',
   REMOVED_BY_REPAIR: 'removed because the passages do not support it',

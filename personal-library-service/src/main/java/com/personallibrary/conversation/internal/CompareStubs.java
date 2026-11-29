@@ -23,7 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  * cites only the second author's passage), {@code OVERLIMIT} (seven more definitions), {@code UNSUPPORTED} (the first
  * author's position is one the claim check does not accept), {@code DIFFERENTTOPICS} (relation DIFFERENT_TOPICS, no
  * disagreement), {@code BADREF} and {@code SAMEAUTHOR} (a proposal that names an unknown item, or two items of one author),
- * {@code MANYDISAGREE} (eight proposals), {@code NOSTATEMENTS} (every statement of the second author cites only the first
+ * {@code MANYDISAGREE} (eight proposals), {@code AUTHORNAMES} (the authors are named by their names, as the real model did
+ * before the schema listed the keys) and {@code BADAUTHOR} (an author that is not in the comparison), {@code NOSTATEMENTS} (every statement of the second author cites only the first
  * author's passage), {@code BADJSON} (never valid JSON), {@code BADJSONONCE} (not valid on the first
  * try), {@code TRUNCATE} (cut off at the output limit on the first try); {@code AGREEING}, {@code ALTERNATIVE},
  * {@code UNRELATED}, {@code UNSURE} and {@code STANCEFAIL} are put into the second author's position, where the stance stub
@@ -134,7 +135,8 @@ class CompareStubs {
             String label1 = text(p1.get("label"));
             firstLabels.add(new String[] {key, label1});
             Map<String, Object> author = new LinkedHashMap<>();
-            author.put("author", key);
+            author.put("author", question.contains("AUTHORNAMES") ? text(unit.get("name"))
+                    : question.contains("BADAUTHOR") ? "Somebody Else" : key);
             author.put("definitions", new ArrayList<>(List.of(item(prefix + "d1", "Term " + index,
                     "According to " + title(p1) + ", " + sentence(p1) + ".", List.of(label1)))));
             author.put("assumptions", new ArrayList<>());

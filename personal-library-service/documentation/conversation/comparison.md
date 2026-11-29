@@ -64,10 +64,20 @@ Decisions and their limits:
    (`SAME_TOPIC`, `RELATED`, `DIFFERENT_TOPICS`) and proposed disagreements naming two items of two authors. Invalid JSON
    or a cut-off answer is asked for once more, with a shorter answer requested (3 statements per category instead of 5:
    the usual reason for a retry is the output limit, and the validator holds the retry to the limit the model was told);
-   a second failure ends the message `FAILED` with `COMPARISON_INVALID` and no comparison.
+   a second failure ends the message `FAILED` with `COMPARISON_INVALID` and no comparison. The same holds when the model wrote
+   statements and every one of them was left out for the shape of the answer (`UNKNOWN_AUTHOR`, `EMPTY_TEXT`): that is a
+   failed answer, tried once more and then reported with the reasons, and not an `INCOMPLETE` comparison. `INCOMPLETE`
+   is for statements left out for their evidence (`NO_OWN_CITATION`).
+   The schema of the request names the authors by key: the `author` property of `schemas/compare.json` is marked
+   `x-enum-from` and `PromptCall.schemaEnums` supplies the keys of this request (`model/internal/OutputSchemas`), so the
+   vendor can only write `A1`, `A2`, ... and the logged request shows the enum. The real model, given a schema that allowed any
+   string, wrote the author's name instead of the key; `CompareResultValidator` still finds an author by key or by its
+   exact name (accents and case aside, not when two authors share a name), as a defence for a vendor that does not enforce
+   the enum (`fixtures/compare/real-answer-authors-by-name.json` is that answer, taken from the call log).
 4. Rule checks (`CompareResultValidator`), no model: a label of another author is removed from the item; an item left with
-   no label of its own is dropped (`NO_OWN_CITATION`), never moved to the author whose passage it cites; empty text or an
-   unknown author is `INVALID`; at most 5 items per author and category (`OVER_LIMIT`); a proposal must name two existing
+   no label of its own is dropped (`NO_OWN_CITATION`), never moved to the author whose passage it cites; an item without text is
+   `EMPTY_TEXT` and one for an author that is none of the comparison is `UNKNOWN_AUTHOR`, whose `detail` says what the
+   model wrote (`NO_OWN_CITATION` says which labels are no passage of the question); at most 5 items per author and category (`OVER_LIMIT`); a proposal must name two existing
    items of two different authors (otherwise counted in `checks.disagreementsMalformed`), at most 6 proposals are kept.
 5. Strict mode only: every item is checked against its own passages with the `supported` question of
    `answer/claim-support` (`ClaimSupport.checkItems`); an item without a label is doubted without a question. Flagged
@@ -138,7 +148,8 @@ the language of the question; field names and enum values stay in English.
 
 ## Stub keywords
 
-`CompareStubs` (question words): `CROSSCITE`, `ONLYFOREIGN`, `NOSTATEMENTS` (every statement of the second author cites only
+`CompareStubs` (question words): `CROSSCITE`, `ONLYFOREIGN`, `AUTHORNAMES` (authors written as names, which the schema of the request refuses),
+`BADAUTHOR` (an author that is not in the comparison), `NOSTATEMENTS` (every statement of the second author cites only
 the first author's passage), `OVERLIMIT`, `UNSUPPORTED` (with the repair stub's `KEEPME`, `REMOVEITEM`, `REPAIRFAIL`,
 `REPAIRBAD`), `DIFFERENTTOPICS`, `BADREF`, `SAMEAUTHOR`, `MANYDISAGREE`, `BADJSON`, `BADJSONONCE`, `TRUNCATE`;
 `StanceStubs`: `AGREEING`, `ALTERNATIVE`, `UNRELATED`, `UNSURE`, `STANCEFAIL`. They live only in the stub beans.

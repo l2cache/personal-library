@@ -2304,7 +2304,8 @@ export interface components {
             text: string;
             labels: string[];
             /** @enum {string} */
-            reason: "NO_OWN_CITATION" | "INVALID" | "OVER_LIMIT" | "REMOVED_BY_REPAIR";
+            reason: "NO_OWN_CITATION" | "UNKNOWN_AUTHOR" | "EMPTY_TEXT" | "INVALID" | "OVER_LIMIT" | "REMOVED_BY_REPAIR";
+            detail?: string | null;
         };
         ComparedItem: {
             id: string;

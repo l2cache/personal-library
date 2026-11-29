@@ -37,7 +37,8 @@
         ],
         "properties": {
           "author": {
-            "type": "string"
+            "type": "string",
+            "x-enum-from": "authors"
           },
           "definitions": {
             "type": "array",

@@ -62,19 +62,42 @@ final class CompareResultValidator {
             int foreignRemoved, int overLimit, int malformedProposals, int proposalsOverLimit) {
     }
 
+    /** The model's answer was shaped wrongly: it produced statements and every one of them was dropped for its shape. */
+    static boolean unusable(Validated valid) {
+        boolean kept = valid.items().values().stream().anyMatch(m -> m.values().stream().anyMatch(l -> !l.isEmpty()));
+        return !kept && valid.dropped().stream().anyMatch(Comparison.ComparedDroppedItem::structural);
+    }
+
+    /** The structural drops in one sentence, for the log and for the error that ends a comparison. */
+    static String structuralSummary(Validated valid) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (ComparedDroppedItem d : valid.dropped()) {
+            if (d.structural()) {
+                counts.merge(d.reason() + (d.detail() == null ? "" : " (" + d.detail() + ")"), 1L, Long::sum);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        counts.forEach((k, n) -> sb.append(sb.isEmpty() ? "" : "; ").append(n).append(" x ").append(k));
+        return sb.toString();
+    }
+
+    /** A citation marker such as {@code [P3]} or {@code [P1, P2]}. */
+    private static final String MARKER = "\\[\\s*[Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*\\s*\\]";
+
     private CompareResultValidator() {
     }
 
     /**
      * @param labelOwner label of a passage to the key of the author whose book it is from
-     * @param authors    the keys of the authors that have passages, which the model was told to write about
+     * @param authors    the keys of the authors that have passages, which the model was told to write about, with their
+     *                   names; an author is found by its key, or by its name when two authors have different names
      * @param maxItems   most items of one category of one author
      */
-    static Validated validate(JsonMapper json, String modelJson, Map<String, String> labelOwner, Set<String> authors,
-            int maxItems) {
+    static Validated validate(JsonMapper json, String modelJson, Map<String, String> labelOwner,
+            Map<String, String> authors, int maxItems) {
         JsonNode root = json.readTree(modelJson);
         Map<String, Map<ItemCategory, List<ComparedItem>>> items = new LinkedHashMap<>();
-        for (String key : authors) {
+        for (String key : authors.keySet()) {
             items.put(key, new EnumMap<>(ItemCategory.class));
             for (ItemCategory c : ItemCategory.values()) {
                 items.get(key).put(c, new ArrayList<>());
@@ -86,16 +109,34 @@ final class CompareResultValidator {
         int foreign = 0;
         int overLimit = 0;
         Map<String, String> byUpper = new HashMap<>();
-        authors.forEach(a -> byUpper.put(a.toUpperCase(Locale.ROOT), a));
+        authors.keySet().forEach(a -> byUpper.put(a.toUpperCase(Locale.ROOT), a));
+        Map<String, String> byName = new HashMap<>();
+        Set<String> ambiguous = new HashSet<>();
+        authors.forEach((k, name) -> {
+            if (byName.putIfAbsent(TextFolding.fold(name), k) != null) {
+                ambiguous.add(TextFolding.fold(name));
+            }
+        });
+        ambiguous.forEach(byName::remove);
 
         for (JsonNode author : root.path("authors")) {
-            String key = byUpper.get(author.path("author").asString("").strip().toUpperCase(Locale.ROOT));
+            String authorWritten = author.path("author").asString("").strip();
+            String key = byUpper.get(authorWritten.toUpperCase(Locale.ROOT));
+            if (key == null) {
+                key = byName.get(TextFolding.fold(authorWritten));
+            }
             for (ItemCategory category : ItemCategory.values()) {
                 for (JsonNode node : author.path(field(category))) {
                     String text = clean(node.path("text").asString(""), MAX_TEXT_CHARS);
                     List<String> written = labelsOf(node.path("labels"));
-                    if (key == null || text.isEmpty()) {
-                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.INVALID));
+                    if (key == null) {
+                        dropped.add(new ComparedDroppedItem(null, category, text, written, ItemDropReason.UNKNOWN_AUTHOR,
+                                "the author was given as \"" + Texts.cut(authorWritten, 80) + "\", not one of "
+                                        + String.join(", ", authors.keySet())));
+                        continue;
+                    }
+                    if (text.isEmpty()) {
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.EMPTY_TEXT));
                         continue;
                     }
                     List<String> own = new ArrayList<>();
@@ -107,7 +148,8 @@ final class CompareResultValidator {
                         }
                     }
                     if (own.isEmpty()) {
-                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.NO_OWN_CITATION));
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.NO_OWN_CITATION,
+                                citationProblem(written, labelOwner)));
                         continue;
                     }
                     if (!seenText.computeIfAbsent(key + category, k -> new HashSet<>()).add(sameText(text))) {
@@ -160,6 +202,17 @@ final class CompareResultValidator {
                 List.copyOf(proposals), List.copyOf(dropped), foreign, overLimit, malformed, over);
     }
 
+    /** Why an item has no citation of its own author: it cited nothing, or labels that are no passage of the question. */
+    private static String citationProblem(List<String> written, Map<String, String> labelOwner) {
+        if (written.isEmpty()) {
+            return "it cited no passage";
+        }
+        List<String> unknown = written.stream().filter(l -> !labelOwner.containsKey(l)).toList();
+        return unknown.isEmpty() ? "it cited only passages of another author"
+                : "it cited " + String.join(", ", unknown) + ", which "
+                        + (unknown.size() == 1 ? "is" : "are") + " no passage of this question";
+    }
+
     /** The author key of an item id ({@code A1.d2} is of {@code A1}). */
     static String ownerOf(String itemId) {
         return itemId.substring(0, itemId.indexOf('.'));
@@ -210,7 +263,8 @@ final class CompareResultValidator {
      * the stored text are exactly those written from the labels of the items, so that marker n is citation n.
      */
     private static String clean(String text, int max) {
-        String plain = text.replaceAll("\\[\\s*[Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*\\s*\\]", "")
+        // a marker at the end of a sentence leaves no space before the full stop
+        String plain = text.replaceAll("\\s*" + MARKER + "(?=\\s*[.,;:!?)]|\\s*$)", "").replaceAll(MARKER, " ")
                 .replaceAll("(?i)" + CitationMarkerParser.TAG_REGEX, "");
         return Texts.cut(plain.replaceAll("\\s+", " ").strip(), max);
     }
