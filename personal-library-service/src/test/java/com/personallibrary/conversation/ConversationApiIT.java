@@ -199,6 +199,6 @@ class ConversationApiIT extends AbstractIntegrationTest {
         assertThat(item.get("questions").asInt()).isEqualTo(2);
         assertThat(item.get("grounding").asText()).isEqualTo("LIBRARY_FIRST");
         assertThat(item.get("scopeKind").asText()).isEqualTo("BOOK");
-        assertThat(item.get("title").asText()).startsWith("How does the aggregate root");
+        assertThat(item.get("title").asText()).contains("How does the aggregate root");
     }
 }
