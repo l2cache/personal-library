@@ -66,6 +66,10 @@ tasks.test {
     useJUnitPlatform {
         excludeTags("large", "live", "timing")
     }
+    // Test classes are spread over several JVMs ("forks"), each with its own Postgres container (the static initializer of
+    // AbstractIntegrationTest) and its own temporary cache directory; nothing else is shared between them. `-PtestForks=1`
+    // runs them in one JVM again (a small machine, or to read one log). largeFileTest and timingTest stay single-fork.
+    maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 2
     // OpenApiSpecExportTest writes this file; declaring it as an output lets a cached run restore it for the UI's api:check.
     outputs.file(layout.buildDirectory.file("openapi.json"))
 }

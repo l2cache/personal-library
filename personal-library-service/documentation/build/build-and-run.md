@@ -30,7 +30,7 @@ How to build, test and run `personal-library-service`, and what the build is mad
 | Build and run all tests, including `largeFileTest` (not `timingTest`) | `.\gradlew.bat check` |
 | Only the large-file tests (256 MB heap) | `.\gradlew.bat largeFileTest` |
 | Passage-search timing on 450,000 chunks (6-9 minutes, on demand) | `.\gradlew.bat timingTest` |
-| Everything except the large-file, live and timing tests (about 3.5 minutes) | `.\gradlew.bat test` |
+| Everything except the large-file, live and timing tests (two forks, about 2.5 minutes) | `.\gradlew.bat test`; one fork (about 3.5 minutes): `.\gradlew.bat test -PtestForks=1` |
 | Really run again, whatever Gradle cached (`check` alone can be `UP-TO-DATE` or `FROM-CACHE`) | `.\gradlew.bat check --rerun-tasks`; one class: `.\gradlew.bat cleanTest test --tests "*SomeIT"` |
 | Opt-in live vendor tests (real API keys, a few tokens) | `.\gradlew.bat liveTest` |
 | Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
@@ -94,6 +94,15 @@ database user must be allowed to create these extensions (the compose Postgres u
   empty, unmigrated schema (the migration tests) MUST take `FreshDatabase.create()`, a new database inside that container,
   and MUST NOT start a container of its own. Reason: a container start costs seconds and a second Postgres next to the first
   one is the thing the one-container rule exists to prevent.
+- `test` runs its classes in `testForks` JVMs (`-PtestForks=<n>`, default 2; `1` is the serial run for a small machine or
+  one readable log). Each fork is a test JVM with its own Postgres container (the static initializer above), its own
+  temporary cache directory and so its own database: a fork never sees the books, tags or jobs of another. "One container
+  per JVM, started once" stays true; `check` starts three containers (two forks, then `largeFileTest`). Reason: a
+  container per JVM needs no coordination between JVMs. Nothing else is shared: servers bind port 0, temporary files and
+  prompt directories are created per JVM, and `build/openapi.json` is written by one class only. A new test MUST keep it
+  so (no fixed port, no fixed file, no state outside the database or the JVM). Gradle hands the classes to the forks
+  without knowing their durations, so the forks end about 15 percent apart, and each pays about 10 s for its first
+  application context. `largeFileTest` and `timingTest` stay single-fork.
 - The library is shared by all classes of the JVM, so every class starts with it empty: `AbstractIntegrationTest` truncates
   `book` (with everything that hangs on it) before the class's own `@BeforeAll`, and `AbstractPipelineIT` and
   `AbstractClassifyIT` do it before every test. Reason: the job engine runs every due job of the database
@@ -134,7 +143,9 @@ not part of `check` and `test` excludes the tag; it is never cached or up to dat
 256m`; `test` excludes that tag. The task is declared `mustRunAfter(test)`: Gradle (configuration cache on) runs independent
 tasks of one project at the same time, and without a hard ordering `largeFileTest` ran next to `test`, with a second
 Postgres and a second Testcontainers resource reaper alive and both JVMs competing for CPU and disk. It has a Postgres of
-its own (it is another JVM), started once; so a `check` starts two Postgres containers one after the other, one per JVM. `ExactLimitUploadIT` generates a PDF of exactly 200 MiB on disk, uploads it over real
+its own (it is another JVM), started once.
+
+`ExactLimitUploadIT` generates a PDF of exactly 200 MiB on disk, uploads it over real
 HTTP as a streamed multipart body, downloads it again and compares SHA-256, and checks the +1 byte, 2000-page and
 2001-page cases. It fails with an out-of-memory error if any step buffers a whole file.
 
