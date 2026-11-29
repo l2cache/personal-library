@@ -30,4 +30,16 @@ public interface PassageSearch {
 
     /** Hybrid search with a vector that the caller already has for the text. */
     List<Passage> hybrid(PassageScope scope, String queryText, float[] queryVector, SearchOptions options);
+
+    /**
+     * The chunks with these ids that lie inside the scope (a chunk outside it is not returned, whatever the ids say), in
+     * reading order. The score of a passage is 0: nothing was ranked.
+     */
+    List<Passage> chunks(PassageScope scope, java.util.Collection<java.util.UUID> chunkIds);
+
+    /**
+     * The chunks of one book whose own text starts in {@code [charStart, charEnd)} (code points of the text generation of the
+     * scope) and that lie inside the scope, in reading order, {@code offset} chunks skipped, at most {@code limit}.
+     */
+    List<Passage> span(PassageScope scope, java.util.UUID bookId, long charStart, long charEnd, int offset, int limit);
 }

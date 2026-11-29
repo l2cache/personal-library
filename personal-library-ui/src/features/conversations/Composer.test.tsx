@@ -72,6 +72,11 @@ async function chooseModel(user: ReturnType<typeof userEvent.setup>, name: strin
   await user.click(await screen.findByRole('option', { name }))
 }
 
+async function chooseIntent(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByTestId('intent-select'))
+  await user.click(await screen.findByRole('option', { name }))
+}
+
 describe('Composer', () => {
   beforeEach(() => vi.useRealTimers())
 
@@ -121,6 +126,22 @@ describe('Composer', () => {
     expect(screen.getByText('This model has no effort setting.')).toBeInTheDocument()
   })
 
+  it('asks in Auto unless another intent is chosen, and sends the inputs the intent needs', async () => {
+    const { sent } = renderComposer()
+    const user = userEvent.setup()
+    await waitFor(() => expect(screen.getByTestId('effort-select')).toBeEnabled())
+
+    expect(screen.getByTestId('intent-select')).toHaveValue('Auto')
+    await chooseIntent(user, 'Apply to a problem')
+    await user.type(screen.getByTestId('composer-text'), 'How do aggregates help?')
+    expect(screen.getByTestId('composer-send')).toBeDisabled() // the problem is missing
+    await user.type(screen.getByTestId('intent-problem'), 'Orders change without the root')
+    await user.click(screen.getByTestId('composer-send'))
+
+    expect(sent[0]!.state.intent).toBe('APPLY')
+    expect(sent[0]!.state.problem).toBe('Orders change without the root')
+  })
+
   it('sends the question with every choice as settings', async () => {
     const { sent } = renderComposer()
     const user = userEvent.setup()
@@ -129,7 +150,7 @@ describe('Composer', () => {
     expect(screen.getByTestId('composer-send')).toBeDisabled()
     await chooseModel(user, 'stub/stub')
     await user.click(screen.getByRole('radio', { name: /Library first/ }))
-    await user.click(screen.getByText('Explain'))
+    await chooseIntent(user, 'Explain')
     await user.click(screen.getByText('Off'))
     await user.clear(screen.getByTestId('temperature-input'))
     await user.type(screen.getByTestId('temperature-input'), '0.4')

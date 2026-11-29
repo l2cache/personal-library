@@ -18,6 +18,8 @@ Code: `src/features/conversations/`. The service side is described in the servic
 - `ConversationPage.tsx` - the view and the asking logic (see below). `AnswerCard.tsx` - question bubble and answer card
   (`AnswerView` is what a card shows, built from a stored message or from a streamed answer). `ReportInfo.tsx` - what the
   answer report and the settings snapshot say.
+- `intents.ts` (the list of intents, what each needs, which scopes it fits) and `IntentSelector.tsx` (Auto and the intents with
+  their inputs, used by the composer and the regeneration dialog); the intent line of an answer is `IntentLine` in `AnswerCard.tsx`.
 - `Composer.tsx`, `composerSettings.ts` - the question box and its settings; `ComposerState` to `ConversationSettings`;
   `settingsChanges` turns the difference between the conversation's settings and the composer into requests.
 - `useConversations.ts` - the queries (`useConversation`, `useConversationDefaults`) and the delete mutation.
@@ -99,11 +101,11 @@ or another visit shows the same one. In the path:
 `ConversationPage.send` runs one question (or a regeneration):
 
 1. For `/conversations/new` it first creates the conversation (`POST /api/conversations` with the settings), then asks
-   (`POST /api/conversations/{id}/messages` with `{text, intent}`). For a stored conversation it first sends the
+   (`POST /api/conversations/{id}/messages` with `{text}` and `intentRequest(state)`: `{auto: true}` or `{intent, intentInputs}`). For a stored conversation it first sends the
    changes the owner made in the composer (`PATCH /api/conversations/{id}`, see below), then asks. The created id is
    kept, so a retry after a refusal asks in the same conversation instead of creating another. When the stream is over
    the stored conversation is fetched into the cache and the address is replaced by `/conversations/<id>`; the composer
-   is the same instance before and after, so what the owner chose (also the answer style) stays.
+   is the same instance before and after, so what the owner chose (also the intent) stays.
 2. `askStream` posts with `Accept: text/event-stream` and reads `response.body` with a `TextDecoder` into the SSE
    parser. A refusal before the stream (problem+json: unknown conversation, empty question, invalid settings) is thrown
    as `ApiProblem` and shown above the composer; nothing was stored then, and the typed question goes back into the text
@@ -141,7 +143,12 @@ then set again to what stays; this is the second request `settingsChanges` retur
 - Scope: the reusable `ScopePicker` (see [passage-search.md](passage-search.md)); sending needs a complete scope. A
   stored section scope carries a locator that the comparison ignores.
 - Grounding: strict library, library first, general, each with a one-line explanation. Strict is the default.
-- Intent: Answer or Explain (sent as `intent`, not part of the settings).
+- Intent: `IntentSelector`, above the text field (not in the collapsible settings): Auto (the default; the service chooses from
+  the question), Answer, Explain, Summarize, Translate and explain, Apply to a problem, Research. It is sent with the question
+  (`auto` or `intent`), not as part of the conversation's settings. "Apply to a problem" shows a field for the problem and
+  sending needs it; "Translate and explain" shows a language field whose placeholder is the language of the settings
+  (`GET /api/settings`). Summarize is disabled, with the reason, unless the scope is one book or one chapter or section.
+  The model of an Auto question starts as that of Answer (`modelIntent`).
 - Model: "Prompt default (vendor/model)" or a generation model of `GET /api/models`. The default model is the one the
   service reports for the intent in `GET /api/conversation-defaults` (the model of the prompt file), and the capabilities
   of the default are those of its catalog entry; Explain can have another default than Answer.
@@ -152,6 +159,18 @@ then set again to what stays; this is the second request `settingsChanges` retur
   grounding, off otherwise). The service keeps the stored value when the settings leave it null, so the default is sent
   as what it means for the grounding (`true` or `false`).
 - Retrieval settings are not sent: the conversation's own stay.
+
+## Intents on the page
+
+- An answer card shows what the answer was made for from the stored message (`intent`, `intentSource`, `intentInputs`,
+  snapshot `routing`), so a reopened conversation shows it too: a badge with the intent; for a routed one "Chosen from your
+  question (92%)", or, when the choice was below the threshold or could not be made, that the question was answered directly
+  and which intent was preferred; the problem of an Apply question and the language of an explanation. The question bubble
+  names a non-default intent and marks a routed one. While an answer is written the statuses `ROUTING` and `RESEARCHING` are
+  shown in words.
+- A routed answer has "Ask with another intent...": it opens the regeneration dialog, which has the same selector (without
+  Auto) and sends `intent` and `intentInputs` when they differ from the answer's. The result is a new version of the answer
+  next to the first (the version switcher), which keeps its own intent.
 
 ## Answer text
 
@@ -182,11 +201,12 @@ anything else stays text, and React escapes it.
 citations, emoji before a marker, markers in code, unsourced sentences), `CitationChip.test.tsx`, `Composer.test.tsx`,
 `composerSettings.test.ts` (what is sent to the conversation), `ReportInfo.test.tsx`, `ExcerptPolicyControl.test.tsx`,
 `ConversationsPage.test.tsx` (also search, order, rename), `BranchSwitcher.test.tsx`, `RegenerateDialog.test.tsx`,
-`ConversationTree.test.tsx` (switching and its failure, comparing, branching, editing, regenerating, the settings of a
+`IntentSelector.test.tsx` (the options, the inputs, the scopes an intent cannot be asked of), `AnswerIntent.test.tsx` (the intent line
+and the routed marker), `ConversationTree.test.tsx` (switching and its failure, comparing, branching, editing, regenerating, the settings of a
   regenerated branch), `settingsDiff.test.ts` (also scope and branch differences), `messagePath.test.ts`,
 `ConversationPage.test.tsx` (stored path, report, failed and stopped answers, asking with
 a mocked stream, stop, refusal, 409, the PATCH before the question, the composer kept after the first question, the
 search query, an unreadable conversation), `LibraryPage.test.tsx` (select books), `ScopePicker.test.tsx` (initial
-scope). MSW serves the stream as a `ReadableStream` in small chunks (`sseResponse`). e2e: `e2e/ask.spec.ts`, `e2e/conversation-tree.spec.ts` (reopen after a reload, follow-up, branch, switch, regenerate,
+scope). MSW serves the stream as a `ReadableStream` in small chunks (`sseResponse`). e2e: `e2e/ask.spec.ts`, `e2e/intents.spec.ts` (a summary of a chapter in Auto with its citations, reopening, asking again with another intent, an Apply question, the explanation language), `e2e/conversation-tree.spec.ts` (reopen after a reload, follow-up, branch, switch, regenerate,
 compare, rename, search), and the end of `e2e/recreation/citation-link.spec.ts` (the conversation and its citation link after
 the containers were recreated).

@@ -26,11 +26,17 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *               questions that follow an answer that was made again. Null in answers stored before it was kept.
  * @param regeneratedFrom the answer this one is another version of (a regeneration of the same question); null for an
  *               answer to a question as first asked
+ * @param intentSource {@code USER} (the owner chose the intent) or {@code ROUTED} (the intent was chosen from the question);
+ *               null in answers stored before intents were chosen
+ * @param intentInputs what the intent was given besides the question (the problem, the language used)
+ * @param routing how the intent was chosen, when it was; null when the owner chose it
  */
 public record MessageSnapshot(int version, Intent intent, GroundingMode grounding, ScopeSnapshot scope,
         ModelSnapshot model, RetrievalSettings retrieval, Map<String, Integer> promptVersions,
         @Schema(nullable = true) SearchQuery search, @Schema(nullable = true) AnswerSnapshot answer,
-        @Schema(nullable = true) ConversationSettings settings, @Schema(nullable = true) UUID regeneratedFrom) {
+        @Schema(nullable = true) ConversationSettings settings, @Schema(nullable = true) UUID regeneratedFrom,
+        @Schema(nullable = true) String intentSource, @Schema(nullable = true) IntentInputs intentInputs,
+        @Schema(nullable = true) Routing routing) {
 
     public static final int CURRENT_VERSION = 1;
 
@@ -40,12 +46,39 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
 
     public MessageSnapshot withAnswer(AnswerSnapshot answer) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
-                settings, regeneratedFrom);
+                settings, regeneratedFrom, intentSource, intentInputs, routing);
     }
 
     public MessageSnapshot withSearch(SearchQuery search) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
-                settings, regeneratedFrom);
+                settings, regeneratedFrom, intentSource, intentInputs, routing);
+    }
+
+    /** The snapshot of an answer whose intent was chosen from the question: the intent, its model and prompts follow. */
+    public MessageSnapshot withIntent(Intent intent, String intentSource, ModelSnapshot model,
+            Map<String, Integer> promptVersions, IntentInputs intentInputs, Routing routing) {
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval,
+                promptVersions, search, answer, settings, regeneratedFrom, intentSource, intentInputs, routing);
+    }
+
+    /**
+     * How an intent was chosen from the question ({@code intent: Auto}): which intents were on offer, what the decision
+     * chose and how sure it was.
+     *
+     * @param options     the intents the scope allowed
+     * @param chosen      the intent the decision preferred; null when it gave no usable answer
+     * @param probability its confidence; null when it gave no answer
+     * @param accepted    the confidence reached the decision file's threshold, so {@code chosen} was used; otherwise
+     *                    {@code ANSWER} was
+     * @param problem     why the decision gave no answer (a vendor failure); null otherwise
+     * @param callId      the {@code llm_call} row of the decision
+     */
+    public record Routing(List<Intent> options, @Schema(nullable = true) Intent chosen,
+            @Schema(nullable = true) Double probability, boolean accepted, @Schema(nullable = true) String problem,
+            @Schema(nullable = true) UUID callId) {
+        public Routing {
+            options = List.copyOf(options);
+        }
     }
 
     /**

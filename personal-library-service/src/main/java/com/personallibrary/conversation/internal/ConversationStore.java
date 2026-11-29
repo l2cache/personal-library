@@ -22,6 +22,7 @@ import com.personallibrary.conversation.CitationHighlight;
 import com.personallibrary.conversation.Conversation;
 import com.personallibrary.conversation.ConversationSettings;
 import com.personallibrary.conversation.Intent;
+import com.personallibrary.conversation.IntentInputs;
 import com.personallibrary.conversation.Message;
 import com.personallibrary.conversation.MessageSnapshot;
 import com.personallibrary.conversation.PassageView;
@@ -214,17 +215,34 @@ public class ConversationStore {
     // ----- messages
 
     public void insertMessage(UUID id, UUID conversationId, UUID parentId, Message.Role role, Intent intent,
-            String intentSource, String content, Message.Status status, MessageSnapshot snapshot, UUID traceId) {
+            String intentSource, IntentInputs inputs, String content, Message.Status status, MessageSnapshot snapshot,
+            UUID traceId) {
         jdbc.sql("""
-                INSERT INTO message (id, conversation_id, parent_id, role, intent, intent_source, content, status,
-                                     settings_snapshot, trace_id, completed_at)
-                VALUES (:id, :conversation, :parent, :role, :intent, :source, :content, :status,
+                INSERT INTO message (id, conversation_id, parent_id, role, intent, intent_source, intent_inputs, content,
+                                     status, settings_snapshot, trace_id, completed_at)
+                VALUES (:id, :conversation, :parent, :role, :intent, :source, CAST(:inputs AS jsonb), :content, :status,
                         CAST(:snapshot AS jsonb), :trace, CASE WHEN :status = 'STREAMING' THEN NULL ELSE now() END)""")
+                .param("inputs", inputs == null ? null : json.writeValueAsString(inputs))
                 .param("id", id).param("conversation", conversationId).param("parent", parentId)
                 .param("role", role.name()).param("intent", intent == null ? null : intent.name())
                 .param("source", intentSource).param("content", content).param("status", status.name())
                 .param("snapshot", snapshot == null ? null : json.writeValueAsString(snapshot))
                 .param("trace", traceId).update();
+    }
+
+    /** Records the intent a question or an answer was made with once it is known (a question asked in Auto is routed after it was stored). */
+    public void setIntent(UUID id, Intent intent, String intentSource, IntentInputs inputs) {
+        jdbc.sql("""
+                UPDATE message SET intent = :intent, intent_source = :source, intent_inputs = CAST(:inputs AS jsonb)
+                WHERE id = :id""").param("id", id).param("intent", intent == null ? null : intent.name())
+                .param("source", intentSource)
+                .param("inputs", inputs == null ? null : json.writeValueAsString(inputs)).update();
+    }
+
+    /** The snapshot of an answer that is still being written (its intent became known, its search was made). */
+    public boolean updateSnapshot(UUID id, MessageSnapshot snapshot) {
+        return jdbc.sql("UPDATE message SET settings_snapshot = CAST(:snapshot AS jsonb) WHERE id = :id AND status = 'STREAMING'")
+                .param("id", id).param("snapshot", json.writeValueAsString(snapshot)).update() > 0;
     }
 
     /**
@@ -258,7 +276,7 @@ public class ConversationStore {
     private static final String MESSAGE_SELECT = """
             SELECT id, conversation_id, parent_id, role, intent, intent_source, content, unsupported_claims::text,
                    settings_snapshot::text, report::text, status, error_code, error_message, trace_id, created_at,
-                   completed_at
+                   completed_at, intent_inputs::text
             FROM message""";
 
     private Message message(ResultSet rs, int n) throws SQLException {
@@ -273,7 +291,20 @@ public class ConversationStore {
                 report == null ? null : json.readValue(report, AnswerReport.class),
                 Message.Status.valueOf(rs.getString(11)), rs.getString(12), rs.getString(13),
                 rs.getObject(14, UUID.class), rs.getTimestamp(15).toInstant(),
-                completed == null ? null : completed.toInstant());
+                completed == null ? null : completed.toInstant(),
+                inputs(rs.getString(17)));
+    }
+
+    /** The inputs of an intent as stored; unreadable JSON reads as none, so one damaged row never breaks a conversation. */
+    private IntentInputs inputs(String stored) {
+        if (stored == null) {
+            return null;
+        }
+        try {
+            return json.readValue(stored, IntentInputs.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** An answer that was being written when the application stopped never finishes: it is failed. */

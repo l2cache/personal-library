@@ -101,6 +101,9 @@ conversation row (`ConversationStore.lock`) and costs no extra state.
   applied, scope resolved now, prompt versions, search query) plus `settings` (the input) and `regeneratedFrom` (the id of
   the answer it was made from). Its own passages, citations, `llm_call` rows and trace are stored under its id. The original
   keeps everything it had, so versions are compared by reading both snapshots.
+- **Another intent**: `settings.intent` (with `settings.intentInputs`) makes the new version with that intent, as the owner's choice
+  (`USER`); the answer it comes from and the question keep their own. Without it the version keeps the intent, source and inputs of the
+  answer it is made from, also a routed one ([intents.md](intents.md#how-it-is-stored-the-message-tree)).
 - A follow-up question's search query is condensed again from the same earlier turns, unless the retrieval settings turn
   rewriting off (`rewriteQuery` false: the typed question is searched, no condense call).
 - A failed or stopped answer can be regenerated: that is the retry of a failed first attempt.

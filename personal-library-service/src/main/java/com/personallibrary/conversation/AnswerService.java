@@ -13,6 +13,12 @@ import com.personallibrary.conversation.internal.AnswerComposer;
 import com.personallibrary.conversation.internal.CitationHighlighter;
 import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.conversation.internal.ConversationTitler;
+import com.personallibrary.conversation.internal.IntentRouter;
+import com.personallibrary.conversation.internal.ResearchTools;
+import com.personallibrary.conversation.internal.SummaryReader;
+import com.personallibrary.conversation.internal.Texts;
+import com.personallibrary.processing.SectionService;
+import com.personallibrary.system.UserSettingsService;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.conversation.internal.ParsedAnswer;
 import com.personallibrary.conversation.internal.QueryCondenser;
@@ -69,18 +75,28 @@ public class AnswerService {
      *                 A question asked after an answer that already has a follow-up is a new branch
      * @param atRoot   the question follows no message: it starts another first question of the conversation (a branch at
      *                 the root). Not together with {@code parentId}
-     * @param intent   null: {@code ANSWER}
+     * @param intent   what the question asks for; null with {@code auto} false: {@code ANSWER}
      * @param settings overrides the conversation's settings for this question only; the conversation keeps its own
+     * @param intentInputs what the intent needs besides the question ({@code APPLY}: the problem; {@code TRANSLATE_EXPLAIN}:
+     *                 the language, else the owner's setting); null: none
+     * @param auto     the owner left the intent on "Auto": it is chosen from the question ({@code intent} is ignored)
      */
     public record Ask(UUID conversationId, UUID parentId, boolean atRoot, String text, Intent intent,
-            ConversationSettings settings) {
+            ConversationSettings settings, IntentInputs intentInputs, boolean auto) {
+
+        public Ask(UUID conversationId, UUID parentId, boolean atRoot, String text, Intent intent,
+                ConversationSettings settings) {
+            this(conversationId, parentId, atRoot, text, intent, settings, null, false);
+        }
 
         public Ask(UUID conversationId, UUID parentId, String text, Intent intent, ConversationSettings settings) {
-            this(conversationId, parentId, false, text, intent, settings);
+            this(conversationId, parentId, false, text, intent, settings, null, false);
         }
     }
 
     public static final int MAX_QUESTION_CHARS = 20_000;
+    /** Rounds of tool calls a {@code RESEARCH} answer may make. */
+    public static final int RESEARCH_ROUNDS = 8;
 
     private final ConversationStore store;
     private final ConversationService conversations;
@@ -94,6 +110,10 @@ public class AnswerService {
     private final QueryCondenser condenser;
     private final CitationHighlighter highlighter;
     private final ConversationTitler titler;
+    private final IntentRouter router;
+    private final SummaryReader summaryReader;
+    private final SectionService sectionService;
+    private final UserSettingsService userSettings;
     private final TransactionTemplate tx;
     /** Work that follows an answer and must not hold it (the conversation's title). */
     private final java.util.concurrent.ExecutorService background = java.util.concurrent.Executors
@@ -102,8 +122,13 @@ public class AnswerService {
     AnswerService(ConversationStore store, ConversationService conversations, ScopeResolver scopes,
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
             AnswerComposer composer, ExcerptPolicies excerptPolicies, QueryCondenser condenser,
-            CitationHighlighter highlighter, ConversationTitler titler, TransactionTemplate tx) {
+            CitationHighlighter highlighter, ConversationTitler titler, IntentRouter router, SummaryReader summaryReader,
+            SectionService sectionService, UserSettingsService userSettings, TransactionTemplate tx) {
         this.titler = titler;
+        this.router = router;
+        this.summaryReader = summaryReader;
+        this.sectionService = sectionService;
+        this.userSettings = userSettings;
         this.store = store;
         this.conversations = conversations;
         this.scopes = scopes;
@@ -201,8 +226,26 @@ public class AnswerService {
         ConversationSettings base = target.snapshot() != null && target.snapshot().settings() != null
                 ? target.snapshot().settings() : conversation.settings();
         ConversationSettings settings = conversations.normalise(base.regeneratedWith(override));
-        Intent intent = question.intent() == null ? Intent.ANSWER : question.intent();
-        return open(conversation, question.parentId(), question.id(), question.content(), intent, settings, target.id());
+        // The intent belongs to the answer: another version of it may have been asked with another intent, and the
+        // question keeps the intent it was first asked with.
+        Intent intent;
+        String source;
+        IntentInputs inputs;
+        if (override != null && override.intent() != null) {
+            intent = override.intent();
+            source = "USER";
+            inputs = override.intentInputs() != null ? override.intentInputs() : target.intentInputs();
+            if (override.intentInputs() == null && target.intent() != intent) {
+                inputs = null; // the inputs of another intent do not carry over
+            }
+        } else {
+            intent = target.intent() != null ? target.intent() : question.intent() == null ? Intent.ANSWER
+                    : question.intent();
+            source = target.intentSource() != null ? target.intentSource() : question.intentSource();
+            inputs = target.intentInputs() != null ? target.intentInputs() : question.intentInputs();
+        }
+        return open(conversation, question.parentId(), question.id(), question.content(), intent, source, inputs, false,
+                settings, target.id());
     }
 
     private void refuseWhileAnswering(Conversation conversation) {
@@ -229,8 +272,9 @@ public class AnswerService {
         ConversationSettings base = new MessageTree(store.messages(conversation.id())).branchSettings(parent)
                 .orElse(conversation.settings());
         ConversationSettings settings = conversations.normalise(base.merge(ask.settings()));
-        Intent intent = ask.intent() == null ? Intent.ANSWER : ask.intent();
-        return open(conversation, parent, null, question, intent, settings, null);
+        Intent intent = ask.auto() ? null : ask.intent() == null ? Intent.ANSWER : ask.intent();
+        return open(conversation, parent, null, question, intent, ask.auto() ? null : "USER", ask.intentInputs(),
+                ask.auto(), settings, null);
     }
 
     /**
@@ -238,10 +282,14 @@ public class AnswerService {
      * snapshot. {@code parent} is the message the question follows; the earlier turns the model sees are the path to it.
      */
     private Run open(Conversation conversation, UUID parent, UUID existingQuestion, String question, Intent intent,
-            ConversationSettings settings, UUID regeneratedFrom) {
-        ModelSelections.Applied model = models.apply(settings.model(), intent.promptId());
+            String intentSource, IntentInputs inputs, boolean auto, ConversationSettings settings,
+            UUID regeneratedFrom) {
+        // An intent that is still to be chosen starts with the model of ANSWER; the routing replaces it
+        Intent effective = intent == null ? Intent.ANSWER : intent;
+        ModelSelections.Applied model = models.apply(settings.model(), effective.promptId());
         RetrievalSettings retrieval = AnswerComposer.retrieval(settings);
         ScopeResolution resolution = scopes.resolve(SourceScope.of(settings.scope()));
+        IntentInputs resolvedInputs = intent == null ? null : resolveInputs(intent, inputs, resolution, question);
 
         UUID questionId = existingQuestion != null ? existingQuestion : UuidV7.generate();
         UUID answerId = UuidV7.generate();
@@ -253,14 +301,14 @@ public class AnswerService {
         boolean condensing = !history.isEmpty() && retrieval.rewriteQuery();
         MessageSnapshot snapshot = new MessageSnapshot(MessageSnapshot.CURRENT_VERSION, intent, settings.grounding(),
                 MessageSnapshot.ScopeSnapshot.of(resolution), model.snapshot(), retrieval.effective(),
-                composer.promptVersions(intent, settings, condensing), null, null, settings.withRelevanceFilterWrittenOut(),
-                regeneratedFrom);
+                composer.promptVersions(effective, settings, condensing), null, null,
+                settings.withRelevanceFilterWrittenOut(), regeneratedFrom, intentSource, resolvedInputs, null);
         if (existingQuestion == null) {
-            store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, "USER", question,
-                    Message.Status.COMPLETE, null, trace);
+            store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, intentSource,
+                    resolvedInputs, question, Message.Status.COMPLETE, null, trace);
         }
-        store.insertMessage(answerId, conversation.id(), questionId, Message.Role.ASSISTANT, null, null, "",
-                Message.Status.STREAMING, snapshot, trace);
+        store.insertMessage(answerId, conversation.id(), questionId, Message.Role.ASSISTANT, intent, intentSource,
+                resolvedInputs, "", Message.Status.STREAMING, snapshot, trace);
         if (existingQuestion == null) {
             store.asked(conversation.id(), AnswerComposer.titleOf(question));
             // The answer being written is on the path from the start: a reader that opens the conversation meanwhile, or
@@ -270,8 +318,48 @@ public class AnswerService {
         } else {
             store.touch(conversation.id());
         }
-        return new Run(conversation.id(), questionId, answerId, trace, question, intent, settings, retrieval, model,
-                resolution, snapshot, history);
+        return new Run(conversation.id(), questionId, answerId, trace, question, effective, auto, intentSource,
+                resolvedInputs, settings, retrieval, model, resolution, snapshot, history, existingQuestion == null);
+    }
+
+    /**
+     * The inputs an intent runs with, checked: {@code APPLY} needs a problem (at most {@value IntentInputs#MAX_PROBLEM_CHARS}
+     * characters), {@code TRANSLATE_EXPLAIN} the language (the question's, else the owner's setting, else none: the answer
+     * then follows the language of the question), {@code SUMMARIZE} a scope of one book or one section. The other intents
+     * need nothing. Returns null when the intent keeps no inputs.
+     *
+     * @throws ApiException {@code INTENT_INPUT_MISSING}, {@code INTENT_INPUT_TOO_LONG}, {@code INTENT_SCOPE_UNSUPPORTED},
+     *                      {@code LANGUAGE_INVALID} (all 400)
+     */
+    private IntentInputs resolveInputs(Intent intent, IntentInputs inputs, ScopeResolution resolution, String question) {
+        if (!intent.fits(resolution.scope().kind())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED", "A summary needs the scope of one "
+                    + "book or one section; this question is asked about " + resolution.scope().kind());
+        }
+        switch (intent) {
+            case APPLY -> {
+                String problem = inputs == null || inputs.problem() == null ? "" : inputs.problem().strip();
+                if (problem.isEmpty()) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_INPUT_MISSING",
+                            "Applying the books needs the problem it is applied to");
+                }
+                if (problem.length() > IntentInputs.MAX_PROBLEM_CHARS) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_INPUT_TOO_LONG",
+                            "The problem has more than " + IntentInputs.MAX_PROBLEM_CHARS + " characters");
+                }
+                return new IntentInputs(problem, null);
+            }
+            case TRANSLATE_EXPLAIN -> {
+                String language = UserSettingsService.normaliseLanguage(inputs == null ? null : inputs.language());
+                if (language == null) {
+                    language = userSettings.get().language();
+                }
+                return new IntentInputs(null, language);
+            }
+            default -> {
+                return null;
+            }
+        }
     }
 
     private UUID parent(Conversation conversation, Ask ask) {
@@ -302,10 +390,16 @@ public class AnswerService {
         private final UUID answerId;
         private final UUID trace;
         private final String question;
-        private final Intent intent;
+        /** Chosen from the question while the answer runs when {@code auto}. */
+        private Intent intent;
+        private final boolean auto;
+        private String intentSource;
+        private IntentInputs inputs;
+        /** Whether the question row was stored by this run (a new question), so that a routed intent is written to it too. */
+        private final boolean newQuestion;
         private final ConversationSettings settings;
         private final RetrievalSettings retrieval;
-        private final ModelSelections.Applied model;
+        private ModelSelections.Applied model;
         private final ScopeResolution resolution;
         private MessageSnapshot snapshot;
         private final List<Map<String, Object>> history;
@@ -315,8 +409,13 @@ public class AnswerService {
         private UUID generationCallId;
 
         Run(UUID conversationId, UUID questionId, UUID answerId, UUID trace, String question, Intent intent,
-                ConversationSettings settings, RetrievalSettings retrieval, ModelSelections.Applied model,
-                ScopeResolution resolution, MessageSnapshot snapshot, List<Map<String, Object>> history) {
+                boolean auto, String intentSource, IntentInputs inputs, ConversationSettings settings,
+                RetrievalSettings retrieval, ModelSelections.Applied model, ScopeResolution resolution,
+                MessageSnapshot snapshot, List<Map<String, Object>> history, boolean newQuestion) {
+            this.auto = auto;
+            this.intentSource = intentSource;
+            this.inputs = inputs;
+            this.newQuestion = newQuestion;
             this.conversationId = conversationId;
             this.questionId = questionId;
             this.answerId = answerId;
@@ -369,13 +468,60 @@ public class AnswerService {
             return new CallContext(trace, purpose, null, conversationId, answerId, parentCall);
         }
 
+        /**
+         * Chooses the intent of a question asked in Auto ({@code answer/route-intent}), records it on the question and the
+         * answer, and gives the answer the model and the prompt versions of that intent. Without a usable scope there is
+         * nothing to route on: the question is answered ({@code ANSWER}) and the routing says why.
+         */
+        private void route() {
+            emit(new AnswerEvent.Status("ROUTING"));
+            IntentRouter.Routed routed;
+            if (resolution.usable()) {
+                routed = router.route(question, resolution, context("answer.route", null));
+            } else {
+                routed = new IntentRouter.Routed(Intent.ANSWER, new MessageSnapshot.Routing(
+                        IntentRouter.options(resolution.scope().kind()), null, null, false,
+                        "the scope cannot be used, so the question was not routed", null));
+            }
+            intent = routed.intent();
+            intentSource = "ROUTED";
+            inputs = resolveInputs(intent, intent == Intent.APPLY ? new IntentInputs(Texts.cut(question,
+                    IntentInputs.MAX_PROBLEM_CHARS), null) : null, resolution, question);
+            model = models.apply(settings.model(), intent.promptId());
+            boolean condensing = !history.isEmpty() && retrieval.rewriteQuery();
+            snapshot = snapshot.withIntent(intent, intentSource, model.snapshot(),
+                    composer.promptVersions(intent, settings, condensing), inputs, routed.routing());
+            tx.executeWithoutResult(s -> {
+                store.setIntent(answerId, intent, intentSource, inputs);
+                if (newQuestion) {
+                    store.setIntent(questionId, intent, intentSource, inputs);
+                }
+                store.updateSnapshot(answerId, snapshot);
+            });
+        }
+
         void execute() {
+            if (auto) {
+                route();
+            }
             GroundingMode mode = settings.grounding();
             List<FoundPassage> found = List.of();
             MessageSnapshot.SearchQuery search = new MessageSnapshot.SearchQuery(question, question,
                     MessageSnapshot.SearchQuery.Source.TYPED, null, null);
             boolean weak = false;
-            if (!resolution.usable()) {
+            Map<String, Object> extra = new LinkedHashMap<>();
+            if (intent == Intent.RESEARCH) {
+                research(mode);
+                return;
+            }
+            if (intent == Intent.SUMMARIZE) {
+                emit(new AnswerEvent.Status("RETRIEVING"));
+                SummaryReader.Reading reading = summaryReader.read(resolution);
+                found = reading.passages();
+                extra.put("target", reading.target());
+                extra.put("summaries", reading.summaries());
+                extra.put("sampled", reading.sampled());
+            } else if (!resolution.usable()) {
                 emit(new AnswerEvent.Status("RETRIEVING"));
                 report = report.scopeUnusable();
                 if (mode != GroundingMode.GENERAL) {
@@ -390,11 +536,19 @@ public class AnswerService {
                 }
                 search = condenser.condense(question, rewrite ? history : List.of(), context("answer.condense", null));
                 emit(new AnswerEvent.Status("RETRIEVING"));
-                RetrievalResult result = retriever.retrieve(search.used(), resolution, retrieval,
+                String query = intent == Intent.APPLY ? Texts.cut(search.used() + " " + Texts.cut(inputs.problem(), 400),
+                        1000) : search.used();
+                RetrievalResult result = retriever.retrieve(query, resolution, retrieval,
                         context("answer.retrieve", null));
                 found = result.passages();
                 weak = weakEvidence(result);
                 report = report.searched(result, found.size(), weak);
+            }
+            if (intent == Intent.TRANSLATE_EXPLAIN) {
+                extra.put("language", inputs != null && inputs.language() != null ? inputs.language()
+                        : "the language of the question");
+            } else if (intent == Intent.APPLY) {
+                extra.put("problem", inputs.problem());
             }
             snapshot = snapshot.withSearch(search);
             List<AnswerComposer.Labelled> passages = composer.label(found);
@@ -411,12 +565,64 @@ public class AnswerService {
 
             emit(new AnswerEvent.Status("GENERATING"));
             Map<String, Object> variables = composer.variables(question, passages, history, settings.grounding(), weak);
+            variables.putAll(extra);
             PromptCall call = new PromptCall(intent.promptId(), variables, model.override(),
                     context("answer.generate", null));
             GenerationResult first = generation.stream(call, delta -> {
                 written.append(delta);
                 emit(new AnswerEvent.Delta(delta));
             });
+            finishGenerated(first, passages, variables, mode);
+        }
+
+        /**
+         * {@code RESEARCH}: the model calls the tools of {@link ResearchTools} (at most {@value #RESEARCH_ROUNDS} rounds)
+         * and writes the answer; the passages the tools returned are the passages of the answer, labelled as they were
+         * returned. The text arrives as one piece: a model that uses tools is not streamed.
+         */
+        private void research(GroundingMode mode) {
+            if (!resolution.usable()) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SCOPE_UNUSABLE", resolution.problem() == null
+                        ? "The scope cannot be used" : resolution.problem().message());
+            }
+            emit(new AnswerEvent.Status("RESEARCHING"));
+            ResearchTools tools = new ResearchTools(resolution, retriever, sectionService, retrieval,
+                    context("answer.research.search", null));
+            Map<String, Object> variables = new LinkedHashMap<>();
+            variables.put("boundary", "b" + UuidV7.generate().toString().replace("-", "").substring(20));
+            variables.put("question", question);
+            variables.put("grounding", prompts.get(mode.promptId()).body().strip());
+            variables.put("history", history);
+            variables.put("mode", mode.name());
+            variables.put("scope", IntentRouter.describe(resolution));
+            variables.put("maxRounds", RESEARCH_ROUNDS);
+            GenerationResult first = generation.withTools(new PromptCall(intent.promptId(), variables, model.override(),
+                    context("answer.generate", null)), tools.tools(), RESEARCH_ROUNDS);
+            generationCallId = first.callId();
+            List<AnswerComposer.Labelled> passages = tools.passages();
+            store.insertPassages(answerId, passages.stream()
+                    .map(p -> new ConversationStore.LabelledPassage(p.label(), p.passage())).toList());
+            MessageSnapshot.SearchQuery search = new MessageSnapshot.SearchQuery(question, question,
+                    MessageSnapshot.SearchQuery.Source.TYPED, tools.calls() + " tool calls, " + tools.refused()
+                            + " refused", null);
+            snapshot = snapshot.withSearch(search);
+            emit(new AnswerEvent.Passages(passages.stream().map(p -> PassageView.of(p.label(), p.passage())).toList(),
+                    report, search));
+            if (passages.isEmpty() && mode == GroundingMode.STRICT_LIBRARY) {
+                complete(AnswerComposer.nothingFound(report), List.of(), List.of(),
+                        withSupport(AnswerReport.SupportStatus.SKIPPED, 0, 0, false, 0, null), null);
+                return;
+            }
+            emit(new AnswerEvent.Status("GENERATING"));
+            written.append(first.text());
+            emit(new AnswerEvent.Delta(first.text()));
+            Map<String, Object> checkVariables = composer.variables(question, passages, history, mode, false);
+            finishGenerated(first, passages, checkVariables, mode);
+        }
+
+        /** Parses the generated text, runs the claim check in strict mode and completes the answer. */
+        private void finishGenerated(GenerationResult first, List<AnswerComposer.Labelled> passages,
+                Map<String, Object> variables, GroundingMode mode) {
             generationCallId = first.callId();
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
             ParsedAnswer answer = composer.parse(first.text(), byLabel.keySet(), mode);
@@ -430,7 +636,6 @@ public class AnswerService {
             }
             complete(answer, unsupported, passages, support, first);
         }
-
         /** The relevance filter ran and kept passages only to keep its minimum: none of them was judged relevant. */
         private boolean weakEvidence(RetrievalResult result) {
             return result.relevance() != null && result.relevance().applied() && !result.passages().isEmpty()

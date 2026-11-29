@@ -88,7 +88,7 @@ the gaps, the highlight rectangles, and the reader route.
   lines of the range (`PageFurniture.find`), and the excerpt and the anchor are made without them. Test: `CitationFurnitureIT`.
 - **Own generation.** When the book's active text generation is the citation's, its `charStart..charEnd` is used **after it
   was checked**: the text there, without furniture, must have the letters of the anchor's span. Citations made before
-  furniture was accounted for (Step 13) can hold a range shifted by a header's length; such a range is not trusted: the span
+  page furniture was accounted for can hold a range shifted by a header's length; such a range is not trusted: the span
   is found again through the anchor, and the corrected `charStart`, `charEnd`, PDF pages and printed pages are stored with
   the citation (status `RELOCATED`).
 - **Another generation.** When the book was extracted again, the span is looked for in the current text with the anchor

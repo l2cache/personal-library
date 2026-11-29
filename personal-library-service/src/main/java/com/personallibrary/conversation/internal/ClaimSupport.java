@@ -28,9 +28,16 @@ class ClaimSupport {
     static final String DECISION = "answer/claim-support";
     /** Most sentences put to the decision for one answer (two questions each). */
     static final int MAX_SENTENCES = 120;
-    /** Characters of passage text in the state: about 24,000 estimated tokens. */
-    static final int STATE_CHARS = 70_000;
-    static final int PASSAGE_CHARS = 4000;
+    /**
+     * Characters of passage text in the state: about 30,000 estimated tokens, which leaves room for the questions inside
+     * the vendor's request limit. With the default of ten passages the whole text the answer saw fits.
+     */
+    static final int STATE_CHARS = 90_000;
+    /**
+     * The longest passage text the check is given: exactly what the answer was given ({@link AnswerComposer#PASSAGE_PROMPT_CHARS}).
+     * A check that sees less than the answer saw would flag true claims from the part it was not given.
+     */
+    static final int PASSAGE_CHARS = AnswerComposer.PASSAGE_PROMPT_CHARS;
 
     /**
      * @param ran       the decision was asked
@@ -58,7 +65,10 @@ class ClaimSupport {
         List<StrictModeCheck.Item> items = new ArrayList<>();
         List<Map<String, Object>> sentences = new ArrayList<>();
         int beyondLimit = 0;
+        ParsedAnswer.AnswerSentence previous = null;
         for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
+            ParsedAnswer.AnswerSentence before = previous;
+            previous = s;
             if (s.generalKnowledge() || s.claim().isBlank() || !Sentences.hasLetters(s.claim())) {
                 continue;
             }
@@ -72,7 +82,8 @@ class ClaimSupport {
             StrictModeCheck.Item item = new StrictModeCheck.Item(s.index(), s.claim(), s.labels());
             items.add(item);
             sentences.add(Map.of("key", item.key(), "text", s.claim(),
-                    "cited", s.labels().isEmpty() ? "none" : String.join(", ", s.labels())));
+                    "cited", s.labels().isEmpty() ? "none" : String.join(", ", s.labels()),
+                    "context", sameLine(answer.text(), before, s)));
         }
         if (items.isEmpty()) {
             return new Result(true, 0, List.of(), beyondLimit, limitNote(beyondLimit), List.of());
@@ -81,6 +92,7 @@ class ClaimSupport {
         DecisionCall call = DecisionCall.of(DECISION,
                 Map.of("boundary", boundary, "passages", budget(passages), "sentences", sentences), context)
                 .withPriority(DecisionPriority.INTERACTIVE);
+        int shortened = shortened(passages);
         DecisionOutcome outcome;
         try {
             outcome = classification.decide(call);
@@ -96,13 +108,42 @@ class ClaimSupport {
             ParsedAnswer.AnswerSentence s = answer.sentences().get(flag.sentence());
             flagged.add(new UnsupportedClaim(s.text(), s.labels(), flag.reason(), flag.probability()));
         }
-        return new Result(true, items.size(), flagged, verdict.unchecked().size() + beyondLimit, limitNote(beyondLimit),
-                outcome.callIds());
+        return new Result(true, items.size(), flagged, verdict.unchecked().size() + beyondLimit,
+                note(beyondLimit, shortened), outcome.callIds());
     }
 
     private static String limitNote(int beyondLimit) {
         return beyondLimit == 0 ? null : beyondLimit + " sentences beyond the limit of " + MAX_SENTENCES
                 + " were not checked";
+    }
+
+    private static String note(int beyondLimit, int shortened) {
+        String limit = limitNote(beyondLimit);
+        String cut = shortened == 0 ? null : shortened + " passages were shortened for the check (too many passages for "
+                + "one request): a claim from the part that was cut can be flagged although the passage states it";
+        return limit == null ? cut : cut == null ? limit : limit + "; " + cut;
+    }
+
+    /**
+     * The sentence before {@code s} when it is in the same line (paragraph or list item): the check reads "the same
+     * call" or "this" in the light of it. "none" when {@code s} starts a line. The sentence is context only; it is not
+     * cited for {@code s}.
+     */
+    private static String sameLine(String text, ParsedAnswer.AnswerSentence before, ParsedAnswer.AnswerSentence s) {
+        if (before == null || before.claim().isBlank() || before.end() > s.start()
+                || text.substring(before.end(), s.start()).indexOf('\n') >= 0) {
+            return "none";
+        }
+        return Texts.cut(before.claim(), 400);
+    }
+
+    /** How many passages the budget cuts shorter than the answer saw them. */
+    private static int shortened(List<Map<String, Object>> passages) {
+        if (passages.isEmpty()) {
+            return 0;
+        }
+        int each = Math.min(PASSAGE_CHARS, STATE_CHARS / passages.size());
+        return (int) passages.stream().filter(p -> String.valueOf(p.get("text")).length() > each).count();
     }
 
     /** The passages of the state, each cut so that together they stay within the state budget. */

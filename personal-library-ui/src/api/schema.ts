@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner's settings */
+        get: operations["get"];
+        /**
+         * Changes the owner's settings
+         * @description Replaces them: a blank language clears it. 400 LANGUAGE_INVALID.
+         */
+        put: operations["put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations/{id}/active-leaf": {
         parameters: {
             query?: never;
@@ -76,12 +97,12 @@ export interface paths {
          * How much of the book a citation may quote
          * @description FULL (the supporting passage), SHORT (at most 400 characters, the default) or NONE.
          */
-        get: operations["get"];
+        get: operations["get_1"];
         /**
          * Sets how much of the book a citation may quote
          * @description 404 BOOK_NOT_FOUND.
          */
-        put: operations["put"];
+        put: operations["put_1"];
         post?: never;
         delete?: never;
         options?: never;
@@ -455,7 +476,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_1"];
+        get: operations["get_2"];
         put?: never;
         post: operations["setMode"];
         delete?: never;
@@ -565,7 +586,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_2"];
+        get: operations["get_3"];
         put?: never;
         post?: never;
         /** Deletes the tag and removes it from every book */
@@ -590,7 +611,7 @@ export interface paths {
          * A conversation with every message of its tree
          * @description Oldest message first; each message has its citations and the passages it was given (without their text). 404 CONVERSATION_NOT_FOUND.
          */
-        get: operations["get_3"];
+        get: operations["get_4"];
         put?: never;
         post?: never;
         /**
@@ -611,7 +632,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_4"];
+        get: operations["get_5"];
         put?: never;
         post?: never;
         /** Deletes the collection; its books stay in the library */
@@ -632,7 +653,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_5"];
+        get: operations["get_6"];
         put?: never;
         post?: never;
         /** Deletes the category and its subcategories; the books stay in the library */
@@ -649,7 +670,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_6"];
+        get: operations["get_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -785,7 +806,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_7"];
+        get: operations["get_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -881,7 +902,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_8"];
+        get: operations["get_9"];
         put?: never;
         post?: never;
         delete?: never;
@@ -897,7 +918,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_9"];
+        get: operations["get_10"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1059,7 +1080,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_10"];
+        get: operations["get_11"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1092,6 +1113,9 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        UserSettings: {
+            language?: string | null;
+        };
         SelectPath: {
             /** Format: uuid */
             messageId: string;
@@ -1542,6 +1566,10 @@ export interface components {
             errorCode?: string | null;
             error?: string | null;
         };
+        IntentInputs: {
+            problem?: string | null;
+            language?: string | null;
+        };
         RegenerateBody: {
             settings?: components["schemas"]["RegenerateOverride"];
         };
@@ -1553,6 +1581,9 @@ export interface components {
             relevanceFilter?: boolean | null;
             /** @description Not allowed: another scope is another question */
             scope?: components["schemas"]["ScopeDocument"];
+            /** @enum {string|null} */
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            intentInputs?: components["schemas"]["IntentInputs"];
         };
         RelevancePatch: {
             enabled?: boolean | null;
@@ -1803,8 +1834,10 @@ export interface components {
             atRoot?: boolean | null;
             text: string;
             /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | null;
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
             settings?: components["schemas"]["ConversationSettings"];
+            intentInputs?: components["schemas"]["IntentInputs"];
+            auto?: boolean | null;
         };
         CollectionCreate: {
             name: string;
@@ -2250,7 +2283,7 @@ export interface components {
             /** @enum {string} */
             role: "USER" | "ASSISTANT";
             /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | null;
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
             intentSource?: string | null;
             content: string;
             unsupportedClaims: components["schemas"]["UnsupportedClaim"][];
@@ -2266,12 +2299,13 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             completedAt?: string | null;
+            intentInputs?: components["schemas"]["IntentInputs"];
         };
         MessageSnapshot: {
             /** Format: int32 */
             version: number;
             /** @enum {string} */
-            intent: "ANSWER" | "EXPLAIN";
+            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH";
             /** @enum {string} */
             grounding: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
             scope: components["schemas"]["ScopeSnapshot"];
@@ -2285,6 +2319,9 @@ export interface components {
             settings?: components["schemas"]["ConversationSettings"];
             /** Format: uuid */
             regeneratedFrom?: string | null;
+            intentSource?: string | null;
+            intentInputs?: components["schemas"]["IntentInputs"];
+            routing?: components["schemas"]["Routing"];
         };
         MessageView: {
             message: components["schemas"]["Message"];
@@ -2304,6 +2341,17 @@ export interface components {
                 [key: string]: unknown;
             };
             willAnswer?: string | null;
+        };
+        Routing: {
+            options: ("ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH")[];
+            /** @enum {string|null} */
+            chosen?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            /** Format: double */
+            probability?: number | null;
+            accepted: boolean;
+            problem?: string | null;
+            /** Format: uuid */
+            callId?: string | null;
         };
         ScopeSnapshot: {
             scope?: components["schemas"]["ScopeDocument"];
@@ -2334,7 +2382,7 @@ export interface components {
         };
         IntentModel: {
             /** @enum {string} */
-            intent: "ANSWER" | "EXPLAIN";
+            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH";
             vendor: string;
             model: string;
         };
@@ -2553,6 +2601,50 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+        };
+    };
+    put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+        };
+    };
     selectPath: {
         parameters: {
             query?: never;
@@ -2655,7 +2747,7 @@ export interface operations {
             };
         };
     };
-    get: {
+    get_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -2677,7 +2769,7 @@ export interface operations {
             };
         };
     };
-    put: {
+    put_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -3305,7 +3397,7 @@ export interface operations {
             };
         };
     };
-    get_1: {
+    get_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -3493,7 +3585,7 @@ export interface operations {
             };
         };
     };
-    get_2: {
+    get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -3561,7 +3653,7 @@ export interface operations {
             };
         };
     };
-    get_3: {
+    get_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -3629,7 +3721,7 @@ export interface operations {
             };
         };
     };
-    get_4: {
+    get_5: {
         parameters: {
             query?: never;
             header?: never;
@@ -3699,7 +3791,7 @@ export interface operations {
             };
         };
     };
-    get_5: {
+    get_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -3767,7 +3859,7 @@ export interface operations {
             };
         };
     };
-    get_6: {
+    get_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -3975,7 +4067,7 @@ export interface operations {
             };
         };
     };
-    get_7: {
+    get_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -4089,7 +4181,7 @@ export interface operations {
             };
         };
     };
-    get_8: {
+    get_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -4111,7 +4203,7 @@ export interface operations {
             };
         };
     };
-    get_9: {
+    get_10: {
         parameters: {
             query?: never;
             header?: never;
@@ -4320,7 +4412,7 @@ export interface operations {
             };
         };
     };
-    get_10: {
+    get_11: {
         parameters: {
             query?: never;
             header?: never;

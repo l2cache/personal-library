@@ -80,6 +80,9 @@ export type ConversationOrder = NonNullable<
 >
 export type ConversationList = components['schemas']['ConversationList']
 export type Intent = NonNullable<AskBody['intent']>
+export type IntentInputs = components['schemas']['IntentInputs']
+export type UserSettings = components['schemas']['UserSettings']
+export type Routing = NonNullable<MessageSnapshot['routing']>
 export type Citation = components['schemas']['Citation']
 export type CitationGap = Citation['gaps'][number]
 export type CitationHighlight = NonNullable<Citation['highlight']>
@@ -482,6 +485,9 @@ export const api = {
   deleteConversation: (id: string) => sendNoContent('DELETE', `/api/conversations/${id}`),
   /** What a conversation does when its settings leave something out: the default model of each intent, the relevance filter of each mode. */
   conversationDefaults: () => getJson<ConversationDefaults>('/api/conversation-defaults'),
+  /** The owner's settings (the language explanations are written in). */
+  userSettings: () => getJson<UserSettings>('/api/settings'),
+  updateUserSettings: (settings: UserSettings) => sendJson<UserSettings>('PUT', '/api/settings', settings),
   /** How much of a passage a citation of the book may quote. */
   excerptPolicy: (bookId: string) => getJson<{ policy: ExcerptPolicy }>(`/api/books/${bookId}/excerpt-policy`),
   setExcerptPolicy: (bookId: string, policy: ExcerptPolicy) =>

@@ -1,5 +1,7 @@
 package com.personallibrary.retrieval;
 
+import java.util.List;
+
 import com.personallibrary.model.CallContext;
 
 /**
@@ -43,4 +45,22 @@ public interface PassageRetriever {
      * re-resolves); a resolution that is not usable gives {@code SCOPE_UNUSABLE}.
      */
     RetrievalResult retrieve(String query, ScopeResolution resolution, RetrievalSettings settings, CallContext context);
+
+    /**
+     * The passages of these chunks with their citation data, in reading order, as far as they lie inside the resolved scope:
+     * a chunk of another book or outside a section span is not returned, whatever the ids say. No search, no model call.
+     *
+     * @throws ApiException {@code SCOPE_UNUSABLE}
+     */
+    List<FoundPassage> readChunks(ScopeResolution resolution, List<java.util.UUID> chunkIds);
+
+    /**
+     * The passages of one part of one book in reading order: the chunks whose own text starts in {@code [charStart,
+     * charEnd)} of the book text, inside the resolved scope ({@code offset} chunks skipped, at most {@code limit}). Empty
+     * when the book is not in the scope or the part lies outside a section span.
+     *
+     * @throws ApiException {@code SCOPE_UNUSABLE}
+     */
+    List<FoundPassage> readSpan(ScopeResolution resolution, java.util.UUID bookId, long charStart, long charEnd,
+            int offset, int limit);
 }

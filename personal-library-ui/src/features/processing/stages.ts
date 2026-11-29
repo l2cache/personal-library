@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   CHUNK: 'Passages',
   EMBED: 'Embeddings',
   CLASSIFY: 'Tags and categories',
+  SUMMARIZE: 'Summaries',
 }
 
 export function stageLabel(stage: string): string {

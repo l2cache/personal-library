@@ -5,7 +5,7 @@ The screens that show what the model layer did and how it is configured.
 ## Code locations
 
 - `src/features/system/` - `LlmCallList`, `LlmCallDetailPage`, `DecisionAnswers`, `useLlmCalls`, `routes.tsx`.
-- `src/features/settings/` - `SettingsPage`, `ModelsPanel`, `PromptRegistry`, `useModels`, `routes.tsx`.
+- `src/features/settings/` - `SettingsPage`, `ModelsPanel`, `PromptRegistry`, `LanguagePanel`, `useModels`, `useUserSettings`, `routes.tsx`.
 - Specs: `e2e/model-layer.spec.ts`; component tests next to the components.
 
 ## Screens

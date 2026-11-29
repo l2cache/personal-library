@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.personallibrary.conversation.Intent;
 import com.personallibrary.model.StubDecider;
 import com.personallibrary.model.StubResponder;
 
@@ -54,6 +55,92 @@ class AnswerStubs {
     @Bean
     StubResponder explainStubResponder() {
         return responder("answer/explain", true);
+    }
+
+    /** "Summary of <target>: according to ..." for the first two passages. */
+    @Bean
+    StubResponder summarizeStubResponder() {
+        return responder(Intent.SUMMARIZE.promptId(), v -> "In summary, according to ");
+    }
+
+    /** The explanation names the language it is written in, so that a test sees what the prompt was given. */
+    @Bean
+    StubResponder translateExplainStubResponder() {
+        return responder(Intent.TRANSLATE_EXPLAIN.promptId(),
+                v -> "[" + text(v.get("language")) + "] In plain words, according to ");
+    }
+
+    /** The answer names the problem it was given. */
+    @Bean
+    StubResponder applyStubResponder() {
+        return responder(Intent.APPLY.promptId(), v -> "For the problem \"" + firstWords(text(v.get("problem")), 6)
+                + "\", according to ");
+    }
+
+    /**
+     * {@code answer/research}: the stub plays the model with tools: it reads the outline of the books, searches for the
+     * question, reads the first section of the outline and answers with the first two passages the tools returned. {@code
+     * RESEARCHOUT} in the question also asks for a book and a section that are not in the scope; the tools refuse them,
+     * and the answer says how many of the three refused calls it saw.
+     */
+    @Bean
+    StubResponder researchStubResponder() {
+        return new StubResponder() {
+            @Override
+            public String promptId() {
+                return Intent.RESEARCH.promptId();
+            }
+
+            @Override
+            public String respond(Request request) {
+                String question = text(request.variables().get("question"));
+                Map<String, com.personallibrary.model.GenerationTool> tools = new LinkedHashMap<>();
+                request.tools().forEach(t -> tools.put(t.name(), t));
+                if (tools.isEmpty()) {
+                    return "No tools were offered.";
+                }
+                String outline = tools.get("get_outline").handler().apply("{}");
+                String refused = "";
+                if (question.contains("RESEARCHOUT")) {
+                    refused = tools.get("search_passages").handler().apply("{\"query\":\"x\",\"book\":\"B999\"}") + "\n"
+                            + tools.get("get_outline").handler().apply("{\"book\":\"B999\"}") + "\n"
+                            + tools.get("read_passage").handler().apply("{\"section\":\"S999\"}");
+                }
+                String found = tools.get("search_passages").handler().apply("{\"query\":" + quote(question) + "}");
+                String sections = outline.contains("B1") ? tools.get("get_outline").handler().apply("{\"book\":\"B1\"}")
+                        : outline;
+                Matcher section = Pattern.compile("\\b(S\\d+)\\b").matcher(sections);
+                String read = section.find() ? tools.get("read_passage").handler().apply("{\"section\":\""
+                        + section.group(1) + "\"}") : "";
+                List<String> sentences = new ArrayList<>();
+                Matcher passage = Pattern.compile("\\[(P\\d+)\\] ([^\\n]*)\\n([^\\n]*)").matcher(found + "\n" + read);
+                java.util.Set<String> cited = new java.util.LinkedHashSet<>();
+                while (passage.find() && cited.size() < 2) {
+                    if (cited.add(passage.group(1))) {
+                        sentences.add("Researching it, the books say: " + firstSentence(passage.group(3)) + " ["
+                                + passage.group(1) + "].");
+                    }
+                }
+                if (sentences.isEmpty()) {
+                    sentences.add("The selected sources do not address this question.");
+                }
+                if (question.contains("RESEARCHOUT")) {
+                    long rejected = refused.lines().filter(l -> l.startsWith("Error")).count();
+                    sentences.add("Requests outside the scope that were refused: " + rejected + " ["
+                            + (cited.isEmpty() ? "P1" : cited.iterator().next()) + "].");
+                }
+                return String.join(" ", sentences);
+            }
+        };
+    }
+
+    private static String quote(String text) {
+        return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\"";
+    }
+
+    private static String firstWords(String text, int words) {
+        String[] parts = text.strip().split("\\s+");
+        return String.join(" ", java.util.Arrays.copyOf(parts, Math.min(words, parts.length)));
     }
 
     @Bean
@@ -166,7 +253,7 @@ class AnswerStubs {
             public Map<String, Verdict> decide(Request request) {
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
-                    String sentence = lastFenced(question.text());
+                    String sentence = firstFenced(question.text());
                     if (sentence.contains("RECHECKFAIL")) {
                         throw new com.personallibrary.model.ModelException(
                                 org.springframework.http.HttpStatus.BAD_REQUEST, "MODEL_REQUEST_REJECTED",
@@ -193,7 +280,49 @@ class AnswerStubs {
         };
     }
 
+    /**
+     * {@code answer/route-intent}: the intent is chosen by words of the question: "summar" (SUMMARIZE), "translate"
+     * (TRANSLATE_EXPLAIN), "apply" or "my problem" (APPLY), "research" or "investigate" (RESEARCH), otherwise ANSWER; only
+     * among the options the scope allows. {@code ROUTELOW} gives the choice a confidence below the threshold, {@code
+     * ROUTEFAIL} makes the decision refuse.
+     */
+    @Bean
+    StubDecider routeIntentStubDecider() {
+        return new StubDecider() {
+            @Override
+            public String decisionId() {
+                return IntentRouter.DECISION;
+            }
+
+            @Override
+            public Map<String, Verdict> decide(Request request) {
+                String asked = lastFenced(request.state());
+                String lower = asked.toLowerCase(java.util.Locale.ROOT);
+                String wanted = lower.contains("summar") ? "SUMMARIZE" : lower.contains("translate") ? "TRANSLATE_EXPLAIN"
+                        : lower.contains("apply") || lower.contains("my problem") ? "APPLY"
+                        : lower.contains("research") || lower.contains("investigate") ? "RESEARCH" : "ANSWER";
+                Map<String, Verdict> verdicts = new LinkedHashMap<>();
+                for (Question question : request.questions()) {
+                    if (asked.contains("ROUTEFAIL")) {
+                        verdicts.put(question.key(), StubDecider.refuse("the stub refuses to route this question"));
+                        continue;
+                    }
+                    String option = question.options().contains(wanted) ? wanted : "ANSWER";
+                    verdicts.put(question.key(), StubDecider.choose(question.options(), option,
+                            asked.contains("ROUTELOW") ? 0.35 : 0.92));
+                }
+                return verdicts;
+            }
+        };
+    }
+
     private static StubResponder responder(String id, boolean explain) {
+        return responder(id, v -> explain ? "In plain words, according to " : "According to ");
+    }
+
+    /** @param lead what a sentence about a passage starts with, from the variables of the request */
+    private static StubResponder responder(String id,
+            java.util.function.Function<Map<String, Object>, String> lead) {
         return new StubResponder() {
             @Override
             public String promptId() {
@@ -202,7 +331,7 @@ class AnswerStubs {
 
             @Override
             public String respond(Request request) {
-                return answer(request.variables(), explain);
+                return answer(request.variables(), lead.apply(request.variables()));
             }
         };
     }
@@ -222,6 +351,10 @@ class AnswerStubs {
     }
 
     static String answer(Map<String, Object> variables, boolean explain) {
+        return answer(variables, explain ? "In plain words, according to " : "According to ");
+    }
+
+    static String answer(Map<String, Object> variables, String lead) {
         String question = text(variables.get("question"));
         String mode = text(variables.get("mode"));
         if (question.contains("GENFAIL") && "GENERAL".equals(mode)) {
@@ -244,7 +377,7 @@ class AnswerStubs {
             }
             for (int i = 0; i < Math.min(2, passages.size()); i++) {
                 Map<?, ?> passage = map(passages.get(i));
-                sentences.add((explain ? "In plain words, according to " : "According to ") + text(passage.get("title"))
+                sentences.add(lead + text(passage.get("title"))
                         + ", " + firstSentence(text(passage.get("text"))) + " [" + text(passage.get("label")) + "].");
             }
             if ("LIBRARY_FIRST".equals(mode)) {
@@ -289,6 +422,12 @@ class AnswerStubs {
             sentence = sentence.substring(0, 220).stripTrailing();
         }
         return sentence.replaceAll("[.!?]+$", "");
+    }
+
+    /** The first fenced block of a question: the sentence (a later block is the context it is read in). */
+    private static String firstFenced(String text) {
+        Matcher m = FENCED.matcher(text == null ? "" : text);
+        return m.find() ? m.group(2) : "";
     }
 
     private static String lastFenced(String text) {

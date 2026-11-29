@@ -85,7 +85,7 @@ cold exact scan of 60,000 chunks was measured at 5.7 s once, so the exact path i
 | whole library (90,000) | 372 ms / 431 ms | 55 ms / 19 ms |
 
 Full text with two common words over the library: 103 ms / 93 ms. Exact cost grows with the scope; the approximate path
-is faster from about 10 books on, so the exact threshold was 10,000 chunks (it was 60,000; Step 12 review: 3,000, see the scoped timings below), and the exact scan remains the
+is faster from about 10 books on, so the exact threshold is 3,000 chunks (see the scoped timings below), and the exact scan remains the
 fallback when the index under-fills.
 
 ## Timings per scope kind
@@ -93,7 +93,7 @@ fallback when the index under-fills.
 `ScopedSearchTimingIT` (tag `timing`; `.\gradlew.bat timingTest --tests "*ScopedSearchTimingIT"`, about 5 minutes, not
 part of `check`) measures scope resolution and the whole retriever (query embedding by the stub, hybrid legs,
 neighbours, citation data) on 60 books x 1,500 chunks (90,000 chunks, 1,024 dimensions, HNSW built), default settings,
-limit 10. Median of 15 runs, in ms, measured on an otherwise idle machine (Step 12 review fixes):
+limit 10. Median of 15 runs, in ms, measured on an otherwise idle machine:
 
 | Scope | resolve | retrieve |
 |---|---|---|
@@ -128,7 +128,7 @@ The exact scan costs about 6 microseconds a chunk and HNSW about the same up to 
 with the scope (518 ms at 45 books), because the any-word fallback counts the matches of each term in the scope; a
 small scope (up to 20,000 chunks) now counts all terms in one pass, a larger one still counts term by term. A library
 search is 668 ms of which almost all is that leg; a cheaper count (statistics, or counting only up to a cap in the
-index) is the next step if the owner finds the library scope slow.
+index) would make the library scope faster.
 
 Separately, resolving a 3,000-book library took 5 to 20 seconds before the review fixes: the readiness lookup compared
 every row with a text array that PostgreSQL parsed again for each row (`= ANY (CAST(:ids AS uuid[]))` in a sequential

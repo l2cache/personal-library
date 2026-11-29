@@ -91,6 +91,48 @@ class JdbcPassageSearch implements PassageSearch {
         return hybrid(scope, space(options), queryText, queryVector, options);
     }
 
+    @Override
+    public List<Passage> chunks(PassageScope scope, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return List.of();
+        }
+        Resolved resolved = resolve(scope, spaces.active());
+        if (resolved.books().isEmpty()) {
+            return List.of();
+        }
+        String ids = String.join(",", chunkIds.stream().map(UUID::toString).toList());
+        return read("c.id = ANY (SELECT unnest(CAST(string_to_array(:q_ids, ',') AS uuid[])))", resolved,
+                Map.of("q_ids", ids), "");
+    }
+
+    @Override
+    public List<Passage> span(PassageScope scope, UUID bookId, long charStart, long charEnd, int offset, int limit) {
+        Resolved resolved = resolve(scope, spaces.active());
+        if (!resolved.books().contains(bookId)) {
+            return List.of();
+        }
+        return read("c.book_id = :q_book AND c.core_start >= :q_start AND c.core_start < :q_end", resolved,
+                Map.of("q_book", bookId, "q_start", charStart, "q_end", charEnd),
+                " OFFSET " + Math.max(0, offset) + " LIMIT " + Math.max(1, limit));
+    }
+
+    /** The chunks that fit {@code condition} inside the resolved scope, in reading order. */
+    private List<Passage> read(String condition, Resolved resolved, Map<String, Object> params, String tail) {
+        String sql = "SELECT " + COLUMNS + " FROM chunk c JOIN chunk_set cs ON cs.book_id = c.book_id WHERE " + BOOKS
+                + " AND " + condition + " AND " + resolved.extra() + " ORDER BY c.book_id, c.ordinal" + tail;
+        return transaction.execute(tx -> {
+            var statement = jdbc.sql(sql).param("q_books", csv(resolved.books()));
+            for (var param : params.entrySet()) {
+                statement = statement.param(param.getKey(), param.getValue());
+            }
+            if (resolved.params().containsKey("scope_start")) {
+                statement = statement.param("scope_start", resolved.params().get("scope_start"))
+                        .param("scope_end", resolved.params().get("scope_end"));
+            }
+            return statement.query((rs, n) -> passage(rs, 0)).list();
+        });
+    }
+
     private List<Passage> hybrid(PassageScope scope, EmbeddingSpace space, String queryText, float[] vector,
             SearchOptions options) {
         List<Passage> vectorHits = vectorLeg(scope, space, vector, options.candidates(), options);

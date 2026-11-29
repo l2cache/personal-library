@@ -188,7 +188,7 @@ describe('ConversationPage: asking', () => {
     expect(created[0]!.settings).toMatchObject({ scope: { kind: 'BOOK', bookId: 'b1' }, grounding: 'STRICT_LIBRARY', relevanceFilter: true })
     expect(asked).toHaveLength(1)
     // the question is asked without settings of its own: the conversation was created with them
-    expect(asked[0]).toEqual({ text: 'How does an aggregate guard its boundary?', intent: 'ANSWER' })
+    expect(asked[0]).toEqual({ text: 'How does an aggregate guard its boundary?', auto: true })
   })
 
   it('shows the phase and provisional chips while the answer is written, and stops it on request', async () => {
@@ -318,7 +318,7 @@ describe('ConversationPage: the composer and the conversation settings', () => {
 
     await waitFor(() => expect(asked).toHaveLength(1))
     expect(patches).toEqual([])
-    expect(asked[0]).toEqual({ text: 'Next?', intent: 'ANSWER' })
+    expect(asked[0]).toEqual({ text: 'Next?', auto: true })
   })
 
   it('sends what the owner changed to the conversation first and then asks without settings of its own', async () => {
@@ -334,7 +334,7 @@ describe('ConversationPage: the composer and the conversation settings', () => {
     await waitFor(() => expect(asked).toHaveLength(1))
     expect(patches).toEqual([{ settings: { grounding: 'LIBRARY_FIRST', relevanceFilter: false } }])
     expect(order).toEqual(['patch', 'ask'])
-    expect(asked[0]).toEqual({ text: 'Next?', intent: 'ANSWER' })
+    expect(asked[0]).toEqual({ text: 'Next?', auto: true })
   })
 
   it('does not ask when the conversation could not be changed, and gives the question back', async () => {
@@ -383,7 +383,7 @@ describe('ConversationPage: the composer and the conversation settings', () => {
     expect(screen.getAllByTestId('answer')).toHaveLength(1)
   })
 
-  it('keeps the composer, with the answer style the owner chose, after the first question of a new conversation', async () => {
+  it('keeps the composer, with the intent the owner chose, after the first question of a new conversation', async () => {
     const user = userEvent.setup()
     server.use(
       http.post('/api/conversations', () => HttpResponse.json(conversation({ activeLeafId: null }), { status: 201 })),
@@ -393,13 +393,14 @@ describe('ConversationPage: the composer and the conversation settings', () => {
     renderConversation('new')
     await screen.findByRole('heading', { name: 'New conversation' })
 
-    await user.click(screen.getByText('Explain'))
+    await user.click(screen.getByTestId('intent-select'))
+    await user.click(await screen.findByRole('option', { name: 'Explain' }))
     await user.type(screen.getByTestId('composer-text'), 'Explain aggregates')
     await user.click(screen.getByTestId('composer-send'))
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/conversations/conv-1'))
     await screen.findByTestId('citation-chip')
 
-    expect(screen.getByRole('radio', { name: 'Explain' })).toBeChecked()
+    expect(screen.getByTestId('intent-select')).toHaveValue('Explain')
     expect(screen.getByTestId('composer-settings')).toBeInTheDocument()
   })
 

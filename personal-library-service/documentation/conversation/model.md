@@ -72,7 +72,8 @@ The columns of `message` are in `V116_2__conversations.sql`. Ids are UUIDv7, so 
 - The answers of one conversation are made one at a time: asking, regenerating and choosing another path lock the
   conversation row, and while any answer of the conversation is `STREAMING` they are refused with `ANSWER_IN_PROGRESS`
   (409), whatever the branch. The parent is read after the lock, so two questions never follow the same message.
-- `intent` is on the question; `intent_source` is `USER` (the only value written).
+- `intent`, `intent_source` (`USER` or `ROUTED`) and `intent_inputs` (jsonb) are on the question (how it was first asked) and on
+  each answer (the intent that version was made with); see [intents.md](intents.md).
 - `status`: `STREAMING` (being written), `COMPLETE`, `FAILED` (`error_code`, `error_message`, the text written so far is
   kept), `CANCELLED` (the reader went away). A message ends only from `STREAMING`: once it is `COMPLETE`, `FAILED` or
   `CANCELLED` nothing changes it. At startup `InterruptedAnswers` fails every message still `STREAMING` (`INTERRUPTED`).
@@ -101,6 +102,8 @@ Frozen when the question is asked; later changes of the conversation never alter
   override, normalised, with the relevance filter written out as a value): the input a regeneration starts from, and what
   the follow-ups of a regenerated answer are asked with. Null in answers stored before it was kept.
 - `regeneratedFrom`: the answer this one was made again from; null for an answer to a question as first asked.
+- `intentSource` (`USER` or `ROUTED`), `intentInputs` (the problem, the language used) and `routing` (how Auto chose the intent:
+  options, choice, probability, accepted, call id) for the intent *this answer* was made with ([intents.md](intents.md)).
 
 Capabilities are those of the requested catalog model, so "unsupported temperature recorded as ignored" holds under the
 stub profile as well (where the call itself is answered by the stub).
@@ -123,5 +126,5 @@ when a book is processed again. `GET /api/conversations/{id}` returns the passag
 | `PATCH /api/conversations/{id}` | rename (the title is then the owner's) and/or merge settings |
 | `DELETE /api/conversations/{id}` | removes messages, passages and citations (cascade); the links to its citations end with it |
 | `GET /api/conversation-defaults` | what a conversation falls back on |
-| `POST /api/conversations/{id}/messages` | asks; see [answering-and-grounding.md](answering-and-grounding.md) |
+| `POST /api/conversations/{id}/messages` | asks (`text`, `intent` or `auto: true`, `intentInputs`, `settings`); see [answering-and-grounding.md](answering-and-grounding.md) and [intents.md](intents.md) |
 | `GET /api/citations/{id}` | one citation ([citations.md](citations.md)) |

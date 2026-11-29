@@ -18,8 +18,10 @@ Requirement IDs (`R…`) are defined in the [traceability table](#requirement-tr
      cd personal-library-ui; npm ci; npm run check; npm test
      ```
      (`npm run check` = `tsc --noEmit` + ESLint + `api:check`.)
-   - Stack: `cd personal-library-application; docker compose up -d --build` → `http://localhost:8080` opens the
-     library; `docker compose ps` shows all services healthy.
+   - Stack: the developer runs the isolated end-to-end stack of the step (`pl.ps1 e2e -Instance s<NN>`, which builds the
+     images, waits until every service is healthy, runs the Playwright specs against the stub profile and tears the stack
+     down). The developer never starts, recreates or writes to the real stack on `http://localhost:8080`; the lead
+     deploys a reviewed step there (`up.ps1`, `recreate.ps1`).
 2. The app is runnable after the step (no half-wired UI; unfinished features are absent, not broken).
 3. Documentation updated per `.claude/rules/documentation.md`: implemented facts only, small topic files under
    `<part>/documentation/<area>/`, each listed in that part's `documentation/index.md` with a "read when" hint, relative

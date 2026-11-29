@@ -72,7 +72,7 @@ final class Sentences {
             if ((c == '.' || c == '!' || c == '?' || c == '…') && endsSentence(text, start, i)) {
                 Matcher m = TRAILING.matcher(text.substring(i + 1));
                 int end = i + 1 + (m.find() ? m.end() : 0);
-                if (end >= length || Character.isWhitespace(text.charAt(end))) {
+                if ((end >= length || Character.isWhitespace(text.charAt(end))) && !continuesAfterEllipsis(text, i, end)) {
                     spans.add(new Span(start, end));
                     start = -1;
                     i = end;
@@ -124,6 +124,28 @@ final class Sentences {
             e--;
         }
         return e;
+    }
+
+    /**
+     * An ellipsis ("...", "…") that stands for something left out inside the text ("build { ... } example",
+     * "f(a, ..., z)") does not end the sentence: what follows it does not start with a capital letter, a digit or a
+     * marker. An ellipsis before a capital letter ends a sentence as before.
+     */
+    private static boolean continuesAfterEllipsis(String text, int at, int end) {
+        boolean ellipsis = text.charAt(at) == '…' || (at > 0 && text.charAt(at - 1) == '.' && text.charAt(at) == '.');
+        if (!ellipsis) {
+            return false;
+        }
+        int next = end;
+        while (next < text.length() && (text.charAt(next) == ' ' || text.charAt(next) == '\t')) {
+            next++;
+        }
+        if (next >= text.length() || text.charAt(next) == '\n' || text.charAt(next) == '\r') {
+            return false;
+        }
+        char c = text.charAt(next);
+        return !(Character.isUpperCase(c) || Character.isDigit(c) || c == '[' || c == '*' || c == '<' || c == '"'
+                || c == '“' || c == '-' || c == '–' || c == '—');
     }
 
     /** A full stop after an abbreviation or a single letter inside a sentence does not end it. */

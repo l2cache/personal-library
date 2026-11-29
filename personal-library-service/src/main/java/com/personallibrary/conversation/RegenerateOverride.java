@@ -20,12 +20,22 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param retrieval       the retrieval settings that change, field by field
  * @param relevanceFilter turn the relevance filter on or off
  * @param scope           never allowed
+ * @param intent          another intent: the question is asked again with it (the intent was chosen by the owner then);
+ *                        left out, the answer keeps the intent it was made with, also when that was chosen from the question
+ * @param intentInputs    the inputs of that intent (the problem of an {@code APPLY}); left out with an intent that needs
+ *                        them, the inputs of the answer being made again stay
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record RegenerateOverride(@Schema(nullable = true) GroundingMode grounding,
         @Schema(nullable = true) ModelSelection model, @Schema(nullable = true) RetrievalPatch retrieval,
         @Schema(nullable = true) Boolean relevanceFilter,
-        @Schema(nullable = true, description = "Not allowed: another scope is another question") ScopeDocument scope) {
+        @Schema(nullable = true, description = "Not allowed: another scope is another question") ScopeDocument scope,
+        @Schema(nullable = true) Intent intent, @Schema(nullable = true) IntentInputs intentInputs) {
+
+    public RegenerateOverride(GroundingMode grounding, ModelSelection model, RetrievalPatch retrieval,
+            Boolean relevanceFilter, ScopeDocument scope) {
+        this(grounding, model, retrieval, relevanceFilter, scope, null, null);
+    }
 
     public static RegenerateOverride none() {
         return new RegenerateOverride(null, null, null, null, null);

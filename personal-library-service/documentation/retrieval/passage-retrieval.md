@@ -7,7 +7,11 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
 ## Code locations
 
 - Port `retrieval/PassageRetriever` (`retrieve(Request)`, `retrieve(query, ScopeResolution, settings, CallContext)`);
-  `RetrievalSettings`, `RetrievalResult`, `FoundPassage`, `RrfFusion`.
+  `RetrievalSettings`, `RetrievalResult`, `FoundPassage`, `RrfFusion`. Two reads without a search: `readChunks(resolution, chunkIds)`
+  (the passages of named chunks) and `readSpan(resolution, book, charStart, charEnd, offset, limit)` (the chunks of a part of a
+  book in reading order; characters 0-based, end exclusive). Both enforce the resolved scope (a chunk of another book or outside
+  a section span is not returned, whatever the ids say), return every chunk as its own passage with citation data, and give
+  `SCOPE_UNUSABLE` for a scope that cannot be used. They serve the summary and research intents ([../conversation/intents.md](../conversation/intents.md)).
 - `retrieval/internal`: `DefaultPassageRetriever`, `Diversifier`, `NeighbourExpander`, `PassageText`, `RelevanceFilter`,
   `PassageRelevanceStubDecider`. Decision file `prompts/answer/passage-relevance.md`.
 - `retrieval/web/SearchController`: `POST /api/search/passages`, `GET /api/search/defaults`.

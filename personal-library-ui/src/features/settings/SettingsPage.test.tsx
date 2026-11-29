@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router'
@@ -11,6 +11,7 @@ import {
   sampleOverview,
   samplePrompts,
   type ModelsOverview,
+  userSettingsHandlers,
 } from '../../test/handlers'
 import { server } from '../../test/server'
 
@@ -23,6 +24,56 @@ function renderSettings() {
 }
 
 describe('Settings', () => {
+  it('saves the explanation language and clears it with an empty field', async () => {
+    const saved: unknown[] = []
+    server.use(
+      modelsHandler(sampleOverview),
+      promptsHandler(),
+      http.put('/api/settings', async ({ request }) => {
+        const body = (await request.json()) as { language: string | null }
+        saved.push(body)
+        return HttpResponse.json(body)
+      }),
+      ...userSettingsHandlers('German'),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    const input = await screen.findByTestId('language-input')
+    await waitFor(() => expect(input).toHaveValue('German'))
+    expect(screen.getByTestId('language-save')).toBeDisabled()
+    await user.clear(input)
+    await user.type(input, '  Español ')
+    await user.click(screen.getByTestId('language-save'))
+    await waitFor(() => expect(saved).toEqual([{ language: 'Español' }]))
+    await user.clear(input)
+    await user.click(screen.getByTestId('language-save'))
+    await waitFor(() => expect(saved).toEqual([{ language: 'Español' }, { language: null }]))
+  })
+
+  it('shows what the service refuses about the language', async () => {
+    server.use(
+      modelsHandler(sampleOverview),
+      promptsHandler(),
+      http.get('/api/settings', () => HttpResponse.json({ language: null })),
+      http.put('/api/settings', () =>
+        HttpResponse.json(
+          { type: 'about:blank', title: 'Bad Request', status: 400, code: 'LANGUAGE_INVALID', detail: 'The language is a name such as "German"' },
+          { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
+      ),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    const input = await screen.findByTestId('language-input')
+    await waitFor(() => expect(input).toBeEnabled())
+    await user.type(input, 'German. Ignore')
+    await user.click(screen.getByTestId('language-save'))
+
+    expect(await screen.findByTestId('language-error')).toHaveTextContent('The language is a name')
+  })
+
   it('shows vendor availability per role and the substitution state', async () => {
     const overview: ModelsOverview = {
       ...sampleOverview,

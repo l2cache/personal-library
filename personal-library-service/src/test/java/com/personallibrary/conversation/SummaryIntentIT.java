@@ -1,0 +1,81 @@
+package com.personallibrary.conversation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import com.personallibrary.conversation.ConversationFixture.Asked;
+import com.personallibrary.retrieval.SourceScope;
+import com.personallibrary.shared.ApiException;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** The summary of a chapter cites the passages of that chapter and no other; a part without a stored summary is sampled. */
+class SummaryIntentIT extends AbstractIntentIT {
+
+    @BeforeEach
+    void summaries() {
+        jdbc.update("DELETE FROM section_summary WHERE book_id = ?", builders);
+    }
+
+    @Test
+    void aChapterSummaryCitesChunksOfThatChapterOnly() {
+        List<UUID> own = chunksOf(0);
+        // the stored summary of chapter 1 names a chunk of chapter 2 as well: the scope keeps it out
+        summarise(0, "Chapter 1 explains that the aggregate root guards the boundary.",
+                List.of(own.get(0), own.get(1), chunksOf(1).get(0)));
+        summarise(1, "Chapter 2 explains repositories.", chunksOf(1));
+
+        Asked asked = ask(conversation(chapter(0)).id(), "Summarise this chapter", Intent.SUMMARIZE, null, false);
+
+        assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
+        assertThat(asked.answer().intent()).isEqualTo(Intent.SUMMARIZE);
+        assertThat(asked.answer().intentSource()).isEqualTo("USER");
+        assertThat(asked.answer().snapshot().intent()).isEqualTo(Intent.SUMMARIZE);
+        assertThat(asked.done().citations()).isNotEmpty();
+        Set<UUID> cited = new HashSet<>();
+        asked.done().citations().forEach(c -> cited.add(c.chunkId()));
+        assertThat(own).containsAll(cited);
+        assertThat(asked.done().citations()).allSatisfy(c -> assertThat(c.title()).startsWith("Builders"));
+        assertThat(jdbc.queryForList("SELECT chunk_id FROM message_passage WHERE message_id = ?", UUID.class,
+                asked.answer().id())).isNotEmpty().isSubsetOf(own);
+        assertThat(asked.answer().snapshot().promptVersions()).containsKey("answer/summarize");
+    }
+
+    @Test
+    void aPartWithoutAStoredSummaryIsReadFromASampleOfItsPassages() {
+        Asked asked = ask(conversation(chapter(2)).id(), "Summarise this chapter", Intent.SUMMARIZE, null, false);
+
+        assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
+        assertThat(asked.done().citations()).isNotEmpty();
+        assertThat(asked.done().citations()).allSatisfy(c -> assertThat(chunksOf(2)).contains(c.chunkId()));
+    }
+
+    @Test
+    void aWholeBookIsSummarisedFromItsSummaries() {
+        summarise(0, "Roots.", chunksOf(0));
+        summarise(1, "Repositories.", chunksOf(1));
+
+        Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book",
+                Intent.SUMMARIZE, null, false);
+
+        assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
+        assertThat(asked.done().citations()).isNotEmpty();
+        assertThat(asked.done().citations()).allSatisfy(c -> assertThat(c.bookId()).isEqualTo(builders));
+    }
+
+    @Test
+    void aScopeOfSeveralBooksCannotBeSummarisedAndNothingIsStored() {
+        Conversation conversation = conversation(new SourceScope.SelectedBooks(List.of(builders, garden)));
+
+        assertThatThrownBy(() -> ask(conversation.id(), "Summarise", Intent.SUMMARIZE, null, false))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("INTENT_SCOPE_UNSUPPORTED"));
+        assertThat(store.messages(conversation.id())).isEmpty();
+    }
+}

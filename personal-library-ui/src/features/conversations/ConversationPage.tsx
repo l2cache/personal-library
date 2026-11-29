@@ -22,6 +22,8 @@ import {
   capabilitiesOf,
   composerFromSettings,
   initialComposer,
+  intentRequest,
+  modelIntent,
   settingsChanges,
   type ComposerState,
 } from './composerSettings'
@@ -162,12 +164,12 @@ export function ConversationPage() {
         setAdopted(target)
       } else if (!isNew && branchBase) {
         // this branch has settings of its own: what the owner changed in the composer is for this question only
-        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, state.intent)
+        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, modelIntent(state.intent))
         const changes = settingsChanges(branchBase.settings, settings, capsOf, defaults)
         if (changes.length > 0) ownSettings = Object.assign({}, ...changes) as ConversationSettings
       } else {
         const current = isNew ? createdSettings.current : detail.data?.conversation.settings
-        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, state.intent)
+        const capsOf = (key: string) => capabilitiesOf(models.data ?? [], key, defaults, modelIntent(state.intent))
         const changes = current ? settingsChanges(current, settings, capsOf, defaults) : []
         for (const change of changes) await api.updateConversation(target, { settings: change })
         if (changes.length > 0) {
@@ -194,7 +196,7 @@ export function ConversationPage() {
           : {}
         await askStream(
           target as string,
-          { text, intent: state.intent, ...where, ...(ownSettings ? { settings: ownSettings } : {}) },
+          { text, ...intentRequest(state), ...where, ...(ownSettings ? { settings: ownSettings } : {}) },
           onFrame,
           controller.signal,
         )
@@ -494,7 +496,7 @@ function Messages({
         }
         return entry.message.role === 'USER' ? (
           <Stack key={entry.message.id} gap={2} align="flex-end" data-testid="question-block">
-            <QuestionBubble text={entry.message.content} intent={entry.message.intent} />
+            <QuestionBubble text={entry.message.content} intent={entry.message.intent} source={entry.message.intentSource} />
             <Group gap="xs">
               <BranchSwitcher index={index} count={count} onSelect={pick} disabled={busy} label="questions" />
               <Button
@@ -522,6 +524,17 @@ function Messages({
               >
                 Regenerate…
               </Button>
+              {entry.message.intentSource === 'ROUTED' && (
+                <Button
+                  variant="subtle"
+                  size="compact-xs"
+                  disabled={busy}
+                  onClick={() => onRegenerate(entry)}
+                  data-testid="reask-intent"
+                >
+                  Ask with another intent…
+                </Button>
+              )}
               <Button
                 variant="subtle"
                 size="compact-xs"

@@ -23,6 +23,7 @@ repository `CLAUDE.md`.
 | [processing/highlight.md](processing/highlight.md) | Computing rectangles for a character range of the text (glyph positions, crop box, rotation, page breaks); `GET /api/books/{id}/highlight` |
 | [processing/printed-pages.md](processing/printed-pages.md) | Changing how printed page labels are decided or inferred from headers and footers; `GET /api/books/{id}/pages` sources |
 | [processing/toc-location.md](processing/toc-location.md) | Changing how the table-of-contents pages are located (user pages, outline, scoring) |
+| [knowledge/summaries.md](knowledge/summaries.md) | Changing the SUMMARIZE stage: what is summarised, batch waves, reuse by input hash, `section_summary`, `SectionSummaries` |
 | [processing/classify-stage.md](processing/classify-stage.md) | Changing the CLASSIFY stage: candidate tag generation, the tag, category and subcategory decisions and thresholds, category suggestions, the enrichment flag, re-classification |
 | [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, the degraded-stage outcome, or reading the sections of a book (`SectionService`); `GET /api/books/{id}/sections` |
 | [processing/chunking.md](processing/chunking.md) | Changing how the text is cut into chunks (sizes, kinds, overlap), the `chunk` tables, or how chunks are replaced when the text or the tree changes |
@@ -33,6 +34,7 @@ repository `CLAUDE.md`.
 | [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
 | [conversation/history.md](conversation/history.md) | Reopening a conversation, the active path, branches, regenerating an answer, the one-answer-at-a-time rule, the conversation list (search, order), titles |
 | [conversation/answering-and-grounding.md](conversation/answering-and-grounding.md) | Asking a question: flow, grounding modes, relevance filter, strict-mode claim check and repair, SSE events, stub answers |
+| [conversation/intents.md](conversation/intents.md) | Intents (answer, explain, summarize, translate and explain, apply, research), Auto routing, how an intent is stored per message, asking again with another intent, adding an intent |
 | [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, supporting span, excerpt policy, reader link, highlight rectangles and their backfill, relocation through the anchor, durability |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |

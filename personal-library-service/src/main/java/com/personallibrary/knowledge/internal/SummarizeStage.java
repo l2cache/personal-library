@@ -1,0 +1,595 @@
+package com.personallibrary.knowledge.internal;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.personallibrary.catalog.Author;
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.knowledge.SectionSummaries;
+import com.personallibrary.model.BatchGateway;
+import com.personallibrary.model.CallContext;
+import com.personallibrary.model.GenerationGateway;
+import com.personallibrary.model.GenerationResult;
+import com.personallibrary.model.ModelException;
+import com.personallibrary.model.PromptCall;
+import com.personallibrary.model.PromptRepository;
+import com.personallibrary.processing.BookIndex;
+import com.personallibrary.processing.BookIndex.ChunkText;
+import com.personallibrary.processing.SectionService;
+import com.personallibrary.processing.SectionTree;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageFatalException;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageMemo;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.processing.StageWaitingException;
+import com.personallibrary.shared.BookId;
+import com.personallibrary.shared.UuidV7;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * {@code SUMMARIZE}: a summary of every leaf section with enough text, of every chapter that has subsections, and of the
+ * book, each with the chunks it rests on ({@link SummaryPlan} says what is a unit).
+ *
+ * <ol>
+ *   <li>Leaf units from their chunks ({@value #SECTION}); a section longer than {@link SummaryRules#LEAF_INPUT_CHARS} is
+ *       sampled evenly and the row says how much of it the model saw.</li>
+ *   <li>Chapter units from the summaries of their leaf units and the text of the sections in between
+ *       ({@value #SECTION}).</li>
+ *   <li>The book from the summaries of the top units ({@value #BOOK}).</li>
+ * </ol>
+ *
+ * A summary is stored with a hash of everything its call was given (prompt version, titles, the hashes of the chunk
+ * texts or of the summaries below), so a run that repeats, or runs after the chunks were made again without a change of
+ * text, asks no model; a changed section asks again for that section and the chapter and book above it only. In
+ * {@code BATCH} mode the leaf units go into one vendor batch and the chapter units into the next; the book's summary is
+ * one call and runs online. The stage only enriches the book: it does not take part in its indexing status.
+ */
+@Component
+class SummarizeStage implements Stage {
+
+    static final StageKey KEY = SectionSummaries.STAGE;
+    static final String SECTION = "knowledge/summarize-section";
+    static final String BOOK = "knowledge/summarize-book";
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** What a run did, for the summary the owner reads. */
+    private static final class Run {
+        int calls;
+        int reused;
+        int sampled;
+    }
+
+    /** One summary to make: what to ask and how to read the answer. */
+    private record Work(Level level, SummaryPlan.Unit unit, String hash, PromptCall call,
+            Map<String, List<UUID>> supports, int given, int total) {
+        String key() {
+            return level + "|" + hash;
+        }
+    }
+
+    private enum Level { LEAF, CHAPTER, BOOK }
+
+    /** A stored summary, as far as the stage needs it. */
+    private record Row(UUID id, String level, UUID sectionId, String hash, List<UUID> supports, String summary,
+            Long generation) {
+    }
+
+    /** Everything the stage reads of the book once per run. */
+    private record Inputs(BookId bookId, String title, String authors, SectionTree tree, long generation,
+            Map<UUID, List<ChunkText>> chunks, SummaryPlan.Plan plan) {
+    }
+
+    private final SectionService sections;
+    private final BookIndex index;
+    private final BookService books;
+    private final GenerationGateway generation;
+    private final PromptRepository prompts;
+    private final JdbcClient jdbc;
+    private final JsonMapper json;
+
+    SummarizeStage(SectionService sections, BookIndex index, BookService books, GenerationGateway generation,
+            PromptRepository prompts, JdbcClient jdbc, JsonMapper json) {
+        this.sections = sections;
+        this.index = index;
+        this.books = books;
+        this.generation = generation;
+        this.prompts = prompts;
+        this.jdbc = jdbc;
+        this.json = json;
+    }
+
+    @Override
+    public StageKey key() {
+        return KEY;
+    }
+
+    @Override
+    public Set<StageKey> after() {
+        return Set.of(StageKey.CHUNK);
+    }
+
+    @Override
+    public int version() {
+        return SummaryRules.STAGE_VERSION;
+    }
+
+    @Override
+    public boolean enrichment() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresTextLayer() {
+        return true;
+    }
+
+    /** The summaries need the text and the chunks, not the embeddings; an owner decision on a batch does not hold them back. */
+    @Override
+    public boolean proceedsWhileOwnerDecides() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsBatch() {
+        return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------------- batch
+
+    /** The leaf units that have no summary yet; when there are none, the chapter units; the book's call stays online. */
+    @Override
+    public List<BatchGateway.Work> toBatchRequests(StageContext context) {
+        Inputs in = load(context.bookId());
+        if (in == null || in.plan().empty()) {
+            return List.of();
+        }
+        Map<String, Row> byHash = rowsByHash(in.bookId());
+        List<Work> missing = leafWork(in, byHash);
+        if (missing.isEmpty()) {
+            missing = chapterWork(in, byHash);
+        }
+        return missing.stream().<BatchGateway.Work>map(w -> new BatchGateway.GenerationWork(w.key(), w.call())).toList();
+    }
+
+    @Override
+    public void applyBatchResults(StageContext context, List<BatchGateway.Item> items) {
+        Inputs in = load(context.bookId());
+        if (in == null) {
+            return;
+        }
+        Map<String, Row> byHash = rowsByHash(in.bookId());
+        Map<String, Work> expected = new LinkedHashMap<>();
+        leafWork(in, byHash).forEach(w -> expected.put(w.key(), w));
+        chapterWork(in, byHash).forEach(w -> expected.put(w.key(), w));
+        for (BatchGateway.Item item : items) {
+            context.checkActive();
+            Work work = expected.get(item.key());
+            if (work == null || item.status() != BatchGateway.ItemStatus.SUCCEEDED || item.generation() == null
+                    || item.generation().structuredJson() == null) {
+                continue; // not answered, invalid, or asked for text that has changed since: the next round asks again
+            }
+            Parsed parsed = parse(item.generation().structuredJson(), work);
+            if (parsed != null) {
+                store(context, in, work, parsed, item.generation().callId(), item.model());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------- run
+
+    @Override
+    public StageOutcome runOnline(StageContext context) {
+        Inputs in = load(context.bookId());
+        if (in == null) {
+            return context.complete(t -> {
+                clear(t, context.bookId());
+                return StageOutcome.skipped("The book has no section tree for its current text");
+            });
+        }
+        if (in.plan().empty()) {
+            return context.complete(t -> {
+                clear(t, context.bookId());
+                return StageOutcome.skipped("No section has enough text to summarise");
+            });
+        }
+        Run run = new Run();
+        Set<UUID> used = new LinkedHashSet<>();
+        Map<String, Row> byHash = rowsByHash(in.bookId());
+        Map<UUID, Row> leafRows = new LinkedHashMap<>();
+        for (SummaryPlan.Unit unit : in.plan().leaves()) {
+            Work work = leafWork(in, unit);
+            Row row = ensure(context, in, work, byHash, run);
+            leafRows.put(unit.sectionId(), row);
+            used.add(row.id());
+        }
+        Map<UUID, Row> topRows = new LinkedHashMap<>();
+        in.plan().leaves().stream().filter(SummaryPlan.Unit::top)
+                .forEach(u -> topRows.put(u.sectionId(), leafRows.get(u.sectionId())));
+        for (SummaryPlan.Unit unit : in.plan().chapters()) {
+            Work work = chapterWork(in, unit, leafRows);
+            Row row = ensure(context, in, work, byHash, run);
+            used.add(row.id());
+            topRows.put(unit.sectionId(), row);
+        }
+        List<SummaryPlan.Unit> tops = in.plan().tops();
+        Work book = bookWork(in, tops, topRows);
+        Row bookRow = ensure(context, in, book, byHash, run);
+        used.add(bookRow.id());
+        int leaves = in.plan().leaves().size();
+        int chapters = in.plan().chapters().size();
+        String text = leaves + (leaves == 1 ? " section" : " sections") + ", " + chapters
+                + (chapters == 1 ? " chapter" : " chapters") + " and the book summarised; "
+                + (run.calls == 0 ? "no model call (summaries reused)" : run.calls + " model call"
+                        + (run.calls == 1 ? "" : "s") + ", " + run.reused + " summaries reused")
+                + (run.sampled > 0 ? "; " + run.sampled + " long sections were sampled" : "");
+        return context.complete(t -> {
+            t.update("DELETE FROM section_summary WHERE book_id = ? AND NOT (id = ANY (?))", ps -> {
+                ps.setObject(1, in.bookId().value());
+                ps.setArray(2, ps.getConnection().createArrayOf("uuid", used.toArray()));
+            });
+            return StageOutcome.done(text);
+        });
+    }
+
+    /** The row for this work: the stored one when its hash matches (bound to the unit as it is now), else a new call. */
+    private Row ensure(StageContext context, Inputs in, Work work, Map<String, Row> byHash, Run run) {
+        Row stored = byHash.get(work.hash());
+        if (stored != null) {
+            run.reused++;
+            bind(context, in, work, stored);
+            return stored;
+        }
+        if (context.mode() == com.personallibrary.catalog.IndexingMode.BATCH && work.level() != Level.BOOK) {
+            // A book in batch mode never asks for batchable work online on its own: the text changed after the request
+            // was made. The stage waits and the next round puts the new request into a batch.
+            throw new StageWaitingException("the book changed while its summaries were awaited; asking again in a"
+                    + " batch", null);
+        }
+        context.checkActive();
+        GenerationResult result = vendor(() -> generation.complete(work.call()));
+        run.calls++;
+        Parsed parsed = parse(result.structuredJson(), work);
+        if (parsed == null) {
+            throw new ModelException(org.springframework.http.HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
+                    "The model returned no summary for " + (work.unit() == null ? "the book" : work.unit().title()));
+        }
+        if (work.given() < work.total()) {
+            run.sampled++;
+        }
+        Row row = store(context, in, work, parsed, result.callId(), result.model().model());
+        byHash.put(work.hash(), row);
+        return row;
+    }
+
+    private void bind(StageContext context, Inputs in, Work work, Row stored) {
+        SummaryPlan.Unit u = work.unit();
+        if (stored.generation() != null && stored.generation() == in.generation()
+                && java.util.Objects.equals(stored.sectionId(), u == null ? null : u.sectionId())) {
+            return;
+        }
+        context.fenced(t -> t.update("""
+                UPDATE section_summary SET section_id = ?, ordinal = ?, title = ?, heading_path = ?, char_start = ?,
+                       char_end = ?, text_generation = ?, top = ?, level = ?
+                WHERE id = ? AND book_id = ?""", u == null ? null : u.sectionId(), u == null ? null : u.ordinal(),
+                u == null ? in.title() : u.title(), u == null ? in.title() : u.headingPath(),
+                u == null ? null : u.charStart(), u == null ? null : u.charEnd(), in.generation(),
+                u == null || u.top(), work.level().name(), stored.id(), in.bookId().value()));
+    }
+
+    // ---------------------------------------------------------------------------------------------------- inputs
+
+    /** The book's sections and chunks, null when the book has no section tree of its current text. */
+    private Inputs load(BookId bookId) {
+        Optional<SectionTree> tree = sections.tree(bookId);
+        Optional<Long> generation = index.chunkGeneration(bookId);
+        if (tree.isEmpty() || generation.isEmpty()) {
+            return null;
+        }
+        if (tree.get().textGeneration() != generation.get()) {
+            throw new StageWaitingException("the book's text is being processed again; the summaries wait for it", null);
+        }
+        BookService.BookView view = books.view(bookId);
+        Map<UUID, List<ChunkText>> chunks = new LinkedHashMap<>();
+        for (ChunkText c : index.chunksOfSections(bookId, tree.get().sections().stream().map(SectionTree.Section::id)
+                .toList())) {
+            chunks.computeIfAbsent(c.sectionId(), k -> new ArrayList<>()).add(c);
+        }
+        SummaryPlan.Plan plan = SummaryPlan.of(tree.get(), chunks.values().stream().flatMap(List::stream).toList());
+        String authors = String.join(", ", view.authors().stream().map(Author::displayName).toList());
+        return new Inputs(bookId, view.book().identification().title(), authors.isBlank() ? "unknown" : authors, tree.get(),
+                generation.get(), chunks, plan);
+    }
+
+    private Map<String, Row> rowsByHash(BookId bookId) {
+        Map<String, Row> byHash = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT id, level, section_id, input_hash, supporting_chunk_ids::text, summary, text_generation
+                FROM section_summary WHERE book_id = :id ORDER BY created_at""").param("id", bookId.value())
+                .query((rs, n) -> new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class),
+                        rs.getString(4), uuids(rs.getString(5)), rs.getString(6), rs.getLong(7))).list()
+                .forEach(r -> byHash.put(r.hash(), r));
+        return byHash;
+    }
+
+    private static List<UUID> uuids(String array) {
+        String inner = array.substring(1, array.length() - 1);
+        List<UUID> ids = new ArrayList<>();
+        if (!inner.isBlank()) {
+            for (String id : inner.split(",")) {
+                ids.add(UUID.fromString(id.strip()));
+            }
+        }
+        return ids;
+    }
+
+    private List<Work> leafWork(Inputs in, Map<String, Row> byHash) {
+        List<Work> missing = new ArrayList<>();
+        for (SummaryPlan.Unit unit : in.plan().leaves()) {
+            Work work = leafWork(in, unit);
+            if (!byHash.containsKey(work.hash())) {
+                missing.add(work);
+            }
+        }
+        return missing;
+    }
+
+    /** The chapters without a summary, when every leaf unit has one; otherwise none (the leaves come first). */
+    private List<Work> chapterWork(Inputs in, Map<String, Row> byHash) {
+        Map<UUID, Row> leafRows = new LinkedHashMap<>();
+        for (SummaryPlan.Unit unit : in.plan().leaves()) {
+            Row row = byHash.get(leafWork(in, unit).hash());
+            if (row == null) {
+                return List.of();
+            }
+            leafRows.put(unit.sectionId(), row);
+        }
+        List<Work> missing = new ArrayList<>();
+        for (SummaryPlan.Unit unit : in.plan().chapters()) {
+            Work work = chapterWork(in, unit, leafRows);
+            if (!byHash.containsKey(work.hash())) {
+                missing.add(work);
+            }
+        }
+        return missing;
+    }
+
+    private Work leafWork(Inputs in, SummaryPlan.Unit unit) {
+        List<ChunkText> all = chunksOf(in, unit.ownSections());
+        List<ChunkText> given = sample(all, SummaryRules.LEAF_INPUT_CHARS);
+        Map<String, List<UUID>> supports = new LinkedHashMap<>();
+        List<Map<String, Object>> chunkVars = chunkVariables(given, supports);
+        String hash = StageMemo.hash("LEAF", Integer.toString(SummaryRules.STAGE_VERSION), version(SECTION),
+                unit.title(), unit.headingPath(), hashes(given), Integer.toString(all.size()));
+        return new Work(Level.LEAF, unit, hash, sectionCall(in, unit, "leaf section", chunkVars, List.of(),
+                SummaryRules.LEAF_WORDS), supports, given.size(), all.size());
+    }
+
+    private Work chapterWork(Inputs in, SummaryPlan.Unit unit, Map<UUID, Row> leafRows) {
+        List<ChunkText> all = chunksOf(in, unit.ownSections());
+        List<ChunkText> given = sample(all, SummaryRules.CHAPTER_OWN_CHARS);
+        Map<String, List<UUID>> supports = new LinkedHashMap<>();
+        List<Map<String, Object>> chunkVars = chunkVariables(given, supports);
+        List<Row> below = unit.leafIds().stream().map(leafRows::get).filter(java.util.Objects::nonNull).toList();
+        List<Map<String, Object>> parts = new ArrayList<>();
+        int each = below.isEmpty() ? 0 : Math.min(SummaryRules.PART_CHARS,
+                Math.max(300, SummaryRules.PARTS_TOTAL_CHARS / below.size()));
+        for (int i = 0; i < below.size(); i++) {
+            Row row = below.get(i);
+            String label = "S" + (i + 1);
+            supports.put(label, row.supports().stream().limit(SummaryRules.SUPPORTS_PER_PART).toList());
+            Map<String, Object> part = new LinkedHashMap<>();
+            part.put("label", label);
+            part.put("title", titleOf(in, unit.leafIds().get(i)));
+            part.put("summary", cut(row.summary(), each));
+            parts.add(part);
+        }
+        String hash = StageMemo.hash("CHAPTER", Integer.toString(SummaryRules.STAGE_VERSION), version(SECTION),
+                unit.title(), unit.headingPath(), hashes(given), String.join(",", below.stream().map(Row::hash)
+                        .toList()));
+        return new Work(Level.CHAPTER, unit, hash, sectionCall(in, unit, "chapter", chunkVars, parts,
+                SummaryRules.CHAPTER_WORDS), supports, given.size(), all.size());
+    }
+
+    private Work bookWork(Inputs in, List<SummaryPlan.Unit> tops, Map<UUID, Row> topRows) {
+        Map<String, List<UUID>> supports = new LinkedHashMap<>();
+        List<Map<String, Object>> parts = new ArrayList<>();
+        List<String> hashes = new ArrayList<>();
+        int each = tops.isEmpty() ? 0 : Math.min(SummaryRules.BOOK_PART_CHARS,
+                Math.max(300, SummaryRules.BOOK_PARTS_TOTAL_CHARS / tops.size()));
+        for (int i = 0; i < tops.size(); i++) {
+            SummaryPlan.Unit unit = tops.get(i);
+            Row row = topRows.get(unit.sectionId());
+            String label = "S" + (i + 1);
+            supports.put(label, row.supports().stream().limit(SummaryRules.SUPPORTS_PER_PART).toList());
+            parts.add(Map.of("label", label, "title", unit.title(), "summary", cut(row.summary(), each)));
+            hashes.add(unit.title() + "=" + row.hash());
+        }
+        String hash = StageMemo.hash("BOOK", Integer.toString(SummaryRules.STAGE_VERSION), version(BOOK), in.title(),
+                in.authors(), String.join(",", hashes));
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("boundary", boundary(in.title() + parts));
+        variables.put("bookTitle", in.title());
+        variables.put("authors", in.authors());
+        variables.put("parts", parts);
+        variables.put("maxWords", SummaryRules.BOOK_WORDS);
+        return new Work(Level.BOOK, null, hash, PromptCall.of(BOOK, variables,
+                CallContext.of("SUMMARIZE_BOOK").forBook(in.bookId().value())), supports, 0, 0);
+    }
+
+    private PromptCall sectionCall(Inputs in, SummaryPlan.Unit unit, String level, List<Map<String, Object>> chunks,
+            List<Map<String, Object>> parts, int words) {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        variables.put("boundary", boundary(unit.title() + chunks + parts));
+        variables.put("bookTitle", in.title());
+        variables.put("authors", in.authors());
+        variables.put("sectionTitle", unit.title());
+        variables.put("headingPath", unit.headingPath());
+        variables.put("level", level);
+        variables.put("chunks", chunks);
+        variables.put("parts", parts);
+        variables.put("maxWords", words);
+        return PromptCall.of(SECTION, variables, CallContext.of("SUMMARIZE_SECTION").forBook(in.bookId().value()));
+    }
+
+    private List<ChunkText> chunksOf(Inputs in, List<UUID> sectionIds) {
+        List<ChunkText> all = new ArrayList<>();
+        for (UUID id : sectionIds) {
+            all.addAll(in.chunks().getOrDefault(id, List.of()));
+        }
+        all.sort(java.util.Comparator.comparingInt(ChunkText::ordinal));
+        return all;
+    }
+
+    /** At most {@code maxChars} of chunk text: all of it, or chunks evenly spread over the section. */
+    static List<ChunkText> sample(List<ChunkText> chunks, int maxChars) {
+        int total = chunks.stream().mapToInt(c -> c.text().length()).sum();
+        if (total <= maxChars || chunks.size() <= 1) {
+            return chunks;
+        }
+        int average = Math.max(1, total / chunks.size());
+        int take = Math.max(1, Math.min(chunks.size(), maxChars / average));
+        List<ChunkText> picked = new ArrayList<>();
+        for (int i = 0; i < take; i++) {
+            picked.add(chunks.get((int) ((long) i * chunks.size() / take)));
+        }
+        return picked;
+    }
+
+    private static List<Map<String, Object>> chunkVariables(List<ChunkText> chunks, Map<String, List<UUID>> supports) {
+        List<Map<String, Object>> variables = new ArrayList<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            String label = "C" + (i + 1);
+            supports.put(label, List.of(chunks.get(i).id()));
+            variables.add(Map.of("label", label, "text", chunks.get(i).text()));
+        }
+        return variables;
+    }
+
+    private static String hashes(List<ChunkText> chunks) {
+        return String.join(",", chunks.stream().map(ChunkText::textHash).toList());
+    }
+
+    private String titleOf(Inputs in, UUID sectionId) {
+        return in.tree().sections().stream().filter(s -> s.id().equals(sectionId)).map(SectionTree.Section::title)
+                .findFirst().orElse("");
+    }
+
+    private String version(String promptId) {
+        return Integer.toString(prompts.get(promptId).version());
+    }
+
+    private static String cut(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, Math.max(0, max - 1)).stripTrailing() + "…";
+    }
+
+    // ---------------------------------------------------------------------------------------------------- answers
+
+    /** @param supports the chunk ids the model named, resolved from its labels, at most {@link SummaryRules#MAX_SUPPORTS} */
+    private record Parsed(String summary, List<UUID> supports) {
+    }
+
+    /** The summary and the chunks it names; null when the model gave no summary. Labels it invented are dropped. */
+    private Parsed parse(String structuredJson, Work work) {
+        JsonNode node = json.readTree(structuredJson);
+        String summary = node.path("summary").asString("").strip();
+        if (summary.isEmpty()) {
+            return null;
+        }
+        List<UUID> supports = new ArrayList<>();
+        for (JsonNode label : node.path("supports")) {
+            for (UUID id : work.supports().getOrDefault(label.asString("").strip().toUpperCase(java.util.Locale.ROOT),
+                    List.of())) {
+                if (!supports.contains(id) && supports.size() < SummaryRules.MAX_SUPPORTS) {
+                    supports.add(id);
+                }
+            }
+        }
+        return new Parsed(summary.length() > SummaryRules.MAX_SUMMARY_CHARS ? cut(summary, SummaryRules.MAX_SUMMARY_CHARS) : summary,
+                supports);
+    }
+
+    private Row store(StageContext context, Inputs in, Work work, Parsed parsed, UUID callId, String model) {
+        UUID id = UuidV7.generate();
+        SummaryPlan.Unit u = work.unit();
+        Row row = new Row(id, work.level().name(), u == null ? null : u.sectionId(), work.hash(), parsed.supports(),
+                parsed.summary(), in.generation());
+        context.fenced(t -> {
+            write(t, in, work, row, callId, model);
+            return null;
+        });
+        return row;
+    }
+
+    private static void write(JdbcTemplate t, Inputs in, Work work, Row row, UUID callId, String model) {
+        SummaryPlan.Unit u = work.unit();
+        String conflict = u == null ? "ON CONFLICT (book_id) WHERE level = 'BOOK' "
+                : "ON CONFLICT (book_id, section_id) WHERE section_id IS NOT NULL ";
+        t.update("""
+                INSERT INTO section_summary (id, book_id, level, top, section_id, ordinal, title, heading_path,
+                    char_start, char_end, text_generation, summary, supporting_chunk_ids, chunks_given, chunks_total,
+                    input_hash, llm_call_id, model)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """ + conflict + """
+                 DO UPDATE SET id = EXCLUDED.id, level = EXCLUDED.level, top = EXCLUDED.top,
+                    ordinal = EXCLUDED.ordinal, title = EXCLUDED.title, heading_path = EXCLUDED.heading_path,
+                    char_start = EXCLUDED.char_start, char_end = EXCLUDED.char_end,
+                    text_generation = EXCLUDED.text_generation, summary = EXCLUDED.summary,
+                    supporting_chunk_ids = EXCLUDED.supporting_chunk_ids, chunks_given = EXCLUDED.chunks_given,
+                    chunks_total = EXCLUDED.chunks_total, input_hash = EXCLUDED.input_hash,
+                    llm_call_id = EXCLUDED.llm_call_id, model = EXCLUDED.model, created_at = now()""",
+                row.id(), in.bookId().value(), work.level().name(), u == null || u.top(), row.sectionId(),
+                u == null ? null : u.ordinal(), u == null ? in.title() : u.title(),
+                u == null ? in.title() : u.headingPath(), u == null ? null : u.charStart(),
+                u == null ? null : u.charEnd(), in.generation(), row.summary(),
+                row.supports().toArray(new UUID[0]), work.given(), work.total(), work.hash(), callId, model);
+    }
+
+    private static void clear(JdbcTemplate t, BookId bookId) {
+        t.update("DELETE FROM section_summary WHERE book_id = ?", bookId.value());
+    }
+
+    // ---------------------------------------------------------------------------------------------------- plumbing
+
+    private static String boundary(String text) {
+        while (true) {
+            byte[] bytes = new byte[12];
+            RANDOM.nextBytes(bytes);
+            String candidate = "data-" + HexFormat.of().formatHex(bytes);
+            if (text == null || !text.contains(candidate)) {
+                return candidate;
+            }
+        }
+    }
+
+    /** A rejected key fails the stage at once, a service that is down makes it wait, anything else is a failed attempt. */
+    private <T> T vendor(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (ModelException e) {
+            switch (e.code()) {
+                case "VENDOR_AUTH_FAILED" -> throw new StageFatalException("A model vendor rejected the API key while"
+                        + " summarising the book. Fix the key and press Retry.", e);
+                case "VENDOR_RATE_LIMITED", "MODEL_VENDOR_UNAVAILABLE", "MODEL_CALL_FAILED", "MODEL_CALL_TIMEOUT" ->
+                        throw new StageWaitingException("the model service is not answering (" + e.getMessage() + ")",
+                                e);
+                default -> throw e;
+            }
+        }
+    }
+}

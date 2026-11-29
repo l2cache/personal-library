@@ -20,4 +20,5 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/book-processing.md](features/book-processing.md) | Changing the Processing panel on the book page, its polling, the readiness badge texts or the stage display names |
 | [testing/e2e.md](testing/e2e.md) | Writing or running a Playwright spec; the e2e data conventions (unique data, specs that need an empty library) |
 | [structure.md](structure.md) | Adding a screen, route, API call or test; deciding where a file belongs |
-| [features/system-llm-calls.md](features/system-llm-calls.md) | Changing the model call log screens, the Settings page (models, test call, prompt registry) or their filters |
+| [features/settings.md](features/settings.md) | Changing the owner's settings on the Settings page (the explanation language) |
+| [features/system-llm-calls.md](features/system-llm-calls.md) | Changing the model call log screens, the models and prompt registry of the Settings page, or their filters |

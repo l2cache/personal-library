@@ -25,11 +25,22 @@ const draft = {
   modelKey: 'anthropic/claude-sonnet-5-5',
   effort: '',
   temperature: '' as number | '',
+  intent: 'ANSWER' as const,
+  problem: '',
+  language: '',
 }
 
 describe('regenerateSettings', () => {
   it('sends nothing for an unchanged dialog', () => {
     expect(regenerateSettings(before, draft, true, true)).toEqual({})
+  })
+
+  it('asks again with another intent, and with the problem an APPLY needs', () => {
+    expect(regenerateSettings(before, { ...draft, intent: 'EXPLAIN' }, true, true)).toEqual({ intent: 'EXPLAIN' })
+    expect(regenerateSettings(before, { ...draft, intent: 'APPLY', problem: ' My orders break ' }, true, true)).toEqual({
+      intent: 'APPLY',
+      intentInputs: { problem: 'My orders break' },
+    })
   })
 
   it('sends only the retrieval fields that changed: the service keeps the rest as the answer had it', () => {

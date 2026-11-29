@@ -14,6 +14,7 @@ import com.personallibrary.conversation.ClientDisconnectedException;
 import com.personallibrary.conversation.ConversationSettings;
 import com.personallibrary.conversation.RegenerateOverride;
 import com.personallibrary.conversation.Intent;
+import com.personallibrary.conversation.IntentInputs;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -43,7 +44,11 @@ class AnswerController {
      * @param parentId the answer the question follows; null: the conversation's active leaf. A question after an answer
      *                 that already has a follow-up is a new branch
      * @param atRoot   true: the question follows no message (another first question); not together with parentId
-     * @param intent   null: {@code ANSWER}; {@code EXPLAIN} answers in plain language
+     * @param intent   what the question asks for; null: {@code ANSWER} (unless {@code auto}); see {@code Intent}
+     * @param intentInputs what the intent needs besides the question: {@code problem} for {@code APPLY} (required),
+     *                 {@code language} for {@code TRANSLATE_EXPLAIN} (else the owner's setting)
+     * @param auto     true: the intent is chosen from the question (the answer reports which and how sure); {@code intent}
+     *                 is ignored
      * @param settings overrides the settings this question is asked with, for this question only (its snapshot records
      *                 them; the conversation keeps its own, which change through the update of the conversation). Those
      *                 are the conversation's, or, after an answer that was made again with other settings, that answer's:
@@ -52,7 +57,8 @@ class AnswerController {
      *                 has it), retrieval
      */
     public record AskBody(@Schema(nullable = true) UUID parentId, @Schema(nullable = true) Boolean atRoot, String text,
-            @Schema(nullable = true) Intent intent, @Schema(nullable = true) ConversationSettings settings) {
+            @Schema(nullable = true) Intent intent, @Schema(nullable = true) ConversationSettings settings,
+            @Schema(nullable = true) IntentInputs intentInputs, @Schema(nullable = true) Boolean auto) {
     }
 
     /**
@@ -111,7 +117,7 @@ class AnswerController {
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter ask(@PathVariable UUID id, @RequestBody AskBody body) {
         return stream(answers.start(new AnswerService.Ask(id, body.parentId(), Boolean.TRUE.equals(body.atRoot()),
-                body.text(), body.intent(), body.settings())));
+                body.text(), body.intent(), body.settings(), body.intentInputs(), Boolean.TRUE.equals(body.auto()))));
     }
 
     @Operation(summary = "Makes another answer to the question an answer belongs to, and streams it",

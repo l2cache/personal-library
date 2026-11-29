@@ -8,6 +8,7 @@ import type {
   ScopeDocument,
 } from '../../api/client'
 import { emptyScope } from '../search/scope'
+import { inputsOf, type ComposerIntent } from './intents'
 
 export type RelevanceChoice = 'default' | 'on' | 'off'
 
@@ -22,7 +23,12 @@ export interface ComposerState {
   /** null: the model's own; ignored (and not sent) when the model does not support it. */
   temperature: number | null
   relevance: RelevanceChoice
-  intent: Intent
+  /** What the question asks for: 'AUTO' lets the service choose from the question. */
+  intent: ComposerIntent
+  /** The problem of an 'APPLY' question. */
+  problem: string
+  /** The language of a 'TRANSLATE_EXPLAIN' question; '' leaves it to the owner's settings. */
+  language: string
 }
 
 export function initialComposer(scope: ScopeDocument = emptyScope('LIBRARY')): ComposerState {
@@ -33,8 +39,26 @@ export function initialComposer(scope: ScopeDocument = emptyScope('LIBRARY')): C
     effort: '',
     temperature: null,
     relevance: 'default',
-    intent: 'ANSWER',
+    intent: 'AUTO',
+    problem: '',
+    language: '',
   }
+}
+
+/** The intent whose model answers a question asked with this choice ('AUTO' starts with the model of a plain answer). */
+export function modelIntent(intent: ComposerIntent): Intent {
+  return intent === 'AUTO' ? 'ANSWER' : intent
+}
+
+/** The intent part of a question as the service takes it: the intent or `auto`, and the inputs the intent needs. */
+export function intentRequest(state: ComposerState): {
+  intent?: Intent
+  auto?: boolean
+  intentInputs?: ReturnType<typeof inputsOf>
+} {
+  if (state.intent === 'AUTO') return { auto: true }
+  const inputs = inputsOf(state.intent, state.problem, state.language)
+  return { intent: state.intent, ...(inputs ? { intentInputs: inputs } : {}) }
 }
 
 export const modelKey = (m: Pick<CatalogModel, 'vendor' | 'model'>) => `${m.vendor}/${m.model}`
@@ -49,7 +73,9 @@ export function composerFromSettings(settings: ConversationSettings, scopeFallba
     effort: model?.effort ? model.effort.toLowerCase() : '',
     temperature: model?.temperature ?? null,
     relevance: settings.relevanceFilter === true ? 'on' : settings.relevanceFilter === false ? 'off' : 'default',
-    intent: 'ANSWER',
+    intent: 'AUTO',
+    problem: '',
+    language: '',
   }
 }
 
@@ -85,7 +111,7 @@ export function toSettings(
   models: CatalogModel[],
   defaults?: ConversationDefaults,
 ): ConversationSettings {
-  const caps = capabilitiesOf(models, state.modelKey, defaults, state.intent)
+  const caps = capabilitiesOf(models, state.modelKey, defaults, modelIntent(state.intent))
   const model = {} as ModelSelection
   if (state.modelKey) {
     const [vendor, ...rest] = state.modelKey.split('/')

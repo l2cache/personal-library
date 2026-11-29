@@ -16,13 +16,17 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                     and prompt versions (assistant messages)
  * @param report       what the retrieval and the claim check reported (assistant messages)
  * @param errorCode    why the message is {@code FAILED} or {@code CANCELLED}
+ * @param intentInputs the intent-specific inputs the message was made with (the problem of an {@code APPLY}, the language
+ *                     of an explanation); null when the intent needs none
+ * @param intentInputs the intent-specific inputs the message was made with (the problem of an {@code APPLY}, the language
+ *                     of an explanation)
  */
 public record Message(UUID id, UUID conversationId, @Schema(nullable = true) UUID parentId, Role role,
         @Schema(nullable = true) Intent intent, @Schema(nullable = true) String intentSource, String content,
         List<UnsupportedClaim> unsupportedClaims, @Schema(nullable = true) MessageSnapshot snapshot,
         @Schema(nullable = true) AnswerReport report, Status status, @Schema(nullable = true) String errorCode,
         @Schema(nullable = true) String errorMessage, @Schema(nullable = true) UUID traceId, Instant createdAt,
-        @Schema(nullable = true) Instant completedAt) {
+        @Schema(nullable = true) Instant completedAt, @Schema(nullable = true) IntentInputs intentInputs) {
 
     public enum Role { USER, ASSISTANT }
 

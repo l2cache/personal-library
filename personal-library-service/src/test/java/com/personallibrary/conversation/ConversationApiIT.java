@@ -146,7 +146,7 @@ class ConversationApiIT extends AbstractIntegrationTest {
         assertThat(answer).isNotNull();
         assertThat(answer.get("vendor").asText()).isEqualTo("anthropic");
         assertThat(answer.get("model").asText()).isEqualTo("claude-sonnet-5-5");
-        assertThat(defaults.get("models")).hasSize(2);
+        assertThat(defaults.get("models")).hasSize(com.personallibrary.conversation.Intent.values().length);
         for (JsonNode grounding : defaults.get("groundings")) {
             assertThat(grounding.get("relevanceFilter").asBoolean())
                     .as(grounding.get("mode").asText()).isEqualTo(grounding.get("mode").asText().equals("STRICT_LIBRARY"));

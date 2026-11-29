@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "supports"],
+  "properties": {
+    "summary": { "type": "string" },
+    "supports": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

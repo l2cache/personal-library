@@ -32,7 +32,9 @@ three grounding modes, the claim check with its repair pass, and the events. `An
    refused is refused here, so an HTTP client gets an ordinary error and no stream. Settings that cannot be read are
    `CONVERSATION_SETTINGS_CORRUPT` (500); the override of a question is stored in that answer's snapshot only and never
    changes the conversation.
-2. `Pending.run` (worker thread): event `message`.
+2. `Pending.run` (worker thread): event `message`. A question asked in Auto is routed first (`status ROUTING`, see
+   [intents.md](intents.md)); a summary or a research takes its passages from the summaries or from tool calls instead of
+   steps 3 and 4.
 3. Search query: the first question of a path, and any question when `retrieval.rewriteQuery` is false, is searched as
    typed and costs no call. A follow-up (the path has earlier
    complete messages) gets `status CONDENSING` and one generation call, `answer/condense-question`, from the earlier
@@ -45,8 +47,8 @@ three grounding modes, the claim check with its repair pass, and the events. `An
    `booksWithoutEvidence` and relevance report of the result go into the answer's `AnswerReport`.
 5. Passages are labelled `P1`...`Pn` in retrieval order, stored (`message_passage`) and sent as event `passages` (without
    text) together with the search query.
-6. `status GENERATING`: the prompt `answer/answer` (intent `ANSWER`) or `answer/explain` (intent `EXPLAIN`) is streamed
-   through `GenerationGateway.stream`; every delta is an event `delta`. The prompt receives the question as typed, the
+6. `status GENERATING`: the prompt of the intent (`answer/answer` for `ANSWER`, `answer/explain` for `EXPLAIN`, and the
+   files of the other intents, see [intents.md](intents.md)) is streamed through `GenerationGateway.stream`; every delta is an event `delta`. The prompt receives the question as typed, the
    earlier turns and, when the relevance filter judged no passage relevant, the evidence warning (below).
 7. The text is read ([citations.md](citations.md)). Strict mode only: `status CHECKING`, the claim check, and when it flags
    sentences `status REPAIRING`, one repair call, `CHECKING` again.
@@ -147,18 +149,36 @@ as support, and to say what they establish and where the evidence ends.
    was made, and a reason. Status: `CHECKED`, `PARTIAL` (some sentences could not be checked: more than the limit, or no
    usable verdict), `UNAVAILABLE`, `SKIPPED` (nothing to check: no sources).
 
-### Why the first check used to flag about a third of the sentences
+### What the first check flagged, and why
 
-Read from the call log (`answer/claim-support` requests and answers of three real answers, first checks): 18 of 52 checked
-sentences were flagged, 16 as `UNCITED` and 2 as `UNSUPPORTED`. Of the 16 uncited sentences 14 stood in a bullet or paragraph
-whose other sentence carried the marker: the model wrote one label at the end of a run of sentences ("A. B. C [P4]"), the
-marker belongs to C only, and A and B were correctly seen as uncited. The other two were a remark on how the question was read
-(now caught by `NonClaims`) and a sentence of the model's own that connects two passages (rightly flagged). The two
-`UNSUPPORTED` ones were a claim that is not in the passage (probability 0.12) and a synthesis of two passages (0.63 against
-the 0.65 threshold); the thresholds and the decision wording were not the cause and are unchanged. After the repair pass, which
-puts a label after every sentence, nothing of the group kind remained. The fix is at the source: the strict grounding file,
-`answer/answer` and `answer/explain` (version 3) state that a label covers only the sentence it follows. A genuinely
-unsupported or uncited claim is still flagged.
+Read from the call log (the first checks of the owner's three latest answers: 9 of 21, 6 of 17 and 4 of 17 checked sentences
+flagged, 19 of 55; earlier answers 18 of 52 with the same pattern). Four causes were found; the thresholds and the decision
+wording were not among them and are unchanged.
+
+1. **A label after a run of sentences** ("A. B. C [P4]"): the marker belongs to C only, A and B are correctly seen as
+   uncited. This is the model's writing and the largest share of the earlier answers. The fix is at the source: the strict
+   grounding file, `answer/answer` and `answer/explain` (version 4) and every intent prompt state that a label covers only the
+   sentence it follows and give the example "write A [P4]. B [P4]., never A. B [P4].". A genuinely uncited claim is still
+   flagged.
+2. **The check was given less than the answer saw.** The answer is given each passage up to `AnswerComposer.PASSAGE_PROMPT_CHARS`
+   (6,000 characters); the check cut each to 4,000. A true claim from the last part of a long passage was therefore flagged
+   `UNSUPPORTED`, and stayed flagged after the repair pass (which cannot add support that the check does not see). These were
+   most of the flags that remained after repair. `ClaimSupport.PASSAGE_CHARS` is now the same constant, and the state budget
+   (`STATE_CHARS`, 90,000 characters, about 30,000 tokens) holds ten passages whole. When more passages than the budget holds
+   are given, each is cut to its share and `report.support.reason` says how many were shortened, so a flag that may come from
+   the cut is not presented as a finding about the book.
+3. **An ellipsis ended a sentence.** `Sentences.split` took "..." or "…" followed by a space as a sentence end, so a quoted
+   phrase such as "builder { ... } returns" became two fragments, each judged alone. An ellipsis followed by a character that
+   is not a capital, a digit or a marker no longer ends the sentence; one followed by a capital still does.
+4. **A sentence that refers to the one before it** ("The same call ...", "This is why ...") was judged alone. The decision
+   (`answer/claim-support` version 3) now also receives the previous sentence of the same paragraph or list item as context; it
+   states that the context is not cited for the sentence and does not support it.
+
+Tests: `ClaimCheckInputTest` (the real first draft of an answer from the call log is `fixtures/claim-check/builder-dsl-first-draft.md`;
+the passages are generated), `StrictModeRepairIT`, `NonClaimsTest`. After a deploy the figure to read is the share of
+answers whose `report.support.flagged` is non-zero on the first check (`report.support.repaired` true) and the flags left after
+repair (`message.unsupported_claims`), per answer, over the next dozen questions; `report.support.reason` names the shortened
+passages when there are any.
 
 ## Events (`POST /api/conversations/{id}/messages`, `text/event-stream`)
 
@@ -211,8 +231,7 @@ decision of `answer/claim-support` treats a sentence of at least four words as s
 
 ## How to add a grounding mode or an intent
 
-1. Intent: add the enum value in `Intent` (prompt id), the prompt file with the same variables as `answer/answer`, a
-   `StubResponder` bean for it (the contract test requires one), and the UI option.
+1. Intent: see "How to add an intent" in [intents.md](intents.md).
 2. Grounding mode: add the enum value with its prompt id, a grounding file and a stub responder for it, decide the
    claim-check and relevance defaults in `ConversationSettings.relevanceEnabled` and `AnswerService`.
 

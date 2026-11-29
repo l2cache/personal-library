@@ -1,6 +1,9 @@
 import { Button, Group, Modal, NumberInput, Radio, Select, Stack, Switch, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { Grounding, MessageSnapshot, RegenerateOverride, RetrievalPatch } from '../../api/client'
+import type { Grounding, Intent, MessageSnapshot, RegenerateOverride, RetrievalPatch } from '../../api/client'
+import { useUserSettings } from '../settings/useUserSettings'
+import { IntentSelector } from './IntentSelector'
+import { INTENTS, inputsOf, inputsReady } from './intents'
 import { useGenerationModels } from '../settings/useModels'
 import { GROUNDING_OPTIONS, capabilitiesOf, modelKey } from './composerSettings'
 import { MODE_LABEL } from './settingsDiff'
@@ -17,6 +20,9 @@ interface Draft {
   modelKey: string
   effort: string
   temperature: number | ''
+  intent: Intent
+  problem: string
+  language: string
 }
 
 function draftOf(snapshot: MessageSnapshot | null | undefined): Draft {
@@ -32,6 +38,9 @@ function draftOf(snapshot: MessageSnapshot | null | undefined): Draft {
     modelKey: m?.vendor && m.model ? `${m.vendor}/${m.model}` : '',
     effort: m?.effort ? m.effort.toLowerCase() : '',
     temperature: m?.temperature ?? '',
+    intent: snapshot?.intent ?? 'ANSWER',
+    problem: snapshot?.intentInputs?.problem ?? '',
+    language: snapshot?.intentInputs?.language ?? '',
   }
 }
 
@@ -56,6 +65,12 @@ export function regenerateSettings(
   if (draft.rewrite !== was.rewrite) r.rewriteQuery = draft.rewrite
   if (Object.keys(r).length > 0) settings.retrieval = r
   if (draft.grounding !== was.grounding) settings.grounding = draft.grounding
+  // another intent, or the same one asked with another problem or language: the question is asked again as the owner's choice
+  if (draft.intent !== was.intent || draft.problem.trim() !== was.problem || draft.language.trim() !== was.language) {
+    settings.intent = draft.intent
+    const inputs = inputsOf(draft.intent, draft.problem, draft.language)
+    if (inputs) settings.intentInputs = inputs
+  }
   const modelChanged =
     draft.modelKey !== was.modelKey ||
     (supportsEffort ? draft.effort : '') !== was.effort ||
@@ -96,7 +111,8 @@ export function RegenerateDialog({
   const models = useGenerationModels()
   const defaults = useConversationDefaults().data
   const catalog = models.data ?? []
-  const caps = capabilitiesOf(catalog, draft.modelKey, defaults, snapshot?.intent ?? 'ANSWER')
+  const caps = capabilitiesOf(catalog, draft.modelKey, defaults, draft.intent)
+  const settingsLanguage = useUserSettings().data?.language
   const patch = (change: Partial<Draft>) => setDraft((d) => ({ ...d, ...change }))
   const supportsEffort = caps?.supportsEffort ?? false
   const supportsTemperature = caps?.supportsTemperature ?? false
@@ -107,6 +123,18 @@ export function RegenerateDialog({
           The question is answered again with the settings below, starting from those of this answer. This answer is
           kept and the new one is shown next to it.
         </Text>
+        <IntentSelector
+          intent={draft.intent}
+          problem={draft.problem}
+          language={draft.language}
+          scopeKind={snapshot?.scope?.scope?.kind}
+          settingsLanguage={settingsLanguage}
+          include={INTENTS.map((i) => i.value).filter((v) => v !== 'AUTO')}
+          onIntent={(value) => patch({ intent: value as Intent })}
+          onProblem={(problem) => patch({ problem })}
+          onLanguage={(language) => patch({ language })}
+          testIdPrefix="regen-intent"
+        />
         <Group align="flex-start" gap="md">
           <NumberInput
             label="Passages (top K)"
@@ -218,6 +246,7 @@ export function RegenerateDialog({
             Cancel
           </Button>
           <Button
+            disabled={!inputsReady(draft.intent, draft.problem)}
             onClick={() => {
               onRegenerate(regenerateSettings(snapshot, draft, supportsEffort, supportsTemperature))
               onClose()

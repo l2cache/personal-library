@@ -54,7 +54,7 @@ The "Processing" panel of the book page and the readiness badge that follows pro
 
 ## Enrichment stages (CLASSIFY)
 
-- A stage with `enrichment: true` (CLASSIFY, shown as "Tags and categories") is not part of the book's `indexingStatus`
+- A stage with `enrichment: true` (CLASSIFY, shown as "Tags and categories", and SUMMARIZE, shown as "Summaries") is not part of the book's `indexingStatus`
   and does not hold up "Ready for questions"; the panel marks it "does not hold up questions".
 - Polling stops when the status is settled **and** no enrichment stage is `PENDING`, `RUNNING` or `AWAITING_BATCH`
   (30 s while all of them await a batch). Reason: the tags arrive after the book is ready.

@@ -12,15 +12,19 @@ import {
   Tooltip,
 } from '@mantine/core'
 import { useState, type FormEvent } from 'react'
-import type { ConversationSettings, Grounding, Intent } from '../../api/client'
+import type { ConversationSettings, Grounding } from '../../api/client'
 import { ScopePicker } from '../search/ScopePicker'
 import { isComplete } from '../search/scope'
 import { useGenerationModels } from '../settings/useModels'
 import { useConversationDefaults } from './useConversations'
+import { useUserSettings } from '../settings/useUserSettings'
+import { IntentSelector } from './IntentSelector'
+import { intentBlocked, inputsReady } from './intents'
 import {
   GROUNDING_OPTIONS,
   capabilitiesOf,
   defaultModelKey,
+  modelIntent,
   modelKey,
   relevanceDefault,
   toSettings,
@@ -29,7 +33,7 @@ import {
 } from './composerSettings'
 
 /**
- * The place where a question is written and its settings chosen: scope, grounding, intent (answer or explain), model,
+ * The place where a question is written and its settings chosen: scope, grounding, intent (Auto or one of the intents, with the input it needs), model,
  * effort, temperature and the relevance filter. The controls stand for the conversation's settings: `onSend` gets the
  * text, the choices and the settings they stand for; while an answer is written the send button is a stop button. The
  * text is cleared when it is sent; a refusal gives it back through `restore`.
@@ -58,11 +62,16 @@ export function Composer({
   const models = useGenerationModels()
   const defaults = useConversationDefaults().data
   const catalog = models.data ?? []
-  const caps = capabilitiesOf(catalog, state.modelKey, defaults, state.intent)
+  const caps = capabilitiesOf(catalog, state.modelKey, defaults, modelIntent(state.intent))
+  const settingsLanguage = useUserSettings().data?.language
   const patch = (change: Partial<ComposerState>) => setState((previous) => ({ ...previous, ...change }))
 
-  const ready = text.trim().length > 0 && isComplete(state.scope)
-  const defaultName = defaultModelKey(defaults, state.intent)
+  const ready =
+    text.trim().length > 0 &&
+    isComplete(state.scope) &&
+    inputsReady(state.intent, state.problem) &&
+    intentBlocked(state.intent, state.scope.kind) === null
+  const defaultName = defaultModelKey(defaults, modelIntent(state.intent))
 
   // a question that was refused is given back once per `restore.id` (state adjusted while rendering, not in an effect)
   const [restored, setRestored] = useState(0)
@@ -80,7 +89,7 @@ export function Composer({
 
   function chooseModel(key: string | null) {
     const next = key ?? ''
-    const entry = capabilitiesOf(catalog, next, defaults, state.intent)
+    const entry = capabilitiesOf(catalog, next, defaults, modelIntent(state.intent))
     patch({
       modelKey: next,
       // a level the new model does not offer is dropped instead of being sent to be moved
@@ -177,28 +186,20 @@ export function Composer({
                   Drops passages that do not bear on the question; on by default in strict grounding.
                 </Text>
               </Stack>
-              <Stack gap={4}>
-                <Text size="sm" fw={500}>
-                  Answer style
-                </Text>
-                <SegmentedControl
-                  size="xs"
-                  value={state.intent}
-                  onChange={(value) => patch({ intent: value as Intent })}
-                  data={[
-                    { value: 'ANSWER', label: 'Answer' },
-                    { value: 'EXPLAIN', label: 'Explain' },
-                  ]}
-                  data-testid="intent-toggle"
-                />
-                <Text size="xs" c="dimmed">
-                  Explain answers in plain language.
-                </Text>
-              </Stack>
             </Group>
           </Stack>
         </Collapse>
 
+        <IntentSelector
+          intent={state.intent}
+          problem={state.problem}
+          language={state.language}
+          scopeKind={state.scope.kind}
+          settingsLanguage={settingsLanguage}
+          onIntent={(intent) => patch({ intent })}
+          onProblem={(problem) => patch({ problem })}
+          onLanguage={(language) => patch({ language })}
+        />
         <Textarea
           aria-label="Your question"
           placeholder="Ask about your books"

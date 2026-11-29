@@ -101,6 +101,35 @@ class DefaultPassageRetriever implements PassageRetriever {
         return run(query, resolution, settings == null ? RetrievalSettings.defaults() : settings, context, 0);
     }
 
+    @Override
+    public List<FoundPassage> readChunks(ScopeResolution resolution, List<UUID> chunkIds) {
+        return described(search.chunks(scopeOf(resolution), chunkIds));
+    }
+
+    @Override
+    public List<FoundPassage> readSpan(ScopeResolution resolution, UUID bookId, long charStart, long charEnd, int offset,
+            int limit) {
+        return described(search.span(scopeOf(resolution), bookId, charStart, charEnd, offset, limit));
+    }
+
+    private static PassageScope scopeOf(ScopeResolution resolution) {
+        if (!resolution.usable()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SCOPE_UNUSABLE", resolution.problem() == null
+                    ? "The scope cannot be used" : resolution.problem().message());
+        }
+        return resolution.passageScope();
+    }
+
+    /** Every passage on its own (nothing is ranked or merged), with its citation data. */
+    private List<FoundPassage> described(List<Passage> found) {
+        List<NeighbourExpander.Group> groups = new ArrayList<>();
+        for (int i = 0; i < found.size(); i++) {
+            groups.add(new NeighbourExpander.Group(List.of(found.get(i)), found.get(i), i, 1));
+        }
+        return groups.isEmpty() ? List.of()
+                : describe(groups, new Legs(List.of(), Map.of(), Map.of(), 0, 0), Map.of());
+    }
+
     private static void checkQuery(String query) {
         if (query == null || query.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "QUERY_EMPTY", "The question is empty");

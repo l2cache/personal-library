@@ -2,14 +2,18 @@ import { Alert, Badge, Card, Group, Loader, Paper, Stack, Text } from '@mantine/
 import type {
   AnswerReport,
   Citation,
+  Intent,
+  IntentInputs,
   MessageSnapshot,
   MessageView,
   PassageView,
+  Routing,
   SearchQuery,
   UnsupportedClaim,
 } from '../../api/client'
 import { AnswerBody } from './AnswerBody'
 import { ReportAlerts, ReportDetails, SearchLine } from './ReportInfo'
+import { intentLabel } from './intents'
 import { PHASE_TEXT, type AnswerPhase, type StreamedAnswer } from './StreamedAnswer'
 
 /** What the card shows of an answer, whether it is stored or still arriving. */
@@ -25,6 +29,11 @@ export interface AnswerView {
   /** The query the passages were searched with (from the snapshot, or from the stream while the answer is written). */
   search: SearchQuery | null
   error: { code: string; message: string } | null
+  /** What the answer was made for: the intent, who chose it (USER or ROUTED), the inputs and how it was routed. */
+  intent: Intent | null
+  intentSource: string | null
+  intentInputs: IntentInputs | null
+  routing: Routing | null
 }
 
 export function viewOfMessage({ message, citations, passages }: MessageView): AnswerView {
@@ -39,21 +48,34 @@ export function viewOfMessage({ message, citations, passages }: MessageView): An
     snapshot: message.snapshot ?? null,
     search: message.snapshot?.search ?? null,
     error: message.errorCode ? { code: message.errorCode, message: message.errorMessage ?? '' } : null,
+    intent: message.intent ?? message.snapshot?.intent ?? null,
+    intentSource: message.intentSource ?? message.snapshot?.intentSource ?? null,
+    intentInputs: message.intentInputs ?? message.snapshot?.intentInputs ?? null,
+    routing: message.snapshot?.routing ?? null,
   }
 }
 
 export function viewOfStream(answer: StreamedAnswer): AnswerView {
-  return { ...answer, content: answer.text, snapshot: null }
+  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null }
 }
 
-export function QuestionBubble({ text, intent }: { text: string; intent?: string | null }) {
+export function QuestionBubble({
+  text,
+  intent,
+  source,
+}: {
+  text: string
+  intent?: string | null
+  source?: string | null
+}) {
   return (
     <Group justify="flex-end" data-testid="question">
       <Paper bg="var(--mantine-primary-color-light)" p="sm" radius="md" maw="80%">
         <Text style={{ whiteSpace: 'pre-wrap' }}>{text}</Text>
-        {intent === 'EXPLAIN' && (
-          <Text size="xs" c="dimmed">
-            Explain
+        {intent && intent !== 'ANSWER' && intent !== 'AUTO' && (
+          <Text size="xs" c="dimmed" data-testid="question-intent">
+            {intentLabel(intent)}
+            {source === 'ROUTED' ? ' (chosen from your question)' : ''}
           </Text>
         )}
       </Paper>
@@ -77,6 +99,7 @@ export function AnswerCard({ view }: { view: AnswerView }) {
             </Text>
           </Group>
         )}
+        <IntentLine view={view} />
         {view.content ? (
           <AnswerBody
             content={view.content}
@@ -132,5 +155,41 @@ export function AnswerCard({ view }: { view: AnswerView }) {
         {!streaming && <ReportDetails report={view.report} snapshot={view.snapshot} />}
       </Stack>
     </Card>
+  )
+}
+
+/**
+ * What the answer was made for. A routed intent says so, with how sure the choice was; a choice that was not sure enough
+ * (or could not be made) says that the question was answered directly instead.
+ */
+function IntentLine({ view }: { view: AnswerView }) {
+  if (view.state === 'streaming' || !view.intent) return null
+  const routing = view.routing
+  const percent = routing?.probability != null ? ` (${Math.round(routing.probability * 100)}%)` : ''
+  return (
+    <Group gap="xs" data-testid="answer-intent">
+      <Badge variant="light" tt="none" data-testid="intent-badge">
+        {intentLabel(view.intent)}
+      </Badge>
+      {view.intentSource === 'ROUTED' && (
+        <Text size="xs" c="dimmed" data-testid="intent-routed">
+          {routing && !routing.accepted
+            ? routing.chosen
+              ? `Chosen from your question: ${intentLabel(routing.chosen)}${percent} was not certain enough, so it was answered directly.`
+              : 'The kind of request could not be chosen, so the question was answered directly.'
+            : `Chosen from your question${percent}.`}
+        </Text>
+      )}
+      {view.intentInputs?.problem && (
+        <Text size="xs" c="dimmed" lineClamp={1} title={view.intentInputs.problem} data-testid="intent-problem">
+          Problem: {view.intentInputs.problem}
+        </Text>
+      )}
+      {view.intentInputs?.language && (
+        <Text size="xs" c="dimmed" data-testid="intent-language">
+          In {view.intentInputs.language}
+        </Text>
+      )}
+    </Group>
   )
 }

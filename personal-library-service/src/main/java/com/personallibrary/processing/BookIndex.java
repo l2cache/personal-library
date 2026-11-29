@@ -84,6 +84,42 @@ public class BookIndex {
         return taken;
     }
 
+    /**
+     * A chunk's own text for a reader that works on the book text (a summary): {@code text} starts at the chunk's core,
+     * the overlap that repeats the end of the previous chunk is not in it.
+     */
+    public record ChunkText(UUID id, UUID sectionId, int ordinal, int pageStart, int pageEnd, String text,
+            String textHash) {
+    }
+
+    /** The generation of the text the book's chunks were cut from; empty while the book has no chunks. */
+    public Optional<Long> chunkGeneration(BookId bookId) {
+        return jdbc.sql("SELECT text_generation FROM chunk_set WHERE book_id = :id").param("id", bookId.value())
+                .query(Long.class).optional();
+    }
+
+    /**
+     * The chunks that belong to the given sections, in reading order, with their own text (no overlap). A chunk belongs
+     * to the section whose own text it was cut from.
+     */
+    public List<ChunkText> chunksOfSections(BookId bookId, java.util.Collection<UUID> sectionIds) {
+        if (sectionIds.isEmpty()) {
+            return List.of();
+        }
+        String ids = "{" + sectionIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")) + "}";
+        return jdbc.sql("""
+                SELECT id, section_id, ordinal, page_start, page_end, text, text_hash, core_start - char_start
+                FROM chunk WHERE book_id = :id AND section_id = ANY (CAST(:sections AS uuid[])) ORDER BY ordinal""")
+                .param("id", bookId.value()).param("sections", ids)
+                .query((rs, n) -> {
+                    String text = rs.getString(6);
+                    int overlap = (int) Math.min(rs.getLong(8), text.codePointCount(0, text.length()));
+                    return new ChunkText(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3),
+                            rs.getInt(4), rs.getInt(5), text.substring(text.offsetByCodePoints(0, overlap)),
+                            rs.getString(7));
+                }).list();
+    }
+
     private List<SpaceState> spaces(BookId bookId) {
         return jdbc.sql("""
                 SELECT s.id, s.key, s.vendor, s.model, s.dimensions, s.status, coalesce(b.embedded_chunks, 0),

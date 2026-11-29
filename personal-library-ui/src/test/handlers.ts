@@ -409,12 +409,29 @@ export const sampleConversationDefaults: components['schemas']['ConversationDefa
   models: [
     { intent: 'ANSWER', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
     { intent: 'EXPLAIN', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+    { intent: 'SUMMARIZE', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+    { intent: 'TRANSLATE_EXPLAIN', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+    { intent: 'APPLY', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
+    { intent: 'RESEARCH', vendor: 'anthropic', model: 'claude-sonnet-5-5' },
   ],
 }
 
 /** What a conversation falls back on: the prompt files' model for each intent, the relevance filter of each grounding mode. */
 export function conversationDefaultsHandler(defaults = sampleConversationDefaults) {
   return http.get('/api/conversation-defaults', () => HttpResponse.json(defaults))
+}
+
+/** The owner's settings: the language explanations are written in; a PUT keeps what it was given until the handlers reset. */
+export function userSettingsHandlers(initial: string | null = null) {
+  let language = initial
+  return [
+    http.get('/api/settings', () => HttpResponse.json({ language })),
+    http.put('/api/settings', async ({ request }) => {
+      const body = (await request.json()) as { language?: string | null }
+      language = body.language ?? null
+      return HttpResponse.json({ language })
+    }),
+  ]
 }
 
 /** How much of a passage the citations of any book may quote: the default of the service. */

@@ -14,7 +14,7 @@ module.
 - `organization/` - `Tag`, `BookTags`/`BookTagging`, `Category`/`CategoryTree`/`CategoryService`, `ReadingState`, `BookCollection`/`CollectionService`/`CollectionMembership`, `CardFacetProjector`, `internal/` repositories, `web/` controllers (see the organization topics).
 - `processing/` - the stage API (`Stage`, `StageKey`, `ProcessingService`) in the root package; `internal/` holds the job engine and the local stages, `web/` the processing endpoints (see the processing topics). It reads catalog data only through the public `BookService`, `IndexingProgress`, `CoverService` and `PageLabelService`; the catalog reaches it only through the `BookCatalogued` event and the `PageLabelProvider` port it implements.
 - `model/` - public gateways, resolver, prompt repository, call types and the read ports `LlmCallQueries` and `ModelStatus` in the root package; `internal/` (all package-private) holds the vendors, gateways, `LlmCallLog`, `VendorRegistry` and prompt loading (see the model topics).
-- `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`), plus the controllers that show the model layer: `ModelsController`, `PromptsController`, `LlmCallsController`. They use only the public ports of `model`.
+- `system/` - `SystemInfoService` and `web/SystemInfoController` (`GET /api/system/info`), plus the controllers that show the model layer: `ModelsController`, `PromptsController`, `LlmCallsController`. They use only the public ports of `model`. `UserSettingsService` and `web/UserSettingsController` (`GET/PUT /api/settings`, table `user_settings`) hold the owner's settings (the explanation language); `conversation` reads them.
 
 ## Modules and allowed dependencies
 
@@ -28,7 +28,7 @@ module.
 | `processing` | stage pipeline, text, sections, chunks, embeddings | shared, storage, model, catalog |
 | `knowledge` | classification, summaries, concept graph, overlap | shared, processing, model, organization |
 | `retrieval` | scope resolution, hybrid search, passage retrieval | shared, catalog, processing, organization, model |
-| `conversation` | conversations, message tree, grounded answers, citations ([conversation/model.md](../conversation/model.md)) | shared, catalog, processing, retrieval, model, knowledge |
+| `conversation` | conversations, message tree, grounded answers, citations ([conversation/model.md](../conversation/model.md)) | shared, catalog, processing, retrieval, model, knowledge, system |
 | `discovery` | discovery queries, related books | shared, knowledge, retrieval, model |
 | `system` | application information, settings | shared, model |
 
