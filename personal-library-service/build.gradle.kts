@@ -79,7 +79,10 @@ val largeFileTest = tasks.register<Test>("largeFileTest") {
     useJUnitPlatform {
         includeTags("large")
     }
-    shouldRunAfter(tasks.test)
+    // "mustRunAfter", not "shouldRunAfter": Gradle runs independent tasks of one project at the same time when the
+    // configuration cache is on, and a soft ordering is dropped then. The 200 MiB test must never run next to the
+    // other tests (it would take CPU, memory and disk from them, and a second Postgres container would be alive).
+    mustRunAfter(tasks.test)
 }
 
 tasks.check {
