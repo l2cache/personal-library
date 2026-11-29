@@ -15,6 +15,7 @@ import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.retrieval.RetrievalLibrary;
 import com.personallibrary.retrieval.SourceScope;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +62,17 @@ abstract class AbstractTreeIT extends AbstractIntegrationTest {
         fixture = new ConversationFixture(mvc, json, jdbc, embeddings, spaces, progress, conversations, answers);
         bookA = seedBook("Tree Book A ");
         bookB = seedBook("Tree Book B ");
+    }
+
+    /**
+     * The uploaded files' own jobs would index the books again; a job engine that runs later in the same JVM (the
+     * batch and classification tests do) would run them and use up what those tests arm at the stub vendor. Seeding
+     * skips the pending ones; this also covers what was running or queued behind them, once the tests are through.
+     */
+    @AfterAll
+    void leaveNoJobsBehind() {
+        jdbc.update("UPDATE processing_job SET status = 'SKIPPED' WHERE book_id IN (?, ?) AND status IN "
+                + "('PENDING', 'RUNNING', 'AWAITING_BATCH', 'BATCH_INCOMPLETE', 'BLOCKED')", bookA, bookB);
     }
 
     private UUID seedBook(String title) throws Exception {
