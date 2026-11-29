@@ -85,6 +85,8 @@ test("an Apply question needs its problem, and the answer shows it", async ({ pa
   await expect(answer.getByTestId("intent-badge")).toHaveText("Apply to a problem");
   await expect(answer.getByTestId("intent-problem")).toContainText("Some words of running text break");
   await expect(answer.getByTestId("answer-body")).toContainText("For the problem");
+  // the application to the problem is marked as the answer's own reading, not the book's
+  await expect(answer.getByTestId("app-span")).toContainText("Applied to your problem: not from the book");
 });
 
 test("the explanation language is saved in the settings and a translation uses it", async ({ page }) => {

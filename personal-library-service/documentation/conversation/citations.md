@@ -21,6 +21,8 @@ it, `<gk>...</gk>` spans of general knowledge. `CitationMarkerParser.parse` read
 - A label that was not given to the model is dropped and listed in `report.unknownLabels`; a group keeps its known labels.
   A citation therefore always names a passage the model saw.
 - `<gk>` tags are balanced (stray or doubled tags dropped, an open span closed); in strict grounding they are removed.
+  `<app>...</app>` spans of an application answer are read the same way and are kept only for the `APPLY` intent
+  ([answering-and-grounding.md](answering-and-grounding.md#application-sentences-apply)).
 - Sentences are cut by `Sentences` (line breaks, full stops with abbreviation handling); a marker after the full stop
   belongs to the sentence it closes. A sentence is general knowledge when everything outside markers and tags is inside a
   `<gk>` span. The parser makes one pass over the text, so a long answer is read in time proportional to its length.

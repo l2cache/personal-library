@@ -10,12 +10,13 @@ import java.util.regex.Pattern;
 
 /**
  * Reads the output contract of an answer: Markdown with inline markers {@code [P3]} (one or several per claim, also
- * written {@code [P1, P3]}) and {@code <gk>...</gk>} spans of general knowledge.
+ * written {@code [P1, P3]}), {@code <gk>...</gk>} spans of general knowledge and {@code <app>...</app>} spans of
+ * application (what the answer says about the owner's problem: the model's own reading, not the books').
  *
  * <ul>
  *   <li>A marker whose label was not given to the model is dropped (and reported): a citation always points at a passage
  *       the model really saw. A group keeps its known labels, each as its own marker.</li>
- *   <li>{@code <gk>} tags are balanced (a second opening tag, a stray closing tag are dropped, an open span is closed at
+ *   <li>{@code <gk>} and {@code <app>} tags are balanced (a second opening tag, a stray closing tag are dropped, an open span is closed at
  *       the end); where general knowledge is not allowed (strict grounding) the tags are removed and the text stays an
  *       ordinary claim that the claim check looks at.</li>
  * </ul>
@@ -24,14 +25,20 @@ final class CitationMarkerParser {
 
     private static final Pattern GROUP = Pattern.compile("\\[\\s*([Pp]\\d+(?:\\s*[,;]\\s*[Pp]\\d+)*)\\s*\\]");
     private static final Pattern ONE = Pattern.compile("\\[P(\\d+)\\]");
-    private static final Pattern TAG = Pattern.compile("(?i)</?gk>");
+    private static final Pattern TAG = Pattern.compile("(?i)</?(?:gk|app)>");
     private static final Pattern MARKER_AND_SPACE = Pattern.compile("\\s*\\[P\\d+\\]");
 
     private CitationMarkerParser() {
     }
 
     static ParsedAnswer parse(String raw, Set<String> knownLabels, boolean allowGeneralKnowledge) {
-        String balanced = balanceTags(raw == null ? "" : raw, allowGeneralKnowledge);
+        return parse(raw, knownLabels, allowGeneralKnowledge, false);
+    }
+
+    /** @param allowApplication {@code <app>} spans are kept (an answer that applies the books to a problem); else removed */
+    static ParsedAnswer parse(String raw, Set<String> knownLabels, boolean allowGeneralKnowledge,
+            boolean allowApplication) {
+        String balanced = balanceTags(raw == null ? "" : raw, allowGeneralKnowledge, allowApplication);
         List<String> unknown = new ArrayList<>();
         String text = dropUnknown(balanced, knownLabels, unknown);
 
@@ -41,7 +48,8 @@ final class CitationMarkerParser {
         for (Sentences.Span span : spans) {
             String sentenceText = span.of(text);
             sentences.add(new ParsedAnswer.AnswerSentence(sentences.size(), span.start(), span.end(), sentenceText,
-                    claim(sentenceText), labels(sentenceText), insideGk(text, span, mask)));
+                    claim(sentenceText), labels(sentenceText), inside(text, span, mask, mask.insideGk()),
+                    inside(text, span, mask, mask.insideApp())));
         }
         List<ParsedAnswer.Marker> markers = new ArrayList<>();
         Matcher m = ONE.matcher(text);
@@ -67,29 +75,31 @@ final class CitationMarkerParser {
         return List.copyOf(labels);
     }
 
-    private static String balanceTags(String raw, boolean allow) {
+    /** One span is open at a time; a tag of a kind that is not allowed, a nested opening tag and a stray closing tag are dropped. */
+    private static String balanceTags(String raw, boolean allowGk, boolean allowApp) {
         Matcher m = TAG.matcher(raw);
         StringBuilder out = new StringBuilder();
-        boolean open = false;
+        String open = null;
         int last = 0;
         while (m.find()) {
             out.append(raw, last, m.start());
             last = m.end();
             boolean opening = m.group().charAt(1) != '/';
-            if (!allow) {
+            String kind = m.group().replace("<", "").replace("/", "").replace(">", "").toLowerCase(Locale.ROOT);
+            if (!(kind.equals("gk") ? allowGk : allowApp)) {
                 continue;
             }
-            if (opening && !open) {
-                out.append("<gk>");
-                open = true;
-            } else if (!opening && open) {
-                out.append("</gk>");
-                open = false;
+            if (opening && open == null) {
+                out.append('<').append(kind).append('>');
+                open = kind;
+            } else if (!opening && kind.equals(open)) {
+                out.append("</").append(kind).append('>');
+                open = null;
             }
         }
         out.append(raw, last, raw.length());
-        if (open) {
-            out.append("</gk>");
+        if (open != null) {
+            out.append("</").append(open).append('>');
         }
         return out.toString();
     }
@@ -126,9 +136,10 @@ final class CitationMarkerParser {
     }
 
     /** Per character of the text: inside a {@code <gk>} span, and part of a tag or a marker. One pass over the text. */
-    private record Mask(boolean[] insideGk, boolean[] tagOrMarker) {
+    private record Mask(boolean[] insideGk, boolean[] insideApp, boolean[] tagOrMarker) {
         static Mask of(String text) {
             boolean[] gk = new boolean[text.length()];
+            boolean[] app = new boolean[text.length()];
             boolean[] skip = new boolean[text.length()];
             Matcher tags = TAG.matcher(text);
             int open = -1;
@@ -137,7 +148,8 @@ final class CitationMarkerParser {
                 if (tags.group().charAt(1) != '/') {
                     open = tags.end();
                 } else if (open >= 0) {
-                    java.util.Arrays.fill(gk, open, tags.start(), true);
+                    boolean isApp = tags.group().toLowerCase(Locale.ROOT).contains("app");
+                    java.util.Arrays.fill(isApp ? app : gk, open, tags.start(), true);
                     open = -1;
                 }
             }
@@ -145,7 +157,7 @@ final class CitationMarkerParser {
             while (markers.find()) {
                 java.util.Arrays.fill(skip, markers.start(), markers.end(), true);
             }
-            return new Mask(gk, skip);
+            return new Mask(gk, app, skip);
         }
     }
 
@@ -153,7 +165,7 @@ final class CitationMarkerParser {
      * True when every letter of the sentence that is not part of a marker or a tag lies inside a gk span (letters of
      * "gk" in a tag and the P of a marker are not words of the sentence).
      */
-    private static boolean insideGk(String text, Sentences.Span span, Mask mask) {
+    private static boolean inside(String text, Sentences.Span span, Mask mask, boolean[] kind) {
         boolean any = false;
         for (int i = span.start(); i < span.end(); i++) {
             if (mask.tagOrMarker()[i]) {
@@ -163,7 +175,7 @@ final class CitationMarkerParser {
                 continue;
             }
             any = true;
-            if (!mask.insideGk()[i]) {
+            if (!kind[i]) {
                 return false;
             }
         }

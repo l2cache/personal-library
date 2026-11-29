@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
 public class SummaryReader {
 
     /** Passages one summary answer is given at most. */
-    public static final int MAX_PASSAGES = 12;
+    public static final int MAX_PASSAGES = 24;
     /** Characters of one stored summary shown to the answer, and of all of them together. */
     static final int SUMMARY_CHARS = 3000;
     static final int SUMMARIES_TOTAL_CHARS = 30_000;

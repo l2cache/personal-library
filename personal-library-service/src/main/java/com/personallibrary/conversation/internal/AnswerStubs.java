@@ -35,9 +35,14 @@ import org.springframework.context.annotation.Configuration;
  *       {@code weakEvidence} a strict answer says that the passages establish no answer.</li>
  *   <li>{@code answer/condense-question}: the last question of the owner in the history followed by the new question;
  *       {@code CONDENSEFAIL} in the question makes the call fail.</li>
- *   <li>{@code answer/repair}: the draft without the flagged sentences (except those that contain {@code KEEPME}).</li>
+ *   <li>{@code answer/repair}: the draft without the flagged sentences (except those that contain {@code KEEPME});
+ *       {@code REPAIRECHO} in the question appends what the repair was given besides the draft (the note of the intent
+ *       and the data blocks such as the problem or the language), so that a test sees it.</li>
  *   <li>{@code answer/claim-support}: a sentence is substantive when it has at least four words and does not end with a
- *       question mark or a colon; it is not supported when it contains {@code UNSUPPORTED}.</li>
+ *       question mark or a colon; it is not supported when it contains {@code UNSUPPORTED}; a sentence the answer
+ *       marked as application states a fact about the books when it contains {@code BOOKFACT}.</li>
+ *   <li>{@code answer/apply}: after the book sentences one application sentence in {@code <app>} tags;
+ *       {@code APPBOOK} in the question adds a marked sentence that says something about the books.</li>
  *   <li>the three grounding files: never called on their own; they answer with their name so that the contract test of
  *       prompt files runs them.</li>
  * </ul>
@@ -226,6 +231,16 @@ class AnswerStubs {
                 if (asked.contains("RECHECKFAIL")) {
                     draft = draft + " The repaired text mentions RECHECKFAIL in a claim about the subject [P1].";
                 }
+                if (asked.contains("REPAIRECHO")) {
+                    StringBuilder seen = new StringBuilder(" Repair saw: ");
+                    seen.append(text(request.variables().get("intentNote")).replace("\n", " ").replace('<', '(')
+                            .replace('>', ')').replace('.', ';'));
+                    for (Object block : list(request.variables().get("context"))) {
+                        seen.append(" | ").append(text(map(block).get("name"))).append(" = ")
+                                .append(text(map(block).get("text")));
+                    }
+                    draft = draft + seen + " [P1].";
+                }
                 String repaired = draft.replaceAll("[ \\t]{2,}", " ").replaceAll("(?m)^[ \\t]+|[ \\t]+$", "").strip();
                 return repaired.isEmpty() ? "The passages establish nothing further on this question." : repaired;
             }
@@ -272,7 +287,9 @@ class AnswerStubs {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    if (question.key().startsWith(StrictModeCheck.SUBSTANTIVE + "#")) {
+                    if (question.key().startsWith(StrictModeCheck.BOOK_FACT + "#")) {
+                        verdicts.put(question.key(), StubDecider.yes(sentence.contains("BOOKFACT") ? 0.90 : 0.10));
+                    } else if (question.key().startsWith(StrictModeCheck.SUBSTANTIVE + "#")) {
                         String[] words = sentence.strip().split("\\s+");
                         boolean substantive = words.length >= 4 && !sentence.strip().endsWith("?")
                                 && !sentence.strip().endsWith(":") && !sentence.startsWith("The selected sources do not");
@@ -388,6 +405,12 @@ class AnswerStubs {
             }
             if ("LIBRARY_FIRST".equals(mode)) {
                 sentences.add("<gk>Beyond the books, a general remark applies.</gk>");
+            }
+            if (variables.containsKey("problem")) {
+                sentences.add("<app>For your problem, this idea would carry over to your own case.</app>");
+                if (question.contains("APPBOOK")) {
+                    sentences.add("<app>The book says BOOKFACT that every aggregate must stay small.</app>");
+                }
             }
             if (question.contains("UNSUPPORTED") || question.contains("KEEPME")) {
                 sentences.add("This claim is UNSUPPORTED by the passages" + (question.contains("KEEPME") ? " KEEPME" : "")

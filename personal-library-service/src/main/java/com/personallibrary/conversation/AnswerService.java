@@ -627,7 +627,7 @@ public class AnswerService {
                 Map<String, Object> variables, GroundingMode mode) {
             generationCallId = first.callId();
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
-            ParsedAnswer answer = composer.parse(first.text(), byLabel.keySet(), mode);
+            ParsedAnswer answer = composer.parse(first.text(), byLabel.keySet(), mode, intent == Intent.APPLY);
             List<UnsupportedClaim> unsupported = List.of();
             AnswerReport.Support support = null;
             if (mode == GroundingMode.STRICT_LIBRARY) {
@@ -661,17 +661,18 @@ public class AnswerService {
             if (checkedFirst.flagged().isEmpty()) {
                 return new AnswerComposer.Checked(first, List.of(), new AnswerReport.Support(
                         status(checkedFirst), checkedFirst.checked(), 0, false, checkedFirst.unchecked(),
-                        checkedFirst.reason()));
+                        checkedFirst.reason(), checkedFirst.applied()));
             }
             emit(new AnswerEvent.Status("REPAIRING"));
             ParsedAnswer repaired;
             UUID repairCall;
             try {
                 GenerationResult result = generation.complete(new PromptCall("answer/repair",
-                        composer.repairVariables(variables, first, checkedFirst.flagged()), model.override(),
+                        composer.repairVariables(variables, first, checkedFirst.flagged(), intent), model.override(),
                         context("answer.repair", generationCallId)));
                 repairCall = result.callId();
-                repaired = composer.parse(result.text(), byLabel.keySet(), settings.grounding());
+                repaired = composer.parse(result.text(), byLabel.keySet(), settings.grounding(),
+                        intent == Intent.APPLY);
             } catch (ClientDisconnectedException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -694,7 +695,7 @@ public class AnswerService {
             }
             return new AnswerComposer.Checked(repaired, checkedSecond.flagged(), new AnswerReport.Support(
                     status(checkedSecond), checkedSecond.checked(), checkedFirst.flagged().size(), true,
-                    checkedSecond.unchecked(), checkedSecond.reason()));
+                    checkedSecond.unchecked(), checkedSecond.reason(), checkedSecond.applied()));
         }
 
         /** The answer as first written, with the sentences the first check flagged. */
@@ -703,7 +704,7 @@ public class AnswerService {
             return new AnswerComposer.Checked(first, checkedFirst.flagged(), new AnswerReport.Support(
                     AnswerReport.SupportStatus.UNAVAILABLE, checkedFirst.checked(), checkedFirst.flagged().size(), false,
                     checkedFirst.unchecked(), why + "; the answer is kept as first written, with the sentences that were "
-                            + "flagged"));
+                            + "flagged", checkedFirst.applied()));
         }
 
         private AnswerReport.SupportStatus status(AnswerComposer.CheckResult result) {

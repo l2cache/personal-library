@@ -149,6 +149,39 @@ as support, and to say what they establish and where the evidence ends.
    was made, and a reason. Status: `CHECKED`, `PARTIAL` (some sentences could not be checked: more than the limit, or no
    usable verdict), `UNAVAILABLE`, `SKIPPED` (nothing to check: no sources).
 
+### Application sentences (APPLY)
+
+An answer that applies the books to the owner's problem has two kinds of sentences: what the books state (labelled, checked
+against the passage as shown, exactly as above) and the application to the problem, which is the model's own reading and by
+nature in no passage. Strict mode keeps the second kind honest by making it explicit instead of forbidding it:
+
+- **Convention.** The `answer/apply` prompt (version 2) has the model wrap each application sentence in `<app>...</app>`, with
+  no label. The tags are parsed like `<gk>` (`CitationMarkerParser`, one span open at a time, balanced, kept only where the intent
+  is `APPLY`, removed elsewhere so that the text stays an ordinary claim) and are stored in the content, so the marking survives
+  streaming, the repair pass, reopening and another version. `ParsedAnswer.AnswerSentence.applied()` says a sentence is
+  entirely inside such a span.
+- **Check.** A marked sentence is not put to the `substantive` question (so it is never `UNCITED` for being an application). It
+  is put to a third question of `answer/claim-support` (version 4), `bookfact`: does it say what the books state, or state a
+  fact about the subject matter? If not, it passes as an application and is counted in `report.support.applied` apart from the
+  checked sentences. If so, it is an ordinary claim: no label means `UNCITED`, a label that does not support it means
+  `UNSUPPORTED`. This is how a marked sentence is kept from smuggling in a statement about the books.
+- **Limits.** `bookfact` is a model judgement; a statement about the book that is worded as advice to the owner ("use the test
+  pyramid the book describes") can pass as an application. The marking is the model's: an application sentence it does not
+  mark is checked as a claim and flagged, and the repair pass is told to keep the application and its tags. The UI shows a
+  marked sentence as "Applied to your problem: not from the book".
+- **Research stays fully cited.** The sentences of a `RESEARCH` answer that connect findings ("taken together ...") are
+  statements about the books, not about a problem of the owner, so they carry the labels of the passages that show them
+  (`answer/research` version 2) and are checked like any claim; a connection no passage shows is left out. Research has no
+  application category.
+
+### The repair pass keeps what the intent needs
+
+`answer/repair` (version 3) is given, next to the passages, the question, the draft and the flagged sentences, a note on the kind
+of answer (`AnswerComposer.repairNote`) and the data the first pass had: the problem of an application, the language of an
+explanation, what a summary is of and the parts that could not be summarised, so that a repair keeps the answer about the
+problem, in the language and about the scope. Tests: `ApplyIntentIT`, `TranslateExplainIT.theRepairKeepsTheLanguage`,
+`SummaryIntentIT.theRepairOfASampledSummaryKeepsWhatIsSummarisedAndThatItIsASample`.
+
 ### What the first check flagged, and why
 
 Read from the call log (the first checks of the owner's three latest answers: 9 of 21, 6 of 17 and 4 of 17 checked sentences
@@ -189,7 +222,8 @@ claim that only the unread rest of it supports is flagged ([intents.md](intents.
    supported). Whether the model honours the instruction is measured on real answers.
 
 Tests: `ClaimCheckInputTest` (the real first draft of an answer from the call log is `fixtures/claim-check/builder-dsl-first-draft.md`;
-the passages are generated), `ResearchToolLoopIT`, `StrictModeRepairIT`, `NonClaimsTest`. After a deploy the figure to read is the share of
+the passages are generated; `fixtures/claim-check/apply-first-draft.md` is the first draft of an application answer),
+`ResearchToolLoopIT`, `StrictModeRepairIT`, `NonClaimsTest`. After a deploy the figure to read is the share of
 answers whose `report.support.flagged` is non-zero on the first check (`report.support.repaired` true) and the flags left after
 repair (`message.unsupported_claims`), per answer, over the next dozen questions; `report.support.reason` names the shortened
 passages when there are any.

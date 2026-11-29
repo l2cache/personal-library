@@ -4,7 +4,7 @@ import { holdBackIncomplete, markerStarts, parseAnswer, type Block, type Inline 
 function markers(nodes: Inline[]): { label: string; index: number }[] {
   return nodes.flatMap((n): { label: string; index: number }[] => {
     if (n.t === 'marker') return [{ label: n.label, index: n.index }]
-    if (n.t === 'bold' || n.t === 'em' || n.t === 'gk' || n.t === 'unsourced') return markers(n.children)
+    if (n.t === 'bold' || n.t === 'em' || n.t === 'gk' || n.t === 'app' || n.t === 'unsourced') return markers(n.children)
     return []
   })
 }
@@ -75,6 +75,21 @@ describe('parseAnswer', () => {
       { label: 'P3', index: 3 },
       { label: 'P4', index: 4 },
     ])
+  })
+
+  it('wraps an application in app nodes, keeps citation numbering across them, and holds back half a tag while streaming', () => {
+    const blocks = parseAnswer('The book says A [P1]. <app>For you, B.</app> And C [P2].')
+    const paragraph = blocks[0]
+    expect(paragraph?.t).toBe('paragraph')
+    const nodes = paragraph!.t === 'paragraph' ? paragraph!.children : []
+    expect(nodes.filter((n) => n.t === 'app')).toEqual([{ t: 'app', children: [{ t: 'text', text: 'For you, B.' }] }])
+    expect(allMarkers(blocks)).toEqual([
+      { label: 'P1', index: 1 },
+      { label: 'P2', index: 2 },
+    ])
+    expect(holdBackIncomplete('For you <ap')).toBe('For you ')
+    expect(holdBackIncomplete('For you </app')).toBe('For you ')
+    expect(holdBackIncomplete('For you <app>B')).toBe('For you <app>B')
   })
 
   it('wraps general knowledge in gk nodes, also across blocks, and closes an open span at the end', () => {

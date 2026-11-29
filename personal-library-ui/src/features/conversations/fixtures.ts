@@ -76,7 +76,7 @@ export function report(overrides: Partial<AnswerReport> = {}): AnswerReport {
     unknownLabels: [],
     unsourced: [],
     weakEvidence: false,
-    support: { status: 'SKIPPED', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 0 },
+    support: { status: 'SKIPPED', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 0, applied: 0 },
     ...overrides,
   }
 }

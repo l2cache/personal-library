@@ -116,4 +116,38 @@ class SummaryIntentIT extends AbstractIntentIT {
         assertThat(reading.passages().stream().map(p -> p.chunkId()).toList()).containsAnyElementsOf(chunksOf(2));
         assertThat(reading.passages().stream().map(p -> p.chunkId()).toList()).containsAnyElementsOf(chunksOf(0));
     }
+
+    @Test
+    void theRepairOfASampledSummaryKeepsWhatIsSummarisedAndThatItIsASample() {
+        gap(2);
+
+        Asked asked = ask(conversation(chapter(2)).id(), "Summarise this chapter UNMARKED REPAIRECHO", Intent.SUMMARIZE,
+                null, false);
+
+        assertThat(asked.answer().report().support().repaired()).isTrue();
+        assertThat(asked.answer().content()).contains("What is summarised = the chapter").contains("Chapter 3")
+                .contains("Parts that could not be summarised = Chapter 3").contains("a sample of it");
+    }
+
+    @Test
+    void aSummaryWithStoredSummariesIsNotPresentedAsASample() {
+        summarise(0, "Roots.", chunksOf(0));
+        summarise(1, "Repositories.", chunksOf(1));
+        summarise(2, "Factories.", chunksOf(2));
+
+        var reading = reader.read(scopes.resolve(new SourceScope.OneBook(builders)));
+        Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book UNMARKED REPAIRECHO",
+                Intent.SUMMARIZE, null, false);
+
+        assertThat(reading.sampled()).isFalse();
+        assertThat(reading.gaps()).isEmpty();
+        assertThat(reading.summaries()).hasSize(3);
+        assertThat(asked.answer().content()).contains("What is summarised = the whole book")
+                .doesNotContain("a sample of it").doesNotContain("Parts that could not be summarised");
+        // with no stored summary at all it really is a sample
+        var sampled = reader.read(scopes.resolve(chapter(2)));
+        assertThat(sampled.sampled()).isFalse(); // chapter 3 has a stored summary here
+        jdbc.update("DELETE FROM section_summary WHERE book_id = ?", builders);
+        assertThat(reader.read(scopes.resolve(chapter(2))).sampled()).isTrue();
+    }
 }

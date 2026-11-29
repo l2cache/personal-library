@@ -81,7 +81,7 @@ describe('ConversationPage: a stored conversation', () => {
         notes: ['RELEVANCE_UNAVAILABLE'],
         booksWithoutEvidence: [{ bookId: 'b9', title: 'Silent Book' }],
         relevance: { requested: true, applied: false, reason: 'judge failed', unjudged: 3 },
-        support: { status: 'UNAVAILABLE', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 3, reason: 'model down' },
+        support: { status: 'UNAVAILABLE', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 3, reason: 'model down', applied: 0 },
         unknownLabels: ['P99'],
       }),
       snapshot: {

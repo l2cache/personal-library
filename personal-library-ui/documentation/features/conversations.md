@@ -168,6 +168,9 @@ then set again to what stays; this is the second request `settingsChanges` retur
   and which intent was preferred; the problem of an Apply question and the language of an explanation. The question bubble
   names a non-default intent and marks a routed one. While an answer is written the statuses `ROUTING` and `RESEARCHING` are
   shown in words.
+- A sentence an application answer marks as its own application (`<app>` span) is shown tinted with the badge "Applied to your
+  problem: not from the book"; the claim check line of the report counts such sentences apart (`AnswerBody`, `answerMarkup`
+  treat `<app>` like `<gk>`).
 - A research answer that ran into a limit (`snapshot.research.stoppedAtLimit`) says "Research stopped at its limit" with the number of
   tool calls, also after reopening.
 - A routed answer has "Ask with another intent...": it opens the regeneration dialog, which has the same selector (without

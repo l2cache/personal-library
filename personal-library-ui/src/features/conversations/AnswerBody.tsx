@@ -77,6 +77,15 @@ export function AnswerBody({
               </Badge>
             </Box>
           )
+        case 'app':
+          return (
+            <Box component="span" key={i} data-testid="app-span" bg="var(--mantine-color-blue-light)" px={2}>
+              <Badge size="xs" color="blue" variant="light" mr={4} tt="none" style={{ verticalAlign: 'baseline' }}>
+                Applied to your problem: not from the book
+              </Badge>
+              {inline(node.children)}
+            </Box>
+          )
         case 'gk':
           return (
             <Box component="span" key={i} data-testid="gk-span" bg="var(--mantine-color-yellow-light)" px={2}>

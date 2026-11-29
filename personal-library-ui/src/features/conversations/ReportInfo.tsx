@@ -171,7 +171,7 @@ export function ReportDetails({
             <Text size="sm" data-testid="report-support">
               {report.support.status === 'SKIPPED'
                 ? 'Claim check: not needed, there was nothing to check against the passages.'
-                : `Claim check: ${report.support.checkedSentences} sentences checked, ${report.support.flaggedFirst} flagged${report.support.repaired ? ', repaired once' : ''}${report.support.unchecked > 0 ? `, ${report.support.unchecked} not checked` : ''}.`}
+                : `Claim check: ${report.support.checkedSentences} sentences checked, ${report.support.flaggedFirst} flagged${report.support.repaired ? ', repaired once' : ''}${report.support.unchecked > 0 ? `, ${report.support.unchecked} not checked` : ''}${report.support.applied > 0 ? `; ${report.support.applied} sentences apply the books to your problem and are not from them` : ''}.`}
             </Text>
           )}
           {report && !report.support && snapshot && snapshot.grounding !== 'STRICT_LIBRARY' && (

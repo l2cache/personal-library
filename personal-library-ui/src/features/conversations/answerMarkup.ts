@@ -1,7 +1,8 @@
 /**
  * The small Markdown subset an answer is written in, read into a tree the renderer can show without HTML injection:
  * paragraphs, headings, bullet and numbered lists, fenced code, and inside them bold, italic, inline code, the
- * citation markers `[P3]` and the `<gk>...</gk>` spans of general knowledge.
+ * citation markers `[P3]`, the `<gk>...</gk>` spans of general knowledge and the `<app>...</app>` spans of application
+ * (what an answer says about the owner's problem: its own reading, not the books').
  *
  * Markers are counted over the whole text in reading order, also inside code: the n-th marker the parser reports is the
  * n-th marker of the raw content, whose position `markerStarts` gives. A citation belongs to a marker only when the
@@ -17,6 +18,8 @@ export type Inline =
   | { t: 'marker'; label: string; index: number }
   /** A stretch the model wrote from general knowledge. */
   | { t: 'gk'; children: Inline[] }
+  /** A stretch the model wrote as its own application of the books to the owner's problem. */
+  | { t: 'app'; children: Inline[] }
   /** A sentence that states something and names no source (the service reports where it is). */
   | { t: 'unsourced'; children: Inline[] }
 
@@ -90,7 +93,7 @@ function withUnsourced(content: string, ranges: Range[]): string {
  * marker (`[P`, `[P1, P`) is held back until the rest arrives, so that it never shows on the screen.
  */
 export function holdBackIncomplete(text: string): string {
-  return text.replace(/(?:<\/?(?:gk?)?|\[\s*(?:[Pp]\d*(?:\s*[,;]\s*(?:[Pp]\d*)?)*\s*)?)$/, '')
+  return text.replace(/(?:<\/?(?:gk?|a(?:pp?)?)?|\[\s*(?:[Pp]\d*(?:\s*[,;]\s*(?:[Pp]\d*)?)*\s*)?)$/, '')
 }
 
 interface Counter {
@@ -130,14 +133,14 @@ function parseInline(text: string, counter: Counter): Inline[] {
 }
 
 /** Inline content with `<gk>` tags: the open state is carried from one block to the next, as the service balances the tags over the whole answer. */
-function parseWithGk(text: string, counter: Counter, gk: { open: boolean; unsourced: boolean }): Inline[] {
+function parseWithGk(text: string, counter: Counter, gk: { open: 'gk' | 'app' | null; unsourced: boolean }): Inline[] {
   const out: Inline[] = []
   let last = 0
   const emit = (s: string) => {
     if (!s) return
     let nodes = parseInline(s, counter)
     if (gk.unsourced) nodes = [{ t: 'unsourced', children: nodes }]
-    if (gk.open) out.push({ t: 'gk', children: nodes })
+    if (gk.open) out.push({ t: gk.open, children: nodes })
     else out.push(...nodes)
   }
   const take = (s: string) => {
@@ -149,10 +152,10 @@ function parseWithGk(text: string, counter: Counter, gk: { open: boolean; unsour
     }
     emit(s.slice(from))
   }
-  for (const m of text.matchAll(/<(\/?)gk>/gi)) {
+  for (const m of text.matchAll(/<(\/?)(gk|app)>/gi)) {
     take(text.slice(last, m.index))
     last = m.index + m[0].length
-    gk.open = m[1] === ''
+    gk.open = m[1] === '' ? (m[2]!.toLowerCase() as 'gk' | 'app') : null
   }
   take(text.slice(last))
   return out
@@ -167,7 +170,7 @@ const FENCE = /^\s*```/
 export function parseAnswer(raw: string, unsourced: Range[] = []): Block[] {
   const content = unsourced.length > 0 ? withUnsourced(raw, unsourced) : raw
   const counter: Counter = { markers: 0 }
-  const gk = { open: false, unsourced: false }
+  const gk = { open: null as 'gk' | 'app' | null, unsourced: false }
   const blocks: Block[] = []
   const lines = content.replace(/\r\n?/g, '\n').split('\n')
   let paragraph: string[] = []

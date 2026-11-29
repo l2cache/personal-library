@@ -160,6 +160,21 @@ describe('AnswerBody', () => {
     expect(screen.getByTestId('answer-body')).toHaveTextContent('From the book')
   })
 
+  it('shows an application to the problem as not from the book, apart from what the book states', () => {
+    renderWithProviders(
+      <AnswerBody
+        content={'The book says tests belong at the bottom of the pyramid [P1]. <app>For your shop, start with unit tests.</app>'}
+        citations={[citation()]}
+      />,
+    )
+
+    const span = screen.getByTestId('app-span')
+    expect(within(span).getByText('Applied to your problem: not from the book')).toBeInTheDocument()
+    expect(span).toHaveTextContent('For your shop, start with unit tests.')
+    expect(span).not.toHaveTextContent('The book says')
+    expect(screen.queryByTestId('gk-span')).toBeNull()
+  })
+
   it('shows provisional chips by label from the passages while the answer is written', () => {
     renderWithProviders(
       <AnswerBody

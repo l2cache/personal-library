@@ -23,7 +23,7 @@ final class Sentences {
     private static final Set<String> ABBREVIATIONS = Set.of("e.g", "i.e", "cf", "vs", "etc", "dr", "mr", "mrs", "ms",
             "prof", "fig", "figs", "no", "nos", "pp", "p", "ch", "sec", "eq", "al", "st", "inc", "ltd", "approx");
     private static final Pattern TRAILING = Pattern
-            .compile("^(?:[\"'\\u201d\\u2019)\\]]|\\s*\\[P\\d+\\]|</gk>|<gk>)*");
+            .compile("^(?:[\"'\\u201d\\u2019)\\]]|\\s*\\[P\\d+\\]|</gk>|<gk>|</app>|<app>)*");
     private static final Pattern LIST_MARKER = Pattern.compile("^(?:[•▪◦*\\u2013\\u2014-]\\s|\\d{1,3}[.)]\\s|[a-z][.)]\\s)");
     private static final Pattern LETTER = Pattern.compile("\\p{L}");
 
@@ -156,6 +156,10 @@ final class Sentences {
         int from = dot;
         while (from > start && (Character.isLetter(text.charAt(from - 1)) || text.charAt(from - 1) == '.')) {
             from--;
+        }
+        // the number of a numbered heading or list line ("## 1. Title", "2. Step") is not the end of a sentence
+        if (text.substring(start, dot).replaceFirst("^(?:[#>*+-]+\\s*)+", "").matches("\\d{1,3}")) {
+            return false;
         }
         String word = text.substring(from, dot).toLowerCase(java.util.Locale.ROOT);
         if (word.length() == 1 && Character.isLetter(word.charAt(0)) && from > start) {

@@ -208,4 +208,111 @@ class ClaimCheckInputTest {
         return CitationMarkerParser.parse(text, LABELS, false).sentences().stream()
                 .map(ParsedAnswer.AnswerSentence::claim).toList();
     }
+
+    private static final Set<String> APPLY_LABELS = Set.of("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9");
+
+    private static String applyDraft() throws IOException {
+        try (var in = ClaimCheckInputTest.class.getResourceAsStream("/fixtures/claim-check/apply-first-draft.md")) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /** The draft as the apply prompt now asks for it: the sentences "Applied to your case ..." wrapped in application tags. */
+    private static String markedApplyDraft() throws IOException {
+        return applyDraft().replaceAll("(?m)^- (Applied to your case.*)$", "- <app>$1</app>");
+    }
+
+    /**
+     * A decider that judges by the text of the sentence: every sentence is substantive and supported, and a sentence that
+     * contains "BOOKFACT" is, as an application, a statement about the books. "UNSUPPORTED" is not supported.
+     */
+    private static ClaimSupport scripted() {
+        return new ClaimSupport(request -> {
+            Map<String, DecisionAnswer> answers = new LinkedHashMap<>();
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> sentences = (List<Map<String, Object>>) request.variables().get("sentences");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> applications = (List<Map<String, Object>>) request.variables().get("applications");
+            for (Map<String, Object> sentence : sentences) {
+                boolean unsupported = String.valueOf(sentence.get("text")).contains("UNSUPPORTED");
+                String text = String.valueOf(sentence.get("text"));
+                boolean substantive = !"none".equals(sentence.get("cited")) || text.contains("Applied to your case")
+                        || text.startsWith("Your suite") || text.startsWith("You would keep")
+                        || text.startsWith("This is my reading") || text.startsWith("That extension is mine")
+                        || text.contains("BOOKFACT");
+                answers.put("substantive#" + sentence.get("key"), new DecisionAnswer.YesNo(substantive ? 0.9 : 0.1, substantive));
+                answers.put("supported#" + sentence.get("key"), new DecisionAnswer.YesNo(unsupported ? 0.1 : 0.9, !unsupported));
+            }
+            for (Map<String, Object> application : applications) {
+                boolean fact = String.valueOf(application.get("text")).contains("BOOKFACT");
+                answers.put("bookfact#" + application.get("key"), new DecisionAnswer.YesNo(fact ? 0.9 : 0.1, fact));
+            }
+            return new DecisionOutcome(null, List.of(), null, "stub", 1, null, TokenUsage.NONE, 0, answers, Map.of());
+        });
+    }
+
+    private static ClaimSupport.Result check(ClaimSupport support, ParsedAnswer answer) {
+        List<Map<String, Object>> passages = new ArrayList<>();
+        APPLY_LABELS.forEach(l -> passages.add(passage(l, "Passage text of " + l + ".")));
+        return support.check(answer, passages, new CallContext(null, "answer.support-check", null, null, null, null));
+    }
+
+    @Test
+    void theApplicationSentencesOfARealApplyDraftAreNotUncitedWhenMarkedAndAreWhenNot() throws IOException {
+        ParsedAnswer unmarked = CitationMarkerParser.parse(applyDraft(), APPLY_LABELS, false, false);
+        ParsedAnswer marked = CitationMarkerParser.parse(markedApplyDraft(), APPLY_LABELS, false, true);
+
+        ClaimSupport.Result before = check(scripted(), unmarked);
+        ClaimSupport.Result after = check(scripted(), marked);
+
+        assertThat(before.flagged()).as("as first written, the application sentences are uncited claims")
+                .anySatisfy(f -> assertThat(f.sentence()).contains("Applied to your case, this would mean that your four"))
+                .allSatisfy(f -> assertThat(f.reason()).isEqualTo("UNCITED"));
+        long applied = marked.sentences().stream().filter(ParsedAnswer.AnswerSentence::applied).count();
+        assertThat(applied).isGreaterThanOrEqualTo(3);
+        assertThat(after.flagged()).isEmpty();
+        assertThat(after.applied()).isEqualTo((int) applied);
+    }
+
+    @Test
+    void aNumberedHeadingIsOneSentenceAndNotAFragmentThatIsFlaggedAsUncited() throws IOException {
+        ParsedAnswer answer = CitationMarkerParser.parse(applyDraft(), APPLY_LABELS, false, false);
+
+        List<String> claims = answer.sentences().stream().map(ParsedAnswer.AnswerSentence::claim).toList();
+
+        assertThat(claims).contains("## 1. Rebalance the pyramid toward unit tests")
+                .doesNotContain("Rebalance the pyramid toward unit tests");
+        assertThat(check(scripted(), answer).flagged().stream().map(f -> f.sentence()))
+                .noneMatch(t -> t.startsWith("Rebalance") || t.startsWith("Be selective") || t.startsWith("Treat the random"));
+    }
+
+    @Test
+    void aMarkedSentenceThatStatesWhatTheBookSaysIsAnOrdinaryClaim() {
+        ParsedAnswer uncited = CitationMarkerParser.parse(
+                "<app>The book says BOOKFACT that every aggregate must stay small.</app>", APPLY_LABELS, false, true);
+        ParsedAnswer unsupported = CitationMarkerParser.parse(
+                "<app>The book says BOOKFACT UNSUPPORTED things about aggregates [P1].</app>", APPLY_LABELS, false, true);
+
+        assertThat(check(scripted(), uncited).flagged()).singleElement().satisfies(f -> {
+            assertThat(f.reason()).isEqualTo("UNCITED");
+            assertThat(f.sentence()).contains("<app>");
+        });
+        assertThat(check(scripted(), uncited).applied()).isZero();
+        assertThat(check(scripted(), unsupported).flagged()).singleElement()
+                .satisfies(f -> assertThat(f.reason()).isEqualTo("UNSUPPORTED"));
+    }
+
+    @Test
+    void anApplicationSpanIsKeptOnlyWhereTheIntentAppliesAndIsBalanced() {
+        String raw = "A fact [P1]. <app>Do this for your case.</app> <app>Nested <app>again</app> end.";
+
+        ParsedAnswer allowed = CitationMarkerParser.parse(raw, APPLY_LABELS, false, true);
+        ParsedAnswer refused = CitationMarkerParser.parse(raw, APPLY_LABELS, false, false);
+
+        assertThat(allowed.text()).isEqualTo("A fact [P1]. <app>Do this for your case.</app> <app>Nested again</app> end.");
+        assertThat(allowed.sentences().stream().map(ParsedAnswer.AnswerSentence::applied).toList())
+                .containsExactly(false, true, false);
+        assertThat(refused.text()).doesNotContain("<app>").doesNotContain("</app>");
+        assertThat(refused.sentences()).noneMatch(ParsedAnswer.AnswerSentence::applied);
+    }
 }

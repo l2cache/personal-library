@@ -104,6 +104,8 @@ Frozen when the question is asked; later changes of the conversation never alter
 - `regeneratedFrom`: the answer this one was made again from; null for an answer to a question as first asked.
 - `intentSource` (`USER` or `ROUTED`), `intentInputs` (the problem, the language used) and `routing` (how Auto chose the intent:
   options, choice, probability, accepted, call id) for the intent *this answer* was made with ([intents.md](intents.md)).
+- The content of an `APPLY` answer holds `<app>...</app>` spans; `report.support.applied` counts the marked sentences the check
+  passed as applications.
 - `research` (research answers only): tool calls, refused calls, the call budget and whether the answer stopped at a limit
   ([intents.md](intents.md#research)).
 

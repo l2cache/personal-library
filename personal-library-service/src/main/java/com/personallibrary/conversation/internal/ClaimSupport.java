@@ -46,11 +46,12 @@ class ClaimSupport {
      * @param unchecked sentences without a usable verdict
      * @param reason    why the check could not run
      * @param callIds   the decision's {@code llm_call} rows
+     * @param applied   sentences the answer marked as application to the owner's problem that the check passed as such
      */
     record Result(boolean ran, int checked, List<UnsupportedClaim> flagged, int unchecked, String reason,
-            List<UUID> callIds) {
+            List<UUID> callIds, int applied) {
         static Result unavailable(String reason) {
-            return new Result(false, 0, List.of(), 0, reason, List.of());
+            return new Result(false, 0, List.of(), 0, reason, List.of(), 0);
         }
     }
 
@@ -64,6 +65,7 @@ class ClaimSupport {
     Result check(ParsedAnswer answer, List<Map<String, Object>> passages, CallContext context) {
         List<StrictModeCheck.Item> items = new ArrayList<>();
         List<Map<String, Object>> sentences = new ArrayList<>();
+        List<Map<String, Object>> applications = new ArrayList<>();
         int beyondLimit = 0;
         ParsedAnswer.AnswerSentence previous = null;
         for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
@@ -72,25 +74,29 @@ class ClaimSupport {
             if (s.generalKnowledge() || s.claim().isBlank() || !Sentences.hasLetters(s.claim())) {
                 continue;
             }
-            if (s.labels().isEmpty() && NonClaims.isNonClaim(s.claim())) {
+            if (s.labels().isEmpty() && !s.applied() && NonClaims.isNonClaim(s.claim())) {
                 continue; // a heading, a lead-in, a remark on how the question was read or on what the sources lack
             }
             if (items.size() >= MAX_SENTENCES) {
                 beyondLimit++;
                 continue;
             }
-            StrictModeCheck.Item item = new StrictModeCheck.Item(s.index(), s.claim(), s.labels());
+            StrictModeCheck.Item item = new StrictModeCheck.Item(s.index(), s.claim(), s.labels(), s.applied());
             items.add(item);
+            if (s.applied()) {
+                applications.add(Map.of("key", item.key(), "text", s.claim()));
+            }
             sentences.add(Map.of("key", item.key(), "text", s.claim(),
                     "cited", s.labels().isEmpty() ? "none" : String.join(", ", s.labels()),
                     "context", sameLine(answer.text(), before, s)));
         }
         if (items.isEmpty()) {
-            return new Result(true, 0, List.of(), beyondLimit, limitNote(beyondLimit), List.of());
+            return new Result(true, 0, List.of(), beyondLimit, limitNote(beyondLimit), List.of(), 0);
         }
         String boundary = "b" + UuidV7.generate().toString().replace("-", "").substring(20);
         DecisionCall call = DecisionCall.of(DECISION,
-                Map.of("boundary", boundary, "passages", budget(passages), "sentences", sentences), context)
+                Map.of("boundary", boundary, "passages", budget(passages), "sentences", sentences,
+                        "applications", applications), context)
                 .withPriority(DecisionPriority.INTERACTIVE);
         int shortened = shortened(passages);
         DecisionOutcome outcome;
@@ -109,7 +115,7 @@ class ClaimSupport {
             flagged.add(new UnsupportedClaim(s.text(), s.labels(), flag.reason(), flag.probability()));
         }
         return new Result(true, items.size(), flagged, verdict.unchecked().size() + beyondLimit,
-                note(beyondLimit, shortened), outcome.callIds());
+                note(beyondLimit, shortened), outcome.callIds(), verdict.applied());
     }
 
     private static String limitNote(int beyondLimit) {

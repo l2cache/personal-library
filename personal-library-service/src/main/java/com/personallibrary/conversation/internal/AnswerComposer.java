@@ -56,7 +56,8 @@ public class AnswerComposer {
     }
 
     /** The outcome of the claim check. */
-    public record CheckResult(boolean ran, int checked, List<UnsupportedClaim> flagged, int unchecked, String reason) {
+    public record CheckResult(boolean ran, int checked, List<UnsupportedClaim> flagged, int unchecked, String reason,
+            int applied) {
     }
 
     /** An answer after the claim check and the repair pass. */
@@ -205,7 +206,12 @@ public class AnswerComposer {
     }
 
     public ParsedAnswer parse(String raw, Set<String> labels, GroundingMode mode) {
-        return CitationMarkerParser.parse(raw, labels, mode.allowsGeneralKnowledge());
+        return parse(raw, labels, mode, false);
+    }
+
+    /** @param allowApplication the intent applies the books to a problem: {@code <app>} spans are kept ({@link Intent#APPLY}) */
+    public ParsedAnswer parse(String raw, Set<String> labels, GroundingMode mode, boolean allowApplication) {
+        return CitationMarkerParser.parse(raw, labels, mode.allowsGeneralKnowledge(), allowApplication);
     }
 
     /**
@@ -226,7 +232,7 @@ public class AnswerComposer {
         }
         List<AnswerReport.UnsourcedSentence> found = new ArrayList<>();
         for (ParsedAnswer.AnswerSentence s : answer.sentences()) {
-            if (!s.generalKnowledge() && s.labels().isEmpty() && !cited.contains(s.index()) && states(s.claim())) {
+            if (!s.generalKnowledge() && !s.applied() && s.labels().isEmpty() && !cited.contains(s.index()) && states(s.claim())) {
                 found.add(new AnswerReport.UnsourcedSentence(s.start(), s.end(), s.text()));
             }
         }
@@ -264,20 +270,61 @@ public class AnswerComposer {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> passages = (List<Map<String, Object>>) variables.get("passages");
         ClaimSupport.Result result = claims.check(answer, passages, context);
-        return new CheckResult(result.ran(), result.checked(), result.flagged(), result.unchecked(), result.reason());
+        return new CheckResult(result.ran(), result.checked(), result.flagged(), result.unchecked(), result.reason(),
+                result.applied());
     }
 
-    /** The variables of {@code answer/repair}: those of the answer, the draft and the flagged sentences. */
+    /**
+     * The variables of {@code answer/repair}: those of the answer, the draft and the flagged sentences, and what the
+     * intent of the answer needs to be kept: a note on the kind of answer and, as data, the problem of an application, the
+     * language of an explanation, what a summary is of and which parts of it could not be summarised.
+     */
     public Map<String, Object> repairVariables(Map<String, Object> variables, ParsedAnswer draft,
-            List<UnsupportedClaim> flagged) {
+            List<UnsupportedClaim> flagged, Intent intent) {
         Map<String, Object> repair = new LinkedHashMap<>();
         for (String key : List.of("boundary", "question", "passages", "grounding", "mode", "weakEvidence")) {
             repair.put(key, variables.get(key));
         }
+        repair.put("intentNote", repairNote(intent, Boolean.TRUE.equals(variables.get("sampled"))));
+        List<Map<String, Object>> context = new ArrayList<>();
+        addContext(context, "The owner's problem", variables.get("problem"));
+        addContext(context, "Language of the answer", variables.get("language"));
+        addContext(context, "What is summarised", variables.get("target"));
+        if (variables.get("gaps") instanceof List<?> gaps && !gaps.isEmpty()) {
+            addContext(context, "Parts that could not be summarised", String.join("; ", gaps.stream()
+                    .map(g -> g instanceof Map<?, ?> m ? String.valueOf(m.get("title")) : String.valueOf(g)).toList()));
+        }
+        repair.put("context", context);
         repair.put("draft", draft.text());
         repair.put("flagged", flagged.stream()
                 .map(c -> Map.<String, Object>of("sentence", c.sentence(), "reason", c.reason())).toList());
         return repair;
+    }
+
+    private static void addContext(List<Map<String, Object>> context, String name, Object value) {
+        if (value != null && !String.valueOf(value).isBlank()) {
+            context.add(Map.of("name", name, "text", String.valueOf(value)));
+        }
+    }
+
+    /** What a corrected answer of this intent must stay: the repair is told so, as the answer's own prompt told the model. */
+    static String repairNote(Intent intent, boolean sampled) {
+        return switch (intent) {
+            case ANSWER -> "";
+            case EXPLAIN -> "The answer explains the subject in plain language for a reader new to it; keep that register.";
+            case SUMMARIZE -> "The answer summarises the part of the book named below for the owner. Keep it a summary of that"
+                    + " whole part, in the order of the text, and keep every sentence that was not flagged."
+                    + (sampled ? " The part has no stored summary and the passages are a sample of it: keep saying so." : "");
+            case TRANSLATE_EXPLAIN -> "The answer explains the passages in the language named below. Write the corrected"
+                    + " answer in that language; the labels stay as they are.";
+            case APPLY -> "The answer applies the books to the owner's problem named below. Keep it an application of the"
+                    + " books to that problem: what the books state, with labels, and what it means for the problem."
+                    + " The sentences about the problem are wrapped in <app>...</app>; they need no label. Keep them and"
+                    + " their tags, and keep the answer about the problem. A sentence inside <app> must not state what the"
+                    + " books say: if it does, move that statement into a sentence of its own with its label, outside <app>.";
+            case RESEARCH -> "The answer is the result of a research with tools; the passages are those the tools returned."
+                    + " Keep every statement about the books tied to the labels of the passages that show it.";
+        };
     }
 
     public List<Citation> citations(UUID messageId, ParsedAnswer answer, Map<String, FoundPassage> passages,

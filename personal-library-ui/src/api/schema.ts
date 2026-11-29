@@ -1805,6 +1805,8 @@ export interface components {
             /** Format: int32 */
             unchecked: number;
             reason?: string | null;
+            /** Format: int32 */
+            applied: number;
         };
         UnsourcedSentence: {
             /** Format: int32 */

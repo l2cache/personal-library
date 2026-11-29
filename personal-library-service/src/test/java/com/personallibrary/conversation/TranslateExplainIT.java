@@ -67,4 +67,17 @@ class TranslateExplainIT extends AbstractIntentIT {
         assertThat(store.messages(c.id())).isEmpty();
         assertThatThrownBy(() -> userSettings.update(new UserSettings("x".repeat(41)))).isInstanceOf(ApiException.class);
     }
+
+    @Test
+    void theRepairKeepsTheLanguage() {
+        userSettings.update(new UserSettings("Spanish"));
+        Conversation c = conversation(new SourceScope.OneBook(garden));
+
+        Asked asked = ask(c.id(), "Tomaten brauchen im Sommer viel Sonne UNMARKED REPAIRECHO", Intent.TRANSLATE_EXPLAIN,
+                null, false);
+
+        assertThat(asked.answer().report().support().repaired()).isTrue();
+        assertThat(asked.answer().content()).startsWith("[Spanish] In plain words")
+                .contains("Language of the answer = Spanish").contains("in the language named below");
+    }
 }

@@ -91,8 +91,14 @@ public record AnswerReport(@Schema(nullable = true) RetrievalResult.Outcome outc
      * @param repaired          a repair pass was made
      * @param unchecked         sentences the decision gave no usable answer for
      * @param reason            why the check was unavailable
+     * @param applied           sentences the answer marked as application to the owner's problem (not from the books)
+     *                          that the check passed as such; counted apart from the checked sentences it supports
      */
     public record Support(SupportStatus status, int checkedSentences, int flaggedFirst, boolean repaired, int unchecked,
-            @Schema(nullable = true) String reason) {
+            @Schema(nullable = true) String reason, int applied) {
+        public Support(SupportStatus status, int checkedSentences, int flaggedFirst, boolean repaired, int unchecked,
+                String reason) {
+            this(status, checkedSentences, flaggedFirst, repaired, unchecked, reason, 0);
+        }
     }
 }

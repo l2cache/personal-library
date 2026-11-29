@@ -69,7 +69,7 @@ describe('ReportAlerts', () => {
     renderWithProviders(
       <ReportAlerts
         report={report({
-          support: { status: 'PARTIAL', checkedSentences: 120, flaggedFirst: 0, repaired: false, unchecked: 3, reason: '3 sentences beyond the limit of 120 were not checked' },
+          support: { status: 'PARTIAL', checkedSentences: 120, flaggedFirst: 0, repaired: false, unchecked: 3, reason: '3 sentences beyond the limit of 120 were not checked', applied: 0 },
         })}
       />,
     )
@@ -88,6 +88,7 @@ describe('ReportAlerts', () => {
             flaggedFirst: 1,
             repaired: false,
             unchecked: 0,
+            applied: 0,
             reason: 'The repair pass could not be made (MODEL_FAILED); the answer is kept as first written, with the sentences that were flagged',
           },
         })}
@@ -110,6 +111,18 @@ describe('ReportDetails', () => {
 
     expect(screen.getByTestId('report-support')).toHaveTextContent('not needed, there was nothing to check')
     expect(screen.getByTestId('report-support')).not.toHaveTextContent('grounding mode')
+  })
+
+  it('counts the sentences that apply the books to the problem apart from the checked ones', async () => {
+    await open(
+      <ReportDetails
+        report={report({ support: { status: 'CHECKED', checkedSentences: 10, flaggedFirst: 2, repaired: true, unchecked: 0, applied: 3 } })}
+        snapshot={snapshot()}
+      />,
+    )
+
+    expect(screen.getByTestId('report-support')).toHaveTextContent('10 sentences checked, 2 flagged, repaired once')
+    expect(screen.getByTestId('report-support')).toHaveTextContent('3 sentences apply the books to your problem and are not from them')
   })
 
   it('says in the other modes that no claim check is run', async () => {

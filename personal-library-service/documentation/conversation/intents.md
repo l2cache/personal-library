@@ -35,12 +35,13 @@ on the text with the passages that were labelled, exactly as for `ANSWER`.
 ### SUMMARIZE
 
 `SummaryReader` takes the stored summaries of the scope (`SectionSummaries.select`, see
-[../knowledge/summaries.md](../knowledge/summaries.md)), at most 12 supporting chunks (one from each summary in turn, the
+[../knowledge/summaries.md](../knowledge/summaries.md)), at most 24 supporting chunks (one from each summary in turn, the
 book's own first) and reads them through `PassageRetriever.readChunks`, which returns only chunks inside the resolved scope:
 a summary of one chapter can cite that chapter only, whatever chunk ids a stored row names. The summaries themselves are
 given to the model for orientation and are not citable. A part with no stored summary (a book without enough text, a stage
 that has not run yet, a section the stage could not summarise) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 12
-given) and the prompt says that it is a sample. No search, no relevance filter. Parts inside the scope that the stage could not summarise
+given) and the prompt says that it is a sample. No search, no relevance filter. With stored summaries the prompt says that the summaries describe the whole part and the passages are their evidence; it speaks
+of a sample only when the reading is one (no stored summary: `sampled`). Parts inside the scope that the stage could not summarise
 (`SectionSummaries.gaps`) add up to four passages of their own to the reading and are named to the prompt (`gaps`), which tells the
 model that they are a sample.
 
@@ -54,7 +55,9 @@ setting never alters an answer already made.
 
 ### APPLY
 
-The problem is stored with the question and shown with the answer. The search query is the (condensed) question followed by
+The problem is stored with the question and shown with the answer. The answer marks its own application of the books to the
+problem with `<app>...</app>` spans; they are checked as described in
+[answering-and-grounding.md](answering-and-grounding.md#application-sentences-apply), and the repair pass is given the problem. The search query is the (condensed) question followed by
 the first 400 characters of the problem. A relevance filter judges the passages against that query, so a problem that
 shares no words with the books makes the filter strict; the problem is also given to the prompt in full.
 
