@@ -108,10 +108,14 @@ public class AnswerComposer {
         if (followUp) {
             versions.put(QueryCondenser.PROMPT, prompts.get(QueryCondenser.PROMPT).version());
         }
+        boolean compare = intent == Intent.COMPARE;
         if (settings.grounding() == GroundingMode.STRICT_LIBRARY) {
-            for (String id : List.of("answer/claim-support", "answer/repair")) {
+            for (String id : List.of("answer/claim-support", compare ? "answer/repair-comparison" : "answer/repair")) {
                 versions.put(id, prompts.get(id).version());
             }
+        }
+        if (compare) {
+            versions.put("knowledge/position-stance", prompts.get("knowledge/position-stance").version());
         }
         if (settings.relevanceEnabled()) {
             versions.put("answer/passage-relevance", prompts.get("answer/passage-relevance").version());
@@ -327,6 +331,7 @@ public class AnswerComposer {
                     + " books say: if it does, move that statement into a sentence of its own with its label, outside <app>.";
             case RESEARCH -> "The answer is the result of a research with tools; the passages are those the tools returned."
                     + " Keep every statement about the books tied to the labels of the passages that show it.";
+            case COMPARE -> "The answer is a comparison of authors; its items are repaired one by one, not as a text.";
         };
     }
 

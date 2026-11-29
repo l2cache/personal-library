@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 
 import com.personallibrary.catalog.ExcerptPolicies;
 import com.personallibrary.conversation.internal.AnswerComposer;
+import com.personallibrary.conversation.internal.CompareService;
 import com.personallibrary.conversation.internal.CitationHighlighter;
 import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.conversation.internal.ConversationTitler;
@@ -114,6 +115,7 @@ public class AnswerService {
     private final IntentRouter router;
     private final SummaryReader summaryReader;
     private final SectionService sectionService;
+    private final CompareService compareService;
     private final UserSettingsService userSettings;
     private final TransactionTemplate tx;
     /** Work that follows an answer and must not hold it (the conversation's title). */
@@ -124,7 +126,9 @@ public class AnswerService {
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
             AnswerComposer composer, ExcerptPolicies excerptPolicies, QueryCondenser condenser,
             CitationHighlighter highlighter, ConversationTitler titler, IntentRouter router, SummaryReader summaryReader,
-            SectionService sectionService, UserSettingsService userSettings, TransactionTemplate tx) {
+            SectionService sectionService, CompareService compareService, UserSettingsService userSettings,
+            TransactionTemplate tx) {
+        this.compareService = compareService;
         this.titler = titler;
         this.router = router;
         this.summaryReader = summaryReader;
@@ -334,8 +338,14 @@ public class AnswerService {
      */
     private IntentInputs resolveInputs(Intent intent, IntentInputs inputs, ScopeResolution resolution, String question) {
         if (!intent.fits(resolution.scope().kind())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED", "A summary needs the scope of one "
-                    + "book or one section; this question is asked about " + resolution.scope().kind());
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED", intent == Intent.COMPARE
+                    ? "A comparison needs several books; this question is asked about " + resolution.scope().kind()
+                    : "A summary needs the scope of one book or one section; this question is asked about "
+                            + resolution.scope().kind());
+        }
+        if (intent == Intent.COMPARE && !IntentRouter.hasSeveralAuthors(resolution)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INTENT_SCOPE_UNSUPPORTED", "A comparison needs books of at "
+                    + "least two different authors in the scope; the books of this scope have one");
         }
         switch (intent) {
             case APPLY -> {
@@ -481,7 +491,7 @@ public class AnswerService {
                 routed = router.route(question, resolution, context("answer.route", null));
             } else {
                 routed = new IntentRouter.Routed(Intent.ANSWER, new MessageSnapshot.Routing(
-                        IntentRouter.options(resolution.scope().kind()), null, null, false,
+                        IntentRouter.options(resolution), null, null, false,
                         "the scope cannot be used, so the question was not routed", null));
             }
             intent = routed.intent();
@@ -513,6 +523,10 @@ public class AnswerService {
             Map<String, Object> extra = new LinkedHashMap<>();
             if (intent == Intent.RESEARCH) {
                 research(mode);
+                return;
+            }
+            if (intent == Intent.COMPARE) {
+                compare(mode);
                 return;
             }
             if (intent == Intent.SUMMARIZE) {
@@ -632,6 +646,49 @@ public class AnswerService {
             finishGenerated(first, passages, checkVariables, mode);
         }
 
+        /**
+         * {@code COMPARE}: one search over the scope shared out among the authors, one generation call that returns the
+         * structured comparison, its checks, and the text and the citations made from it ({@link CompareService}). The text
+         * arrives as one piece, after the checks: the structure is only shown whole.
+         */
+        private void compare(GroundingMode mode) {
+            if (!resolution.usable()) {
+                emit(new AnswerEvent.Status("RETRIEVING"));
+                report = report.scopeUnusable();
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "SCOPE_UNUSABLE", resolution.problem() == null
+                        ? "The scope cannot be used" : resolution.problem().message());
+            }
+            boolean rewrite = retrieval.rewriteQuery();
+            if (rewrite && !history.isEmpty()) {
+                emit(new AnswerEvent.Status("CONDENSING"));
+            }
+            MessageSnapshot.SearchQuery search = condenser.condense(question, rewrite ? history : List.of(),
+                    context("answer.condense", null));
+            emit(new AnswerEvent.Status("RETRIEVING"));
+            CompareService.Gathered gathered = compareService.gather(search.used(), resolution, retrieval,
+                    context("answer.retrieve", null));
+            report = report.searched(gathered.retrieval(), gathered.passages().size(), false);
+            snapshot = snapshot.withSearch(search).withRetrieval(gathered.ranWith());
+            List<AnswerComposer.Labelled> passages = gathered.passages();
+            store.insertPassages(answerId, passages.stream()
+                    .map(p -> new ConversationStore.LabelledPassage(p.label(), p.passage())).toList());
+            emit(new AnswerEvent.Passages(passages.stream().map(p -> PassageView.of(p.label(), p.passage())).toList(),
+                    report, search));
+            CompareService.Made made;
+            if (passages.isEmpty()) {
+                made = compareService.nothingFound(gathered, mode);
+            } else {
+                made = compareService.compare(gathered, question, history, mode,
+                        QuestionLanguage.directive(QuestionLanguage.detect(question)), model.override(),
+                        phase -> emit(new AnswerEvent.Status(phase)), purpose -> context(purpose, null),
+                        (purpose, parent) -> context(purpose, parent));
+            }
+            generationCallId = made.generated() == null ? null : made.generated().callId();
+            written.append(made.answer().text());
+            emit(new AnswerEvent.Delta(made.answer().text()));
+            complete(made.answer(), made.unsupported(), passages, made.support(), made.generated(), made.comparison());
+        }
+
         /** Parses the generated text, runs the claim check in strict mode and completes the answer. */
         private void finishGenerated(GenerationResult first, List<AnswerComposer.Labelled> passages,
                 Map<String, Object> variables, GroundingMode mode) {
@@ -732,18 +789,25 @@ public class AnswerService {
 
         private void complete(ParsedAnswer answer, List<UnsupportedClaim> unsupported,
                 List<AnswerComposer.Labelled> passages, AnswerReport.Support support, GenerationResult generated) {
+            complete(answer, unsupported, passages, support, generated, null);
+        }
+
+        private void complete(ParsedAnswer answer, List<UnsupportedClaim> unsupported,
+                List<AnswerComposer.Labelled> passages, AnswerReport.Support support, GenerationResult generated,
+                Comparison comparison) {
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
             List<Citation> made = composer.citations(answerId, answer, byLabel,
                     excerptPolicies.of(byLabel.values().stream().map(p -> p.book().id()).distinct().toList()));
             List<Citation> citations = withHighlights(made);
-            AnswerReport finalReport = report.answered(answer.unknownLabels(), support,
-                    AnswerComposer.unsourced(answer, settings.grounding()));
+            // the items of a comparison cite by rule; the sentences of its text are not judged as prose
+            AnswerReport finalReport = report.answered(answer.unknownLabels(), support, comparison != null ? List.of()
+                    : AnswerComposer.unsourced(answer, settings.grounding()));
             MessageSnapshot done = generated == null ? snapshot : snapshot.withAnswer(
                     new MessageSnapshot.AnswerSnapshot(generated.callId(), generated.model().vendor(),
                             generated.model().model(), generated.answeringModel(), generated.promptVersion()));
             Boolean stored = tx.execute(status -> {
                 if (!store.finishAnswer(answerId, Message.Status.COMPLETE, answer.text(), unsupported, done, finalReport,
-                        null, null)) {
+                        null, null, comparison)) {
                     return false;
                 }
                 store.insertCitations(citations);

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["revisions"],
+  "properties": {
+    "revisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "remove", "term", "text", "labels"],
+        "properties": {
+          "id": { "type": "string" },
+          "remove": { "type": "boolean" },
+          "term": { "type": ["string", "null"] },
+          "text": { "type": ["string", "null"] },
+          "labels": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

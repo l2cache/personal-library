@@ -323,7 +323,7 @@ class AnswerStubs {
             public Map<String, Verdict> decide(Request request) {
                 String asked = lastFenced(request.state());
                 String lower = asked.toLowerCase(java.util.Locale.ROOT);
-                String wanted = lower.contains("summar") ? "SUMMARIZE" : lower.contains("translate") ? "TRANSLATE_EXPLAIN"
+                String wanted = lower.contains("compar") ? "COMPARE" : lower.contains("summar") ? "SUMMARIZE" : lower.contains("translate") ? "TRANSLATE_EXPLAIN"
                         : lower.contains("apply") || lower.contains("my problem") ? "APPLY"
                         : lower.contains("research") || lower.contains("investigate") ? "RESEARCH" : "ANSWER";
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();

@@ -25,6 +25,14 @@ class IntentRoutingTest {
     }
 
     @Test
+    void aComparisonIsAnOptionForScopesOfSeveralBooksOnly() {
+        for (ScopeKind kind : ScopeKind.values()) {
+            boolean oneBookOrSection = kind == ScopeKind.BOOK || kind == ScopeKind.SECTION;
+            assertThat(IntentRouter.options(kind).contains(Intent.COMPARE)).as(kind.name()).isEqualTo(!oneBookOrSection);
+        }
+    }
+
+    @Test
     void everyIntentNamesItsPromptAndSaysWhatItIsFor() {
         assertThat(Arrays.stream(Intent.values()).map(Intent::promptId).collect(java.util.stream.Collectors.toSet()))
                 .hasSize(Intent.values().length);
@@ -41,5 +49,6 @@ class IntentRoutingTest {
         assertThat(Intent.APPLY.searches()).isTrue();
         assertThat(Intent.SUMMARIZE.searches()).isFalse();
         assertThat(Intent.RESEARCH.searches()).isFalse();
+        assertThat(Intent.COMPARE.searches()).isFalse();
     }
 }

@@ -1582,7 +1582,7 @@ export interface components {
             /** @description Not allowed: another scope is another question */
             scope?: components["schemas"]["ScopeDocument"];
             /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE" | null;
             intentInputs?: components["schemas"]["IntentInputs"];
         };
         RelevancePatch: {
@@ -1843,7 +1843,7 @@ export interface components {
             atRoot?: boolean | null;
             text: string;
             /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE" | null;
             settings?: components["schemas"]["ConversationSettings"];
             intentInputs?: components["schemas"]["IntentInputs"];
             auto?: boolean | null;
@@ -2278,9 +2278,95 @@ export interface components {
             /** Format: int32 */
             promptVersion: number;
         };
+        Checks: {
+            /** Format: int32 */
+            foreignCitationsRemoved: number;
+            /** Format: int32 */
+            itemsDropped: number;
+            /** Format: int32 */
+            itemsOverLimit: number;
+            /** @enum {string} */
+            claimCheck: "DONE" | "UNAVAILABLE" | "SKIPPED";
+            /** Format: int32 */
+            itemsChecked: number;
+            /** Format: int32 */
+            itemsFlaggedFirst: number;
+            repaired: boolean;
+            /** Format: int32 */
+            itemsUnsupported: number;
+            /** Format: int32 */
+            itemsUnchecked: number;
+            claimCheckReason?: string | null;
+            /** Format: int32 */
+            disagreementsProposed: number;
+            /** Format: int32 */
+            disagreementsMalformed: number;
+            /** Format: int32 */
+            disagreementsOverLimit: number;
+            /** @enum {string} */
+            stanceCheck: "DONE" | "UNAVAILABLE" | "SKIPPED";
+            stanceReason?: string | null;
+        };
+        ComparedBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        Comparison: {
+            /** Format: int32 */
+            version: number;
+            /** @enum {string} */
+            outcome: "COMPARED" | "ONE_SIDED" | "NOTHING_FOUND";
+            topic?: string | null;
+            /** @enum {string|null} */
+            topicRelation?: "SAME_TOPIC" | "RELATED" | "DIFFERENT_TOPICS" | null;
+            relationNote?: string | null;
+            authors: components["schemas"]["Voice"][];
+            disagreements: components["schemas"]["ProposedDisagreement"][];
+            rejectedDisagreements: components["schemas"]["ProposedDisagreement"][];
+            droppedItems: components["schemas"]["DroppedItem"][];
+            coverage: components["schemas"]["Coverage"];
+            checks: components["schemas"]["Checks"];
+        };
         ConversationDetail: {
             conversation: components["schemas"]["Conversation"];
             messages: components["schemas"]["MessageView"][];
+        };
+        Coverage: {
+            /** Format: int32 */
+            booksInScope: number;
+            /** Format: int32 */
+            authorsInScope: number;
+            /** Format: int32 */
+            maxAuthors: number;
+            /** Format: int32 */
+            passagesPerAuthor: number;
+            withoutEvidence: string[];
+            /** Format: int32 */
+            withoutEvidenceCount: number;
+            omitted: string[];
+            /** Format: int32 */
+            omittedCount: number;
+        };
+        DroppedItem: {
+            author?: string | null;
+            /** @enum {string|null} */
+            category?: "DEFINITION" | "ASSUMPTION" | "LIMITATION" | "POSITION" | null;
+            text: string;
+            labels: string[];
+            /** @enum {string} */
+            reason: "NO_OWN_CITATION" | "INVALID" | "OVER_LIMIT" | "REMOVED_BY_REPAIR";
+        };
+        Item: {
+            id: string;
+            term?: string | null;
+            text: string;
+            labels: string[];
+            citations: number[];
+            /** @enum {string} */
+            support: "SUPPORTED" | "UNSUPPORTED" | "NOT_CHECKED";
+            /** Format: double */
+            supportProbability?: number | null;
         };
         Message: {
             /** Format: uuid */
@@ -2292,7 +2378,7 @@ export interface components {
             /** @enum {string} */
             role: "USER" | "ASSISTANT";
             /** @enum {string|null} */
-            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            intent?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE" | null;
             intentSource?: string | null;
             content: string;
             unsupportedClaims: components["schemas"]["UnsupportedClaim"][];
@@ -2309,12 +2395,13 @@ export interface components {
             /** Format: date-time */
             completedAt?: string | null;
             intentInputs?: components["schemas"]["IntentInputs"];
+            comparison?: components["schemas"]["Comparison"];
         };
         MessageSnapshot: {
             /** Format: int32 */
             version: number;
             /** @enum {string} */
-            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH";
+            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE";
             /** @enum {string} */
             grounding: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
             scope: components["schemas"]["ScopeSnapshot"];
@@ -2352,6 +2439,20 @@ export interface components {
             };
             willAnswer?: string | null;
         };
+        ProposedDisagreement: {
+            id: string;
+            topic: string;
+            summary: string;
+            left: components["schemas"]["Side"];
+            right: components["schemas"]["Side"];
+            /** @enum {string|null} */
+            stance?: "CONFLICTING" | "ALTERNATIVE" | "AGREEING" | "UNRELATED" | null;
+            /** Format: double */
+            confidence?: number | null;
+            /** @enum {string|null} */
+            reason?: "OTHER_STANCE" | "NOT_SURE" | "NOT_VERIFIED" | "SIDE_UNSUPPORTED" | null;
+            problem?: string | null;
+        };
         Research: {
             /** Format: int32 */
             toolCalls: number;
@@ -2362,9 +2463,9 @@ export interface components {
             callBudget: number;
         };
         Routing: {
-            options: ("ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH")[];
+            options: ("ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE")[];
             /** @enum {string|null} */
-            chosen?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | null;
+            chosen?: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE" | null;
             /** Format: double */
             probability?: number | null;
             accepted: boolean;
@@ -2388,6 +2489,25 @@ export interface components {
             section?: components["schemas"]["SectionSpan"];
             collection?: components["schemas"]["CollectionInfo"];
         };
+        Side: {
+            author: string;
+            authorName: string;
+            itemId: string;
+            text: string;
+            citations: number[];
+        };
+        Voice: {
+            key: string;
+            name: string;
+            books: components["schemas"]["ComparedBook"][];
+            /** Format: int32 */
+            passageCount: number;
+            hasEvidence: boolean;
+            definitions: components["schemas"]["Item"][];
+            assumptions: components["schemas"]["Item"][];
+            limitations: components["schemas"]["Item"][];
+            positions: components["schemas"]["Item"][];
+        };
         ConversationDefaults: {
             /** @enum {string} */
             grounding: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
@@ -2401,7 +2521,7 @@ export interface components {
         };
         IntentModel: {
             /** @enum {string} */
-            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH";
+            intent: "ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH" | "COMPARE";
             vendor: string;
             model: string;
         };

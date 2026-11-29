@@ -14,6 +14,8 @@ export interface IntentInfo {
   input?: IntentInput
   /** The kinds of scope the intent can be asked about; all when left out. */
   scopes?: ScopeKind[]
+  /** What the selector says when the scope is not one of `scopes`. */
+  blocked?: string
 }
 
 /**
@@ -29,6 +31,7 @@ export const INTENTS: IntentInfo[] = [
     label: 'Summarize',
     hint: 'A summary of the chapter, section or book that is selected.',
     scopes: ['BOOK', 'SECTION'],
+    blocked: 'Summarize needs the scope to be one book or one chapter or section.',
   },
   {
     value: 'TRANSLATE_EXPLAIN',
@@ -38,6 +41,13 @@ export const INTENTS: IntentInfo[] = [
   },
   { value: 'APPLY', label: 'Apply to a problem', hint: 'How the ideas of the books bear on a problem you describe.', input: 'problem' },
   { value: 'RESEARCH', label: 'Research', hint: 'Searches, reads the outline and several passages, then answers (slower).' },
+  {
+    value: 'COMPARE',
+    label: 'Compare authors',
+    hint: 'What each author says: definitions, assumptions, limitations, positions and where they disagree.',
+    scopes: ['SELECTED_BOOKS', 'COLLECTION', 'LIBRARY'],
+    blocked: 'Compare authors needs several books by at least two authors: select books, a collection or the library.',
+  },
 ]
 
 export function intentInfo(intent: string | null | undefined): IntentInfo | undefined {
@@ -53,7 +63,7 @@ export function intentLabel(intent: string | null | undefined): string {
 export function intentBlocked(intent: ComposerIntent, scope: ScopeKind | undefined): string | null {
   const info = intentInfo(intent)
   if (!info?.scopes || !scope || info.scopes.includes(scope)) return null
-  return `${info.label} needs the scope to be one book or one chapter or section.`
+  return info.blocked ?? `${info.label} cannot be asked about this scope.`
 }
 
 /** The inputs of the intent as the service takes them; null when it needs none or they are empty. */

@@ -2,6 +2,7 @@ import { Alert, Badge, Card, Group, Loader, Paper, Stack, Text } from '@mantine/
 import type {
   AnswerReport,
   Citation,
+  Comparison,
   Intent,
   IntentInputs,
   MessageSnapshot,
@@ -12,6 +13,7 @@ import type {
   UnsupportedClaim,
 } from '../../api/client'
 import { AnswerBody } from './AnswerBody'
+import { ComparisonView } from './ComparisonView'
 import { ReportAlerts, ReportDetails, SearchLine } from './ReportInfo'
 import { intentLabel } from './intents'
 import { PHASE_TEXT, type AnswerPhase, type StreamedAnswer } from './StreamedAnswer'
@@ -36,6 +38,8 @@ export interface AnswerView {
   routing: Routing | null
   /** What a research answer did with its tools (from the snapshot). */
   research: MessageSnapshot['research'] | null
+  /** The structured result of a comparison; the text of the answer is its rendering. */
+  comparison: Comparison | null
 }
 
 export function viewOfMessage({ message, citations, passages }: MessageView): AnswerView {
@@ -55,11 +59,12 @@ export function viewOfMessage({ message, citations, passages }: MessageView): An
     intentInputs: message.intentInputs ?? message.snapshot?.intentInputs ?? null,
     routing: message.snapshot?.routing ?? null,
     research: message.snapshot?.research ?? null,
+    comparison: message.comparison ?? null,
   }
 }
 
 export function viewOfStream(answer: StreamedAnswer): AnswerView {
-  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null, research: null }
+  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null, research: null, comparison: null }
 }
 
 export function QuestionBubble({
@@ -103,7 +108,9 @@ export function AnswerCard({ view }: { view: AnswerView }) {
           </Group>
         )}
         <IntentLine view={view} />
-        {view.content ? (
+        {view.comparison && !streaming ? (
+          <ComparisonView comparison={view.comparison} citations={view.citations} />
+        ) : view.content ? (
           <AnswerBody
             content={view.content}
             citations={view.citations}

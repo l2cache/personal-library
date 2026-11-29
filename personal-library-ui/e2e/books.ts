@@ -9,9 +9,14 @@ export function unique(prefix: string) {
 /**
  * Uploads a generated PDF (by default the 23-page book of `tocAtBackBook`: two front pages numbered i and ii, so the
  * printed page n is PDF page n + 2) under the title, and waits until the book is ready for questions: chunked, embedded
- * in the active space, and its contents read. Returns the id of the book.
+ * in the active space, and its contents read. With `author` the book is uploaded under that author. Returns the id of the book.
  */
-export async function uploadIndexedBook(page: Page, title: string, pdf: Buffer = tocAtBackBook().pdf) {
+export async function uploadIndexedBook(
+  page: Page,
+  title: string,
+  pdf: Buffer = tocAtBackBook().pdf,
+  author?: string,
+) {
   const name = `${title.replace(/\s+/g, "-")}.pdf`;
   await page.goto("/");
   await page.getByRole("button", { name: "Add book" }).click();
@@ -19,6 +24,11 @@ export async function uploadIndexedBook(page: Page, title: string, pdf: Buffer =
     .locator('input[type="file"]')
     .setInputFiles({ name, mimeType: "application/pdf", buffer: pdf });
   await page.getByLabel("Title", { exact: true }).fill(title);
+  if (author) {
+    const box = page.getByLabel("Authors", { exact: true }).and(page.locator('input:not([type="hidden"])'));
+    await box.fill(author);
+    await box.press("Enter");
+  }
   await page.getByRole("button", { name: "Upload" }).click();
   await expect(page.getByTestId("upload-success")).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: "Close" }).click();

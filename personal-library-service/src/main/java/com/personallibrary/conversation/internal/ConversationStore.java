@@ -23,6 +23,7 @@ import com.personallibrary.conversation.Citation;
 import com.personallibrary.conversation.CitationAnchor;
 import com.personallibrary.conversation.CitationGap;
 import com.personallibrary.conversation.CitationHighlight;
+import com.personallibrary.conversation.Comparison;
 import com.personallibrary.conversation.Conversation;
 import com.personallibrary.conversation.ConversationSettings;
 import com.personallibrary.conversation.Intent;
@@ -262,8 +263,14 @@ public class ConversationStore {
      */
     public boolean finishAnswer(UUID id, Message.Status status, String content, List<UnsupportedClaim> claims,
             MessageSnapshot snapshot, AnswerReport report, String errorCode, String errorMessage) {
+        return finishAnswer(id, status, content, claims, snapshot, report, errorCode, errorMessage, null);
+    }
+
+    /** As above, with the structured result of the answer (a comparison) stored in the same statement. */
+    public boolean finishAnswer(UUID id, Message.Status status, String content, List<UnsupportedClaim> claims,
+            MessageSnapshot snapshot, AnswerReport report, String errorCode, String errorMessage, Comparison comparison) {
         return jdbc.sql("""
-                UPDATE message SET status = :status, content = :content,
+                UPDATE message SET status = :status, content = :content, structured = CAST(:structured AS jsonb),
                        unsupported_claims = CAST(:claims AS jsonb), settings_snapshot = CAST(:snapshot AS jsonb),
                        report = CAST(:report AS jsonb), error_code = :code, error_message = :message,
                        completed_at = now()
@@ -271,6 +278,7 @@ public class ConversationStore {
                 .param("claims", json.writeValueAsString(claims))
                 .param("snapshot", snapshot == null ? null : json.writeValueAsString(snapshot))
                 .param("report", report == null ? null : json.writeValueAsString(report))
+                .param("structured", comparison == null ? null : json.writeValueAsString(comparison))
                 .param("code", errorCode).param("message", errorMessage).update() > 0;
     }
 
@@ -287,7 +295,7 @@ public class ConversationStore {
     private static final String MESSAGE_SELECT = """
             SELECT id, conversation_id, parent_id, role, intent, intent_source, content, unsupported_claims::text,
                    settings_snapshot::text, report::text, status, error_code, error_message, trace_id, created_at,
-                   completed_at, intent_inputs::text
+                   completed_at, intent_inputs::text, structured::text
             FROM message""";
 
     private Message message(ResultSet rs, int n) throws SQLException {
@@ -303,7 +311,27 @@ public class ConversationStore {
                 Message.Status.valueOf(rs.getString(11)), rs.getString(12), rs.getString(13),
                 rs.getObject(14, UUID.class), rs.getTimestamp(15).toInstant(),
                 completed == null ? null : completed.toInstant(),
-                inputs(rs.getObject(1, UUID.class), rs.getString(17)));
+                inputs(rs.getObject(1, UUID.class), rs.getString(17)),
+                comparison(rs.getObject(1, UUID.class), rs.getString(18)));
+    }
+
+    /**
+     * The comparison of an answer as stored; unreadable JSON reads as none, so one damaged row never breaks a
+     * conversation (the text of the answer, which is stored apart, is still shown).
+     */
+    private Comparison comparison(UUID messageId, String stored) {
+        if (stored == null) {
+            return null;
+        }
+        try {
+            return json.readValue(stored, Comparison.class);
+        } catch (RuntimeException e) {
+            if (damagedLogged.size() < 1000 && damagedLogged.add(messageId)) {
+                log.warn("The comparison of message {} cannot be read ({}); the message is shown without it", messageId,
+                        e.getClass().getSimpleName());
+            }
+            return null;
+        }
     }
 
     /** The inputs of an intent as stored; unreadable JSON reads as none, so one damaged row never breaks a conversation. */

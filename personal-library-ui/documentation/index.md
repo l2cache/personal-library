@@ -15,6 +15,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/reader.md](features/reader.md) | Changing the reader (`/books/:bookId/read`), pdf.js loading and Range streaming, the page indicator, outline, or the highlight overlay |
 | [features/passage-search.md](features/passage-search.md) | Changing the search page (`/search`), the reusable `ScopePicker`, the scope resolution summary or the passage results |
 | [features/conversations.md](features/conversations.md) | Changing the conversation list or view (`/conversations`), the composer and its settings, the answer stream (SSE), the answer text rendering or the Ask about these books selection |
+| [features/comparison.md](features/comparison.md) | Changing the comparison view of a COMPARE answer: author columns, disagreement table, the per-author evidence panel |
 | [features/citations.md](features/citations.md) | Changing the citation chip and card: pages, excerpt, gaps in words, the reader link |
 | [shared/readiness.md](shared/readiness.md) | Changing `ReadinessBadge`: what the badge says about a book, in which cases "Ready for questions" shows, and the embedding-space line |
 | [features/book-processing.md](features/book-processing.md) | Changing the Processing panel on the book page, its polling, the readiness badge texts or the stage display names |

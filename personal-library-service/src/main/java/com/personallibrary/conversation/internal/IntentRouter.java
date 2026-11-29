@@ -46,6 +46,27 @@ public class IntentRouter {
         return java.util.Arrays.stream(Intent.values()).filter(i -> i.fits(scope)).toList();
     }
 
+    /**
+     * The intents a question about this resolved scope can be routed to: those of its kind, and a comparison only when the
+     * books consulted have at least two different authors (see {@link #hasSeveralAuthors}).
+     */
+    public static List<Intent> options(ScopeResolution resolution) {
+        List<Intent> options = options(resolution.scope().kind());
+        if (!hasSeveralAuthors(resolution)) {
+            options = options.stream().filter(i -> i != Intent.COMPARE).toList();
+        }
+        return options;
+    }
+
+    /**
+     * Whether the books of the scope belong to at least two authors ({@link CompareUnits}: books with the same authors are
+     * one). Decided from the books the resolution lists (at most {@value ScopeResolution#LISTED_BOOKS}).
+     */
+    public static boolean hasSeveralAuthors(ScopeResolution resolution) {
+        return CompareUnits.of(resolution.books().stream()
+                .map(b -> new CompareUnits.BookInfo(b.bookId(), b.title(), b.authors())).toList()).size() >= 2;
+    }
+
     /** What the owner reads in the decision about what the question is asked about. */
     public static String describe(ScopeResolution resolution) {
         if (resolution.section() != null) {
@@ -68,7 +89,7 @@ public class IntentRouter {
     }
 
     public Routed route(String question, ScopeResolution resolution, CallContext context) {
-        List<Intent> options = options(resolution.scope().kind());
+        List<Intent> options = options(resolution);
         String boundary = "b" + UuidV7.generate().toString().replace("-", "").substring(20);
         List<Map<String, Object>> items = new ArrayList<>();
         for (Intent intent : options) {

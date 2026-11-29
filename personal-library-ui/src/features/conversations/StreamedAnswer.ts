@@ -26,7 +26,7 @@ export function decodeFrame(frame: SseFrame): AnswerEvent | null {
   }
 }
 
-export type AnswerPhase = 'ROUTING' | 'RESEARCHING' | 'CONDENSING' | 'RETRIEVING' | 'GENERATING' | 'CHECKING' | 'REPAIRING'
+export type AnswerPhase = 'ROUTING' | 'RESEARCHING' | 'CONDENSING' | 'RETRIEVING' | 'GENERATING' | 'CHECKING' | 'REPAIRING' | 'VERIFYING'
 
 /** What the owner sees of an answer while it is written and after: text so far, the passages, the citations made. */
 export interface StreamedAnswer {
@@ -71,6 +71,7 @@ export const PHASE_TEXT: Record<AnswerPhase, string> = {
   GENERATING: 'Writing',
   CHECKING: 'Checking claims',
   REPAIRING: 'Repairing',
+  VERIFYING: 'Verifying disagreements',
 }
 
 /**

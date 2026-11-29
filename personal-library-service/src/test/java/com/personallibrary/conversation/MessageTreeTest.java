@@ -28,7 +28,7 @@ class MessageTreeTest {
 
     private Message message(UUID parent, Message.Role role) {
         return new Message(next(), conversation, parent, role, null, null, "", List.of(), null, null,
-                Message.Status.COMPLETE, null, null, null, Instant.now(), Instant.now(), null);
+                Message.Status.COMPLETE, null, null, null, Instant.now(), Instant.now(), null, null);
     }
 
     /**

@@ -50,6 +50,12 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
                 settings, regeneratedFrom, intentSource, intentInputs, routing, research);
     }
 
+    /** The snapshot with the retrieval settings that really ran (a comparison shares the places out among authors). */
+    public MessageSnapshot withRetrieval(RetrievalSettings retrieval) {
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
+                settings, regeneratedFrom, intentSource, intentInputs, routing, research);
+    }
+
     public MessageSnapshot withSearch(SearchQuery search) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
                 settings, regeneratedFrom, intentSource, intentInputs, routing, research);

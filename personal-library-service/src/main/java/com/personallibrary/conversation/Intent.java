@@ -15,6 +15,8 @@ import com.personallibrary.retrieval.ScopeKind;
  *       the question), also when the books are in another language.</li>
  *   <li>{@code APPLY}: how the ideas of the books bear on a problem the owner describes.</li>
  *   <li>{@code RESEARCH}: the model searches, reads the outline and reads passages in several rounds before it answers.</li>
+ *   <li>{@code COMPARE}: what the authors of several books say about a subject, set side by side (definitions,
+ *       assumptions, limitations, positions, disagreements), as a structured {@link Comparison}.</li>
  * </ul>
  */
 public enum Intent {
@@ -23,7 +25,8 @@ public enum Intent {
     SUMMARIZE("summarises the chapter, section or book that is selected: what it covers and establishes"),
     TRANSLATE_EXPLAIN("explains what a passage or term means and writes the explanation in another language than the book's"),
     APPLY("applies the ideas of the books to a problem or situation the reader describes"),
-    RESEARCH("investigates a broad or multi-part question: searches, reads the outline and several passages, then answers");
+    RESEARCH("investigates a broad or multi-part question: searches, reads the outline and several passages, then answers"),
+    COMPARE("compares what several books or authors say about a subject: their definitions, assumptions, limitations, positions and where they disagree");
 
     private final String routingHint;
 
@@ -40,6 +43,7 @@ public enum Intent {
             case TRANSLATE_EXPLAIN -> "answer/translate-explain";
             case APPLY -> "answer/apply";
             case RESEARCH -> "answer/research";
+            case COMPARE -> "answer/compare";
         };
     }
 
@@ -48,13 +52,22 @@ public enum Intent {
         return routingHint;
     }
 
-    /** Whether a scope of this kind can be asked with this intent: a summary needs one book or one section. */
+    /**
+     * Whether a scope of this kind can be asked with this intent: a summary needs one book or one section, a comparison
+     * several books (whether the books of the scope have at least two different authors is known only when the scope is
+     * resolved: {@code IntentRouter#options} and the check of {@code AnswerService} decide that).
+     */
     public boolean fits(ScopeKind scope) {
-        return this != SUMMARIZE || scope == ScopeKind.BOOK || scope == ScopeKind.SECTION;
+        boolean oneBookOrSection = scope == ScopeKind.BOOK || scope == ScopeKind.SECTION;
+        return switch (this) {
+            case SUMMARIZE -> oneBookOrSection;
+            case COMPARE -> !oneBookOrSection;
+            default -> true;
+        };
     }
 
     /** Whether the intent finds its passages by a search for the question (the others read or choose them themselves). */
     public boolean searches() {
-        return this != SUMMARIZE && this != RESEARCH;
+        return this != SUMMARIZE && this != RESEARCH && this != COMPARE;
     }
 }

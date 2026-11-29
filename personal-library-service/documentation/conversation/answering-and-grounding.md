@@ -228,6 +228,10 @@ answers whose `report.support.flagged` is non-zero on the first check (`report.s
 repair (`message.unsupported_claims`), per answer, over the next dozen questions; `report.support.reason` names the shortened
 passages when there are any.
 
+## Structured answers (COMPARE)
+
+A comparison is not free text: the model returns JSON items, the strict-mode claim check judges each item against its own passages (`ClaimSupport.checkItems`), and the message text is rendered from the checked structure. The additional phase `VERIFYING` (stance check of proposed disagreements) follows `CHECKING`/`REPAIRING`. Details in [comparison.md](comparison.md).
+
 ## Events (`POST /api/conversations/{id}/messages`, `text/event-stream`)
 
 Each event is `event: <name>` and a JSON `data:` line; the payloads are the `AnswerEvent` records named here:

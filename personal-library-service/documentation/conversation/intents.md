@@ -1,7 +1,7 @@
 # Intents and intent routing
 
 What a question asks for: a direct answer, a plain-language explanation, a summary, an explanation in another language, the
-application of the books to a problem, or a research across the books. The intent chooses the prompt file and where the
+application of the books to a problem, a research across the books, or a comparison of authors ([comparison.md](comparison.md)). The intent chooses the prompt file and where the
 passages come from; the grounding mode and the scope are chosen independently of it. The rest of the flow (labels, claim
 check, citations, events) is that of [answering-and-grounding.md](answering-and-grounding.md).
 
@@ -28,6 +28,9 @@ check, citations, events) is that of [answering-and-grounding.md](answering-and-
 | `TRANSLATE_EXPLAIN` | search | `language` | the language of the settings when the question names none, else the language of the question |
 | `APPLY` | search for the question and the problem | `problem` (required, at most 4,000 characters) | the books' statements and the application are kept apart in the prompt |
 | `RESEARCH` | what the model's tool calls return | none | up to `AnswerService.RESEARCH_ROUNDS` (8) rounds and 24 tool calls; needs a usable scope |
+| `COMPARE` | a quota of passages from each author's own books | none | scope with at least two authors (`INTENT_SCOPE_UNSUPPORTED` otherwise); structured result in `message.structured`; see [comparison.md](comparison.md) |
+
+Auto offers COMPARE only when the resolved scope holds the books of at least two authors (`IntentRouter.options`); the other intents are options for every usable scope that fits them. The `route-intent` prompt (version 2) tells the model that a request to set several books or authors side by side is a comparison.
 
 All of them are answered under the grounding mode of the question; in strict mode the claim check and the repair pass run
 on the text with the passages that were labelled, exactly as for `ANSWER`.

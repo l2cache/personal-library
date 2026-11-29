@@ -1,6 +1,6 @@
 ---
 id: answer/route-intent
-version: 1
+version: 2
 role: classification
 vendor: typesafe
 model: jev-1.14.0
@@ -22,4 +22,4 @@ What the question is asked about: {{scope}}
 </{{boundary}}>
 
 ## Question intent
-What kind of request is this question? Choose the one that fits what the reader asks for; a plain question about what the books say is a direct answer.
+What kind of request is this question? Choose the one that fits what the reader asks for; a plain question about what the books say is a direct answer; a request to set what several books or authors say side by side, or where they agree or disagree, is a comparison.

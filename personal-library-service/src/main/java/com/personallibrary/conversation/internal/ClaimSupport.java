@@ -118,6 +118,77 @@ class ClaimSupport {
                 note(beyondLimit, shortened), outcome.callIds(), verdict.applied());
     }
 
+    /**
+     * An item of a structured answer (a comparison) and the labels it cites.
+     *
+     * @param id the item's own id; it is the item key of the decision
+     */
+    record ClaimItem(String id, String text, List<String> labels) {
+    }
+
+    /**
+     * @param ran         the decision was asked
+     * @param checked     items put to it
+     * @param unsupported item id to the probability that the cited passages support it, for the items the check doubts
+     *                    (an item without labels has probability null)
+     * @param unchecked   ids of the items without a usable verdict, or beyond the limit
+     * @param reason      why the check could not run, or what it shortened or left out
+     */
+    record ItemResult(boolean ran, int checked, Map<String, Double> unsupported, List<String> unchecked, String reason) {
+        static ItemResult unavailable(String reason) {
+            return new ItemResult(false, 0, Map.of(), List.of(), reason);
+        }
+    }
+
+    /**
+     * The claim check of structured items: every item is a claim by construction, so only the question {@code supported} is
+     * asked, for each item against the passages it cites and nothing else. {@code passages} are the labelled passages as the
+     * model was given them. An item that cites nothing is doubted without a question.
+     */
+    ItemResult checkItems(List<ClaimItem> items, List<Map<String, Object>> passages, CallContext context) {
+        List<ClaimItem> asked = items.stream().filter(i -> !i.labels().isEmpty()).limit(MAX_SENTENCES).toList();
+        Map<String, Double> unsupported = new java.util.LinkedHashMap<>();
+        List<String> unchecked = new ArrayList<>();
+        items.stream().filter(i -> i.labels().isEmpty()).forEach(i -> unsupported.put(i.id(), null));
+        items.stream().filter(i -> !i.labels().isEmpty()).skip(MAX_SENTENCES).forEach(i -> unchecked.add(i.id()));
+        if (asked.isEmpty()) {
+            return new ItemResult(true, 0, unsupported, unchecked, limitNote(unchecked.size()));
+        }
+        List<Map<String, Object>> sentences = new ArrayList<>();
+        for (ClaimItem item : asked) {
+            sentences.add(Map.of("key", item.id(), "text", item.text(), "cited", String.join(", ", item.labels()),
+                    "context", "none"));
+        }
+        String boundary = "b" + UuidV7.generate().toString().replace("-", "").substring(20);
+        DecisionCall call = DecisionCall.of(DECISION, Map.of("boundary", boundary, "passages", budget(passages),
+                "sentences", sentences, "applications", List.<Map<String, Object>>of()), context)
+                .withPriority(DecisionPriority.INTERACTIVE);
+        DecisionOutcome outcome;
+        try {
+            outcome = classification.decide(call);
+        } catch (ModelException e) {
+            if (e.code() != null && e.code().startsWith("PROMPT_")) {
+                throw e;
+            }
+            return ItemResult.unavailable(e.code() + ": " + e.getMessage());
+        }
+        for (ClaimItem item : asked) {
+            var answer = outcome.answer(StrictModeCheck.SUPPORTED, item.id());
+            if (!answer.isUsable()) {
+                unchecked.add(item.id());
+            } else if (!answer.accepted()) {
+                unsupported.put(item.id(), answer instanceof com.personallibrary.model.DecisionAnswer.YesNo yes
+                        ? yes.probability() : null);
+            }
+        }
+        return new ItemResult(true, asked.size(), unsupported, unchecked, note(unchecked.size() - countUnusable(outcome, asked),
+                shortened(passages)));
+    }
+
+    private static int countUnusable(DecisionOutcome outcome, List<ClaimItem> asked) {
+        return (int) asked.stream().filter(i -> !outcome.answer(StrictModeCheck.SUPPORTED, i.id()).isUsable()).count();
+    }
+
     private static String limitNote(int beyondLimit) {
         return beyondLimit == 0 ? null : beyondLimit + " sentences beyond the limit of " + MAX_SENTENCES
                 + " were not checked";
