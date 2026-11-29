@@ -30,7 +30,8 @@ How to build, test and run `personal-library-service`, and what the build is mad
 | Build and run all tests, including `largeFileTest` (not `timingTest`) | `.\gradlew.bat check` |
 | Only the large-file tests (256 MB heap) | `.\gradlew.bat largeFileTest` |
 | Passage-search timing on 450,000 chunks (6-9 minutes, on demand) | `.\gradlew.bat timingTest` |
-| Everything except the large-file, live and timing tests | `.\gradlew.bat test` |
+| Everything except the large-file, live and timing tests (about 3.5 minutes) | `.\gradlew.bat test` |
+| Really run again, whatever Gradle cached (`check` alone can be `UP-TO-DATE` or `FROM-CACHE`) | `.\gradlew.bat check --rerun-tasks`; one class: `.\gradlew.bat cleanTest test --tests "*SomeIT"` |
 | Opt-in live vendor tests (real API keys, a few tokens) | `.\gradlew.bat liveTest` |
 | Only the OpenAPI export | `.\gradlew.bat test --tests "*OpenApiSpecExportTest"` |
 | Run against the compose database | `docker compose up -d postgres` (in `personal-library-application`), then `.\gradlew.bat bootRun --args="--spring.profiles.active=local"` |
@@ -87,6 +88,30 @@ database user must be allowed to create these extensions (the compose Postgres u
   tag so that the normal run stays fast and keeps a normal heap.
 - Controller tests use `@AutoConfigureMockMvc` (package `org.springframework.boot.webmvc.test.autoconfigure`).
 - Docker must be running for `check`.
+- One Postgres container per test JVM, started once in the static initializer of `AbstractIntegrationTest` and never
+  restarted between classes. It runs with `fsync`, `synchronous_commit` and `full_page_writes` off (a throw-away
+  database; commits no longer wait for the disk, which made the seeding tests several times faster). A test that needs an
+  empty, unmigrated schema (the migration tests) MUST take `FreshDatabase.create()`, a new database inside that container,
+  and MUST NOT start a container of its own. Reason: a container start costs seconds and a second Postgres next to the first
+  one is the thing the one-container rule exists to prevent.
+- The library is shared by all classes of the JVM, so every class starts with it empty: `AbstractIntegrationTest` truncates
+  `book` (with everything that hangs on it) before the class's own `@BeforeAll`, and `AbstractPipelineIT` and
+  `AbstractClassifyIT` do it before every test. Reason: the job engine runs every due job of the database
+  (`runUntilIdle()`) and the stub vendor's switches (`StubBatchControl`, `TocStubs.Controls`) are global to a context, so the
+  books of an earlier test would be processed inside, and change the result of, the next one. A test that needs data across
+  its own tests seeds it in its own `@BeforeAll`.
+- `personal-library.processing.startup-enqueue=false` is set for every context (the startup pass of
+  `ProcessingStarter` would queue the existing books again with every new context); `workers-enabled=false` and
+  `models.batch.poller-enabled=false` leave the engine and the poller to the test. A test of the startup pass calls
+  `ProcessingStarter.enqueueAll()` itself.
+- Time: a test MUST NOT wait for a fixed time to see a state. It waits for the event (`Awaitility`, a latch, a counter
+  that the injected fault increments) or drives the component itself (`runUntilIdle`, `pollDue`, `enqueueAll`).
+  `StageFencingIT` is the only class that needs real time to pass (a 3 s lease, heartbeat every second); it checks the
+  lease at the moment of a heartbeat count, not after a guess.
+- Environment: the test tasks (`test`, `largeFileTest`, `timingTest`; not `liveTest`) remove `PL_ANTHROPIC_API_KEY`,
+  `PL_VOYAGE_API_KEY`, `PL_OPENAI_API_KEY`, `PL_TYPESAFE_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from the test JVM,
+  so the result does not depend on the shell and no test can reach a real vendor. A test that runs without the stub profile
+  MUST set every vendor key it does not mock to empty (as `StrictVendorsIT` and `AbstractDecisionContractTest` do).
 
 ## Live tests
 
@@ -106,7 +131,10 @@ not part of `check` and `test` excludes the tag; it is never cached or up to dat
 ## Large-file tests
 
 `largeFileTest` (a `Test` task, part of `check`) runs the classes tagged `large` in a separate JVM with `maxHeapSize =
-256m`; `test` excludes that tag. `ExactLimitUploadIT` generates a PDF of exactly 200 MiB on disk, uploads it over real
+256m`; `test` excludes that tag. The task is declared `mustRunAfter(test)`: Gradle (configuration cache on) runs independent
+tasks of one project at the same time, and without a hard ordering `largeFileTest` ran next to `test`, with a second
+Postgres and a second Testcontainers resource reaper alive and both JVMs competing for CPU and disk. It has a Postgres of
+its own (it is another JVM), started once; so a `check` starts two Postgres containers one after the other, one per JVM. `ExactLimitUploadIT` generates a PDF of exactly 200 MiB on disk, uploads it over real
 HTTP as a streamed multipart body, downloads it again and compares SHA-256, and checks the +1 byte, 2000-page and
 2001-page cases. It fails with an out-of-memory error if any step buffers a whole file.
 

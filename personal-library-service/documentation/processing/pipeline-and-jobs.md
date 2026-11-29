@@ -242,6 +242,10 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
   nothing is left to batch, when the rounds are used up and in `SYNC` mode after a switch.
 - The engine MUST NOT be started in a test context that does not drive it: tests set
   `personal-library.processing.workers-enabled=false` (`AbstractIntegrationTest`) and call `runUntilIdle()`.
+- A test that drives the engine MUST run with `personal-library.processing.startup-enqueue=false` (`AbstractIntegrationTest`
+  sets it) and see only its own books. Reason: the startup pass of every new context requeues the finished jobs of the books of
+  earlier test classes, and `runUntilIdle()` runs every due job of the database. Tests that check the startup pass call
+  `ProcessingStarter.enqueueAll()` themselves.
 
 ## How to add a stage
 
@@ -257,7 +261,7 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 
 ## Settings
 
-`personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `workers` (2), `poll-interval` (1 s),
+`personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `startup-enqueue` (true: after startup `ProcessingStarter` queues the missing jobs of every catalog-ready book; switch it off for a process that must not touch existing books on start), `workers` (2), `poll-interval` (1 s),
 `lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
 (5 s), `batch-max-rounds` (3). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
 
