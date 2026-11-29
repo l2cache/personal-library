@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 
 import com.personallibrary.catalog.ExcerptPolicies;
 import com.personallibrary.conversation.internal.AnswerComposer;
+import com.personallibrary.conversation.internal.CitationHighlighter;
 import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.conversation.internal.ParsedAnswer;
@@ -81,12 +82,13 @@ public class AnswerService {
     private final AnswerComposer composer;
     private final ExcerptPolicies excerptPolicies;
     private final QueryCondenser condenser;
+    private final CitationHighlighter highlighter;
     private final TransactionTemplate tx;
 
     AnswerService(ConversationStore store, ConversationService conversations, ScopeResolver scopes,
             PassageRetriever retriever, GenerationGateway generation, PromptRepository prompts, ModelSelections models,
             AnswerComposer composer, ExcerptPolicies excerptPolicies, QueryCondenser condenser,
-            TransactionTemplate tx) {
+            CitationHighlighter highlighter, TransactionTemplate tx) {
         this.store = store;
         this.conversations = conversations;
         this.scopes = scopes;
@@ -97,6 +99,7 @@ public class AnswerService {
         this.composer = composer;
         this.excerptPolicies = excerptPolicies;
         this.condenser = condenser;
+        this.highlighter = highlighter;
         this.tx = tx;
     }
 
@@ -412,8 +415,9 @@ public class AnswerService {
         private void complete(ParsedAnswer answer, List<UnsupportedClaim> unsupported,
                 List<AnswerComposer.Labelled> passages, AnswerReport.Support support, GenerationResult generated) {
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
-            List<Citation> citations = composer.citations(answerId, answer, byLabel,
+            List<Citation> made = composer.citations(answerId, answer, byLabel,
                     excerptPolicies.of(byLabel.values().stream().map(p -> p.book().id()).distinct().toList()));
+            List<Citation> citations = withHighlights(made);
             AnswerReport finalReport = report.answered(answer.unknownLabels(), support,
                     AnswerComposer.unsourced(answer, settings.grounding()));
             MessageSnapshot done = generated == null ? snapshot : snapshot.withAnswer(
@@ -442,6 +446,26 @@ public class AnswerService {
             } catch (RuntimeException e) {
                 log.debug("Answer {} is complete; the reader did not receive all of its last events", answerId);
             }
+        }
+
+        /**
+         * The rectangles of every citation, computed now so that following a citation later needs only PostgreSQL. A
+         * citation whose rectangles cannot be computed now (the PDF cannot be read) is stored without them and gets them
+         * when it is read. Never fails the answer.
+         */
+        private List<Citation> withHighlights(List<Citation> citations) {
+            List<Citation> result = new ArrayList<>(citations.size());
+            for (Citation citation : citations) {
+                try {
+                    result.add(highlighter.compute(citation, citation.anchor()).map(citation::withHighlight)
+                            .orElse(citation));
+                } catch (RuntimeException e) {
+                    log.warn("The highlight of citation {} of answer {} was not computed: {}", citation.id(), answerId,
+                            e.getMessage());
+                    result.add(citation);
+                }
+            }
+            return result;
         }
 
         void cancel() {

@@ -17,6 +17,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 import org.apache.pdfbox.text.TextPositionComparator;
@@ -65,6 +66,116 @@ public class PdfTextExtractor {
      */
     public record PageText(int pageNo, String text, List<String> headerTokens, List<String> footerTokens,
             boolean failed) {
+    }
+
+    /**
+     * One drawn glyph in the page as it is displayed: crop box origin, the page's own {@code /Rotate} applied, origin at
+     * the top-left corner, y growing downwards, in points. {@code text} is what the glyph stands for (a ligature
+     * stands for several characters). The box runs from the top of the glyph's line height to its baseline.
+     */
+    public record Glyph(String text, double x, double y, double width, double height) {
+    }
+
+    /**
+     * The text of a page exactly as {@code EXTRACT_TEXT} stores it, with the glyphs it was made of in reading order.
+     * {@code width} and {@code height} are the displayed size of the crop box in points.
+     */
+    public record PageGeometry(int pageNo, String text, double width, double height, List<Glyph> glyphs) {
+    }
+
+    /**
+     * Extracts the given pages again, keeping the position of every glyph. The text is made by the very code that makes
+     * the stored text, so a character of it can be matched to its glyph; pages that cannot be parsed are left out.
+     */
+    public List<PageGeometry> geometry(Path pdf, Set<Integer> pageNos) throws IOException {
+        try (PDDocument document = Loader.loadPDF(new RandomAccessReadBufferedFile(pdf.toFile()), "", null, null,
+                IOUtils.createTempFileOnlyStreamCache())) {
+            MarginStripper stripper = new MarginStripper();
+            List<PageGeometry> result = new ArrayList<>();
+            for (int pageNo : new java.util.TreeSet<>(pageNos)) {
+                if (pageNo < 1 || pageNo > document.getNumberOfPages()) {
+                    continue;
+                }
+                PageText text = stripper.page(document, pageNo, true);
+                if (text.failed()) {
+                    continue;
+                }
+                PDPage pdPage = document.getPage(pageNo - 1);
+                var box = pdPage.getCropBox();
+                int rotation = Math.floorMod(pdPage.getRotation(), 360);
+                boolean sideways = rotation % 180 != 0;
+                double width = sideways ? box.getHeight() : box.getWidth();
+                double height = sideways ? box.getWidth() : box.getHeight();
+                List<Glyph> glyphs = new ArrayList<>();
+                for (TextPosition g : stripper.glyphs) {
+                    Glyph glyph = glyph(g, box.getWidth(), box.getHeight(), rotation);
+                    if (glyph != null) {
+                        glyphs.add(glyph);
+                    }
+                }
+                result.add(new PageGeometry(pageNo, text.text(), width, height, List.copyOf(glyphs)));
+            }
+            return result;
+        }
+    }
+
+    /**
+     * The glyph in the displayed page. The text matrix is in the crop box's user space (origin at its lower-left
+     * corner, y up, page rotation not applied); the glyph is a box of its advance width along the text direction and
+     * its height above the baseline, and the page rotation turns user space into the displayed page.
+     */
+    static Glyph glyph(TextPosition g, double cropWidth, double cropHeight, int rotation) {
+        String unicode = g.getUnicode();
+        if (unicode == null || unicode.isEmpty()) {
+            return null;
+        }
+        var m = g.getTextMatrix();
+        double ux = m.getValue(0, 0);
+        double uy = m.getValue(0, 1);
+        double length = Math.hypot(ux, uy);
+        if (length == 0) {
+            return null;
+        }
+        ux /= length;
+        uy /= length;
+        double width = g.getWidthDirAdj();
+        double height = g.getHeightDir();
+        double ox = m.getTranslateX();
+        double oy = m.getTranslateY();
+        double[][] corners = {{0, 0}, {width, 0}, {0, height}, {width, height}};
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (double[] c : corners) {
+            double xu = ox + c[0] * ux - c[1] * uy;
+            double yu = oy + c[0] * uy + c[1] * ux;
+            double x;
+            double y;
+            switch (rotation) {
+                case 90 -> {
+                    x = yu;
+                    y = xu;
+                }
+                case 180 -> {
+                    x = cropWidth - xu;
+                    y = yu;
+                }
+                case 270 -> {
+                    x = cropHeight - yu;
+                    y = cropWidth - xu;
+                }
+                default -> {
+                    x = xu;
+                    y = cropHeight - yu;
+                }
+            }
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+        }
+        return new Glyph(unicode, minX, minY, maxX - minX, maxY - minY);
     }
 
     /** What the extraction found besides the pages: how many could not be parsed, and the first reasons. */
@@ -138,6 +249,8 @@ public class PdfTextExtractor {
         private final List<Line> top = new ArrayList<>();
         private final List<Line> bottom = new ArrayList<>();
         String lastFailure;
+        final List<TextPosition> glyphs = new ArrayList<>();
+        private boolean collecting;
 
         private record Line(float y, String text) {
         }
@@ -158,8 +271,15 @@ public class PdfTextExtractor {
         }
 
         PageText page(PDDocument document, int pageNo) throws IOException {
+            return page(document, pageNo, false);
+        }
+
+        /** @param keepGlyphs also keep every glyph of the page, in the order of the text, in {@link #glyphs} */
+        PageText page(PDDocument document, int pageNo, boolean keepGlyphs) throws IOException {
             top.clear();
             bottom.clear();
+            glyphs.clear();
+            collecting = keepGlyphs;
             try {
                 setStartPage(pageNo);
                 setEndPage(pageNo);
@@ -225,6 +345,9 @@ public class PdfTextExtractor {
         @Override
         protected void writeString(String text, List<TextPosition> positions) throws IOException {
             super.writeString(text, positions);
+            if (collecting) {
+                glyphs.addAll(positions);
+            }
             if (positions.isEmpty()) {
                 return;
             }

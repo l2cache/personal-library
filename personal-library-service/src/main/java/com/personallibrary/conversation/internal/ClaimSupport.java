@@ -62,6 +62,9 @@ class ClaimSupport {
             if (s.generalKnowledge() || s.claim().isBlank() || !Sentences.hasLetters(s.claim())) {
                 continue;
             }
+            if (s.labels().isEmpty() && NonClaims.isNonClaim(s.claim())) {
+                continue; // a heading, a lead-in, a remark on how the question was read or on what the sources lack
+            }
             if (items.size() >= MAX_SENTENCES) {
                 beyondLimit++;
                 continue;

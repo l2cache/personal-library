@@ -72,7 +72,8 @@ class CitationBuilder {
                 printedEnd = pages.get().endLabel();
             }
         }
-        String excerpt = policy.apply(span);
+        // the lines of the PDF are cut by the page layout: in the quotation they are one running text
+        String excerpt = policy.apply(span.replaceAll("\\s*\\n\\s*", " "));
         CitationAnchor anchor = new CitationAnchor(span,
                 Texts.tail(core.substring(0, range.start()), CitationAnchor.CONTEXT_CHARS),
                 Texts.cut(core.substring(range.end()), CitationAnchor.CONTEXT_CHARS), sha256(span));

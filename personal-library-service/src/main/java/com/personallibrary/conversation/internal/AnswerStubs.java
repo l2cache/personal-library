@@ -24,7 +24,8 @@ import org.springframework.context.annotation.Configuration;
  *       passages), a {@code <gk>} sentence after the book sentences in library-first mode, before them in general mode.
  *       Words in the question switch behaviours that tests need: {@code UNSUPPORTED} adds a cited sentence the claim
  *       check does not accept, {@code UNCITED} adds a claim without a citation, {@code KEEPME} makes the repair keep
- *       a flagged sentence, {@code MARKERS} adds a group {@code [P1, P2]} and a label that does not exist.</li>
+ *       a flagged sentence, {@code MARKERS} adds a group {@code [P1, P2]} and a label that does not exist, {@code META} adds two uncited
+ *       remarks (how the question was read, what the passages do not say) that are not claims.</li>
  *   <li>{@code UNMARKED} adds a sentence that states something and names no passage, {@code SLOWCHECK} adds a cited
  *       sentence the claim check takes a moment to judge (a silent phase for the keep-alive test), {@code MANY} adds
  *       130 cited sentences (more than the claim check takes), {@code REPAIRFAIL} makes the repair call fail and
@@ -234,6 +235,10 @@ class AnswerStubs {
                 for (int i = 1; i <= 130; i++) {
                     sentences.add("Claim number " + i + " holds about the subject matter [P1].");
                 }
+            }
+            if (question.contains("META")) {
+                sentences.add("I\u2019m reading your question as one about the aggregate root.");
+                sentences.add("The passages don\u2019t say whether roots can be nested.");
             }
             if (question.contains("UNCITED")) {
                 sentences.add("An uncited statement about the subject matter.");

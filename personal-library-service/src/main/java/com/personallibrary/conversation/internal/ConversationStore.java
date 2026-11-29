@@ -18,6 +18,7 @@ import com.personallibrary.conversation.AnswerReport;
 import com.personallibrary.conversation.Citation;
 import com.personallibrary.conversation.CitationAnchor;
 import com.personallibrary.conversation.CitationGap;
+import com.personallibrary.conversation.CitationHighlight;
 import com.personallibrary.conversation.Conversation;
 import com.personallibrary.conversation.ConversationSettings;
 import com.personallibrary.conversation.Intent;
@@ -264,6 +265,12 @@ public class ConversationStore {
         return jdbc.sql(CITATION_SELECT + " WHERE id = :id").param("id", id).query(this::citation).optional();
     }
 
+    /** Stores the rectangles of a citation; false when the citation is gone. */
+    public boolean updateHighlight(UUID citationId, CitationHighlight highlight) {
+        return jdbc.sql("UPDATE citation SET highlight = CAST(:highlight AS jsonb) WHERE id = :id")
+                .param("highlight", json.writeValueAsString(highlight)).param("id", citationId).update() > 0;
+    }
+
     /** What is kept to find a citation's span again; empty for a citation made without one. */
     public Optional<CitationAnchor> anchor(UUID citationId) {
         return jdbc.sql("SELECT anchor::text FROM citation WHERE id = :id AND anchor IS NOT NULL")
@@ -303,7 +310,7 @@ public class ConversationStore {
                 (Long) rs.getObject("text_generation"), (Long) rs.getObject("char_start"),
                 (Long) rs.getObject("char_end"), rs.getString("claim"), rs.getString("excerpt"),
                 java.util.Arrays.stream((String[]) gaps.getArray()).map(CitationGap::valueOf).toList(),
-                highlight == null ? null : json.readTree(highlight), null, rs.getTimestamp("created_at").toInstant(),
+                highlight == null ? null : json.readValue(highlight, CitationHighlight.class), null, rs.getTimestamp("created_at").toInstant(),
                 null);
     }
 }

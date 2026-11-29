@@ -21,6 +21,10 @@ final class SpanNarrower {
 
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]{4,}");
     private static final int SHORT_SENTENCE = 40;
+    /** A neighbouring sentence joins the span when it holds at least this many words of the claim that it lacks. */
+    private static final int MIN_NEW_WORDS = 2;
+    /** The span is a quotation: it does not grow beyond this many characters. */
+    private static final int MAX_SPAN = 700;
 
     private SpanNarrower() {
     }
@@ -35,30 +39,56 @@ final class SpanNarrower {
         if (wanted.isEmpty()) {
             return whole;
         }
-        List<Sentences.Span> sentences = Sentences.split(text).stream()
+        List<Sentences.Span> sentences = Sentences.splitBookText(text).stream()
                 .filter(s -> Sentences.hasLetters(s.of(text))).toList();
         int best = -1;
         int bestScore = 0;
+        List<Set<String>> shared = new java.util.ArrayList<>();
         for (int i = 0; i < sentences.size(); i++) {
-            Set<String> have = words(sentences.get(i).of(text));
-            int score = 0;
-            for (String word : wanted) {
-                if (have.contains(word)) {
-                    score++;
-                }
-            }
-            if (score > bestScore) {
+            Set<String> have = new HashSet<>(words(sentences.get(i).of(text)));
+            have.retainAll(wanted);
+            shared.add(have);
+            if (have.size() > bestScore) {
                 best = i;
-                bestScore = score;
+                bestScore = have.size();
             }
         }
         if (best < 0) {
             return whole;
         }
+        int first = best;
+        int last = best;
+        Set<String> covered = new HashSet<>(shared.get(best));
         int start = sentences.get(best).start();
         int end = sentences.get(best).end();
         if (end - start < SHORT_SENTENCE && best + 1 < sentences.size()) {
-            end = sentences.get(best + 1).end();
+            last = best + 1;
+            covered.addAll(shared.get(last));
+            end = sentences.get(last).end();
+        }
+        // a claim often rests on two neighbouring sentences: take a neighbour that carries words of the claim the span
+        // does not have yet, as long as the span stays a quotation
+        boolean grown = true;
+        while (grown) {
+            grown = false;
+            for (int candidate : new int[] {last + 1, first - 1}) {
+                if (candidate < 0 || candidate >= sentences.size()) {
+                    continue;
+                }
+                Set<String> added = new HashSet<>(shared.get(candidate));
+                added.removeAll(covered);
+                int from = Math.min(start, sentences.get(candidate).start());
+                int to = Math.max(end, sentences.get(candidate).end());
+                if (added.size() >= MIN_NEW_WORDS && to - from <= MAX_SPAN) {
+                    covered.addAll(added);
+                    start = from;
+                    end = to;
+                    first = Math.min(first, candidate);
+                    last = Math.max(last, candidate);
+                    grown = true;
+                    break;
+                }
+            }
         }
         return new Range(start, end);
     }

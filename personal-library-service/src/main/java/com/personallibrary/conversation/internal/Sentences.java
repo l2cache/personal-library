@@ -24,12 +24,26 @@ final class Sentences {
             "prof", "fig", "figs", "no", "nos", "pp", "p", "ch", "sec", "eq", "al", "st", "inc", "ltd", "approx");
     private static final Pattern TRAILING = Pattern
             .compile("^(?:[\"'\\u201d\\u2019)\\]]|\\s*\\[P\\d+\\]|</gk>|<gk>)*");
+    private static final Pattern LIST_MARKER = Pattern.compile("^(?:[•▪◦*\\u2013\\u2014-]\\s|\\d{1,3}[.)]\\s|[a-z][.)]\\s)");
     private static final Pattern LETTER = Pattern.compile("\\p{L}");
 
     private Sentences() {
     }
 
     static List<Span> split(String text) {
+        return split(text, false);
+    }
+
+    /**
+     * Sentences of text from a book, where lines are cut by the page layout and not by the author: a line break ends a
+     * sentence only at a blank line, after a heading-like line (a few words that start with a capital and end without
+     * punctuation) or before a list marker; otherwise the sentence goes on in the next line.
+     */
+    static List<Span> splitBookText(String text) {
+        return split(text, true);
+    }
+
+    private static List<Span> split(String text, boolean joinLines) {
         List<Span> spans = new ArrayList<>();
         int length = text.length();
         int start = -1;
@@ -37,6 +51,10 @@ final class Sentences {
         while (i < length) {
             char c = text.charAt(i);
             if (c == '\n' || c == '\r') {
+                if (start >= 0 && joinLines && !endsAtLineBreak(text, start, i)) {
+                    i++;
+                    continue;
+                }
                 if (start >= 0) {
                     spans.add(new Span(start, trimEnd(text, start, i)));
                     start = -1;
@@ -70,6 +88,34 @@ final class Sentences {
             }
         }
         return spans;
+    }
+
+    /** Whether the line break at {@code at} ends the sentence that began at {@code start} (book text). */
+    private static boolean endsAtLineBreak(String text, int start, int at) {
+        int next = at;
+        int breaks = 0;
+        while (next < text.length() && Character.isWhitespace(text.charAt(next))) {
+            if (text.charAt(next) == '\n') {
+                breaks++;
+            }
+            next++;
+        }
+        if (next >= text.length() || breaks > 1) {
+            return true;
+        }
+        if (LIST_MARKER.matcher(text.substring(next, Math.min(text.length(), next + 6))).find()) {
+            return true;
+        }
+        int lineStart = Math.max(start, text.lastIndexOf('\n', at - 1) + 1);
+        String line = text.substring(lineStart, at).strip();
+        if (line.isEmpty()) {
+            return true;
+        }
+        char last = line.charAt(line.length() - 1);
+        boolean headingLike = line.split("\\s+").length <= 4 && (Character.isUpperCase(line.codePointAt(0))
+                || Character.isDigit(line.charAt(0))) && Character.isLetterOrDigit(last)
+                && Character.isUpperCase(text.codePointAt(next));
+        return headingLike;
     }
 
     private static int trimEnd(String text, int start, int end) {

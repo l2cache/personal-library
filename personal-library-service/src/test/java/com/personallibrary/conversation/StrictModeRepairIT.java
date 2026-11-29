@@ -88,6 +88,23 @@ class StrictModeRepairIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void remarksAboutTheQuestionAndTheEvidenceAreNotFlaggedAndCostNoRepair() {
+        Asked plain = ask(QUESTION, GroundingMode.STRICT_LIBRARY);
+        Asked asked = ask(QUESTION + " META", GroundingMode.STRICT_LIBRARY);
+
+        assertThat(asked.done().content()).contains("reading your question").contains("don\u2019t say whether");
+        assertThat(asked.answer().unsupportedClaims()).isEmpty();
+        AnswerReport.Support support = asked.answer().report().support();
+        assertThat(support.status()).isEqualTo(AnswerReport.SupportStatus.CHECKED);
+        assertThat(support.repaired()).isFalse();
+        assertThat(support.flaggedFirst()).isZero();
+        assertThat(calls(asked.answer().id(), "answer/repair")).isEmpty();
+        assertThat(calls(asked.answer().id(), "answer/claim-support")).hasSize(1);
+        // the two remarks were not even put to the decision
+        assertThat(support.checkedSentences()).isEqualTo(plain.answer().report().support().checkedSentences());
+    }
+
+    @Test
     void aFlaggedSentenceIsRepairedOnceAndTheRepairIsLinkedToTheAnswerCall() {
         Asked asked = ask(QUESTION + " UNSUPPORTED", GroundingMode.STRICT_LIBRARY);
 

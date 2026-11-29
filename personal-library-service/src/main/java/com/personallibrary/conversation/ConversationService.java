@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.personallibrary.conversation.internal.CitationHighlighter;
 import com.personallibrary.conversation.internal.ConversationStore;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.retrieval.RetrievalSettings;
@@ -29,9 +30,12 @@ public class ConversationService {
     private final ConversationStore store;
     private final ScopeResolver scopes;
     private final ModelSelections models;
+    private final CitationHighlighter highlighter;
 
-    ConversationService(ConversationStore store, ScopeResolver scopes, ModelSelections models) {
+    ConversationService(ConversationStore store, ScopeResolver scopes, ModelSelections models,
+            CitationHighlighter highlighter) {
         this.store = store;
+        this.highlighter = highlighter;
         this.scopes = scopes;
         this.models = models;
     }
@@ -106,10 +110,25 @@ public class ConversationService {
         return new ConversationDefaults(GroundingMode.STRICT_LIBRARY, groundings, intents);
     }
 
-    /** @throws ApiException {@code CITATION_NOT_FOUND} (404) */
+    /**
+     * A citation. One made without rectangles (before they were computed when an answer completes), or whose span could
+     * not be located in an older text of the book, gets them now, from the book's PDF (materialised from PostgreSQL
+     * when the cache lacks it), and they are stored: this is the backfill, done on the first read.
+     *
+     * @throws ApiException {@code CITATION_NOT_FOUND} (404)
+     */
     public Citation citation(UUID id) {
-        return store.findCitation(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CITATION_NOT_FOUND",
-                "No such citation"));
+        Citation citation = store.findCitation(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                "CITATION_NOT_FOUND", "No such citation"));
+        if (!highlighter.stale(citation)) {
+            return citation;
+        }
+        var computed = highlighter.compute(citation, store.anchor(id).orElse(null));
+        if (computed.isEmpty()) {
+            return citation;
+        }
+        store.updateHighlight(id, computed.get());
+        return citation.withHighlight(computed.get());
     }
 
     static ApiException notFound() {

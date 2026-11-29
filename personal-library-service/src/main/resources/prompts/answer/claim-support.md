@@ -1,6 +1,6 @@
 ---
 id: answer/claim-support
-version: 1
+version: 2
 role: classification
 vendor: typesafe
 model: jev-1.14.0
@@ -11,7 +11,7 @@ questions:
     for-each: sentences
     criteria:
       yes: The sentence states a claim about the subject matter of the question, such as a fact, a definition, an explanation, an argument, a position or a recommendation.
-      no: The sentence is a heading, a transition, a question, an offer, a remark about the answer itself, or a statement about what the sources do or do not contain.
+      no: The sentence is a heading, a title, a lead-in to what follows, a transition, a question, an offer, a remark about the answer itself, a statement about how the question was read or interpreted, or a statement about what the sources do or do not contain, cover or leave open.
     accept-at: 0.50
     accept-at-by-vendor: { openai: 0.55 }
   supported:
