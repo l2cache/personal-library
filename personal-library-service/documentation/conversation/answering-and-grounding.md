@@ -10,7 +10,7 @@ three grounding modes, the claim check with its repair pass, and the events. `An
   `AnswerEvent`, `AnswerReport`.
 - `conversation/internal/`: `AnswerComposer` (retrieval settings, labels, prompt variables, history, repair variables,
   sentences that name no source), `QueryCondenser` (the search query of a follow-up), `CitationMarkerParser` /
-  `ParsedAnswer` / `Sentences` (reading the answer), `ClaimSupport`, `NonClaims` and `StrictModeCheck` (the claim check),
+  `ParsedAnswer` / `Sentences` (reading the answer), `QuestionLanguage` (the language of the question, passed as data), `ClaimSupport`, `NonClaims` and `StrictModeCheck` (the claim check),
   `ModelSelections`, `Texts` (cutting text without splitting a character), `AnswerStubs` (offline answers).
 - `conversation/web/AnswerController` (server-sent events).
 - Prompt files in `src/main/resources/prompts/answer/`: `answer.md`, `explain.md`, `repair.md`, `condense-question.md`,

@@ -41,11 +41,22 @@ a summary of one chapter can cite that chapter only, whatever chunk ids a stored
 given to the model for orientation and are not citable. A part with no stored summary (a book without enough text, a stage
 that has not run yet, a section the stage could not summarise) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 12
 given) and the prompt says that it is a sample. No search, no relevance filter. With stored summaries the prompt says that the summaries describe the whole part and the passages are their evidence; it speaks
-of a sample only when the reading is one (no stored summary: `sampled`). Parts inside the scope that the stage could not summarise
+of a sample only when the reading is one (no stored summary: `sampled`). The strict grounding block ends with "say where the
+evidence ends", which made the model open a whole-book summary with a remark that the passages cover only parts of the book; in a
+reading that is not a sample the prompt therefore repeats after the grounding block, last, that the grounding rules decide what may be
+stated and not how much of the part is covered, and that no remark about coverage is made. Summaries stay non-citable: every statement
+is still cited to a passage and checked against it (citing the summaries themselves would need a label that resolves to their
+supporting chunks and a claim check against the summary text, which is not implemented). Parts inside the scope that the stage could not summarise
 (`SectionSummaries.gaps`) add up to four passages of their own to the reading and are named to the prompt (`gaps`), which tells the
 model that they are a sample.
 
 ### TRANSLATE_EXPLAIN
+
+Every other intent is told the language of the question as data: `QuestionLanguage` names it from common words of English, German,
+French, Spanish, Italian, Portuguese and Dutch (no model call) and `AnswerService` appends "Language of the answer: X ..." to the
+grounding block (the plain rule "in the language of the question" when no language can be told); the repair pass gets the same
+language. A short imperative such as "Summarise this book." had been answered in Spanish when the prompt left the language to the
+model.
 
 The language is the question's input, else the owner's setting, else absent (the prompt then says "the language of the
 question"). It is validated (`UserSettingsService.normaliseLanguage`: at most 40 characters, letters, marks, digits, spaces,

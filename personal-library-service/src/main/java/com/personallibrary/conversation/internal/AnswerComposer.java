@@ -288,7 +288,8 @@ public class AnswerComposer {
         repair.put("intentNote", repairNote(intent, Boolean.TRUE.equals(variables.get("sampled"))));
         List<Map<String, Object>> context = new ArrayList<>();
         addContext(context, "The owner's problem", variables.get("problem"));
-        addContext(context, "Language of the answer", variables.get("language"));
+        addContext(context, "Language of the answer", variables.get("language") != null ? variables.get("language")
+                : QuestionLanguage.detect((String) variables.get("question")));
         addContext(context, "What is summarised", variables.get("target"));
         if (variables.get("gaps") instanceof List<?> gaps && !gaps.isEmpty()) {
             addContext(context, "Parts that could not be summarised", String.join("; ", gaps.stream()

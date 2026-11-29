@@ -130,6 +130,30 @@ class SummaryIntentIT extends AbstractIntentIT {
     }
 
     @Test
+    void aWholePartSummaryIsToldItsExtentAndTheLanguageOfTheQuestionAsData() {
+        summarise(0, "Roots.", chunksOf(0));
+        summarise(1, "Repositories.", chunksOf(1));
+        summarise(2, "Factories.", chunksOf(2));
+
+        Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise this book.",
+                Intent.SUMMARIZE, null, false);
+
+        String system = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
+                + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class,
+                asked.answer().id());
+        assertThat(system).contains("THE EXTENT OF THE PART").contains("never write that the passages cover only some")
+                .contains("Language of the answer: English");
+        // a sample is the one reading that says so
+        jdbc.update("DELETE FROM section_summary WHERE book_id = ?", builders);
+        Asked sampled = ask(conversation(new SourceScope.OneBook(builders)).id(), "Fasse dieses Buch zusammen.",
+                Intent.SUMMARIZE, null, false);
+        String sampledSystem = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
+                + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class,
+                sampled.answer().id());
+        assertThat(sampledSystem).doesNotContain("THE EXTENT OF THE PART").contains("Language of the answer: German");
+    }
+
+    @Test
     void aSummaryWithStoredSummariesIsNotPresentedAsASample() {
         summarise(0, "Roots.", chunksOf(0));
         summarise(1, "Repositories.", chunksOf(1));
@@ -139,6 +163,7 @@ class SummaryIntentIT extends AbstractIntentIT {
         Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book UNMARKED REPAIRECHO",
                 Intent.SUMMARIZE, null, false);
 
+        assertThat(asked.answer().content()).contains("Language of the answer = English");
         assertThat(reading.sampled()).isFalse();
         assertThat(reading.gaps()).isEmpty();
         assertThat(reading.summaries()).hasSize(3);

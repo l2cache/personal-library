@@ -22,6 +22,7 @@ import com.personallibrary.system.UserSettingsService;
 import com.personallibrary.conversation.internal.ModelSelections;
 import com.personallibrary.conversation.internal.ParsedAnswer;
 import com.personallibrary.conversation.internal.QueryCondenser;
+import com.personallibrary.conversation.internal.QuestionLanguage;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.GenerationGateway;
 import com.personallibrary.model.GenerationResult;
@@ -566,6 +567,11 @@ public class AnswerService {
 
             emit(new AnswerEvent.Status("GENERATING"));
             Map<String, Object> variables = composer.variables(question, passages, history, settings.grounding(), weak);
+            if (intent != Intent.TRANSLATE_EXPLAIN) {
+                String language = QuestionLanguage.detect(question);
+                variables.put("grounding", variables.get("grounding") + System.lineSeparator()
+                        + QuestionLanguage.note(language));
+            }
             variables.putAll(extra);
             PromptCall call = new PromptCall(intent.promptId(), variables, model.override(),
                     context("answer.generate", null));
@@ -592,7 +598,9 @@ public class AnswerService {
             Map<String, Object> variables = new LinkedHashMap<>();
             variables.put("boundary", "b" + UuidV7.generate().toString().replace("-", "").substring(20));
             variables.put("question", question);
-            variables.put("grounding", prompts.get(mode.promptId()).body().strip());
+            String questionLanguage = QuestionLanguage.detect(question);
+            variables.put("grounding", prompts.get(mode.promptId()).body().strip()
+                    + System.lineSeparator() + QuestionLanguage.note(questionLanguage));
             variables.put("history", history);
             variables.put("mode", mode.name());
             variables.put("scope", IntentRouter.describe(resolution));
