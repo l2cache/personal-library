@@ -63,6 +63,9 @@ abstract class AbstractHighlightBookIT extends AbstractIntegrationTest {
     @Autowired
     com.personallibrary.processing.internal.PdfTextExtractor extractor;
 
+    @Autowired
+    com.personallibrary.conversation.internal.ConversationStore store;
+
     ConversationFixture fixture;
     UUID book;
     String page1;

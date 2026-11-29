@@ -22,7 +22,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param charStart     the supporting span in the text of generation {@code textGeneration} (code points); null when unknown
  * @param claim         the sentence of the answer the citation supports
  * @param excerpt       the supporting text as far as the book's excerpt policy permits it, else null
- * @param highlight     rectangles of the span on its pages ({@link CitationHighlight}); null only until they are computed,\n *                      which happens when the answer is completed and, for a citation made without them, when it is read
+ * @param highlight     rectangles of the span on its pages ({@link CitationHighlight}); null only until they are computed,
+ *                      which happens when the answer is completed and, for a citation made without them, when it is read
  * @param anchor        what is needed to find the span again in another text generation ({@link CitationAnchor});
  *                      stored, never sent
  * @param readerPath    the route that opens the book at the cited page with the span marked (see {@link #readerPath})
@@ -46,6 +47,14 @@ public record Citation(UUID id, UUID messageId, int ordinal, String label, int m
     }
 
     public Citation withHighlight(CitationHighlight highlight) {
+        return new Citation(id, messageId, ordinal, label, markerStart, chunkId, bookId, sectionId, title, authors, edition,
+                chapterTitle, sectionTitle, headingPath, printedPage, printedPageEnd, pdfPage, pdfPageEnd, textGeneration,
+                charStart, charEnd, claim, excerpt, gaps, highlight, anchor, createdAt, readerPath);
+    }
+
+    /** The citation with its span and pages corrected (a stored range that did not hold the cited text). */
+    public Citation withSpan(long charStart, long charEnd, int pdfPage, int pdfPageEnd, String printedPage,
+            String printedPageEnd) {
         return new Citation(id, messageId, ordinal, label, markerStart, chunkId, bookId, sectionId, title, authors, edition,
                 chapterTitle, sectionTitle, headingPath, printedPage, printedPageEnd, pdfPage, pdfPageEnd, textGeneration,
                 charStart, charEnd, claim, excerpt, gaps, highlight, anchor, createdAt, readerPath);

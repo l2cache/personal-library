@@ -64,7 +64,9 @@ the gaps, the highlight rectangles, and the reader route.
   parts only when the span is known). It holds identifiers and numbers only.
 - **Highlight.** `Citation.highlight` (`CitationHighlight`, column `citation.highlight`): `status`, the rectangles per page
   (`HighlightPage`: the PDF page and one rectangle per visual line; coordinates in [../processing/highlight.md](../processing/highlight.md)),
-  the text generation and range they were found in, and `checkedGeneration`. Status `LOCATED`: the stored range, in the
+  the text generation and range they were found in, `checkedGeneration`, `partial` (some page of the span is not marked),
+  `reason` (why `NOT_LOCATED`: `NO_TEXT`, `NOT_FOUND`, `NOT_ALIGNED`, `PDF_UNREADABLE`), `algorithm` (the
+  `HighlightService.ALGORITHM_VERSION` that made it) and `computedAt`. Status `LOCATED`: the stored range, in the
   generation the citation was made from, which is still the book's text. `RELOCATED`: that generation is gone and the span
   was found again in the current text through the anchor. `NOT_LOCATED`: neither; no rectangles, the reader says so.
   See "Highlight rectangles" below.
@@ -79,13 +81,34 @@ the gaps, the highlight rectangles, and the reader route.
   cost (re-extracting the cited pages of one book) is paid once, when someone follows the link, and the result is stored.
   The conversation list endpoint does not compute them. A failure that may pass (PDF unreadable, book gone) leaves the
   citation without rectangles and never fails the answer or the read.
-- **Own generation.** When the book's active text generation is the citation's, its `charStart..charEnd` is used.
+- **Offsets count page furniture.** `charStart` and `charEnd` are offsets in the book's text (`book_page`), which keeps the
+  running headers and footers; the text the model sees (chunk and passage) leaves them out. `CitationBuilder` therefore
+  narrows the span in the book's own slice of the passage range (`HighlightService.slice`), not in the stripped text: a
+  header before the span moves the range, a header inside the span stays inside the range. The highlight skips the furniture
+  lines of the range (`PageFurniture.find`), and the excerpt and the anchor are made without them. Test: `CitationFurnitureIT`.
+- **Own generation.** When the book's active text generation is the citation's, its `charStart..charEnd` is used **after it
+  was checked**: the text there, without furniture, must have the letters of the anchor's span. Citations made before
+  furniture was accounted for (Step 13) can hold a range shifted by a header's length; such a range is not trusted: the span
+  is found again through the anchor, and the corrected `charStart`, `charEnd`, PDF pages and printed pages are stored with
+  the citation (status `RELOCATED`).
 - **Another generation.** When the book was extracted again, the span is looked for in the current text with the anchor
-  (`AnchorRelocator`): the exact text (several hits: the one whose surroundings agree most with the stored context), then the
+  (`AnchorRelocator`): the exact text (several hits: the one whose surroundings agree most with the stored context; when that does not decide
+  it - agreement under 8 characters or a tie - the one on the pages the citation was made on; when that does not decide it
+  either, **not located**, never the first), then the
   letters and digits only (layout, hyphenation and punctuation differences), then the stored context (the text before and
   after, enclosing a span of about the original length). Nothing found is `NOT_LOCATED`: a guess would mark text that does
   not support the claim. A `NOT_LOCATED` citation is looked for again on a read when the book's generation is not the one
   recorded in `checkedGeneration`.
+- **When a stored highlight is recomputed** (`CitationHighlighter.stale`): none yet; made by another `algorithm` than the
+  current one (the version is raised with every change that can change a result, so earlier results are recomputed on the
+  next read); `NOT_LOCATED` looked for in an older text; or `PDF_UNREADABLE` older than an hour. A PDF that cannot be parsed is
+  therefore stored (`NOT_LOCATED`, reason `PDF_UNREADABLE`) and not parsed again on every `GET`. Any `RuntimeException` of the
+  computation is caught on the `GET` path: the citation is returned without a highlight, and the reader says so.
+- **Writes are conditional.** `ConversationStore.updateHighlight` writes only when the stored result is not newer (`computedAt`),
+  so two readers computing at once cannot overwrite a newer result with an older one.
+- **Per answer, one PDF per book.** `CitationHighlighter.compute(List)` groups the citations by book and opens each PDF once.
+- **Partial marks.** Quality is judged per cited range: its first and last characters must be matched to glyphs and at
+  least 90 % of its visible characters; a page that fails is left out, the rest is marked and `partial` is true.
 - **Rectangles outlive generations.** They are geometry of the PDF, so stored rectangles stay valid when the text is extracted
   again; the citation's own `textGeneration`, `charStart` and `charEnd` stay as the snapshot says.
 - **Ad-hoc highlights** (the search page's passage links, no citation) use `GET /api/books/{id}/highlight`, which computes
@@ -105,8 +128,9 @@ All citation data, rectangles included, is in PostgreSQL (`citation`, no foreign
 chunk is replaced, and a chunk that is gone when the citation is stored is stored as null instead of failing the answer).
 `GET /api/citations/{id}` reads only that table: it works after the book was processed again or renamed, after the
 container was recreated and with an empty cache. The reader route resolves from the book id and the page; the PDF itself is
-streamed from the large object (Range requests do not use the cache). A citation without stored rectangles needs the PDF
-once, which is materialised from PostgreSQL into the empty cache. `CitationLinkAfterCacheWipeIT` and the Playwright spec
+streamed from the large object (Range requests do not use the cache). Rectangles are stored with the citation, so they are
+not recomputed after a recreation; only a citation that has none (or an outdated `algorithm`) needs the PDF once, which is
+materialised from PostgreSQL into the empty cache. `CitationLinkAfterCacheWipeIT` and the Playwright spec
 `recreation/citation-link.spec.ts` (recreation with an empty cache) prove it.
 
 **Rule.** Nothing a citation shows or needs to be followed MUST come from the cache or from a file. Reason: the link is

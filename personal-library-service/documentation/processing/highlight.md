@@ -24,8 +24,12 @@ store the result ([../conversation/citations.md](../conversation/citations.md));
    glyphs kept in the order of the text: the same layout, so reading order is the stored order.
 3. `GlyphAlignment` pairs the non-white-space characters of the **stored** text with the glyph stream: the text only
    lacks characters the extraction removed (a hyphen at a line end, soft hyphens, control characters), gains white space
-   and folds ligatures, so a greedy match with a six-character look-ahead pairs them. A page where fewer than 90 % of
-   the visible characters find a glyph is `NOT_ALIGNED` (the PDF does not draw the stored text any more).
+   and folds ligatures, so a greedy match with a six-character look-ahead pairs them. Quality is judged per **cited
+   range** (`GlyphAlignment.usable`): its first and last visible characters must have a glyph and at least 90 % of its
+   visible characters; a page that fails is left out of the result and the result is `partial`; no page left is
+   `NOT_ALIGNED`. A PDF that cannot be opened or parsed is `PDF_UNREADABLE` (an outcome, not an exception).
+   **Page furniture** (running header and footer lines, `PageFurniture.find`) inside the range is not marked.
+   `HighlightService.rectangles(bookId, generation, List<Range>)` computes several ranges of one book with one open PDF.
 4. The glyphs of the range are merged per visual line (same line: vertical overlap of at least half the smaller height and
    a gap of at most 1.5 line heights); one rectangle per line, slightly padded (10 % above, 22 % below, for descenders).
    A passage over a page break gives rectangles on both pages (`HighlightPage` per page).
@@ -53,6 +57,10 @@ depend on the zoom: the UI multiplies it by the displayed size (see the UI's rea
 - A change of the page's layout or text (an `OUTPUT_VERSION` bump) MUST NOT invalidate stored rectangles: they are
   geometry of the PDF, which does not change. Only the character range of a citation is tied to a generation.
 - The extraction for rectangles MUST NOT write anything and MUST NOT call a model.
-- Vertical text (a line turned by 90 degrees against the displayed page) gets one rectangle per run of glyphs that share a
-  horizontal line, which is one per glyph; it is marked, but not merged. Horizontal text on rotated pages (the usual case:
+- Vertical text (a line turned by 90 degrees against the displayed page) is merged into runs of glyphs that stack in one
+  column (`GlyphAlignment.sameColumn`), so it gives a few rectangles, not one per glyph.
+- `HighlightService.ALGORITHM_VERSION` MUST be raised with every change of alignment, thresholds or merging: stored citation
+  highlights carry it and are recomputed when it differs.
+- `GET /api/books/{id}/highlight` answers 400 (`HIGHLIGHT_RANGE_INVALID`) for an empty or negative range, more than 200,000
+  characters or more than 40 pages; the response has `partial`. Horizontal text on rotated pages (the usual case:
   the content is turned with the page) is exact.

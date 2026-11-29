@@ -3,6 +3,7 @@ package com.personallibrary.conversation.internal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import com.personallibrary.conversation.CitationAnchor;
 
@@ -35,82 +36,98 @@ public final class AnchorRelocator {
     static final int MIN_LETTERS = 12;
     private static final int CONTEXT_PROBE = 30;
     private static final int MAX_CANDIDATES = 64;
+    /** Agreeing surroundings of fewer characters than this (summed before and after) do not tell two places apart. */
+    static final int MIN_CONTEXT_SCORE = 8;
 
     private AnchorRelocator() {
     }
 
     public static Optional<Found> find(String text, CitationAnchor anchor) {
+        return find(text, anchor, null);
+    }
+
+    /**
+     * @param onCitedPages tells whether a found span lies on the pages the citation was made on; it breaks a tie between
+     *                     equally good places and is never used to accept a place that the text itself does not support.
+     *                     May be null.
+     */
+    public static Optional<Found> find(String text, CitationAnchor anchor, Predicate<Found> onCitedPages) {
         if (anchor == null || anchor.text() == null || anchor.text().isBlank() || text == null || text.isEmpty()) {
             return Optional.empty();
         }
-        Optional<int[]> exact = exact(text, anchor);
-        if (exact.isPresent()) {
-            return Optional.of(found(text, exact.get(), Method.EXACT));
+        Optional<Found> exact = choose(text, exactCandidates(text, anchor), Method.EXACT, onCitedPages);
+        if (exact.isPresent() || hasCandidates(exactCandidates(text, anchor))) {
+            return exact; // several equally good places that cannot be told apart: not located, never guessed
         }
         Letters letters = Letters.of(text);
         String wanted = Letters.of(anchor.text()).folded;
         if (wanted.length() >= MIN_LETTERS) {
-            Optional<int[]> byLetters = byLetters(letters, wanted, anchor);
-            if (byLetters.isPresent()) {
-                return Optional.of(found(text, byLetters.get(), Method.LETTERS));
+            List<int[]> candidates = letterCandidates(letters, wanted, anchor);
+            if (!candidates.isEmpty()) {
+                return choose(text, candidates, Method.LETTERS, onCitedPages);
             }
         }
-        return byContext(letters, wanted.length(), anchor).map(r -> found(text, r, Method.CONTEXT));
+        return byContext(letters, wanted.length(), anchor).map(r -> found(text, new int[] {r[0], r[1]}, Method.CONTEXT));
+    }
+
+    private static boolean hasCandidates(List<int[]> candidates) {
+        return !candidates.isEmpty();
+    }
+
+    /** Candidates are {@code {start, end, score}} in UTF-16 units. */
+    private static Optional<Found> choose(String text, List<int[]> candidates, Method method,
+            Predicate<Found> onCitedPages) {
+        if (candidates.isEmpty()) {
+            return Optional.empty();
+        }
+        if (candidates.size() == 1) {
+            return Optional.of(found(text, candidates.get(0), method));
+        }
+        int best = candidates.stream().mapToInt(c -> c[2]).max().orElse(0);
+        List<int[]> pool = best >= MIN_CONTEXT_SCORE ? candidates.stream().filter(c -> c[2] == best).toList()
+                : candidates;
+        if (pool.size() == 1) {
+            return Optional.of(found(text, pool.get(0), method));
+        }
+        if (onCitedPages == null) {
+            return Optional.empty();
+        }
+        List<Found> onPages = pool.stream().map(c -> found(text, c, method)).filter(onCitedPages).toList();
+        return onPages.size() == 1 ? Optional.of(onPages.get(0)) : Optional.empty();
     }
 
     private static Found found(String text, int[] range, Method method) {
         return new Found(text.codePointCount(0, range[0]), text.codePointCount(0, range[1]), method);
     }
 
-    private static Optional<int[]> exact(String text, CitationAnchor anchor) {
+    private static List<int[]> exactCandidates(String text, CitationAnchor anchor) {
         List<int[]> hits = new ArrayList<>();
         for (int at = text.indexOf(anchor.text()); at >= 0 && hits.size() < MAX_CANDIDATES;
                 at = text.indexOf(anchor.text(), at + 1)) {
-            hits.add(new int[] {at, at + anchor.text().length()});
+            int end = at + anchor.text().length();
+            int score = commonSuffix(text.substring(Math.max(0, at - anchor.before().length()), at), anchor.before())
+                    + commonPrefix(text.substring(end, Math.min(text.length(), end + anchor.after().length())),
+                            anchor.after());
+            hits.add(new int[] {at, end, score});
         }
-        if (hits.isEmpty()) {
-            return Optional.empty();
-        }
-        int[] best = hits.get(0);
-        int bestScore = -1;
-        for (int[] hit : hits) {
-            int score = commonSuffix(text.substring(Math.max(0, hit[0] - anchor.before().length()), hit[0]),
-                    anchor.before()) + commonPrefix(text.substring(hit[1],
-                            Math.min(text.length(), hit[1] + anchor.after().length())), anchor.after());
-            if (score > bestScore) {
-                best = hit;
-                bestScore = score;
-            }
-        }
-        return Optional.of(best);
+        return hits;
     }
 
-    private static Optional<int[]> byLetters(Letters letters, String wanted, CitationAnchor anchor) {
-        List<Integer> hits = new ArrayList<>();
-        for (int at = letters.folded.indexOf(wanted); at >= 0 && hits.size() < MAX_CANDIDATES;
-                at = letters.folded.indexOf(wanted, at + 1)) {
-            hits.add(at);
-        }
-        if (hits.isEmpty()) {
-            return Optional.empty();
-        }
+    private static List<int[]> letterCandidates(Letters letters, String wanted, CitationAnchor anchor) {
         String before = Letters.of(anchor.before()).folded;
         String after = Letters.of(anchor.after()).folded;
-        int best = hits.get(0);
-        int bestScore = -1;
-        for (int at : hits) {
+        List<int[]> hits = new ArrayList<>();
+        for (int at = letters.folded.indexOf(wanted); at >= 0 && hits.size() < MAX_CANDIDATES;
+                at = letters.folded.indexOf(wanted, at + 1)) {
             int end = at + wanted.length();
             int score = commonSuffix(letters.folded.substring(Math.max(0, at - before.length()), at), before)
                     + commonPrefix(letters.folded.substring(end, Math.min(letters.folded.length(),
                             end + after.length())), after);
-            if (score > bestScore) {
-                best = at;
-                bestScore = score;
-            }
+            int[] range = letters.original(at, end);
+            hits.add(new int[] {range[0], range[1], score});
         }
-        return Optional.of(letters.original(best, best + wanted.length()));
+        return hits;
     }
-
     private static Optional<int[]> byContext(Letters letters, int spanLetters, CitationAnchor anchor) {
         String before = Letters.of(anchor.before()).folded;
         String after = Letters.of(anchor.after()).folded;

@@ -102,11 +102,14 @@ history entry without them). Code: `useReaderHighlight.ts`, `ReaderCitationPanel
   passage): title, authors, edition, chapter and section, the pages as the card shows them ("p. 23 · PDF p. 41", so both
   numbers are visible on arrival; the toolbar indicator shows the shown page the same way), the excerpt or "excerpt not
   permitted", the gaps in words, and what is marked: "Marked on PDF pages 41, 42" (`reader-highlight-marked`), with
-  "(found again in the current text of the book)" for status `RELOCATED`.
+  "(found again in the current text of the book)" for status `RELOCATED`, and "Partly marked" (`reader-highlight-partial`) when
+  the service left out a page it could not match to the PDF. The panel is a landmark (`role="region"`, label "Cited passage").
 - **Honesty.** Status `NOT_LOCATED` (citation) shows `reader-highlight-note`: the passage could not be located in the current
   text of the book, nothing is marked, the page is the one the citation was made from. `TEXT_CHANGED` (search link whose text
   generation is gone): the text was extracted again, the passage cannot be marked. A citation that cannot be read shows
-  `reader-citation-error`. In every case the page opens.
+  `reader-citation-error`. A citation read without a highlight (the service could not work it out just now) and `NOT_LOCATED` with
+  reason `PDF_UNREADABLE` or `NOT_ALIGNED` each get their own sentence in `reader-highlight-note`. In every case the page opens.
+- The overlay tints its layer once (`opacity` on the layer, opaque rectangles in it), so overlapping rectangles do not darken twice.
 - Tests: `ReaderCitationHighlight.test.tsx` (scaled rectangles, both pages, scrolling, notes, search link), the "a passage
   link" tests of `ReaderPage.test.tsx`, Playwright `e2e/citation-highlight.spec.ts` (rectangles measured over the text layer;
   page numbers) and `e2e/recreation/citation-link.spec.ts` (after recreation with an empty cache).

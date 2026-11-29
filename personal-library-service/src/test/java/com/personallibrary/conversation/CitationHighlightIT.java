@@ -139,4 +139,70 @@ class CitationHighlightIT extends AbstractHighlightBookIT {
         mvc.perform(get("/api/books/" + UUID.randomUUID() + "/highlight?generation=1&start=0&end=10"))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void aPdfThatCannotBeParsedGivesA200WithAStoredReasonAndIsNotParsedAgainOnEveryRead() throws Exception {
+        Citation made = cite();
+        jdbc.update("UPDATE citation SET highlight = NULL WHERE id = ?", made.id());
+        UUID blob = jdbc.queryForObject("SELECT pdf_blob_id FROM book WHERE id = ?", UUID.class, book);
+        Path cached = CACHE_DIR.resolve("pdf").resolve(blob + ".pdf");
+        Files.createDirectories(cached.getParent());
+        byte[] good = Files.exists(cached) ? Files.readAllBytes(cached) : null;
+        Files.writeString(cached, "this is not a pdf at all");
+        try {
+            JsonNode first = read(made.id()).get("highlight");
+
+            assertThat(first.get("status").asText()).isEqualTo("NOT_LOCATED");
+            assertThat(first.get("reason").asText()).isEqualTo("PDF_UNREADABLE");
+            String computedAt = first.get("computedAt").asText();
+            // not parsed again at once: the stored result is returned as it is
+            assertThat(read(made.id()).get("highlight").get("computedAt").asText()).isEqualTo(computedAt);
+        } finally {
+            if (good != null) {
+                Files.write(cached, good);
+            } else {
+                Files.deleteIfExists(cached);
+            }
+        }
+        // an hour later (here: made old) it is tried again, and the PDF is fine now
+        jdbc.update("UPDATE citation SET highlight = jsonb_set(highlight, '{computedAt}', to_jsonb(?::text)) WHERE id = ?",
+                java.time.Instant.now().minusSeconds(7200).toString(), made.id());
+        assertThat(read(made.id()).get("highlight").get("status").asText()).isEqualTo("LOCATED");
+    }
+
+    @Test
+    void aLateWriterDoesNotOverwriteANewerResult() throws Exception {
+        Citation made = cite();
+        var newer = made.highlight();
+        var older = new CitationHighlight(CitationHighlight.Status.NOT_LOCATED, null, null, null, List.of(), 1L, false,
+                "NOT_FOUND", com.personallibrary.processing.HighlightService.ALGORITHM_VERSION,
+                newer.computedAt().minusSeconds(60));
+
+        assertThat(store.updateHighlight(made.id(), older, null)).isFalse();
+
+        assertThat(read(made.id()).get("highlight").get("status").asText()).isEqualTo("LOCATED");
+    }
+
+    @Test
+    void theHighlightEndpointBoundsItsRange() throws Exception {
+        String base = "/api/books/" + book + "/highlight?generation=1";
+
+        mvc.perform(get(base + "&start=-1&end=10")).andExpect(status().isBadRequest());
+        mvc.perform(get(base + "&start=10&end=10")).andExpect(status().isBadRequest());
+        mvc.perform(get(base + "&start=20&end=10")).andExpect(status().isBadRequest());
+        mvc.perform(get(base + "&start=0&end=1000000")).andExpect(status().isBadRequest());
+        assertThat(fixture.library.get(base + "&start=0&end=10").get("partial").asBoolean()).isFalse();
+    }
+
+    @Test
+    void anUnexpectedFailureWhileComputingStillAnswersTheReadWithTheCitation() throws Exception {
+        Citation made = cite();
+        // an anchor the service cannot read: the computation fails with a RuntimeException
+        jdbc.update("UPDATE citation SET highlight = NULL, anchor = '\"not an object\"'::jsonb WHERE id = ?", made.id());
+
+        JsonNode read = read(made.id());
+
+        assertThat(read.get("id").asText()).isEqualTo(made.id().toString());
+        assertThat(read.has("highlight") && !read.get("highlight").isNull()).isFalse();
+    }
 }

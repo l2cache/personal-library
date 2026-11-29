@@ -7,6 +7,9 @@ import { askAboutBook, unique, uploadIndexedBook } from "../books";
 // stack, aimed at this e2e stack), the same address opens the same page with the passage marked, and the book still
 // streams. The project `recreation` runs after every other spec because the stack restarts.
 
+// It restarts containers: only under e2e.ps1 (the marker), never against a stack someone else started.
+test.skip(process.env.PL_E2E_SCRIPT !== "1", "restarts the stack: runs only under scripts/e2e.ps1");
+
 test("a citation link marks the passage again after the stack was recreated with an empty cache", async ({ page }) => {
   test.setTimeout(10 * 60_000);
   const title = unique("Durable Link Book");

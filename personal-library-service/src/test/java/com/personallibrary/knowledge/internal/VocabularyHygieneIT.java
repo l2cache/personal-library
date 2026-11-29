@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
@@ -20,6 +21,20 @@ import tools.jackson.databind.JsonNode;
  * owner deleted is not created again by a later run.
  */
 class VocabularyHygieneIT extends AbstractClassifyIT {
+
+    /** A name no other test (they share the database) can have used: letters only, as the vocabulary normalises them. */
+    private String zy;
+    private String zyLower;
+
+    @BeforeEach
+    void ownTagName() {
+        StringBuilder suffix = new StringBuilder();
+        for (char digit : Long.toString(System.nanoTime()).toCharArray()) {
+            suffix.append((char) ('a' + (digit - '0')));
+        }
+        zyLower = "zymurgy" + suffix;
+        zy = "Zymurgy" + suffix;
+    }
 
     private int tagRows(String name) {
         return jdbc.queryForObject("SELECT count(*) FROM tag WHERE normalized_name = ?", Integer.class, name);
@@ -37,58 +52,58 @@ class VocabularyHygieneIT extends AbstractClassifyIT {
 
     @Test
     void anUntouchedModelTagNoBookCarriesAnymoreIsRemoved() throws Exception {
-        controls.labels = List.of("Zymurgy");
-        controls.applies.put("zymurgy", 0.95);
+        controls.labels = List.of(zy);
+        controls.applies.put(zyLower, 0.95);
         UUID id = uploadAndClassify("Brewing Handbook");
-        assertThat(tagRows("zymurgy")).isEqualTo(1);
+        assertThat(tagRows(zyLower)).isEqualTo(1);
 
         changeProposal(id, "Fermentation");
 
-        assertThat(tags(id)).containsKey("Fermentation").doesNotContainKey("Zymurgy");
-        assertThat(tagRows("zymurgy")).as("pruned with its last model assignment").isZero();
+        assertThat(tags(id)).containsKey("Fermentation").doesNotContainKey(zy);
+        assertThat(tagRows(zyLower)).as("pruned with its last model assignment").isZero();
     }
 
     @Test
     void aTagTheOwnerTouchedIsKept() throws Exception {
-        controls.labels = List.of("Zymurgy");
-        controls.applies.put("zymurgy", 0.95);
+        controls.labels = List.of(zy);
+        controls.applies.put(zyLower, 0.95);
         UUID id = uploadAndClassify("Brewing Handbook");
-        UUID zymurgy = UUID.fromString(tag(id, "Zymurgy").get("id").asText());
+        UUID zymurgy = UUID.fromString(tag(id, zy).get("id").asText());
         mvc.perform(patch("/api/tags/" + zymurgy).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"description\":\"Brewing science\"}")).andExpect(status().isOk());
 
         changeProposal(id, "Fermentation");
 
-        assertThat(tagRows("zymurgy")).as("described by the owner, so theirs").isEqualTo(1);
+        assertThat(tagRows(zyLower)).as("described by the owner, so theirs").isEqualTo(1);
     }
 
     @Test
     void aTagASmartCollectionUsesIsNeverDeletedByAModelAction() throws Exception {
-        controls.labels = List.of("Zymurgy");
-        controls.applies.put("zymurgy", 0.95);
+        controls.labels = List.of(zy);
+        controls.applies.put(zyLower, 0.95);
         UUID id = uploadAndClassify("Brewing Handbook");
-        String zymurgy = tag(id, "Zymurgy").get("id").asText();
+        String zymurgy = tag(id, zy).get("id").asText();
         mvc.perform(post("/api/collections").contentType(MediaType.APPLICATION_JSON).content(
-                "{\"name\":\"Zymurgy shelf " + System.nanoTime() + "\",\"kind\":\"SMART\",\"criteria\":{\"tagIds\":[\""
+                "{\"name\":\"" + zy + " shelf " + System.nanoTime() + "\",\"kind\":\"SMART\",\"criteria\":{\"tagIds\":[\""
                         + zymurgy + "\"]}}")).andExpect(status().isCreated());
 
         changeProposal(id, "Fermentation");
 
-        assertThat(tagRows("zymurgy")).isEqualTo(1);
+        assertThat(tagRows(zyLower)).isEqualTo(1);
     }
 
     @Test
     void aTagTheOwnerRemovedFromABookIsRememberedAndKept() throws Exception {
-        controls.labels = List.of("Zymurgy");
-        controls.applies.put("zymurgy", 0.95);
+        controls.labels = List.of(zy);
+        controls.applies.put(zyLower, 0.95);
         UUID id = uploadAndClassify("Brewing Handbook");
-        UUID zymurgy = UUID.fromString(tag(id, "Zymurgy").get("id").asText());
+        UUID zymurgy = UUID.fromString(tag(id, zy).get("id").asText());
         mvc.perform(delete("/api/books/" + id + "/tags/" + zymurgy)).andExpect(status().isOk());
 
         changeProposal(id, "Fermentation");
 
-        assertThat(tagRows("zymurgy")).as("the rejection must be remembered").isEqualTo(1);
-        assertThat(rejectedTags(id)).contains("Zymurgy");
+        assertThat(tagRows(zyLower)).as("the rejection must be remembered").isEqualTo(1);
+        assertThat(rejectedTags(id)).contains(zy);
     }
 
     @Test
@@ -104,10 +119,10 @@ class VocabularyHygieneIT extends AbstractClassifyIT {
 
     @Test
     void aTagTheOwnerDeletedIsNotCreatedAgainByALaterRunUntilTheyCreateItAgain() throws Exception {
-        controls.labels = List.of("Zymurgy");
-        controls.applies.put("zymurgy", 0.95);
+        controls.labels = List.of(zy);
+        controls.applies.put(zyLower, 0.95);
         UUID id = uploadAndClassify("Brewing Handbook");
-        UUID zymurgy = UUID.fromString(tag(id, "Zymurgy").get("id").asText());
+        UUID zymurgy = UUID.fromString(tag(id, zy).get("id").asText());
         mvc.perform(delete("/api/tags/" + zymurgy)).andExpect(status().isNoContent());
 
         mvc.perform(post("/api/books/" + id + "/tags").contentType(MediaType.APPLICATION_JSON)
@@ -116,12 +131,12 @@ class VocabularyHygieneIT extends AbstractClassifyIT {
                 .andExpect(status().isAccepted());
         engine.runUntilIdle();
 
-        assertThat(tags(id)).doesNotContainKey("Zymurgy");
-        assertThat(tagRows("zymurgy")).isZero();
+        assertThat(tags(id)).doesNotContainKey(zy);
+        assertThat(tagRows(zyLower)).isZero();
 
-        mvc.perform(post("/api/tags").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Zymurgy\"}"))
+        mvc.perform(post("/api/tags").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + zy + "\"}"))
                 .andExpect(status().isCreated());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM tag_tombstone WHERE normalized_name = 'zymurgy'",
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tag_tombstone WHERE normalized_name = '" + zyLower + "'",
                 Integer.class)).isZero();
     }
 }

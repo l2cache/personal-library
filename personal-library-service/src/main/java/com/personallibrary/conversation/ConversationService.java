@@ -24,6 +24,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class ConversationService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ConversationService.class);
+
     public static final int MAX_TITLE = 200;
     private static final int LIST_LIMIT = 200;
 
@@ -120,15 +122,27 @@ public class ConversationService {
     public Citation citation(UUID id) {
         Citation citation = store.findCitation(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                 "CITATION_NOT_FOUND", "No such citation"));
-        if (!highlighter.stale(citation)) {
+        try {
+            if (!highlighter.stale(citation)) {
+                return citation;
+            }
+            var computed = highlighter.compute(citation, store.anchor(id).orElse(null));
+            if (computed.isEmpty()) {
+                return citation;
+            }
+            CitationHighlighter.Result result = computed.get();
+            if (!store.updateHighlight(id, result.highlight(), result.fix())) {
+                return store.findCitation(id).orElse(citation); // a newer result was stored meanwhile
+            }
+            Citation updated = citation.withHighlight(result.highlight());
+            CitationHighlighter.SpanFix fix = result.fix();
+            return fix == null ? updated : updated.withSpan(fix.charStart(), fix.charEnd(), fix.pdfPage(),
+                    fix.pdfPageEnd(), fix.printedPage(), fix.printedPageEnd());
+        } catch (RuntimeException e) {
+            // reading a citation never fails because its highlight could not be worked out: it is returned as stored
+            log.warn("The highlight of citation {} could not be completed: {}", id, e.toString());
             return citation;
         }
-        var computed = highlighter.compute(citation, store.anchor(id).orElse(null));
-        if (computed.isEmpty()) {
-            return citation;
-        }
-        store.updateHighlight(id, computed.get());
-        return citation.withHighlight(computed.get());
     }
 
     static ApiException notFound() {

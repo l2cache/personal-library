@@ -79,6 +79,8 @@ function cited(overrides: Partial<Citation> = {}): Citation {
       charStart: 1000,
       charEnd: 1500,
       checkedGeneration: 3,
+      partial: false,
+      algorithm: 2,
       pages: [
         { page: 41, rects: [lineOne, lineTwo] },
         { page: 42, rects: [onNext] },
@@ -143,7 +145,7 @@ describe('a citation opened in the reader', () => {
   it('opens the cited page without a mark and says so when the passage could not be located', async () => {
     serve(
       cited({
-        highlight: { status: 'NOT_LOCATED', textGeneration: null, charStart: null, charEnd: null, pages: [], checkedGeneration: 5 },
+        highlight: { status: 'NOT_LOCATED', textGeneration: null, charStart: null, charEnd: null, pages: [], checkedGeneration: 5, partial: false, algorithm: 2 },
       }),
     )
     renderAt(url('?page=41&citation=c-1&hl=1000-1500&gen=3'))
@@ -163,6 +165,8 @@ describe('a citation opened in the reader', () => {
           charStart: 10,
           charEnd: 90,
           checkedGeneration: 9,
+          partial: false,
+          algorithm: 2,
           pages: [{ page: 44, rects: [lineOne] }],
         },
       }),
@@ -172,6 +176,58 @@ describe('a citation opened in the reader', () => {
     expect(await screen.findByTestId('reader-highlight-marked')).toHaveTextContent('found again')
     expect(screen.getByRole('button', { name: 'Go to PDF page 44' })).toBeInTheDocument()
     expect(screen.queryByTestId('highlight-rect')).not.toBeInTheDocument() // none on page 41
+  })
+
+  it('says that the passage is marked only in part when some page could not be matched', async () => {
+    const base = cited()
+    serve(cited({ highlight: { ...base.highlight!, partial: true } }))
+    renderAt(url('?page=41&citation=c-1&hl=1000-1500&gen=3'))
+
+    expect(await screen.findByTestId('reader-highlight-partial')).toHaveTextContent('Partly marked')
+    expect(await rects()).toHaveLength(2)
+  })
+
+  it('says why nothing is marked when the PDF could not be read', async () => {
+    serve(
+      cited({
+        highlight: {
+          status: 'NOT_LOCATED',
+          textGeneration: null,
+          charStart: null,
+          charEnd: null,
+          pages: [],
+          checkedGeneration: 5,
+          partial: false,
+          reason: 'PDF_UNREADABLE',
+          algorithm: 2,
+        },
+      }),
+    )
+    renderAt(url('?page=41&citation=c-1&hl=1000-1500&gen=3'))
+
+    expect(await screen.findByTestId('reader-highlight-note')).toHaveTextContent('PDF of this book could not be read')
+  })
+
+  it('says so when the citation has no highlight yet instead of staying silent', async () => {
+    serve(cited({ highlight: undefined }))
+    renderAt(url('?page=41&citation=c-1&hl=1000-1500&gen=3'))
+
+    expect(await screen.findByTestId('reader-highlight-note')).toHaveTextContent('has not been worked out yet')
+    expect(screen.queryByTestId('highlight-rect')).not.toBeInTheDocument()
+  })
+
+  it('is a labelled region and tints the layer once, so overlapping rectangles do not darken twice', async () => {
+    serve(cited())
+    renderAt(url('?page=41&citation=c-1&hl=1000-1500&gen=3'))
+
+    await rects()
+
+    expect(await screen.findByRole('region', { name: 'Cited passage' })).toBeInTheDocument()
+    const overlay = screen.getByTestId('highlight-overlay')
+    expect(overlay.style.opacity).toBe('0.35')
+    for (const rect of within(overlay).getAllByTestId('highlight-rect')) {
+      expect(rect.style.opacity).toBe('')
+    }
   })
 
   it('says so when the citation cannot be read', async () => {
@@ -189,7 +245,7 @@ describe('a passage of the search page opened in the reader', () => {
       http.get(`/api/books/${sampleBook.id}/highlight`, ({ request }) => {
         const q = new URL(request.url).searchParams
         expect([q.get('generation'), q.get('start'), q.get('end')]).toEqual(['3', '100', '250'])
-        return HttpResponse.json({ status: 'LOCATED', pages: [{ page: 7, rects: [lineOne] }] })
+        return HttpResponse.json({ status: 'LOCATED', partial: false, pages: [{ page: 7, rects: [lineOne] }] })
       }),
     )
     renderAt(url('?page=7&hl=100-250&gen=3'))

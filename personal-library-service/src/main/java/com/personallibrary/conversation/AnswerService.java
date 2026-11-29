@@ -454,18 +454,15 @@ public class AnswerService {
          * when it is read. Never fails the answer.
          */
         private List<Citation> withHighlights(List<Citation> citations) {
-            List<Citation> result = new ArrayList<>(citations.size());
-            for (Citation citation : citations) {
-                try {
-                    result.add(highlighter.compute(citation, citation.anchor()).map(citation::withHighlight)
-                            .orElse(citation));
-                } catch (RuntimeException e) {
-                    log.warn("The highlight of citation {} of answer {} was not computed: {}", citation.id(), answerId,
-                            e.getMessage());
-                    result.add(citation);
-                }
+            try {
+                var results = highlighter.compute(citations.stream()
+                        .map(c -> new CitationHighlighter.Item(c, c.anchor())).toList());
+                return citations.stream().map(c -> results.containsKey(c.id())
+                        ? c.withHighlight(results.get(c.id()).highlight()) : c).toList();
+            } catch (RuntimeException e) {
+                log.warn("The highlights of answer {} were not computed: {}", answerId, e.getMessage());
+                return citations;
             }
-            return result;
         }
 
         void cancel() {

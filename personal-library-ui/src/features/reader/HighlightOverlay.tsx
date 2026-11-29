@@ -34,7 +34,11 @@ interface Props {
 /** Marks passages on a page; it is positioned over the page and lets clicks through to the text layer. */
 export function HighlightOverlay({ rects, displayWidth, displayHeight }: Props) {
   return (
-    <div data-testid="highlight-overlay" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}>
+    // The tint is on the layer, not on each rectangle: where two rectangles overlap the layer is still one tint, not two.
+    <div
+      data-testid="highlight-overlay"
+      style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3, opacity: 0.35, mixBlendMode: 'multiply' }}
+    >
       {rects.map((rect, index) => {
         const box = rectToPixels(rect, displayWidth, displayHeight)
         const style: CSSProperties = {
@@ -43,8 +47,7 @@ export function HighlightOverlay({ rects, displayWidth, displayHeight }: Props) 
           top: box.top,
           width: box.width,
           height: box.height,
-          background: 'rgba(255, 213, 0, 0.35)',
-          mixBlendMode: 'multiply',
+          background: 'rgb(255, 213, 0)',
         }
         return <div key={index} data-testid="highlight-rect" style={style} />
       })}

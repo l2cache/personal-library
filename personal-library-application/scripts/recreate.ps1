@@ -8,8 +8,9 @@
   Allow running from a branch other than master. Only for a deliberate run with a non-real PL_DATA_DIR.
 .PARAMETER E2e
   Recreate the isolated end-to-end stack (stub profile, the compose project of e2e.ps1) instead of the real one: no
-  branch check, no user-scope keys. The ports and the data directory come from the PL_E2E_* variables that e2e.ps1
-  sets for the specs it runs; the end-to-end spec of the citation link calls this script to prove that a link still
+  branch check, no user-scope keys. Project, ports and data directory are derived by the same function as in
+  e2e.ps1 (Resolve-E2eStack in common.ps1) from -Instance, so the stack recreated is exactly the one the specs run
+  against; the end-to-end spec of the citation link calls this script to prove that a link still
   works after recreation with an empty cache.
 .PARAMETER Instance
   With -E2e: the instance of e2e.ps1 (compose project "pl-e2e-<name>"); without it the shared project "pl-e2e".
@@ -26,9 +27,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 if ($Instance -and -not $E2e) { throw '-Instance only applies together with -E2e' }
+$savedEnv = @{}
+foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 if ($E2e) {
-    if ($Instance -and $Instance -notmatch '^[a-z0-9][a-z0-9_-]{0,30}$') { throw "Invalid instance name '$Instance'" }
-    $compose = @('compose', '-p', $(if ($Instance) { "pl-e2e-$Instance" } else { 'pl-e2e' }), '-f', 'compose.yaml', '-f', 'compose.e2e.yaml')
+    # Exactly the stack e2e.ps1 would use for this instance (project, ports, data directory): one shared function.
+    $stack = Resolve-E2eStack -AppDir $root -Instance $Instance
+    Set-E2eEnvironment $stack
+    $compose = $stack.Compose
 }
 else {
     Assert-RealStackAllowed $root -AllowNonMaster:$AllowNonMaster
@@ -52,4 +57,5 @@ try {
 }
 finally {
     Pop-Location
+    foreach ($name in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnv[$name], 'Process') }
 }

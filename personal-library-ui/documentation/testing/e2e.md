@@ -7,14 +7,16 @@ it at the same time through instances (`-Instance`, own ports, containers and da
 
 ## Code locations
 
-- `playwright.config.ts` - projects, base URL (`PL_BASE_URL`), one worker.
+- `playwright.config.ts` - projects, base URL (`PL_BASE_URL`, **required**: the config throws without it and for a URL on
+  port 8080, the real stack), one worker. The `recreation` project exists only when `PL_E2E_SCRIPT=1`, which `e2e.ps1` exports.
 - `e2e/fresh-database/` - specs that need an empty library.
 - `e2e/books.ts` - `unique(prefix)` and `uploadIndexedBook(page, title, pdf?)`: uploads a generated PDF (default: the
   23-page book of `tocPdf.ts`, two roman front pages, so the printed page is the PDF page minus two) and waits until it
   is ready for questions; `ask.spec.ts` and `passage-search.spec.ts` use it.
 - `e2e/recreation/` - specs that restart the stack; the Playwright project `recreation` depends on `specs` and runs last.
   `recreation/citation-link.spec.ts` calls `scripts/recreate.ps1 -E2e [-Instance <name>] -WipeCache` (the instance comes from
-  `PL_E2E_INSTANCE`, which `e2e.ps1` sets) and proves that a citation link marks its passage again.
+  `PL_E2E_INSTANCE`, which `e2e.ps1` sets) and proves that a citation link marks its passage again. The spec also skips itself unless `PL_E2E_SCRIPT=1`, so a hand-run
+  `npx playwright test` against some stack never restarts containers.
 - `e2e/*.spec.ts` - all other specs; `e2e/testPdf.ts` - generated PDFs (pages with text, `/PageLabels`, `/Rotate`, large
   padded files written without holding them in memory).
 

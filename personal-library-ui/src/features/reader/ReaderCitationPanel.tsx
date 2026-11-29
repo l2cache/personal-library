@@ -16,7 +16,7 @@ export function ReaderCitationPanel({ highlight, page, onGoToPage, onClose }: Pr
   const marked = highlight.pages.map((p) => p.page)
   const elsewhere = marked.filter((p) => p !== page)
   return (
-    <Stack gap={6} p="xs" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6 }} data-testid="reader-citation-panel">
+    <Stack gap={6} p="xs" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6 }} data-testid="reader-citation-panel" role="region" aria-label="Cited passage">
       <Group justify="space-between" wrap="nowrap" align="flex-start">
         <Text fw={600} size="sm" data-testid="reader-citation-title">
           {citation ? citation.title : highlight.kind === 'citation' ? 'Citation' : 'Passage'}
@@ -75,6 +75,11 @@ export function ReaderCitationPanel({ highlight, page, onGoToPage, onClose }: Pr
             Marked on PDF {marked.length > 1 ? 'pages' : 'page'} {marked.join(', ')}
             {highlight.status === 'RELOCATED' ? ' (found again in the current text of the book)' : ''}
           </Text>
+          {highlight.partial && (
+            <Text size="xs" c="orange.8" data-testid="reader-highlight-partial">
+              Partly marked: some of the passage could not be matched to the page, so only the rest is marked.
+            </Text>
+          )}
           {elsewhere.length > 0 && (
             <Group gap={6}>
               {elsewhere.map((p) => (
@@ -88,8 +93,17 @@ export function ReaderCitationPanel({ highlight, page, onGoToPage, onClose }: Pr
       )}
       {highlight.status === 'NOT_LOCATED' && (
         <Alert color="yellow" p="xs" data-testid="reader-highlight-note">
-          The passage could not be located in the current text of this book, so nothing is marked on the page. The page is
-          the one the citation was made from.
+          {highlight.reason === 'PDF_UNREADABLE'
+            ? 'The PDF of this book could not be read just now, so nothing is marked on the page. It is tried again later. The page is the one the citation was made from.'
+            : highlight.reason === 'NOT_ALIGNED'
+              ? 'The passage was found in the text of this book, but it could not be matched to the page (a scan or a figure), so nothing is marked. The page is the one the citation was made from.'
+              : 'The passage could not be located in the current text of this book, so nothing is marked on the page. The page is the one the citation was made from.'}
+        </Alert>
+      )}
+      {highlight.missing && (
+        <Alert color="yellow" p="xs" data-testid="reader-highlight-note">
+          Where the passage stands on the page has not been worked out yet, so nothing is marked. The page is the one the
+          citation was made from; reopening the link tries again.
         </Alert>
       )}
       {highlight.status === 'TEXT_CHANGED' && (

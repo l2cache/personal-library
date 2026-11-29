@@ -265,10 +265,27 @@ public class ConversationStore {
         return jdbc.sql(CITATION_SELECT + " WHERE id = :id").param("id", id).query(this::citation).optional();
     }
 
-    /** Stores the rectangles of a citation; false when the citation is gone. */
-    public boolean updateHighlight(UUID citationId, CitationHighlight highlight) {
-        return jdbc.sql("UPDATE citation SET highlight = CAST(:highlight AS jsonb) WHERE id = :id")
-                .param("highlight", json.writeValueAsString(highlight)).param("id", citationId).update() > 0;
+    /**
+     * Stores the rectangles of a citation, and the corrected span when there is one. A result that is older than the one
+     * stored is not written (two readers computed at once; the later one wins). False when nothing was written.
+     */
+    public boolean updateHighlight(UUID citationId, CitationHighlight highlight, CitationHighlighter.SpanFix fix) {
+        var statement = jdbc.sql("""
+                UPDATE citation SET highlight = CAST(:highlight AS jsonb),
+                    char_start = coalesce(:charStart, char_start), char_end = coalesce(:charEnd, char_end),
+                    pdf_page = coalesce(:pdfPage, pdf_page), pdf_page_end = coalesce(:pdfPageEnd, pdf_page_end),
+                    printed_page_label = CASE WHEN :fixed THEN :printed ELSE printed_page_label END,
+                    printed_page_end = CASE WHEN :fixed THEN :printedEnd ELSE printed_page_end END
+                WHERE id = :id AND (highlight IS NULL OR highlight->>'computedAt' IS NULL
+                    OR (highlight->>'computedAt')::timestamptz <= CAST(:at AS timestamptz))""")
+                .param("highlight", json.writeValueAsString(highlight)).param("id", citationId)
+                .param("at", java.sql.Timestamp.from(highlight.computedAt()))
+                .param("fixed", fix != null)
+                .param("charStart", fix == null ? null : fix.charStart()).param("charEnd", fix == null ? null : fix.charEnd())
+                .param("pdfPage", fix == null ? null : fix.pdfPage()).param("pdfPageEnd", fix == null ? null : fix.pdfPageEnd())
+                .param("printed", fix == null ? null : fix.printedPage())
+                .param("printedEnd", fix == null ? null : fix.printedPageEnd());
+        return statement.update() > 0;
     }
 
     /** What is kept to find a citation's span again; empty for a citation made without one. */

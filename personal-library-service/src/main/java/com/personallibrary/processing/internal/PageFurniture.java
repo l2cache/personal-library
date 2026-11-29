@@ -16,7 +16,7 @@ import java.util.Map;
  * <p>A line is furniture when it is one of the first two or last two non-blank lines of a page of at least four such
  * lines, and its first or last word is the page's printed label. A page without a label has none.
  */
-final class PageFurniture {
+public final class PageFurniture {
 
     private final SectionBoundedChunker.TextSource source;
     private final PageSpans pages;
@@ -76,7 +76,7 @@ final class PageFurniture {
     }
 
     /** Furniture lines of a page text; offsets are code points from {@code base}. */
-    static List<long[]> find(String pageText, String label, long base) {
+    public static List<long[]> find(String pageText, String label, long base) {
         String[] lines = pageText.split("\n", -1);
         long[] starts = new long[lines.length];
         long offset = base;

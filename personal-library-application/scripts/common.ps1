@@ -89,3 +89,51 @@ function Get-InstancePorts {
     foreach ($c in $Instance.ToCharArray()) { $hash = ($hash * 31 + [int]$c) % 100 }
     return @{ Http = 18400 + $hash; Postgres = 55800 + $hash }
 }
+
+function Resolve-E2eStack {
+    # The one place that derives an e2e stack: compose project, ports and data directory. e2e.ps1 and "recreate.ps1
+    # -E2e" both call it, so a recreation always acts on exactly the stack the specs run against (never the shared
+    # "pl-e2e" by accident, never the real one). The caller exports the result with Set-E2eEnvironment.
+    # Without an instance the shared stack "pl-e2e" is used (ports 18080 / 55433, data directory "e2e"); on a branch
+    # named "step-*" the instance defaults to the branch name.
+    param([string]$AppDir, [string]$Instance, [int]$HttpPort, [int]$PostgresPort)
+    $branch = Get-GitBranch $AppDir
+    if (-not $Instance -and $branch -like 'step-*') { $Instance = $branch }
+    if ($Instance) {
+        if ($Instance -notmatch '^[a-z0-9][a-z0-9_-]{0,30}$') {
+            throw "Invalid instance name '$Instance': use lower-case letters, digits, '-' and '_' (at most 31 characters)"
+        }
+        $ports = Get-InstancePorts $Instance
+        if ($HttpPort) { $ports.Http = $HttpPort }
+        if ($PostgresPort) { $ports.Postgres = $PostgresPort }
+        $dataDir = Join-Path (Get-DataRoot $AppDir) "e2e-instances\$Instance\e2e"
+        $project = "pl-e2e-$Instance"
+        $http = "$($ports.Http)"
+        $postgres = "$($ports.Postgres)"
+    }
+    else {
+        $project = 'pl-e2e'
+        $dataDir = if ($env:PL_E2E_DATA_DIR) { $env:PL_E2E_DATA_DIR } else { Join-Path (Split-Path -Parent $AppDir) '..\personal-library-data\e2e' }
+        $http = if ($HttpPort) { "$HttpPort" } elseif ($env:PL_E2E_HTTP_PORT) { $env:PL_E2E_HTTP_PORT } else { '18080' }
+        $postgres = if ($PostgresPort) { "$PostgresPort" } elseif ($env:PL_E2E_POSTGRES_PORT) { $env:PL_E2E_POSTGRES_PORT } else { '55433' }
+    }
+    $dataDir = [IO.Path]::GetFullPath($dataDir, $AppDir)
+    if ((Split-Path -Leaf $dataDir) -ne 'e2e') { throw "Refusing to use '$dataDir': the e2e data directory must be named 'e2e'" }
+    return [pscustomobject]@{
+        Instance = $Instance
+        Project  = $project
+        Http     = $http
+        Postgres = $postgres
+        DataDir  = $dataDir
+        Compose  = @('compose', '-p', $project, '-f', 'compose.yaml', '-f', 'compose.e2e.yaml')
+    }
+}
+
+function Set-E2eEnvironment {
+    # Exports a resolved stack to the variables compose.e2e.yaml and the specs read (the caller restores them).
+    param($Stack)
+    $env:PL_E2E_INSTANCE = if ($Stack.Instance) { $Stack.Instance } else { '' }
+    $env:PL_E2E_HTTP_PORT = $Stack.Http
+    $env:PL_E2E_POSTGRES_PORT = $Stack.Postgres
+    $env:PL_E2E_DATA_DIR = $Stack.DataDir
+}

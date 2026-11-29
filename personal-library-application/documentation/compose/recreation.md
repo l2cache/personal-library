@@ -26,7 +26,8 @@ materialises the PDF into the empty cache once and stores them. Details:
 ## The same check in the end-to-end stack
 
 `recreate.ps1 -E2e [-Instance <name>]` does the same to the isolated end-to-end stack (project `pl-e2e` or
-`pl-e2e-<name>`, `compose.e2e.yaml`, the ports and the data directory of the `PL_E2E_*` variables that `e2e.ps1` sets); it
+`pl-e2e-<name>`, `compose.e2e.yaml`, the ports and the data directory derived from `-Instance` by `Resolve-E2eStack` in `scripts/common.ps1`, the function `e2e.ps1` uses too,
+so both always mean the same stack); it
 does not check the branch and does not load API keys. The Playwright spec `e2e/recreation/citation-link.spec.ts` runs it
 with `-WipeCache` and opens the link again; `e2e.ps1` exports `PL_E2E_INSTANCE` so that the spec aims at its own stack.
 

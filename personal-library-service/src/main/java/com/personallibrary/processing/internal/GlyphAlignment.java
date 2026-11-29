@@ -88,6 +88,32 @@ public final class GlyphAlignment {
         return visible == 0 ? 1.0 : (double) matched / visible;
     }
 
+    /**
+     * Whether the code points {@code [from, to)} are drawn by glyphs well enough to mark them: at least {@code min} of
+     * their visible characters found a glyph, and the first and the last of them did. A range without visible
+     * characters has nothing to mark and is reported as not usable.
+     */
+    public boolean usable(int from, int to, double min) {
+        int first = -1;
+        int last = -1;
+        int visibleCount = 0;
+        int matchedCount = 0;
+        for (int i = Math.max(0, from); i < Math.min(to, codePoints.length); i++) {
+            int cp = codePoints[i];
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) {
+                continue;
+            }
+            visibleCount++;
+            first = first < 0 ? i : first;
+            last = i;
+            if (byCodePoint[i] != null) {
+                matchedCount++;
+            }
+        }
+        return visibleCount > 0 && (double) matchedCount / visibleCount >= min && byCodePoint[first] != null
+                && byCodePoint[last] != null;
+    }
+
     public int codePointCount() {
         return codePoints.length;
     }
@@ -113,7 +139,7 @@ public final class GlyphAlignment {
             double right = g.x() + g.width();
             double top = g.y();
             double bottom = g.y() + g.height();
-            if (current != null && sameLine(current, left, top, bottom)) {
+            if (current != null && (sameLine(current, left, top, bottom) || sameColumn(current, left, right, top, bottom))) {
                 current[0] = Math.min(current[0], left);
                 current[1] = Math.min(current[1], top);
                 current[2] = Math.max(current[2], right);
@@ -138,15 +164,34 @@ public final class GlyphAlignment {
         return rects;
     }
 
+    /**
+     * Whether a glyph continues the run: along a horizontal line (the usual case), or down a vertical one (text turned
+     * against the displayed page, whose glyphs sit above each other), so that such text is a few rectangles and not one
+     * per glyph.
+     */
     private static boolean sameLine(double[] line, double left, double top, double bottom) {
         double height = Math.min(line[3] - line[1], bottom - top);
         double overlap = Math.min(line[3], bottom) - Math.max(line[1], top);
-        if (height <= 0 || overlap < 0.5 * height) {
+        if (height > 0 && overlap >= 0.5 * height) {
+            double gap = left - line[2];
+            double reference = Math.max(line[3] - line[1], bottom - top);
+            if (gap <= MAX_GAP * reference && gap >= -reference) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A run as wide as one glyph, and a glyph right below it in the same column. */
+    private static boolean sameColumn(double[] run, double left, double right, double top, double bottom) {
+        double width = right - left;
+        double runWidth = run[2] - run[0];
+        double overlap = Math.min(run[2], right) - Math.max(run[0], left);
+        if (width <= 0 || runWidth > 2.5 * width || overlap < 0.8 * Math.min(width, runWidth)) {
             return false;
         }
-        double gap = left - line[2];
-        double reference = Math.max(line[3] - line[1], bottom - top);
-        return gap <= MAX_GAP * reference && gap >= -reference;
+        double gap = top - run[3];
+        return gap <= MAX_GAP * width && gap >= -0.2 * (bottom - top);
     }
 
     private static double round(double value) {

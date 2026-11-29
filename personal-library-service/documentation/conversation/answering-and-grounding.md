@@ -117,12 +117,16 @@ as support, and to say what they establish and where the evidence ends.
    estimated tokens), questions `substantive` and `supported` per sentence (item key = sentence index), with the
    interactive retry profile. At most 120 sentences are put to it; the rest count as unchecked and the report says so.
 1a. **Pre-filter `NonClaims`.** A sentence without a citation that is plainly not a claim about the subject is not put to the
-   decision, so it is never flagged `UNCITED` and never triggers the paid repair: Markdown headings, a line that is only
-   emphasised words, a short Title Case line, a lead-in ending with a colon, a question; a remark on how the question was
-   read ("I'm reading ... as ...", "Taking ... to mean ..."); a statement about the limits of the evidence ("The passages
-   don't say whether ...", "None of the selected books discusses ...", "There is no mention of ... in the sources"). A
-   sentence that goes on after such an opening with a contrast or an explanation ("..., but ...", "; ...", "..., which ...") is
-   left to the model, and a sentence that cites a passage is always checked for support. The decision file
+   decision, so it is never flagged `UNCITED` and never triggers the paid repair: the filter is deliberately narrow and **when unsure the sentence goes to the model**: a Markdown heading of at
+   most ten words without full stop or digits; a line that is only bold and opens with a heading word ("**What the passages
+   say about DSLs**"); a lead-in of at most six words that opens with "Here", "Below", "The following" ... and ends with a
+   colon; a question addressed to the reader ("you"/"your"); a remark on how the question was read that names the question or
+   quotes the words ("I'm reading "the second one" as ...", "I take the question to mean ..."); a statement about the limits
+   of the evidence with an unambiguous subject (the passages, the sources, the selected books ...), a negation and an
+   evidence verb, with nothing asserted after it ("The passages don't say whether ..."). A sentence that goes on after such
+   an opening (comma, semicolon, colon, parenthesis, dash, "and", "but", "which", "because" ...), a bare "If you ...",
+   "Reading ...", "Understanding ...", "I assume ...", a Title Case line, a question not addressed to the reader and an
+   ordinary negation about the subject ("The library does not support transactions.") are left to the model, and a sentence that cites a passage is always checked for support. The decision file
    (`answer/claim-support` question `substantive`) and the strict grounding prompt say the same in words, for what the
    pre-filter does not catch. Tests: `NonClaimsTest`, `StrictModeRepairIT`.
 2. `StrictModeCheck.evaluate` combines the answers: not substantive is ignored; substantive without a citation is flagged

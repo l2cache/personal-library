@@ -91,4 +91,49 @@ class AnchorRelocatorTest {
         assertThat(found.start()).isEqualTo(text.codePointCount(0, text.indexOf(SPAN)));
         assertThat(slice(text, found)).isEqualTo(SPAN);
     }
+
+    @Test
+    void theSameSentenceInTwoChaptersWithNothingToTellThemApartIsNotLocated() {
+        String text = "Chapter one. " + SPAN + " Chapter two. " + SPAN + " The end.";
+
+        // no context of the anchor agrees with either place, and no page is known: never the first one
+        assertThat(AnchorRelocator.find(text, anchor("", SPAN, ""))).isEmpty();
+        assertThat(AnchorRelocator.find(text, anchor("unrelated words that are not here", SPAN, "nor here"))).isEmpty();
+    }
+
+    @Test
+    void theCitedPagesBreakATieBetweenEquallyGoodPlaces() {
+        String text = "Chapter one. " + SPAN + " Chapter two. " + SPAN + " The end.";
+        int second = text.lastIndexOf(SPAN);
+
+        var found = AnchorRelocator.find(text, anchor("", SPAN, ""), f -> f.start() >= text.indexOf("Chapter two"))
+                .orElseThrow();
+
+        assertThat(found.start()).isEqualTo(second);
+        // when the pages fit both places, still no guess
+        assertThat(AnchorRelocator.find(text, anchor("", SPAN, ""), f -> true)).isEmpty();
+        assertThat(AnchorRelocator.find(text, anchor("", SPAN, ""), f -> false)).isEmpty();
+    }
+
+    @Test
+    void aShortSpanThatOccursTwiceNeedsItsPagesToo() {
+        String text = "Roots are special. Entities carry identity. Roots are special. Values carry none.";
+
+        assertThat(AnchorRelocator.find(text, anchor("", "Roots are special.", ""))).isEmpty();
+        assertThat(AnchorRelocator.find(text, anchor("", "Roots are special.", ""), f -> f.start() > 20).orElseThrow()
+                .start()).isEqualTo(text.lastIndexOf("Roots are special."));
+    }
+
+    @Test
+    void contextThatAgreesPicksTheRightOfTwoLetterMatches() {
+        String a = "Alpha context before the thing. " + SPAN.replace(" ", "  ") + " alpha context after it.";
+        String b = "Beta context before the thing. " + SPAN.replace(" ", "  ") + " beta context after it.";
+        String text = a + "\n" + b;
+
+        var found = AnchorRelocator.find(text, anchor("Beta context before the thing. ", SPAN, " beta context after it."))
+                .orElseThrow();
+
+        assertThat(found.method()).isEqualTo(Method.LETTERS);
+        assertThat(found.start()).isGreaterThan(a.length());
+    }
 }

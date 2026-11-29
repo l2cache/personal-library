@@ -14,6 +14,12 @@ export interface ReaderHighlight {
   /** `LOCATED` and `RELOCATED` have rectangles; `NOT_LOCATED` and `TEXT_CHANGED` have none. */
   status: 'LOCATED' | 'RELOCATED' | 'NOT_LOCATED' | 'TEXT_CHANGED' | undefined
   pages: { page: number; rects: NormalizedRect[] }[]
+  /** Some page of the passage could not be matched to the PDF and is not marked. */
+  partial: boolean
+  /** Why NOT_LOCATED: NO_TEXT, NOT_FOUND, NOT_ALIGNED or PDF_UNREADABLE. */
+  reason: string | undefined
+  /** The citation was read but carries no highlight (the service could not work it out just now). */
+  missing: boolean
 }
 
 const NONE: ReaderHighlight = {
@@ -23,6 +29,9 @@ const NONE: ReaderHighlight = {
   citation: undefined,
   status: undefined,
   pages: [],
+  partial: false,
+  reason: undefined,
+  missing: false,
 }
 
 /** `hl=<start>-<end>` of a passage link; null unless it is two whole numbers. */
@@ -66,6 +75,9 @@ export function useReaderHighlight(bookId: string, params: URLSearchParams): Rea
       citation: data,
       status: data?.highlight?.status,
       pages: data?.highlight?.pages ?? [],
+      partial: data?.highlight?.partial ?? false,
+      reason: data?.highlight?.reason ?? undefined,
+      missing: !!data && !data.highlight,
     }
   }
   if (span && generation !== null) {
@@ -77,6 +89,9 @@ export function useReaderHighlight(bookId: string, params: URLSearchParams): Rea
       citation: undefined,
       status: status === 'LOCATED' || status === 'TEXT_CHANGED' ? status : status ? 'NOT_LOCATED' : undefined,
       pages: passage.data?.pages ?? [],
+      partial: passage.data?.partial ?? false,
+      reason: undefined,
+      missing: false,
     }
   }
   return NONE

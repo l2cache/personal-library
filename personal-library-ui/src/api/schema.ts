@@ -1590,6 +1590,12 @@ export interface components {
             pages: components["schemas"]["HighlightPage"][];
             /** Format: int64 */
             checkedGeneration?: number | null;
+            partial: boolean;
+            reason?: string | null;
+            /** Format: int32 */
+            algorithm: number;
+            /** Format: date-time */
+            computedAt?: string | null;
         };
         CitationMade: {
             citation: components["schemas"]["Citation"];
@@ -2361,6 +2367,7 @@ export interface components {
         };
         HighlightResponse: {
             status: string;
+            partial: boolean;
             pages: components["schemas"]["HighlightPage"][];
         };
         BookCollectionsResponse: {
