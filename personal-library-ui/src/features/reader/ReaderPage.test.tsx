@@ -121,6 +121,22 @@ describe('reader deep link', () => {
   })
 })
 
+describe('a passage link', () => {
+  it('keeps the passage parameters on its page and drops them when the owner goes to another page', async () => {
+    server.use(...readerHandlers(sampleBook, labels))
+    renderAt(readUrl('?page=7&hl=100-250&gen=3'))
+    await indicator('p. 3 · PDF 7')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=7&hl=100-250&gen=3'))
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }))
+
+    await indicator('p. 4 · PDF 8')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=8'))
+    expect(screen.getByTestId('url')).not.toHaveTextContent('hl=')
+    expect(screen.getByTestId('url')).not.toHaveTextContent('gen=')
+  })
+})
+
 describe('reader navigation', () => {
   it('moves with Next and Back steps through the visited pages', async () => {
     server.use(...readerHandlers(sampleBook, labels))

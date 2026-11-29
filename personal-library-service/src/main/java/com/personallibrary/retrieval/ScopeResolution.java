@@ -28,6 +28,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param section      the span for a section scope
  * @param collection   the collection of a collection scope
  * @param bookIds      ids of all consulted books (not only the listed ones); not part of the JSON
+ * @param searchScope  what a search runs on: the entire library and a collection as conditions evaluated in SQL (never
+ *                     a list of thousands of ids), selected books as a list of at most {@value SourceScope#MAX_BOOKS},
+ *                     a section as its character range; not part of the JSON
  */
 public record ScopeResolution(
         SourceScope scope,
@@ -41,7 +44,8 @@ public record ScopeResolution(
         int excludedCount,
         @Schema(nullable = true) SectionSpan section,
         @Schema(nullable = true) CollectionInfo collection,
-        @JsonIgnore List<UUID> bookIds) {
+        @JsonIgnore List<UUID> bookIds,
+        @JsonIgnore PassageScope searchScope) {
 
     /** The most books listed in {@code books} and in {@code excluded}. */
     public static final int LISTED_BOOKS = 200;
@@ -56,6 +60,8 @@ public record ScopeResolution(
     public enum ProblemCode {
         /** The scope JSON could not be read by this version. */
         SCOPE_UNREADABLE,
+        /** The section has an empty range: it holds no text of its own, nor does anything below it. */
+        SECTION_EMPTY,
         COLLECTION_NOT_FOUND,
         /** A smart collection refers to a tag, author or category that was deleted. */
         COLLECTION_NEEDS_ATTENTION,
@@ -131,10 +137,7 @@ public record ScopeResolution(
         if (!usable) {
             return null;
         }
-        if (section != null) {
-            return PassageScope.span(section.bookId(), section.textGeneration(), section.charStart(), section.charEnd());
-        }
-        return PassageScope.books(bookIds());
+        return searchScope;
     }
 
     @JsonIgnore

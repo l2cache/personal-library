@@ -150,7 +150,7 @@ public class BookIndex {
                 FROM chunk_set cs
                 LEFT JOIN embedding_space s ON s.key = :key
                 LEFT JOIN book_embedding_state b ON b.book_id = cs.book_id AND b.space_id = s.id
-                WHERE cs.book_id = ANY (CAST(:ids AS uuid[]))""")
+                WHERE cs.book_id = ANY (SELECT unnest(CAST(:ids AS uuid[])))""")
                 .param("key", spaceKey).param("ids", "{" + bookIds.stream().map(UUID::toString)
                         .collect(java.util.stream.Collectors.joining(",")) + "}")
                 .query((rs, n) -> {

@@ -84,7 +84,10 @@ class ScopeAndSettingsValueTest {
         assertThat(RetrievalSettings.fromJson(custom.toJson())).isEqualTo(custom);
         assertThat(custom.kinds()).contains(Kind.BIBLIOGRAPHY).doesNotContain(Kind.CONTENTS, Kind.INDEX);
         assertThat(custom.relevance().vendor()).isEqualTo("openai");
-        assertThat(custom.relevance().maxCandidates()).isEqualTo(20);
+        assertThat(custom.relevance().maxCandidates()).isNull();
+        assertThat(custom.relevance().candidates(custom.limit())).isEqualTo(20);
+        assertThat(RetrievalSettings.fromJson("{\"limit\":30,\"relevance\":{\"enabled\":true}}").relevance()
+                .candidates(30)).isEqualTo(30);
     }
 
     @Test
@@ -92,7 +95,7 @@ class ScopeAndSettingsValueTest {
         for (String json : List.of("{\"limit\":0}", "{\"limit\":51}", "{\"candidates\":5,\"limit\":10}",
                 "{\"version\":2}", "{\"vectorWeight\":0,\"textWeight\":0}", "{\"vectorWeight\":-1}", "{\"neighbours\":4}",
                 "{\"relevance\":{\"threshold\":1.5}}", "{\"relevance\":{\"vendor\":\"acme\"}}",
-                "{\"limit\":30,\"relevance\":{\"enabled\":true,\"maxCandidates\":20}}", "{\"perBookMin\":11}")) {
+                "{\"perBookFloor\":1.5}", "{\"perBookMin\":11}")) {
             assertThatThrownBy(() -> RetrievalSettings.fromJson(json)).as(json).isInstanceOf(ApiException.class)
                     .extracting(e -> ((ApiException) e).code()).isEqualTo("RETRIEVAL_SETTINGS_INVALID");
         }

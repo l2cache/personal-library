@@ -131,7 +131,7 @@ public class CatalogSearch {
         if (ids.isEmpty()) {
             return Set.of();
         }
-        return new TreeSet<>(jdbc.sql("SELECT id FROM author WHERE id = ANY (CAST(:ids AS uuid[]))")
+        return new TreeSet<>(jdbc.sql("SELECT id FROM author WHERE id = ANY (SELECT unnest(CAST(:ids AS uuid[])))")
                 .param("ids", SqlArrays.uuids(ids)).query(UUID.class).list());
     }
 
@@ -179,6 +179,29 @@ public class CatalogSearch {
         return new IdSelect("SELECT c.book_id FROM book_card c WHERE " + filter.where(), filter.params());
     }
 
+    /** What a citation says about a book. {@code edition} is null when none is recorded. */
+    public record BookCitation(UUID id, String title, List<String> authors, String edition) {
+    }
+
+    /** The title, authors and edition of the given books in one statement; a book without a card has no entry. */
+    public Map<UUID, BookCitation> citations(java.util.Collection<UUID> bookIds) {
+        Map<UUID, BookCitation> result = new HashMap<>();
+        if (bookIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                SELECT c.book_id, c.title, c.authors, b.edition FROM book_card c JOIN book b ON b.id = c.book_id
+                WHERE c.book_id = ANY (SELECT unnest(CAST(:ids AS uuid[])))""").param("ids", SqlArrays.uuids(bookIds))
+                .query((rs, n) -> {
+                    String[] authors = (String[]) rs.getArray("authors").getArray();
+                    String edition = rs.getString("edition");
+                    result.put(rs.getObject("book_id", UUID.class), new BookCitation(rs.getObject("book_id", UUID.class),
+                            rs.getString("title"), List.of(authors), edition == null || edition.isBlank() ? null : edition));
+                    return 0;
+                }).list();
+        return result;
+    }
+
     /**
      * The cards of the given books, in the order of {@code bookIds}; a book without a card (not catalog-ready, or
      * unknown) is left out.
@@ -188,7 +211,7 @@ public class CatalogSearch {
             return List.of();
         }
         Map<UUID, BookCard> byId = new HashMap<>();
-        jdbc.sql("SELECT " + COLUMNS + " FROM book_card c WHERE c.book_id = ANY (CAST(:ids AS uuid[]))")
+        jdbc.sql("SELECT " + COLUMNS + " FROM book_card c WHERE c.book_id = ANY (SELECT unnest(CAST(:ids AS uuid[])))")
                 .param("ids", SqlArrays.uuids(bookIds)).query((rs, row) -> {
                     BookCard card = card(rs);
                     byId.put(card.id(), card);

@@ -22,13 +22,42 @@ public record RetrievalResult(
         RetrievalSettings settings,
         List<FoundPassage> passages,
         List<Dropped> dropped,
+        List<MissingBook> booksWithoutEvidence,
+        RelevanceReport relevance,
         Stats stats,
         List<Note> notes) {
 
     public RetrievalResult {
         passages = List.copyOf(passages);
         dropped = List.copyOf(dropped);
+        booksWithoutEvidence = List.copyOf(booksWithoutEvidence);
         notes = List.copyOf(notes);
+    }
+
+    /**
+     * A book of the scope that contributed no passage: nothing in it cleared the evidence floor (or the relevance
+     * filter dropped everything), so "no relevant passage found in {@code title}". At most
+     * {@value #MAX_MISSING_LISTED} are listed; see {@code missingBookCount} in the stats for the total.
+     */
+    public record MissingBook(UUID bookId, String title) {
+    }
+
+    public static final int MAX_MISSING_LISTED = 50;
+
+    /**
+     * Whether the relevance filter did its work.
+     *
+     * @param requested the settings asked for it
+     * @param applied   every passage that could be judged was; false when the filter could not run at all (the result
+     *                  is then unfiltered) or was not requested
+     * @param reason    why it was not applied or why some passages could not be judged; null otherwise
+     * @param unjudged  passages kept without a verdict because the decision gave no usable answer for them
+     */
+    public record RelevanceReport(boolean requested, boolean applied, @Schema(nullable = true) String reason,
+            int unjudged) {
+        public static RelevanceReport off() {
+            return new RelevanceReport(false, false, null, 0);
+        }
     }
 
     public enum Outcome { FOUND, NO_MATCHES, SCOPE_UNUSABLE }
@@ -40,6 +69,14 @@ public record RetrievalResult(
         FULL_TEXT_TERMS_LIMITED,
         /** The scope was a bibliography section: bibliography passages were included because it was chosen. */
         BIBLIOGRAPHY_INCLUDED_BY_SCOPE,
+        /** The scope was a publisher-matter section (copyright, advertisements): its passages were included because it was chosen. */
+        PUBLISHER_MATTER_INCLUDED_BY_SCOPE,
+        /** Some books of the scope have no passage that clears the evidence floor; see {@code booksWithoutEvidence}. */
+        NO_RELEVANT_PASSAGE_IN_BOOKS,
+        /** The relevance filter could not judge some passages; they are kept and flagged NOT_JUDGED. */
+        RELEVANCE_PARTLY_UNJUDGED,
+        /** The relevance filter could not run (vendor failure): the result is not filtered; see {@code relevance.reason}. */
+        RELEVANCE_UNAVAILABLE,
         /** Some books of the scope are not consulted; see {@code scope.excluded}. */
         BOOKS_EXCLUDED,
         /** The relevance filter judged fewer passages than the search returned (its candidate bound). */
@@ -56,7 +93,7 @@ public record RetrievalResult(
      * @param vectorCandidates passages the vector leg returned for the pool
      * @param textCandidates   passages the full-text leg returned for the pool
      * @param pooled           fused candidates before diversification
-     * @param probedBooks      books searched on their own because the pool had nothing of them
+     * @param missingBookCount books of the scope without evidence (the list holds at most {@value #MAX_MISSING_LISTED})
      * @param judged           passages sent to the relevance decision (without the memoised ones)
      * @param memoised         passages whose verdict was already known
      * @param embeddingCallId  the {@code llm_call} row of the query embedding, null when no embedding was needed
@@ -64,8 +101,8 @@ public record RetrievalResult(
      * @param decisionCallIds  the {@code llm_call} rows of the relevance decision
      * @param relevanceModel   the versioned model id that judged, null when nothing was asked
      */
-    public record Stats(UUID traceId, int vectorCandidates, int textCandidates, int pooled, int probedBooks, int judged,
-            int memoised, @Schema(nullable = true) UUID embeddingCallId, @Schema(nullable = true) Integer embeddingTokens,
+    public record Stats(UUID traceId, int vectorCandidates, int textCandidates, int pooled, int judged,
+            int memoised, int missingBookCount, @Schema(nullable = true) UUID embeddingCallId, @Schema(nullable = true) Integer embeddingTokens,
             List<UUID> decisionCallIds, @Schema(nullable = true) String relevanceModel, long resolveMs, long embedMs,
             long searchMs, long filterMs, long expandMs, long totalMs) {
         public Stats {

@@ -26,6 +26,23 @@ public class IndexingProgress {
         this.events = events;
     }
 
+    /**
+     * The status of the books as the book table has it (the source of truth: the grid card is a read model that may
+     * lag), for a reader that must say why a book cannot be used. A book that does not exist has no entry.
+     */
+    public java.util.Map<UUID, IndexingStatus> statuses(java.util.Collection<UUID> bookIds) {
+        java.util.Map<UUID, IndexingStatus> result = new java.util.HashMap<>();
+        if (bookIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("SELECT id, indexing_status FROM book WHERE id = ANY (SELECT unnest(CAST(:ids AS uuid[])))")
+                .param("ids", SqlArrays.uuids(bookIds)).query((rs, n) -> {
+                    result.put(rs.getObject(1, UUID.class), IndexingStatus.valueOf(rs.getString(2)));
+                    return 0;
+                }).list();
+        return result;
+    }
+
     /** Sets the status; the grid card is refreshed in the same transaction when it changed. */
     @Transactional
     public void setStatus(BookId id, IndexingStatus status) {

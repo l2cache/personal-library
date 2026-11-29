@@ -52,11 +52,13 @@ class SearchController {
 
     public record PassageSearchResponse(RetrievalResult.Outcome outcome, String query, ScopeResolutionResponse scope,
             RetrievalSettings settings, List<FoundPassage> passages, List<RetrievalResult.Dropped> dropped,
+            List<RetrievalResult.MissingBook> booksWithoutEvidence, RetrievalResult.RelevanceReport relevance,
             RetrievalResult.Stats stats, List<RetrievalResult.Note> notes) {
 
         static PassageSearchResponse of(RetrievalResult r) {
             return new PassageSearchResponse(r.outcome(), r.query(), ScopeResolutionResponse.of(r.scope()),
-                    r.settings(), r.passages(), r.dropped(), r.stats(), r.notes());
+                    r.settings(), r.passages(), r.dropped(), r.booksWithoutEvidence(), r.relevance(), r.stats(),
+                    r.notes());
         }
     }
 
@@ -92,10 +94,13 @@ class SearchController {
                 request.retrieval())));
     }
 
-    @Operation(summary = "The default retrieval settings")
+    @Operation(summary = "The default retrieval settings",
+            description = "The effective values a search uses when the request gives none: derived ones are written"
+                    + " out (perBookMax is half the limit rounded up, relevance.maxCandidates is 20 and at least the"
+                    + " limit).")
     @GetMapping(path = "/api/search/defaults", produces = MediaType.APPLICATION_JSON_VALUE)
     RetrievalSettings defaults() {
-        return RetrievalSettings.defaults();
+        return RetrievalSettings.defaults().effective();
     }
 
     /** A setting or scope that fails validation inside the body is reported with its own code. */
@@ -104,6 +109,23 @@ class SearchController {
         Throwable cause = e;
         while (cause != null && !(cause instanceof ApiException)) {
             cause = cause.getCause();
+        }
+        if (!(cause instanceof ApiException)) {
+            // a value that is none of the known ones of an enum: name the property, with the code of what it belongs to
+            for (Throwable c = e; c != null; c = c.getCause()) {
+                if (c instanceof tools.jackson.databind.exc.InvalidFormatException invalid && !invalid.getPath().isEmpty()) {
+                    String property = invalid.getPath().get(invalid.getPath().size() - 1).getPropertyName();
+                    boolean mode = "mode".equals(property);
+                    boolean kind = "kind".equals(property);
+                    if (mode || kind) {
+                        cause = new ApiException(HttpStatus.BAD_REQUEST, mode ? "RETRIEVAL_SETTINGS_INVALID"
+                                : "SCOPE_INVALID", "\"" + invalid.getValue() + "\" is not a known "
+                                        + (mode ? "search mode (HYBRID, VECTOR or FULL_TEXT)"
+                                                : "scope kind (LIBRARY, COLLECTION, SELECTED_BOOKS, BOOK or SECTION)"));
+                    }
+                    break;
+                }
+            }
         }
         if (cause instanceof ApiException api) {
             org.springframework.http.ProblemDetail problem = org.springframework.http.ProblemDetail

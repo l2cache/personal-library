@@ -32,7 +32,10 @@ class PassageRelevanceStubDecider implements StubDecider {
         Set<String> wanted = words(fenced(request.state()));
         Map<String, Verdict> verdicts = new LinkedHashMap<>();
         for (Question question : request.questions()) {
-            Set<String> have = words(fenced(question.text()));
+            String block = fenced(question.text());
+            // the first line names the section: it is not part of the passage
+            int newline = block.indexOf((char) 10);
+            Set<String> have = words(block.startsWith("Section: ") && newline >= 0 ? block.substring(newline + 1) : block);
             double share = wanted.isEmpty() ? 0 : wanted.stream().filter(have::contains).count() / (double) wanted.size();
             verdicts.put(question.key(), StubDecider.yes(0.10 + 0.85 * share));
         }

@@ -58,6 +58,11 @@ final class SectionMapper {
      * (null: none), a second way to find where the entry starts on its page.
      */
     record Entry(String title, int level, String printedLabel, Integer pdfPage, String anchor) {
+        /** White space in a title (line breaks of a wrapped heading) is one space: trails and citations stay clean. */
+        Entry {
+            title = title == null ? "" : title.replaceAll("\\s+", " ").strip();
+        }
+
         Entry(String title, int level, String printedLabel, Integer pdfPage) {
             this(title, level, printedLabel, pdfPage, null);
         }

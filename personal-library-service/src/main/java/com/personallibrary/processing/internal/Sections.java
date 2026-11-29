@@ -76,6 +76,44 @@ public class Sections {
             SELECT id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label, pdf_page_start,
                    pdf_page_end, char_start, char_end, page_basis, start_basis FROM section""";
 
+    /**
+     * The path from the top level down to each of the sections, in one statement (a recursive walk up the parents):
+     * what a citation needs to say where a passage is, for many passages at once. A section that does not exist has no
+     * entry.
+     */
+    public java.util.Map<UUID, List<Section>> paths(java.util.Collection<UUID> sectionIds) {
+        java.util.Map<UUID, Section> byId = new java.util.HashMap<>();
+        if (sectionIds.isEmpty()) {
+            return new java.util.HashMap<>();
+        }
+        String ids = sectionIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",", "{", "}"));
+        jdbc.query("""
+                WITH RECURSIVE up AS (
+                    SELECT id, parent_id, ordinal, level, kind, kind_basis, title, printed_page_label, pdf_page_start,
+                           pdf_page_end, char_start, char_end, page_basis, start_basis
+                    FROM section WHERE id = ANY (CAST(? AS uuid[]))
+                  UNION
+                    SELECT p.id, p.parent_id, p.ordinal, p.level, p.kind, p.kind_basis, p.title, p.printed_page_label,
+                           p.pdf_page_start, p.pdf_page_end, p.char_start, p.char_end, p.page_basis, p.start_basis
+                    FROM section p JOIN up ON up.parent_id = p.id)
+                SELECT * FROM up""", rs -> {
+            Section section = row(rs);
+            byId.put(section.id(), section);
+        }, ids);
+        java.util.Map<UUID, List<Section>> paths = new java.util.HashMap<>();
+        for (UUID id : sectionIds) {
+            List<Section> path = new ArrayList<>();
+            int guard = 0;
+            for (Section s = byId.get(id); s != null && guard++ < 64; s = s.parentId() == null ? null : byId.get(s.parentId())) {
+                path.add(0, s);
+            }
+            if (!path.isEmpty()) {
+                paths.put(id, path);
+            }
+        }
+        return paths;
+    }
+
     private static Section row(java.sql.ResultSet rs) throws SQLException {
         return new Section(rs.getObject("id", UUID.class), rs.getObject("parent_id", UUID.class),
                 rs.getInt("ordinal"), rs.getInt("level"), Kind.valueOf(rs.getString("kind")),

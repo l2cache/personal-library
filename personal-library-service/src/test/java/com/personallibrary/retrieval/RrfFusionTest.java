@@ -13,7 +13,7 @@ class RrfFusionTest {
 
     static Passage passage(UUID id) {
         return new Passage(id, UUID.randomUUID(), UUID.randomUUID(), Kind.CHAPTER, "T", "T", "text", 0, 0, 10, 1, 1,
-                null, null, 0, 0.5, null, null);
+                null, null, 0, 0.5, null, null, 1);
     }
 
     @Test

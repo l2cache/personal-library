@@ -60,6 +60,7 @@ cut from, the settings fingerprint, the counts, and when it was built.
 |---|---|---|
 | CHAPTER, SECTION, PART, APPENDIX | yes | The body of the book |
 | FRONT_MATTER, BACK_MATTER, GLOSSARY | yes, marked with their kind | Prefaces, acknowledgements and glossaries answer real questions ("what does the author say about reading this book", "what does X mean"); the kind is on every chunk so a search can leave them out |
+| PUBLISHER_MATTER | yes, marked with its kind, left out of a search by default | Copyright and credits, dedication, "other books you may enjoy", about the author or reviewers: boilerplate that matches queries about books and authors by accident (a book's advertisement of other titles ranked second for a question about domain-specific languages). Retrievable on request (`includePublisherMatter`) or when the scope is such a section |
 | BIBLIOGRAPHY | yes, kept separately addressable (excluded from a search unless asked for) | Citations are evidence of who the author read, but they are noise as answers; `SearchOptions.kinds` includes them on request |
 | CONTENTS, INDEX | no | They repeat the book's own headings and terms and match every question badly; the summary of the stage counts them as "left out" |
 | A section with no text of its own (`SHARED` start, empty range) | no chunks, but stays addressable | It is still a section of the tree; a search scoped to its parent includes whatever its descendants hold |

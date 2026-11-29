@@ -21,7 +21,8 @@ Page `/search` (sidebar "Search inside books"; the book page has a "Search insid
 ## Open link
 
 `/books/:id/read?page=<first PDF page>&hl=<coreStart>-<charEnd>&gen=<text generation>`. The reader opens the page; the
-range and generation travel in the URL for the highlight, which is not drawn yet (Step 14).
+range and generation travel in the URL as the description of that passage on that page. The reader does not read them
+yet and drops them when the owner moves to another page (they would describe a passage that is not on it).
 
 ## Tests
 

@@ -1,4 +1,4 @@
-import { Accordion, Alert, Anchor, Badge, Button, Card, Group, Spoiler, Stack, Text } from '@mantine/core'
+import { Accordion, Alert, Anchor, Badge, Button, Card, Group, List, Spoiler, Stack, Text } from '@mantine/core'
 import { Link } from 'react-router'
 import type { FoundPassage, PassageSearchResult } from '../../api/client'
 import { formatDuration } from '../../shared/format'
@@ -16,6 +16,10 @@ const NOTE_TEXT: Record<PassageSearchResult['notes'][number], string> = {
   QUERY_TRUNCATED: 'The question was long and was cut before searching.',
   FULL_TEXT_TERMS_LIMITED: 'Only the first 32 different words of the question were used for the word search.',
   BIBLIOGRAPHY_INCLUDED_BY_SCOPE: 'The bibliography is included because you chose it.',
+  PUBLISHER_MATTER_INCLUDED_BY_SCOPE: 'Publisher matter (copyright, credits, advertisements) is included because you chose it.',
+  NO_RELEVANT_PASSAGE_IN_BOOKS: 'Some books of the scope have no passage that bears on the question (listed below).',
+  RELEVANCE_PARTLY_UNJUDGED: 'The relevance filter could not judge some passages; they are kept and marked.',
+  RELEVANCE_UNAVAILABLE: 'The relevance filter could not run, so the passages are not filtered.',
   BOOKS_EXCLUDED: 'Some books of the scope were not searched (see above).',
   RELEVANCE_CANDIDATES_BOUNDED: 'Only the best-ranked passages were judged for relevance.',
 }
@@ -35,8 +39,9 @@ export function passagePages(passage: FoundPassage): string {
 }
 
 /**
- * Where the reader opens a passage: its first PDF page, with the character range of the passage and the text
- * generation it refers to (`hl=<start>-<end>`, `gen`), which the reader uses to mark the passage.
+ * Where the reader opens a passage: its first PDF page. The link also carries the character range of the passage and
+ * the text generation it refers to (`hl=<start>-<end>`, `gen`); the reader does not read them yet and drops them when
+ * the owner goes to another page.
  */
 export function readerLink(passage: FoundPassage): string {
   return (
@@ -57,6 +62,12 @@ export function PassageResults({ result }: { result: PassageSearchResult }) {
           {NOTE_TEXT[note]}
         </Text>
       ))}
+      {result.relevance.requested && !result.relevance.applied && (
+        <Alert color="yellow" data-testid="relevance-unavailable" title="Not filtered by relevance">
+          The relevance filter could not run{result.relevance.reason ? `: ${result.relevance.reason}` : '.'} The passages
+          below are the search result without it.
+        </Alert>
+      )}
       {result.passages.length === 0 && (
         <Alert color="gray" data-testid="no-matches" title="No passage found">
           {result.dropped.length > 0
@@ -67,6 +78,18 @@ export function PassageResults({ result }: { result: PassageSearchResult }) {
       {result.passages.map((passage) => (
         <PassageCard key={passage.chunkId} passage={passage} />
       ))}
+      {result.booksWithoutEvidence.length > 0 && (
+        <Alert color="gray" data-testid="books-without-evidence" title="No relevant passage found in">
+          <List size="sm" spacing={2}>
+            {result.booksWithoutEvidence.map((book) => (
+              <List.Item key={book.bookId}>{book.title}</List.Item>
+            ))}
+          </List>
+          {result.stats.missingBookCount > result.booksWithoutEvidence.length && (
+            <Text size="xs">and {result.stats.missingBookCount - result.booksWithoutEvidence.length} more books</Text>
+          )}
+        </Alert>
+      )}
       {result.dropped.length > 0 && (
         <Accordion variant="contained" data-testid="dropped">
           <Accordion.Item value="dropped">
@@ -130,9 +153,15 @@ export function PassageCard({ passage }: { passage: FoundPassage }) {
           </Text>
         </Spoiler>
         <Group gap={6}>
-          {passage.relevance && (
-            <Badge color={passage.relevance.relevant ? 'green' : 'yellow'} variant="light">
-              {passage.relevance.relevant ? 'relevant' : 'kept anyway'} {Math.round(passage.relevance.probability * 100)} %
+          {passage.relevance?.status === 'NOT_JUDGED' && (
+            <Badge color="orange" variant="light" tt="none" title={passage.relevance.reason ?? undefined} data-testid="not-judged">
+              not judged
+            </Badge>
+          )}
+          {passage.relevance && passage.relevance.status !== 'NOT_JUDGED' && passage.relevance.probability != null && (
+            <Badge color={passage.relevance.status === 'RELEVANT' ? 'green' : 'yellow'} variant="light">
+              {passage.relevance.status === 'RELEVANT' ? 'relevant' : 'kept anyway'}{' '}
+              {Math.round(passage.relevance.probability * 100)} %
             </Badge>
           )}
           {passage.vectorRank != null && (

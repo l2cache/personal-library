@@ -41,9 +41,14 @@ export const EXCLUSION_LABEL: Record<NonNullable<ScopeResolution['excluded']>[nu
   PASSAGES_OUTDATED: 'being rebuilt',
 }
 
-/** The scope as a link parameter set (the search page and the composer can be opened already scoped). */
+/**
+ * The scope as a link parameter set (the search page and the composer can be opened already scoped): `?book=<id>`,
+ * `?book=<id>&section=<id>`, `?collection=<id>` or `?books=<id>&books=<id>`.
+ */
 export function scopeFromParams(params: URLSearchParams): ScopeDocument | null {
   const book = params.get('book')
+  const section = params.get('section')
+  if (book && section) return { kind: 'SECTION', bookId: book, sectionId: section }
   if (book) return { kind: 'BOOK', bookId: book }
   const collection = params.get('collection')
   if (collection) return { kind: 'COLLECTION', collectionId: collection }

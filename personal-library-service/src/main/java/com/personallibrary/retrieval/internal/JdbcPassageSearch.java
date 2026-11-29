@@ -41,7 +41,8 @@ class JdbcPassageSearch implements PassageSearch {
 
     private static final String COLUMNS = """
             c.id, c.book_id, c.section_id, c.section_kind, c.section_title, c.heading_path, c.text, c.char_start,
-            c.core_start, c.char_end, c.page_start, c.page_end, c.label_start, c.label_end, c.ordinal""";
+            c.core_start, c.char_end, c.page_start, c.page_end, c.label_start, c.label_end, c.ordinal,
+            cs.text_generation""";
 
     private final JdbcClient jdbc;
     private final EmbeddingSpaces spaces;
@@ -52,7 +53,7 @@ class JdbcPassageSearch implements PassageSearch {
 
     JdbcPassageSearch(JdbcClient jdbc, EmbeddingSpaces spaces, EmbeddingGateway embeddings,
             PlatformTransactionManager transactionManager,
-            @org.springframework.beans.factory.annotation.Value("${personal-library.retrieval.exact-scan-limit:10000}")
+            @org.springframework.beans.factory.annotation.Value("${personal-library.retrieval.exact-scan-limit:3000}")
             long exactLimit) {
         this.exactLimit = exactLimit;
         this.jdbc = jdbc;
@@ -105,8 +106,36 @@ class JdbcPassageSearch implements PassageSearch {
 
     // ----- legs
 
-    /** Scopes with at most this many chunks are searched exactly (every vector compared); larger ones use HNSW. */
-    static final long DEFAULT_EXACT_LIMIT = 10_000;
+    /**
+     * Scopes with at most this many chunks are searched exactly (every vector compared, about 6.5 microseconds a
+     * chunk at 1,024 dimensions); larger ones use HNSW (about 10 to 20 ms however large the scope). Measured on 60
+     * books of 1,500 chunks ({@code ScopedSearchTimingIT}): the two cost the same at about 1,500 to 3,000 chunks, the
+     * exact scan is slower from there on (97 against 74 ms at 15,000 chunks, 230 against 70 ms at 67,500).
+     */
+    static final long DEFAULT_EXACT_LIMIT = 3_000;
+
+    /**
+     * Scopes with at most this many chunks count the matches of every term of a question in one pass over their
+     * chunks; larger ones count each term separately in the full-text index, up to {@link #TERM_COUNT_CAP}.
+     */
+    static final long SINGLE_PASS_CHUNKS = 20_000;
+
+    /**
+     * The books as ONE bind parameter (a comma separated text read back as {@code uuid[]}): a statement never has a
+     * bind per book, whatever the size of the library (a driver allows 65,535 binds in all).
+     */
+    static final String BOOKS = "c.book_id = ANY (SELECT unnest(CAST(string_to_array(:q_books, ',') AS uuid[])))";
+
+    static String csv(List<UUID> books) {
+        StringBuilder text = new StringBuilder(books.size() * 37);
+        for (UUID book : books) {
+            if (text.length() > 0) {
+                text.append(',');
+            }
+            text.append(book);
+        }
+        return text.toString();
+    }
 
     /** The books a scope holds that are ready in the space, how many chunks they have and what else restricts. */
     private record Resolved(List<UUID> books, long chunks, String extra, Map<String, Object> params) {
@@ -120,8 +149,8 @@ class JdbcPassageSearch implements PassageSearch {
                 if (books.bookIds().isEmpty()) {
                     yield "FALSE";
                 }
-                params.put("scope_books", books.bookIds());
-                yield "cs.book_id IN (:scope_books)";
+                params.put("scope_books", csv(books.bookIds()));
+                yield "cs.book_id = ANY (SELECT unnest(CAST(string_to_array(:scope_books, ',') AS uuid[])))";
             }
             case PassageScope.BooksWhere where -> {
                 params.putAll(where.predicate().params());
@@ -193,12 +222,12 @@ class JdbcPassageSearch implements PassageSearch {
     private List<Object[]> exact(PassageScope scope, Resolved resolved, EmbeddingSpace space, float[] vector,
             int limit, SearchOptions options) {
         String distance = distance(space);
-        String sql = "SELECT " + COLUMNS + ", " + distance + " AS distance FROM chunk c JOIN chunk_embedding ce"
-                + " ON ce.chunk_id = c.id AND ce.space_id = " + space.id() + " WHERE c.book_id IN (:q_books)"
+        String sql = "SELECT " + COLUMNS + ", " + distance + " AS distance FROM chunk c JOIN chunk_set cs ON cs.book_id = c.book_id"
+                + " JOIN chunk_embedding ce ON ce.chunk_id = c.id AND ce.space_id = " + space.id() + " WHERE " + BOOKS
                 + " AND c.section_kind IN (:q_kinds) AND " + resolved.extra() + " ORDER BY (" + distance
                 + ") + 0 LIMIT " + limit;
         return transaction.execute(tx -> {
-            var statement = jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", resolved.books())
+            var statement = jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", csv(resolved.books()))
                     .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
             if (scope instanceof PassageScope.Span) {
                 statement = statement.param("scope_start", resolved.params().get("scope_start"))
@@ -222,10 +251,10 @@ class JdbcPassageSearch implements PassageSearch {
         while (true) {
             int candidates = fetch;
             String sql = "WITH k AS MATERIALIZED (SELECT ce.chunk_id, " + distance + " AS distance FROM chunk_embedding ce"
-                    + " WHERE ce.space_id = " + space.id() + " AND ce.book_id IN (:q_books) ORDER BY " + distance
+                    + " WHERE ce.space_id = " + space.id() + " AND ce.book_id = ANY (SELECT unnest(CAST(string_to_array(:q_books, ',') AS uuid[]))) ORDER BY " + distance
                     + " LIMIT " + candidates + ") SELECT kn.n, x.* FROM (SELECT count(*) AS n FROM k) kn"
                     + " LEFT JOIN LATERAL (SELECT " + COLUMNS + ", k.distance FROM k JOIN chunk c ON c.id = k.chunk_id"
-                    + " WHERE c.section_kind IN (:q_kinds) ORDER BY k.distance LIMIT " + limit + ") x ON TRUE";
+                    + " JOIN chunk_set cs ON cs.book_id = c.book_id WHERE c.section_kind IN (:q_kinds) ORDER BY k.distance LIMIT " + limit + ") x ON TRUE";
             record Answer(int candidates, List<Object[]> rows) {
             }
             Answer answer = transaction.execute(tx -> {
@@ -235,7 +264,7 @@ class JdbcPassageSearch implements PassageSearch {
                         .query((rs, n) -> 0).list();
                 int[] seen = {0};
                 List<Object[]> rows = new ArrayList<>();
-                jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", resolved.books())
+                jdbc.sql(sql).param("q_vector", literal(vector)).param("q_books", csv(resolved.books()))
                         .param("q_kinds", options.kinds().stream().map(Kind::name).toList()).query((rs, n) -> {
                             seen[0] = rs.getInt("n");
                             if (rs.getObject("id") != null) {
@@ -297,7 +326,8 @@ class JdbcPassageSearch implements PassageSearch {
         if (resolved.books().isEmpty()) {
             return List.of();
         }
-        int[] counts = matchCounts(resolved, options, terms);
+        int[] counts = resolved.chunks() <= SINGLE_PASS_CHUNKS
+                ? singlePassCounts(resolved, options, terms) : matchCounts(resolved, options, terms);
         boolean everyTermMatches = java.util.Arrays.stream(counts).allMatch(c -> c > 0);
         List<Passage> hits = List.of();
         if (everyTermMatches) {
@@ -335,20 +365,57 @@ class JdbcPassageSearch implements PassageSearch {
     /** Matches counted per term up to this many (inside the scope); more is "many". */
     static final int TERM_COUNT_CAP = 2000;
 
+    /**
+     * How many chunks of the scope contain each term, exactly, in one pass over the chunks of a small scope: one
+     * statement and one scan instead of one index scan per term (a question of a dozen common words made a dozen
+     * scans of thousands of rows each).
+     */
+    private int[] singlePassCounts(Resolved resolved, SearchOptions options, List<String> terms) {
+        StringBuilder queries = new StringBuilder();
+        StringBuilder counts = new StringBuilder();
+        for (int i = 0; i < terms.size(); i++) {
+            String sep = i > 0 ? ", " : "";
+            queries.append(sep).append("to_tsquery('simple', chunk_unaccent(:t").append(i).append(")) AS q").append(i);
+            counts.append(sep).append("count(*) FILTER (WHERE c.tsv @@ q.q").append(i).append(") AS n").append(i);
+        }
+        String sql = "WITH q AS (SELECT " + queries + ") SELECT " + counts + " FROM q, chunk c WHERE " + BOOKS
+                + " AND c.section_kind IN (:q_kinds) AND " + resolved.extra();
+        return transaction.execute(tx -> {
+            var statement = jdbc.sql(sql).param("q_books", csv(resolved.books()))
+                    .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
+            for (int i = 0; i < terms.size(); i++) {
+                statement = statement.param("t" + i, terms.get(i));
+            }
+            if (resolved.params().containsKey("scope_start")) {
+                statement = statement.param("scope_start", resolved.params().get("scope_start"))
+                        .param("scope_end", resolved.params().get("scope_end"));
+            }
+            int[] result = new int[terms.size()];
+            statement.query((rs, n) -> {
+                for (int i = 0; i < result.length; i++) {
+                    result[i] = rs.getInt("n" + i);
+                }
+                return 0;
+            }).list();
+            return result;
+        });
+    }
+
     /** How many chunks of the scope contain each term, counted up to {@link #TERM_COUNT_CAP} + 1. */
     private int[] matchCounts(Resolved resolved, SearchOptions options, List<String> terms) {
-        StringBuilder sql = new StringBuilder();
+        StringBuilder sql = new StringBuilder("WITH scope_books AS MATERIALIZED (SELECT unnest(CAST(string_to_array("
+                + ":q_books, ',') AS uuid[])) AS book_id) ");
         for (int i = 0; i < terms.size(); i++) {
             if (i > 0) {
                 sql.append(" UNION ALL ");
             }
             sql.append("SELECT ").append(i).append(" AS i, count(*) AS n FROM (SELECT 1 FROM chunk c WHERE c.tsv @@"
-                    + " to_tsquery('simple', chunk_unaccent(:t").append(i).append(")) AND c.book_id IN (:q_books)"
+                    + " to_tsquery('simple', chunk_unaccent(:t").append(i).append(")) AND c.book_id IN (SELECT book_id FROM scope_books)"
                     + " AND c.section_kind IN (:q_kinds) AND ").append(resolved.extra()).append(" LIMIT ")
                     .append(TERM_COUNT_CAP + 1).append(") m").append(i);
         }
         return transaction.execute(tx -> {
-            var statement = jdbc.sql(sql.toString()).param("q_books", resolved.books())
+            var statement = jdbc.sql(sql.toString()).param("q_books", csv(resolved.books()))
                     .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
             for (int i = 0; i < terms.size(); i++) {
                 statement = statement.param("t" + i, terms.get(i));
@@ -369,13 +436,15 @@ class JdbcPassageSearch implements PassageSearch {
     /** Ranks the matches of a tsquery inside the scope; {@code candidates} bounds how many rows are ranked. */
     private List<Passage> textQuery(Resolved resolved, SearchOptions options, String tsquery, String text, int limit,
             int candidates) {
-        String sql = "SELECT * FROM (SELECT " + COLUMNS + ", ts_rank_cd(c.tsv, q.query, 32) AS rank FROM"
-                + " (SELECT " + tsquery + " AS query) q CROSS JOIN LATERAL (SELECT * FROM chunk c0"
-                + " WHERE c0.tsv @@ q.query AND c0.book_id IN (:q_books) AND c0.section_kind IN (:q_kinds) AND "
+        String sql = "SELECT * FROM (SELECT " + COLUMNS.replace("cs.text_generation", "c.text_generation") + ", ts_rank_cd(c.tsv, q.query, 32) AS rank FROM"
+                + " (SELECT " + tsquery + " AS query) q CROSS JOIN LATERAL (SELECT c0.*, cs0.text_generation FROM chunk c0"
+                + " JOIN chunk_set cs0 ON cs0.book_id = c0.book_id"
+                + " WHERE c0.tsv @@ q.query AND c0.book_id = ANY (SELECT unnest(CAST(string_to_array(:q_books, ',') AS uuid[])))"
+                + " AND c0.section_kind IN (:q_kinds) AND "
                 + resolved.extra().replace("c.", "c0.") + " LIMIT " + candidates + ") c) ranked"
                 + " ORDER BY rank DESC, book_id, ordinal LIMIT " + limit;
         return transaction.execute(tx -> {
-            var statement = jdbc.sql(sql).param("q_text", text).param("q_books", resolved.books())
+            var statement = jdbc.sql(sql).param("q_text", text).param("q_books", csv(resolved.books()))
                     .param("q_kinds", options.kinds().stream().map(Kind::name).toList());
             if (resolved.params().containsKey("scope_start")) {
                 statement = statement.param("scope_start", resolved.params().get("scope_start"))
@@ -412,13 +481,13 @@ class JdbcPassageSearch implements PassageSearch {
                 rs.getString("section_title"), rs.getString("heading_path"), rs.getString("text"),
                 rs.getLong("char_start"), rs.getLong("core_start"), rs.getLong("char_end"), rs.getInt("page_start"),
                 rs.getInt("page_end"), rs.getString("label_start"), rs.getString("label_end"), rs.getInt("ordinal"),
-                score, null, null);
+                score, null, null, rs.getLong("text_generation"));
     }
 
     private static Passage withScore(Passage p, double score, Integer vectorRank, Integer textRank) {
         return new Passage(p.chunkId(), p.bookId(), p.sectionId(), p.sectionKind(), p.sectionTitle(), p.headingPath(),
                 p.text(), p.charStart(), p.coreStart(), p.charEnd(), p.pageStart(), p.pageEnd(), p.labelStart(),
-                p.labelEnd(), p.ordinal(), score, vectorRank, textRank);
+                p.labelEnd(), p.ordinal(), score, vectorRank, textRank, p.textGeneration());
     }
 
     static String literal(float[] vector) {

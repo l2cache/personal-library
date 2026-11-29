@@ -552,7 +552,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The default retrieval settings */
+        /**
+         * The default retrieval settings
+         * @description The effective values a search uses when the request gives none: derived ones are written out (perBookMax is half the limit rounded up, relevance.maxCandidates is 20 and at least the limit).
+         */
         get: operations["defaults"];
         put?: never;
         post?: never;
@@ -1046,6 +1049,9 @@ export interface components {
             /** Format: int32 */
             maxMergedChunks?: number | null;
             includeBibliography?: boolean | null;
+            includePublisherMatter?: boolean | null;
+            /** Format: double */
+            perBookFloor?: number | null;
             relevance?: components["schemas"]["Relevance"];
         };
         ScopeDocument: {
@@ -1064,7 +1070,7 @@ export interface components {
         };
         SectionLocator: {
             /** @enum {string|null} */
-            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
             path: string[];
             /** Format: int32 */
             occurrence: number;
@@ -1147,6 +1153,11 @@ export interface components {
             relevance?: components["schemas"]["RelevanceVerdict"];
             gaps: ("NO_PRINTED_PAGE" | "NO_EDITION" | "NO_AUTHOR" | "NO_CHAPTER" | "SECTION_KINDS_UNKNOWN")[];
         };
+        MissingBook: {
+            /** Format: uuid */
+            bookId: string;
+            title: string;
+        };
         PassageSearchResponse: {
             /** @enum {string} */
             outcome: "FOUND" | "NO_MATCHES" | "SCOPE_UNUSABLE";
@@ -1155,31 +1166,41 @@ export interface components {
             settings: components["schemas"]["RetrievalSettings"];
             passages: components["schemas"]["FoundPassage"][];
             dropped: components["schemas"]["Dropped"][];
+            booksWithoutEvidence: components["schemas"]["MissingBook"][];
+            relevance: components["schemas"]["RelevanceReport"];
             stats: components["schemas"]["Stats"];
-            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
+            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
         };
         Place: {
             /** Format: uuid */
             sectionId: string;
             sectionTitle: string;
             /** @enum {string|null} */
-            sectionKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            sectionKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
             chapterTitle?: string | null;
             /** @enum {string|null} */
-            chapterKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            chapterKind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
             headingPath: string;
             trail: components["schemas"]["Step"][];
         };
         Problem: {
             /** @enum {string} */
-            code: "SCOPE_UNREADABLE" | "COLLECTION_NOT_FOUND" | "COLLECTION_NEEDS_ATTENTION" | "COLLECTION_UNREADABLE" | "COLLECTION_EMPTY" | "BOOK_NOT_FOUND" | "SECTION_NOT_FOUND" | "SECTION_TREE_UNAVAILABLE" | "SECTION_NOT_PLACED" | "SECTION_NOT_SEARCHABLE" | "NO_READY_BOOKS" | "LIBRARY_EMPTY";
+            code: "SCOPE_UNREADABLE" | "SECTION_EMPTY" | "COLLECTION_NOT_FOUND" | "COLLECTION_NEEDS_ATTENTION" | "COLLECTION_UNREADABLE" | "COLLECTION_EMPTY" | "BOOK_NOT_FOUND" | "SECTION_NOT_FOUND" | "SECTION_TREE_UNAVAILABLE" | "SECTION_NOT_PLACED" | "SECTION_NOT_SEARCHABLE" | "NO_READY_BOOKS" | "LIBRARY_EMPTY";
             message: string;
+        };
+        RelevanceReport: {
+            requested: boolean;
+            applied: boolean;
+            reason?: string | null;
+            /** Format: int32 */
+            unjudged: number;
         };
         RelevanceVerdict: {
             /** Format: double */
-            probability: number;
-            relevant: boolean;
-            keptAnyway: boolean;
+            probability?: number | null;
+            /** @enum {string} */
+            status: "RELEVANT" | "KEPT_ANYWAY" | "NOT_JUDGED";
+            reason?: string | null;
         };
         ScopeResolutionResponse: {
             scope?: components["schemas"]["ScopeDocument"];
@@ -1204,7 +1225,7 @@ export interface components {
             sectionId: string;
             title: string;
             /** @enum {string} */
-            kind: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER";
+            kind: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER";
             /** Format: int32 */
             level: number;
             headingPath: string[];
@@ -1232,11 +1253,11 @@ export interface components {
             /** Format: int32 */
             pooled: number;
             /** Format: int32 */
-            probedBooks: number;
-            /** Format: int32 */
             judged: number;
             /** Format: int32 */
             memoised: number;
+            /** Format: int32 */
+            missingBookCount: number;
             /** Format: uuid */
             embeddingCallId?: string | null;
             /** Format: int32 */
@@ -1259,7 +1280,7 @@ export interface components {
         Step: {
             title: string;
             /** @enum {string|null} */
-            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | null;
+            kind?: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER" | null;
             /** Format: int32 */
             level: number;
         };

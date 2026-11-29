@@ -197,8 +197,8 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
     @Test
     void oneLargeBookCannotCrowdOutTheOthers() {
         SourceScope scope = new SourceScope.SelectedBooks(List.of(big, small, third));
-        String crowded = "{\"limit\":6,\"candidates\":12,\"neighbours\":0,\"diversify\":false}";
-        String diverse = "{\"limit\":6,\"candidates\":12,\"neighbours\":0}";
+        String crowded = "{\"limit\":6,\"candidates\":30,\"neighbours\":0,\"diversify\":false}";
+        String diverse = "{\"limit\":6,\"candidates\":30,\"neighbours\":0}";
 
         RetrievalResult without = search(AGG, scope, crowded);
         RetrievalResult with = search(AGG, scope, diverse);
@@ -207,8 +207,10 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
         assertThat(books(with)).containsExactlyInAnyOrder(big, small, third);
         assertThat(with.passages().stream().filter(p -> p.book().id().equals(small)).count()).isEqualTo(2);
         assertThat(with.passages().stream().filter(p -> p.book().id().equals(big)).count()).isLessThanOrEqualTo(3);
-        assertThat(with.stats().probedBooks()).isPositive();
         assertThat(with.passages()).extracting(FoundPassage::rank).containsExactly(1, 2, 3, 4, 5, 6);
+        // the rank follows the score, whatever the diversification decided to include
+        assertThat(with.passages()).extracting(FoundPassage::score).isSortedAccordingTo(
+                java.util.Comparator.reverseOrder());
     }
 
     @Test
@@ -309,7 +311,7 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
         assertThat(r.stats().relevanceModel()).isNotBlank();
         assertThat(r.passages()).allSatisfy(p -> {
             assertThat(p.relevance()).isNotNull();
-            assertThat(p.relevance().relevant()).isTrue();
+            assertThat(p.relevance().status()).isEqualTo(FoundPassage.RelevanceVerdict.Status.RELEVANT);
             assertThat(p.relevance().probability()).isGreaterThanOrEqualTo(0.6);
         });
         assertThat(r.dropped()).isNotEmpty().allSatisfy(d -> {
@@ -331,7 +333,8 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
         RetrievalResult kept = search(query, scope,
                 "{\"limit\":5,\"neighbours\":0,\"relevance\":{\"enabled\":true,\"threshold\":0.99,\"minKept\":2}}");
         assertThat(kept.passages()).hasSize(2);
-        assertThat(kept.passages()).allSatisfy(p -> assertThat(p.relevance().keptAnyway()).isTrue());
+        assertThat(kept.passages()).allSatisfy(p -> assertThat(p.relevance().status())
+                .isEqualTo(FoundPassage.RelevanceVerdict.Status.KEPT_ANYWAY));
     }
 
     @Test
@@ -344,6 +347,7 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
         int rows = decisionRows();
         RetrievalResult second = search(query, scope, settings);
 
+        assertThat(first.relevance().reason()).as("relevance report").isNull();
         assertThat(first.stats().judged()).isEqualTo(3);
         assertThat(second.stats().judged()).isZero();
         assertThat(second.stats().memoised()).isEqualTo(3);

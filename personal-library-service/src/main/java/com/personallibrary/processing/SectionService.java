@@ -35,6 +35,15 @@ public class SectionService {
     }
 
     /**
+     * The path from the top level down to each of the sections (the section itself last), in one statement. For the
+     * citation data of many passages; a section id that does not exist has no entry.
+     */
+    public java.util.Map<java.util.UUID, java.util.List<SectionTree.Section>> paths(
+            java.util.Collection<java.util.UUID> sectionIds) {
+        return sections.paths(sectionIds);
+    }
+
+    /**
      * The deepest section that holds a character of the book text (a passage, a citation), empty when the tree is
      * missing or not current.
      *

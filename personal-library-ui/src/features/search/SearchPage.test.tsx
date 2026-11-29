@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { MemoryRouter } from 'react-router'
+import { Link, MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import type { PassageSearchRequest, ScopeDocument } from '../../api/client'
 import { server } from '../../test/server'
@@ -20,6 +20,7 @@ function renderPage(url = '/search') {
     <MantineProvider env="test">
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter initialEntries={[url]}>
+          <Link to="/search?book=b7">to a book</Link>
           <SearchPage />
         </MemoryRouter>
       </QueryClientProvider>
@@ -89,5 +90,41 @@ describe('SearchPage', () => {
     await user.click(screen.getByTestId('search-submit'))
 
     await waitFor(() => expect(screen.getByTestId('search-error')).toHaveTextContent('more than 20000'))
+  })
+
+  it('marks the shown passages as the answer to an earlier search once the question changes', async () => {
+    const user = userEvent.setup()
+    server.use(http.post('/api/search/passages', () => HttpResponse.json(searchResult())))
+    renderPage()
+
+    await user.type(screen.getByTestId('search-query'), 'aggregates')
+    await user.click(screen.getByTestId('search-submit'))
+    expect(await screen.findByTestId('fresh-results')).toBeInTheDocument()
+
+    await user.type(screen.getByTestId('search-query'), ' and entities')
+    expect(screen.getByTestId('stale-results')).toHaveTextContent('Earlier search')
+
+    await user.click(screen.getByTestId('search-submit'))
+    expect(await screen.findByTestId('fresh-results')).toBeInTheDocument()
+  })
+
+  it('follows a link that scopes the page while it is open', async () => {
+    const user = userEvent.setup()
+    const requests: PassageSearchRequest[] = []
+    server.use(
+      http.get('/api/books', () => HttpResponse.json({ items: [], nextCursor: null, dangling: { authorIds: [], tagIds: [], categoryIds: [] } })),
+      http.post('/api/search/passages', async ({ request }) => {
+        requests.push((await request.json()) as PassageSearchRequest)
+        return HttpResponse.json(searchResult())
+      }),
+    )
+    renderPage()
+
+    await user.click(screen.getByRole('link', { name: 'to a book' }))
+    await user.type(screen.getByTestId('search-query'), 'x')
+    await user.click(screen.getByTestId('search-submit'))
+
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.scope).toEqual({ kind: 'BOOK', bookId: 'b7' })
   })
 })

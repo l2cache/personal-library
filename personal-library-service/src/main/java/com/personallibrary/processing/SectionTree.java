@@ -34,11 +34,17 @@ public record SectionTree(Source source, long textGeneration, String extractorVe
 
     /**
      * What a section is. A decision or a keyword rule picks one for every listed entry; the service itself creates
-     * {@code FRONT_MATTER}, {@code CONTENTS}, {@code BACK_MATTER} and, by heading, {@code INDEX},
+     * {@code FRONT_MATTER}, {@code CONTENTS}, {@code BACK_MATTER} (never {@code PUBLISHER_MATTER}: that needs a title) and, by heading, {@code INDEX},
      * {@code BIBLIOGRAPHY} and {@code GLOSSARY} for text no entry lists.
      */
     public enum Kind {
-        FRONT_MATTER, CONTENTS, PART, CHAPTER, SECTION, APPENDIX, BIBLIOGRAPHY, INDEX, GLOSSARY, BACK_MATTER
+        FRONT_MATTER, CONTENTS, PART, CHAPTER, SECTION, APPENDIX, BIBLIOGRAPHY, INDEX, GLOSSARY, BACK_MATTER,
+        /**
+         * Publisher and author boilerplate that is no evidence for an answer: copyright and credits, title pages,
+         * dedications, advertisements ("Other books you may enjoy"), about the author or reviewers. Chunked and
+         * embedded like other text, but never returned by a search unless the owner asks for it.
+         */
+        PUBLISHER_MATTER
     }
 
     /** How the page of a section was found. */

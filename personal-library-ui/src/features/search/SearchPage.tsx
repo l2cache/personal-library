@@ -23,7 +23,17 @@ import { useSearchPassages } from './useSearch'
 export function SearchPage() {
   const [params] = useSearchParams()
   const [scope, setScope] = useState<ScopeDocument>(() => scopeFromParams(params) ?? emptyScope('LIBRARY'))
+  // A link to the page (from a book page, from another search) changes the scope while the page is open: honour it.
+  const urlKey = params.toString()
+  const [seenUrl, setSeenUrl] = useState(urlKey)
+  if (seenUrl !== urlKey) {
+    setSeenUrl(urlKey)
+    const fromUrl = scopeFromParams(params)
+    if (fromUrl) setScope(fromUrl)
+  }
   const [query, setQuery] = useState('')
+  /** What the shown results answer; they are marked when the question or the scope was changed since. */
+  const [answered, setAnswered] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [limit, setLimit] = useState<number | string>(10)
   const [mode, setMode] = useState<NonNullable<RetrievalSettings['mode']>>('HYBRID')
@@ -33,10 +43,12 @@ export function SearchPage() {
   const search = useSearchPassages()
 
   const ready = query.trim().length > 0 && isComplete(scope)
+  const stale = answered !== null && answered !== JSON.stringify([query.trim(), scope])
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!ready) return
+    setAnswered(JSON.stringify([query.trim(), scope]))
     search.mutate({
       query: query.trim(),
       scope,
@@ -45,9 +57,7 @@ export function SearchPage() {
         limit: typeof limit === 'number' ? limit : 10,
         diversify,
         includeBibliography: bibliography,
-        relevance: relevance
-          ? { enabled: true, maxCandidates: Math.max(20, typeof limit === 'number' ? limit : 10) }
-          : { enabled: false },
+        relevance: { enabled: relevance },
       },
     })
   }
@@ -119,7 +129,16 @@ export function SearchPage() {
           {search.error instanceof ApiProblem ? search.error.message : 'The search failed.'}
         </Alert>
       )}
-      {search.data && <PassageResults result={search.data} />}
+      {search.data && (
+        <Stack data-testid={stale ? 'stale-results' : 'fresh-results'} style={stale ? { opacity: 0.5 } : undefined}>
+          {stale && (
+            <Alert color="gray" title="Earlier search">
+              These passages answer the question and scope of the last search, not the ones above.
+            </Alert>
+          )}
+          <PassageResults result={search.data} />
+        </Stack>
+      )}
     </Stack>
   )
 }

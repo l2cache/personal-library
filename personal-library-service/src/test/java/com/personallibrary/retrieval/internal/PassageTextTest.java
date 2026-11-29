@@ -14,7 +14,7 @@ class PassageTextTest {
 
     private static Passage chunk(String text, long charStart, long coreStart, long charEnd) {
         return new Passage(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), Kind.CHAPTER, "T", "T", text,
-                charStart, coreStart, charEnd, 1, 1, null, null, 0, 0, null, null);
+                charStart, coreStart, charEnd, 1, 1, null, null, 0, 0, null, null, 1);
     }
 
     @Test

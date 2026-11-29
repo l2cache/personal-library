@@ -42,10 +42,16 @@ export function ReaderPage() {
   const goTo = useCallback(
     (target: number) => {
       const next = new URLSearchParams(params)
-      next.set('page', String(Math.min(Math.max(1, target), Math.max(pageCount, 1))))
+      const to = Math.min(Math.max(1, target), Math.max(pageCount, 1))
+      next.set('page', String(to))
+      if (to !== page) {
+        // `hl` and `gen` describe one passage on the page it was opened at; they do not belong to any other page
+        next.delete('hl')
+        next.delete('gen')
+      }
       setParams(next)
     },
-    [params, setParams, pageCount],
+    [params, setParams, pageCount, page],
   )
 
   // Show the page that is actually displayed in the URL (missing, non-numeric or out-of-range values become valid).

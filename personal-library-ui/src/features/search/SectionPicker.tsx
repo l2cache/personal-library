@@ -2,10 +2,15 @@ import { Alert, Badge, Group, Loader, NavLink, ScrollArea, Text } from '@mantine
 import type { SectionItem } from '../../api/client'
 import { buildTree, kindLabel, pageText, useSections, type SectionNode } from '../contents/useSections'
 
-/** Contents and index hold no passages; a section whose place in the text is unknown has no range to search. */
+/**
+ * Contents and index hold no passages; a section whose place in the text is unknown has no range to search; one whose
+ * range is empty holds no text of its own (a chapter is searched through its range, which includes its subsections, so
+ * a parent whose own opening is empty but whose subsections hold text stays available).
+ */
 function unavailable(section: SectionItem): string | null {
   if (section.kind === 'CONTENTS' || section.kind === 'INDEX') return 'holds no passages'
   if (section.charStart == null) return 'not placed in the text'
+  if (section.charEnd != null && section.charEnd <= section.charStart) return 'holds no text of its own'
   return null
 }
 

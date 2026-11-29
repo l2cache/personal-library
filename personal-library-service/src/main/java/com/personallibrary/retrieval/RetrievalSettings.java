@@ -28,7 +28,10 @@ import tools.jackson.databind.json.JsonMapper;
  *       limit, rounded up).</li>
  *   <li>{@code neighbours} 1: chunks added on each side of a hit (same section, no overlap counted twice), at most
  *       {@code maxMergedChunks} (5) in one passage.</li>
- *   <li>{@code includeBibliography} false. Contents and index never.</li>
+ *   <li>{@code includeBibliography} false, {@code includePublisherMatter} false (copyright, credits, advertisements,
+ *       about the author). Contents and index never.</li>
+ *   <li>{@code perBookFloor} 0.3: in a multi-book scope a book is guaranteed {@code perBookMin} places only for passages
+ *       whose fused score is at least this fraction of the best passage's score (see {@code Diversifier}).</li>
  *   <li>{@code relevance}: off by default; see {@link Relevance}.</li>
  * </ul>
  */
@@ -47,6 +50,8 @@ public record RetrievalSettings(
         @Schema(nullable = true) Integer neighbours,
         @Schema(nullable = true) Integer maxMergedChunks,
         @Schema(nullable = true) Boolean includeBibliography,
+        @Schema(nullable = true) Boolean includePublisherMatter,
+        @Schema(nullable = true) Double perBookFloor,
         @Schema(nullable = true) Relevance relevance) {
 
     public static final int CURRENT_VERSION = 1;
@@ -83,14 +88,18 @@ public record RetrievalSettings(
             if (vendor != null && !Set.of("typesafe", "openai").contains(vendor)) {
                 throw invalid("The relevance vendor is typesafe or openai");
             }
-            maxCandidates = maxCandidates == null ? 20 : maxCandidates;
-            if (maxCandidates < 1 || maxCandidates > 50) {
+            if (maxCandidates != null && (maxCandidates < 1 || maxCandidates > 50)) {
                 throw invalid("The relevance filter judges 1 to 50 passages");
             }
             minKept = minKept == null ? 0 : minKept;
-            if (minKept < 0 || minKept > maxCandidates) {
-                throw invalid("minKept is between 0 and the number of judged passages");
+            if (minKept < 0 || minKept > 50) {
+                throw invalid("minKept is between 0 and 50");
             }
+        }
+
+        /** How many passages are judged: the setting, at least 20 and never fewer than the {@code limit} that is returned. */
+        public int candidates(int limit) {
+            return Math.max(limit, maxCandidates == null ? 20 : maxCandidates);
         }
 
         public static Relevance off() {
@@ -140,14 +149,16 @@ public record RetrievalSettings(
         }
         includeBibliography = includeBibliography == null ? Boolean.FALSE : includeBibliography;
         relevance = relevance == null ? Relevance.off() : relevance;
-        if (relevance.enabled() && relevance.maxCandidates() < limit) {
-            throw invalid("The relevance filter must judge at least as many passages as the limit");
+        includePublisherMatter = includePublisherMatter == null ? Boolean.FALSE : includePublisherMatter;
+        perBookFloor = perBookFloor == null ? 0.3 : perBookFloor;
+        if (perBookFloor.isNaN() || perBookFloor < 0 || perBookFloor > 1) {
+            throw invalid("perBookFloor is between 0 and 1");
         }
     }
 
     public static RetrievalSettings defaults() {
         return new RetrievalSettings(null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null);
+                null, null, null);
     }
 
     /** Section kinds a search may return passages from: never contents or index; bibliography only on request. */
@@ -158,7 +169,23 @@ public record RetrievalSettings(
         if (!includeBibliography) {
             kinds.remove(Kind.BIBLIOGRAPHY);
         }
+        if (!includePublisherMatter) {
+            kinds.remove(Kind.PUBLISHER_MATTER);
+        }
         return kinds;
+    }
+
+    /**
+     * The settings with every default and derived value written out (what a search really uses): the per-book cap
+     * (half the limit rounded up unless set) and the number of passages the relevance filter judges (20, at least the
+     * limit).
+     */
+    public RetrievalSettings effective() {
+        Relevance r = relevance;
+        return new RetrievalSettings(version, mode, limit, candidates, vectorWeight, textWeight, rrfK, diversify,
+                perBookMin, effectivePerBookMax(), neighbours, maxMergedChunks, includeBibliography,
+                includePublisherMatter, perBookFloor, new Relevance(r.enabled(), r.threshold(), r.vendor(),
+                        r.candidates(limit), Math.min(r.minKept(), r.candidates(limit))));
     }
 
     /** The cap per book in a multi-book scope. */

@@ -10,6 +10,7 @@ import com.personallibrary.AbstractIntegrationTest;
 import com.personallibrary.LibraryFixture;
 import com.personallibrary.catalog.IndexingProgress;
 import com.personallibrary.catalog.IndexingStatus;
+import com.personallibrary.model.EmbeddingGateway;
 import com.personallibrary.processing.EmbeddingSpace;
 import com.personallibrary.processing.EmbeddingSpaces;
 import com.personallibrary.shared.BookId;
@@ -52,6 +53,12 @@ class ScopedSearchTimingIT extends AbstractIntegrationTest {
     PassageRetriever retriever;
     @Autowired
     ScopeResolver resolver;
+    @Autowired
+    EmbeddingGateway embeddings;
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbcClient;
+    @Autowired
+    org.springframework.transaction.PlatformTransactionManager transactions;
 
     @Test
     void everyKindOfScopeIsFastOnANinetyThousandChunkLibrary() throws Exception {
@@ -105,6 +112,21 @@ class ScopedSearchTimingIT extends AbstractIntegrationTest {
         }
         time("retrieve  entire library + relevance (stub decision)", () -> retriever.retrieve(
                 new PassageRetriever.Request(question, new SourceScope.Library(), filtered)).passages().size());
+        // where the time of a few-books scope goes: each leg alone, the exact scan against the HNSW path
+        float[] vector = embeddings.embed(com.personallibrary.model.EmbeddingGateway.Call.of(List.of(question),
+                com.personallibrary.model.EmbeddingGateway.Purpose.QUERY,
+                com.personallibrary.model.CallContext.of("timing"))).vectors().get(0);
+        var options = com.personallibrary.retrieval.SearchOptions.of(60).inSpace(space.key());
+        var exact = new com.personallibrary.retrieval.internal.JdbcPassageSearchFactory(jdbcClient, spaces, embeddings,
+                transactions, Long.MAX_VALUE).create();
+        var approximate = new com.personallibrary.retrieval.internal.JdbcPassageSearchFactory(jdbcClient, spaces,
+                embeddings, transactions, 0).create();
+        for (int n : new int[] {1, 2, 5, 10, 20, 45}) {
+            PassageScope scope = PassageScope.books(books.subList(0, n));
+            time("leg vector exact       " + n + " books", () -> exact.vector(scope, vector, options).size());
+            time("leg vector approximate " + n + " books", () -> approximate.vector(scope, vector, options).size());
+            time("leg full text          " + n + " books", () -> exact.fullText(scope, question, options).size());
+        }
         RetrievalResult sample = retriever.retrieve(new PassageRetriever.Request(question, new SourceScope.Library(), defaults));
         System.out.printf("SCOPE-TIMING breakdown, entire library: %s%n", sample.stats());
     }

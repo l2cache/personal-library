@@ -38,7 +38,7 @@ Results are in descending score. Scores are cosine similarity (vector), `ts_rank
 
 1. The scope is resolved to the **books** it holds that are ready in the space, with their chunk counts (one query on
    `chunk_set`, once per book, not per chunk).
-2. Vector leg. A small scope (up to `personal-library.retrieval.exact-scan-limit`, 10,000 chunks) and every `Span` scope
+2. Vector leg. A small scope (up to `personal-library.retrieval.exact-scan-limit`, 3,000 chunks) and every `Span` scope
    are searched **exactly**: every vector of the scope is compared (`ORDER BY distance + 0` keeps the planner away from the
    HNSW index). A larger scope uses the space's HNSW index with the books as a condition of the index scan
    (`chunk_embedding.book_id`), `hnsw.iterative_scan = relaxed_order`, `hnsw.max_scan_tuples = 200,000` and
@@ -85,28 +85,52 @@ cold exact scan of 60,000 chunks was measured at 5.7 s once, so the exact path i
 | whole library (90,000) | 372 ms / 431 ms | 55 ms / 19 ms |
 
 Full text with two common words over the library: 103 ms / 93 ms. Exact cost grows with the scope; the approximate path
-is faster from about 10 books on, so the exact threshold is 10,000 chunks (it was 60,000), and the exact scan remains the
+is faster from about 10 books on, so the exact threshold was 10,000 chunks (it was 60,000; Step 12 review: 3,000, see the scoped timings below), and the exact scan remains the
 fallback when the index under-fills.
 
 ## Timings per scope kind
 
-`ScopedSearchTimingIT` (tag `timing`; `.\gradlew.bat timingTest --tests "*ScopedSearchTimingIT"`, about 4 minutes, not
+`ScopedSearchTimingIT` (tag `timing`; `.\gradlew.bat timingTest --tests "*ScopedSearchTimingIT"`, about 5 minutes, not
 part of `check`) measures scope resolution and the whole retriever (query embedding by the stub, hybrid legs,
-diversification, neighbours, citation data) on 60 books x 1,500 chunks (90,000 chunks, 1,024 dimensions, HNSW built),
-default settings, limit 10. Median of 15 runs, in ms (measured while an e2e run shared the machine, so read as upper
-bounds):
+neighbours, citation data) on 60 books x 1,500 chunks (90,000 chunks, 1,024 dimensions, HNSW built), default settings,
+limit 10. Median of 15 runs, in ms, measured on an otherwise idle machine (Step 12 review fixes):
 
 | Scope | resolve | retrieve |
 |---|---|---|
-| section (1 section) | 5 | 26 |
-| chapter (3 sections) | 7 | 31 |
-| one book (1,500 chunks) | 2 | 76 |
-| selected 10 books | 2 | 515 |
-| collection of 10 books | 5 | 534 |
-| selected 45 books | 4 | 332 |
-| entire library (60 books) | 6 | 366 |
-| entire library + relevance filter (stub decision) | - | 629 |
+| section (1 section) | 7 | 17 |
+| chapter (3 sections) | 6 | 18 |
+| one book (1,500 chunks) | 3 | 23 |
+| selected 10 books | 2 | 125 |
+| collection of 10 books | 9 | 120 |
+| selected 45 books | 2 | 512 |
+| entire library (60 books) | 2 | 668 |
+| entire library + relevance filter (stub decision) | - | 674 |
 
-Section and book scopes use the exact scan over their few chunks; scopes of several books pay for the vector leg (about
-550 ms of the 625 ms of a library search is the search, 65 ms the neighbour expansion). With a vendor, the relevance
-filter adds one round trip per judged batch of passages.
+Before the review fixes the 10-book scope took 515 ms (45 books 332, library 366 in a run that shared the machine; 546
+and 630 in a quiet one, so the large scopes are not slower than before). **Cause of the 10-book cost, by measurement:**
+the retriever probed each book that had no passage in the pool with a search of its own, ten statements of a full-text
+count plus a vector scan each; probing is gone (a book that is not in the pool has nothing that competes, and is
+reported as "without evidence"), and the two legs now run at the same time. The vector leg was also measured alone,
+exact against HNSW per number of books (median ms; leg timings below, in `ScopedSearchTimingIT`):
+
+| Books | vector exact | vector HNSW | full text |
+|---|---|---|---|
+| 1 | 11 | 10 | 9 |
+| 2 | 20 | 16 | 9 |
+| 5 | 46 | 34 | 48 |
+| 10 | 84 | 69 | 88 |
+| 20 | 96 | 62 | 219 |
+| 45 | 198 | 63 | 518 |
+
+The exact scan costs about 6 microseconds a chunk and HNSW about the same up to 15,000 chunks, so the exact limit is now
+3,000 chunks (it was 10,000); beyond it HNSW is never slower. A scope of 2 to 10 selected books costs 17 to 125 ms warm
+(about 60 ms of the 125 ms at 10 books is each leg, the legs overlapping). **What is left**: the full-text leg grows
+with the scope (518 ms at 45 books), because the any-word fallback counts the matches of each term in the scope; a
+small scope (up to 20,000 chunks) now counts all terms in one pass, a larger one still counts term by term. A library
+search is 668 ms of which almost all is that leg; a cheaper count (statistics, or counting only up to a cap in the
+index) is the next step if the owner finds the library scope slow.
+
+Separately, resolving a 3,000-book library took 5 to 20 seconds before the review fixes: the readiness lookup compared
+every row with a text array that PostgreSQL parsed again for each row (`= ANY (CAST(:ids AS uuid[]))` in a sequential
+scan). Membership tests of id lists are now `= ANY (SELECT unnest(CAST(... AS uuid[])))`, evaluated once; `LargeScopeIT`
+resolves and searches 3,000 books in well under a second.

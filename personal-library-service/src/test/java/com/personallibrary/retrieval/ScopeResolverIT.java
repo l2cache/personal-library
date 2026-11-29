@@ -65,6 +65,14 @@ class ScopeResolverIT extends AbstractIntegrationTest {
         return id;
     }
 
+    /** A catalogued book that no pipeline touches; the grid card is written in the transaction of the status change. */
+    private UUID bareBook(String title, IndexingStatus status) {
+        UUID id = SeededPassages.book(jdbc);
+        jdbc.update("UPDATE book SET title = ? WHERE id = ?", title, id);
+        progress.setStatus(new BookId(id), status);
+        return id;
+    }
+
     private static List<UUID> ids(ScopeResolution r) {
         return r.books().stream().map(ScopeResolution.ConsultedBook::bookId).toList();
     }
@@ -87,26 +95,17 @@ class ScopeResolverIT extends AbstractIntegrationTest {
     void selectedBooksThatAreNotReadyAreReportedWithTheirReasonNotDropped() throws Exception {
         String u = unique();
         UUID ready = readyBook("Ready " + u, List.of());
-        UUID inProgress = lib().upload("Progress " + u, List.of("A " + u), List.of());
-        UUID failed = lib().upload("Failed " + u, List.of("A " + u), List.of());
-        progress.setStatus(new BookId(failed), IndexingStatus.FAILED);
-        UUID scan = lib().upload("Scan " + u, List.of("A " + u), List.of());
-        progress.setStatus(new BookId(scan), IndexingStatus.NO_TEXT_LAYER);
-        UUID notEmbedded = lib().upload("NotEmbedded " + u, List.of("A " + u), List.of());
-        progress.setStatus(new BookId(notEmbedded), IndexingStatus.READY);
+        // books inserted without the upload path: nothing in the application reacts to them (no stage is queued, no
+        // background listener sets a status), so the states below are exactly what the test sets
+        UUID inProgress = bareBook("Progress " + u, IndexingStatus.RUNNING);
+        UUID failed = bareBook("Failed " + u, IndexingStatus.FAILED);
+        UUID scan = bareBook("Scan " + u, IndexingStatus.NO_TEXT_LAYER);
+        UUID notEmbedded = bareBook("NotEmbedded " + u, IndexingStatus.READY);
         UUID deleted = UUID.randomUUID();
 
-        // the uploaded books are still processed in the background, which may overwrite a status set above: set it
-        // again until the resolution sees the one under test
-        SourceScope scope = new SourceScope.SelectedBooks(List.of(ready, inProgress, failed, scan, notEmbedded, deleted));
-        ScopeResolution r = resolver.resolve(scope);
-        for (int attempt = 0; attempt < 40 && reasonOf(r, failed) != ExclusionReason.INDEXING_FAILED; attempt++) {
-            Thread.sleep(250);
-            progress.setStatus(new BookId(failed), IndexingStatus.FAILED);
-            progress.setStatus(new BookId(scan), IndexingStatus.NO_TEXT_LAYER);
-            progress.setStatus(new BookId(notEmbedded), IndexingStatus.READY);
-            r = resolver.resolve(scope);
-        }
+        // the reason comes from the book itself, not from the grid card (a read model that may lag)
+        ScopeResolution r = resolver.resolve(new SourceScope.SelectedBooks(
+                List.of(ready, inProgress, failed, scan, notEmbedded, deleted)));
 
         assertThat(r.usable()).isTrue();
         assertThat(ids(r)).containsExactly(ready);
@@ -206,7 +205,7 @@ class ScopeResolverIT extends AbstractIntegrationTest {
         ScopeResolution later = resolver.resolve(scope);
 
         assertThat(ids(later)).containsExactlyInAnyOrder(first, second);
-        assertThat(later.passageScope()).isInstanceOf(PassageScope.Books.class);
+        assertThat(later.passageScope()).isInstanceOf(PassageScope.BooksWhere.class);
     }
 
     @Test
@@ -362,10 +361,5 @@ class ScopeResolverIT extends AbstractIntegrationTest {
         assertThat(r.usable()).isFalse();
         assertThat(r.problem().code()).isEqualTo(ProblemCode.SCOPE_UNREADABLE);
         assertThat(r.passageScope()).isNull();
-    }
-
-    private static ExclusionReason reasonOf(ScopeResolution r, UUID book) {
-        return r.excluded().stream().filter(e -> e.bookId().equals(book)).map(ScopeResolution.Exclusion::reason)
-                .findFirst().orElse(null);
     }
 }

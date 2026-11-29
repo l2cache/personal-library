@@ -61,7 +61,7 @@ describe('PassageResults', () => {
   it('lists the passages the relevance filter dropped, with their probability', () => {
     renderResults(
       searchResult({
-        passages: [passage({ relevance: { probability: 0.91, relevant: true, keptAnyway: false } })],
+        passages: [passage({ relevance: { probability: 0.91, status: 'RELEVANT', reason: null } })],
         dropped: [
           {
             chunkId: 'c9',
@@ -107,5 +107,33 @@ describe('PassageResults', () => {
     )
     expect(screen.getByTestId('scope-problem')).toHaveTextContent('refers to 1 tag that was deleted')
     expect(screen.queryByTestId('passage')).not.toBeInTheDocument()
+  })
+
+  it('marks a passage that could not be judged and says the filter did not run when it did not', () => {
+    renderResults(
+      searchResult({
+        passages: [passage({ relevance: { probability: null, status: 'NOT_JUDGED', reason: 'the decision refused' } })],
+        relevance: { requested: true, applied: false, reason: 'VENDOR_AUTH_FAILED: key rejected', unjudged: 0 },
+        notes: ['RELEVANCE_UNAVAILABLE'],
+      }),
+    )
+
+    expect(screen.getByTestId('not-judged')).toHaveTextContent('not judged')
+    expect(screen.getByTestId('relevance-unavailable')).toHaveTextContent('VENDOR_AUTH_FAILED')
+  })
+
+  it('names the books that have no relevant passage instead of padding the list', () => {
+    renderResults(
+      searchResult({
+        booksWithoutEvidence: [{ bookId: 'b2', title: 'Power BI Cookbook' }],
+        stats: { ...searchResult().stats, missingBookCount: 3 },
+        notes: ['NO_RELEVANT_PASSAGE_IN_BOOKS'],
+      }),
+    )
+
+    const missing = screen.getByTestId('books-without-evidence')
+    expect(missing).toHaveTextContent('No relevant passage found in')
+    expect(missing).toHaveTextContent('Power BI Cookbook')
+    expect(missing).toHaveTextContent('and 2 more books')
   })
 })

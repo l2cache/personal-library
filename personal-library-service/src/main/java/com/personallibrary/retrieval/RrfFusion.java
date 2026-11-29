@@ -43,7 +43,7 @@ public final class RrfFusion {
             fused.add(new Passage(p.chunkId(), p.bookId(), p.sectionId(), p.sectionKind(), p.sectionTitle(),
                     p.headingPath(), p.text(), p.charStart(), p.coreStart(), p.charEnd(), p.pageStart(), p.pageEnd(),
                     p.labelStart(), p.labelEnd(), p.ordinal(), score.get(e.getKey()), vectorRank.get(e.getKey()),
-                    textRank.get(e.getKey())));
+                    textRank.get(e.getKey()), p.textGeneration()));
         }
         fused.sort(Comparator.comparingDouble(Passage::score).reversed());
         return fused.size() > limit ? List.copyOf(fused.subList(0, limit)) : List.copyOf(fused);

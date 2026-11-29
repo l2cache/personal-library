@@ -193,7 +193,7 @@ R6.8). `CatalogCriteria` is the same value object the catalog search API accepts
 are global within the book's extracted text, so a passage is `(bookId, charStart, charEnd)` and can be mapped to pages.
 `labelSource ∈ {PDF_PAGE_LABELS, HEADER_FOOTER, TOC_OFFSET, NONE}`.
 
-**SectionTree** (processing) — `Section(parent, ordinal, level, kind FRONT_MATTER|CONTENTS|PART|CHAPTER|SECTION|APPENDIX|BIBLIOGRAPHY|INDEX|GLOSSARY|BACK_MATTER,
+**SectionTree** (processing) — `Section(parent, ordinal, level, kind FRONT_MATTER|CONTENTS|PART|CHAPTER|SECTION|APPENDIX|BIBLIOGRAPHY|INDEX|GLOSSARY|BACK_MATTER|PUBLISHER_MATTER,
 title, printedPageLabel, pdfPageStart/End, charStart/End, source TOC|OUTLINE|HEADINGS|SYNTHETIC)`. This is "the chapters
 the TOC lists" (R2.6) and the boundary set for chunking (R2.7).
 
@@ -433,7 +433,7 @@ does not block for minutes); "batch" = submitted to vendor batch APIs (lower cos
   within a margin), the ambiguous candidate pages (≤ 6) are sent to the decision `processing/toc-page` — one request,
   state = the candidate pages' text, yes/no questions `isContents` and `continuesContents` per page. The local score
   stays the primary signal; the decision only breaks ties.
-- **Section kind** (`FRONT_MATTER|CONTENTS|PART|CHAPTER|SECTION|APPENDIX|BIBLIOGRAPHY|INDEX|GLOSSARY|BACK_MATTER`) is a classification, not extraction:
+- **Section kind** (`FRONT_MATTER|CONTENTS|PART|CHAPTER|SECTION|APPENDIX|BIBLIOGRAPHY|INDEX|GLOSSARY|BACK_MATTER|PUBLISHER_MATTER`) is a classification, not extraction:
   `TOC_PARSE` extracts title, level and printed page only; `SECTION_MAP` then asks the decision `processing/section-kind`
   — one request per book, state = the whole entry list with levels, one choice question per entry. This also labels
   trees that came from the outline or heading detection, where no generation call happened.

@@ -124,7 +124,9 @@ call; a coarse one is kept next to the printed contents.
 ## Kinds
 
 `SectionTree.Kind`: `FRONT_MATTER`, `CONTENTS`, `PART`, `CHAPTER`, `SECTION`, `APPENDIX`, `BIBLIOGRAPHY`, `INDEX`,
-`GLOSSARY`, `BACK_MATTER`. The decision and the heuristic choose among all of them for a listed entry. The service
+`GLOSSARY`, `BACK_MATTER`, `PUBLISHER_MATTER` (copyright and credits, dedication, advertisements for other books, about
+the author or the reviewers; the heuristic recognises such headings at the top two levels; version 5 of the stage,
+version 4 of the decision). Heading titles are normalised (runs of whitespace and line breaks become one space). The decision and the heuristic choose among all of them for a listed entry. The service
 creates `FRONT_MATTER`, `CONTENTS`, `BACK_MATTER` and the headed `INDEX`, `BIBLIOGRAPHY`, `GLOSSARY` sections itself
 (`kindBasis DEFAULT`, `pageBasis IMPLIED` or `HEADING`).
 

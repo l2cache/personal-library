@@ -11,6 +11,7 @@ import java.util.UUID;
 import com.personallibrary.catalog.CatalogCriteria;
 import com.personallibrary.catalog.CatalogSearch;
 import com.personallibrary.catalog.CatalogSearch.BookCard;
+import com.personallibrary.catalog.IndexingProgress;
 import com.personallibrary.catalog.IndexingStatus;
 import com.personallibrary.organization.CollectionMembership;
 import com.personallibrary.organization.CollectionService;
@@ -21,6 +22,7 @@ import com.personallibrary.processing.SectionService;
 import com.personallibrary.processing.SectionTree;
 import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.Section;
+import com.personallibrary.retrieval.PassageScope;
 import com.personallibrary.retrieval.ScopeResolution;
 import com.personallibrary.retrieval.ScopeResolution.CollectionInfo;
 import com.personallibrary.retrieval.ScopeResolution.ConsultedBook;
@@ -46,15 +48,17 @@ import org.springframework.stereotype.Service;
 class DefaultScopeResolver implements ScopeResolver {
 
     private final CatalogSearch catalog;
+    private final IndexingProgress progress;
     private final BookIndex index;
     private final EmbeddingSpaces spaces;
     private final SectionService sections;
     private final CollectionMembership membership;
     private final CollectionService collections;
 
-    DefaultScopeResolver(CatalogSearch catalog, BookIndex index, EmbeddingSpaces spaces, SectionService sections,
+    DefaultScopeResolver(CatalogSearch catalog, IndexingProgress progress, BookIndex index, EmbeddingSpaces spaces, SectionService sections,
             CollectionMembership membership, CollectionService collections) {
         this.catalog = catalog;
+        this.progress = progress;
         this.index = index;
         this.spaces = spaces;
         this.sections = sections;
@@ -81,16 +85,17 @@ class DefaultScopeResolver implements ScopeResolver {
                     yield unusable(scope, space, ProblemCode.LIBRARY_EMPTY, "The library holds no book yet.", null,
                             null);
                 }
-                yield classify(scope, space, all, null, null, null);
+                yield classify(scope, space, all, null, null, null, true, PassageScope.library());
             }
             case SourceScope.OfCollection of -> resolveCollection(of, space);
-            case SourceScope.SelectedBooks selected -> classify(scope, space, selected.bookIds(), null, null, null);
+            case SourceScope.SelectedBooks selected -> classify(scope, space, selected.bookIds(), null, null, null,
+                    false, null);
             case SourceScope.OneBook one -> {
                 if (catalog.cards(List.of(one.bookId())).isEmpty()) {
                     yield unusable(scope, space, ProblemCode.BOOK_NOT_FOUND,
                             "The book is not in the library (deleted, or not catalogued yet).", null, null);
                 }
-                yield classify(scope, space, List.of(one.bookId()), null, null, null);
+                yield classify(scope, space, List.of(one.bookId()), null, null, null, false, null);
             }
             case SourceScope.OfSection section -> resolveSection(section, space);
         };
@@ -141,7 +146,8 @@ class DefaultScopeResolver implements ScopeResolver {
             return unusable(scope, space, ProblemCode.COLLECTION_EMPTY, "The collection \"" + name
                     + "\" holds no book.", null, info);
         }
-        return classify(scope, space, ids, null, null, info);
+        return classify(scope, space, ids, null, null, info, true,
+                PassageScope.booksWhere(membership.predicate(scope.collectionId(), "cs.book_id", "scope_")));
     }
 
     // ----- section
@@ -187,6 +193,11 @@ class DefaultScopeResolver implements ScopeResolver {
             return unusable(scope, space, ProblemCode.SECTION_NOT_PLACED, "The section \"" + section.title()
                     + "\" could not be placed in the text of the book.", null, null);
         }
+        if (section.charEnd() <= section.charStart()) {
+            return unusable(scope, space, ProblemCode.SECTION_EMPTY, "The section \"" + section.title()
+                    + "\" holds no text of its own (its range is empty, and nothing below it holds any either).", null,
+                    null);
+        }
         if (section.kind() == Kind.CONTENTS || section.kind() == Kind.INDEX) {
             return unusable(scope, space, ProblemCode.SECTION_NOT_SEARCHABLE, "The section \"" + section.title()
                     + "\" is a " + section.kind().name().toLowerCase() + " and holds no passages.", null, null);
@@ -207,7 +218,8 @@ class DefaultScopeResolver implements ScopeResolver {
         SectionSpan span = new SectionSpan(scope.bookId(), section.id(), section.title(), section.kind(),
                 section.level(), path, tree.textGeneration(), section.charStart(), section.charEnd(),
                 section.pdfPageStart(), section.pdfPageEnd(), section.printedPageLabel(), how);
-        return classify(anchored, space, List.of(scope.bookId()), tree.textGeneration(), span, null);
+        return classify(anchored, space, List.of(scope.bookId()), tree.textGeneration(), span, null, false,
+                PassageScope.span(scope.bookId(), tree.textGeneration(), section.charStart(), section.charEnd()));
     }
 
     private static Map<UUID, List<String>> paths(SectionTree tree) {
@@ -233,57 +245,83 @@ class DefaultScopeResolver implements ScopeResolver {
 
     // ----- books and readiness
 
+    /**
+     * Which of the books can be consulted. The readiness of all of them is one statement (one array parameter); the
+     * cards, which the owner sees, are read only for the books that are listed (at most
+     * {@value ScopeResolution#LISTED_BOOKS} consulted and as many excluded), so a library of thousands of books costs
+     * the same as a small one in the response. {@code fromCatalog}: the ids come from the catalog itself (library,
+     * collection), so every one of them has a card; selected books may name a book that is gone.
+     */
     private ScopeResolution classify(SourceScope scope, String space, List<UUID> ids, Long requiredGeneration,
-            SectionSpan span, CollectionInfo collection) {
+            SectionSpan span, CollectionInfo collection, boolean fromCatalog, PassageScope searchScope) {
         Map<UUID, BookCard> cards = new HashMap<>();
-        catalog.cards(ids).forEach(c -> cards.put(c.id(), c));
+        if (!fromCatalog) {
+            catalog.cards(ids).forEach(c -> cards.put(c.id(), c));
+        }
         Map<UUID, BookIndex.Readiness> readiness = index.readiness(ids, space);
         List<UUID> consultedIds = new ArrayList<>();
-        List<ConsultedBook> consulted = new ArrayList<>();
-        List<Exclusion> excluded = new ArrayList<>();
-        int excludedCount = 0;
+        List<UUID> leftOut = new ArrayList<>();
+        Map<UUID, String> outdated = new HashMap<>();
         for (UUID id : ids) {
-            BookCard card = cards.get(id);
-            Exclusion exclusion = null;
-            if (card == null) {
-                exclusion = new Exclusion(id, null, ExclusionReason.NOT_IN_LIBRARY,
-                        "The book is not in the library any more (or is not catalogued yet).");
-            } else {
-                BookIndex.Readiness r = readiness.get(id);
-                if (r != null && r.ready()) {
-                    if (requiredGeneration != null && r.chunkGeneration() != requiredGeneration.longValue()) {
-                        exclusion = new Exclusion(id, card.title(), ExclusionReason.PASSAGES_OUTDATED,
-                                "The passages of the book were cut from an older text than its table of contents;"
-                                        + " they are being rebuilt.");
-                    }
-                } else {
-                    exclusion = notReady(card, r, space);
-                }
+            if (!fromCatalog && !cards.containsKey(id)) {
+                leftOut.add(id);
+                continue;
             }
-            if (exclusion == null) {
-                consultedIds.add(id);
-                if (consulted.size() < ScopeResolution.LISTED_BOOKS) {
-                    consulted.add(new ConsultedBook(id, card.title(), card.authors()));
+            BookIndex.Readiness r = readiness.get(id);
+            if (r != null && r.ready()) {
+                if (requiredGeneration != null && r.chunkGeneration() != requiredGeneration.longValue()) {
+                    leftOut.add(id);
+                    outdated.put(id, "The passages of the book were cut from an older text than its table of contents;"
+                            + " they are being rebuilt.");
+                } else {
+                    consultedIds.add(id);
                 }
             } else {
-                excludedCount++;
-                if (excluded.size() < ScopeResolution.LISTED_BOOKS) {
-                    excluded.add(exclusion);
-                }
+                leftOut.add(id);
             }
         }
+        List<UUID> listedConsulted = consultedIds.size() > ScopeResolution.LISTED_BOOKS
+                ? consultedIds.subList(0, ScopeResolution.LISTED_BOOKS) : consultedIds;
+        List<UUID> listedLeftOut = leftOut.size() > ScopeResolution.LISTED_BOOKS
+                ? leftOut.subList(0, ScopeResolution.LISTED_BOOKS) : leftOut;
+        if (fromCatalog) {
+            List<UUID> wanted = new ArrayList<>(listedConsulted);
+            wanted.addAll(listedLeftOut);
+            catalog.cards(wanted).forEach(c -> cards.put(c.id(), c));
+        }
+        List<ConsultedBook> consulted = new ArrayList<>();
+        for (UUID id : listedConsulted) {
+            BookCard card = cards.get(id);
+            consulted.add(new ConsultedBook(id, card == null ? null : card.title(),
+                    card == null ? List.of() : card.authors()));
+        }
+        List<Exclusion> excluded = new ArrayList<>();
+        Map<UUID, IndexingStatus> statuses = progress.statuses(listedLeftOut);
+        for (UUID id : listedLeftOut) {
+            BookCard card = cards.get(id);
+            if (card == null) {
+                excluded.add(new Exclusion(id, null, ExclusionReason.NOT_IN_LIBRARY,
+                        "The book is not in the library any more (or is not catalogued yet)."));
+            } else if (outdated.containsKey(id)) {
+                excluded.add(new Exclusion(id, card.title(), ExclusionReason.PASSAGES_OUTDATED, outdated.get(id)));
+            } else {
+                excluded.add(notReady(card, statuses.getOrDefault(id, card.indexingStatus()), readiness.get(id), space));
+            }
+        }
+        int excludedCount = leftOut.size();
         if (consultedIds.isEmpty()) {
             String detail = excluded.isEmpty() ? "" : " " + excluded.get(0).detail();
             return new ScopeResolution(scope, space, Instant.now(), false, new Problem(ProblemCode.NO_READY_BOOKS,
                     "None of the books of this scope is ready for questions in the embedding space " + space + "."
-                            + detail), List.of(), 0, excluded, excludedCount, span, collection, List.of());
+                            + detail), List.of(), 0, excluded, excludedCount, span, collection, List.of(), null);
         }
+        PassageScope run = searchScope != null ? searchScope : PassageScope.books(consultedIds);
         return new ScopeResolution(scope, space, Instant.now(), true, null, consulted, consultedIds.size(), excluded,
-                excludedCount, span, collection, consultedIds);
+                excludedCount, span, collection, consultedIds, run);
     }
 
-    private static Exclusion notReady(BookCard card, BookIndex.Readiness readiness, String space) {
-        IndexingStatus status = card.indexingStatus();
+    private static Exclusion notReady(BookCard card, IndexingStatus status, BookIndex.Readiness readiness,
+            String space) {
         if (card.questions() != null && card.questions().empty()) {
             return new Exclusion(card.id(), card.title(), ExclusionReason.NOTHING_TO_INDEX,
                     "The book has a text but no passage to search (only contents and index).");
@@ -305,6 +343,6 @@ class DefaultScopeResolver implements ScopeResolver {
     private ScopeResolution unusable(SourceScope scope, String space, ProblemCode code, String message,
             SectionSpan span, CollectionInfo collection) {
         return new ScopeResolution(scope, space, Instant.now(), false, new Problem(code, message), List.of(), 0,
-                List.of(), 0, span, collection, List.of());
+                List.of(), 0, span, collection, List.of(), null);
     }
 }

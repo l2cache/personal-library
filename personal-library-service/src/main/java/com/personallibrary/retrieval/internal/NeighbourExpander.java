@@ -36,8 +36,9 @@ class NeighbourExpander {
     }
 
     private static final String COLUMNS = """
-            id, book_id, section_id, section_kind, section_title, heading_path, text, char_start, core_start, char_end,
-            page_start, page_end, label_start, label_end, ordinal""";
+            c.id, c.book_id, c.section_id, c.section_kind, c.section_title, c.heading_path, c.text, c.char_start,
+            c.core_start, c.char_end, c.page_start, c.page_end, c.label_start, c.label_end, c.ordinal,
+            cs.text_generation""";
 
     private final JdbcClient jdbc;
 
@@ -130,35 +131,43 @@ class NeighbourExpander {
         return joined;
     }
 
+    /** The window of {@code n} chunks around every hit, for all books in one statement. */
     private Map<UUID, Map<Integer, Passage>> neighbours(List<Passage> hits, int n) {
-        Map<UUID, int[]> windows = new HashMap<>();
+        Set<String> wanted = new java.util.LinkedHashSet<>();
+        List<UUID> books = new ArrayList<>();
+        List<Integer> ordinals = new ArrayList<>();
+        Map<UUID, Long> generations = new HashMap<>();
         for (Passage h : hits) {
-            int[] w = windows.computeIfAbsent(h.bookId(), b -> new int[] {Integer.MAX_VALUE, Integer.MIN_VALUE});
-            w[0] = Math.min(w[0], h.ordinal() - n);
-            w[1] = Math.max(w[1], h.ordinal() + n);
-        }
-        Map<UUID, Map<Integer, Passage>> rows = new HashMap<>();
-        windows.forEach((book, w) -> {
-            // a book whose hits are far apart would fetch the chunks between them as well; fetch each hit's window
-            Set<Integer> wanted = new HashSet<>();
-            for (Passage h : hits) {
-                if (h.bookId().equals(book)) {
-                    for (int o = h.ordinal() - n; o <= h.ordinal() + n; o++) {
-                        wanted.add(o);
-                    }
+            generations.putIfAbsent(h.bookId(), h.textGeneration());
+            for (int o = h.ordinal() - n; o <= h.ordinal() + n; o++) {
+                if (o >= 0 && wanted.add(h.bookId() + ":" + o)) {
+                    books.add(h.bookId());
+                    ordinals.add(o);
                 }
             }
-            jdbc.sql("SELECT " + COLUMNS + " FROM chunk WHERE book_id = :book AND ordinal = ANY (CAST(:ordinals AS int[]))")
-                    .param("book", book).param("ordinals", "{" + String.join(",", wanted.stream().map(String::valueOf)
-                            .toList()) + "}")
-                    .query((rs, i) -> new Passage(rs.getObject("id", UUID.class), rs.getObject("book_id", UUID.class),
-                            rs.getObject("section_id", UUID.class), Kind.valueOf(rs.getString("section_kind")),
-                            rs.getString("section_title"), rs.getString("heading_path"), rs.getString("text"),
-                            rs.getLong("char_start"), rs.getLong("core_start"), rs.getLong("char_end"),
-                            rs.getInt("page_start"), rs.getInt("page_end"), rs.getString("label_start"),
-                            rs.getString("label_end"), rs.getInt("ordinal"), 0, null, null))
-                    .list().forEach(p -> rows.computeIfAbsent(book, b -> new HashMap<>()).put(p.ordinal(), p));
-        });
+        }
+        Map<UUID, Map<Integer, Passage>> rows = new HashMap<>();
+        if (books.isEmpty()) {
+            return rows;
+        }
+        jdbc.sql("SELECT " + COLUMNS + " FROM unnest(CAST(:books AS uuid[]), CAST(:ordinals AS int[])) w(book_id, ordinal)"
+                + " JOIN chunk c ON c.book_id = w.book_id AND c.ordinal = w.ordinal"
+                + " JOIN chunk_set cs ON cs.book_id = c.book_id")
+                .param("books", books.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",", "{", "}")))
+                .param("ordinals", ordinals.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",", "{", "}")))
+                .query((rs, i) -> new Passage(rs.getObject("id", UUID.class), rs.getObject("book_id", UUID.class),
+                        rs.getObject("section_id", UUID.class), Kind.valueOf(rs.getString("section_kind")),
+                        rs.getString("section_title"), rs.getString("heading_path"), rs.getString("text"),
+                        rs.getLong("char_start"), rs.getLong("core_start"), rs.getLong("char_end"),
+                        rs.getInt("page_start"), rs.getInt("page_end"), rs.getString("label_start"),
+                        rs.getString("label_end"), rs.getInt("ordinal"), 0, null, null, rs.getLong("text_generation")))
+                .list().forEach(p -> {
+                    // chunks of another text generation than the hits (the book was re-chunked in between) are not
+                    // neighbours: their offsets mean something else
+                    if (generations.get(p.bookId()) == p.textGeneration()) {
+                        rows.computeIfAbsent(p.bookId(), b -> new HashMap<>()).put(p.ordinal(), p);
+                    }
+                });
         return rows;
     }
 }

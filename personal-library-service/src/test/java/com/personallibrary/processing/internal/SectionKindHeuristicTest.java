@@ -28,4 +28,17 @@ class SectionKindHeuristicTest {
         assertThat(SectionKindHeuristic.kind("Notes", 2)).isEqualTo(Kind.SECTION);
         assertThat(SectionKindHeuristic.kind("Introduction", 2)).isEqualTo(Kind.SECTION);
     }
+
+    @Test
+    void publisherAndAuthorBoilerplateIsPublisherMatterAtTheTopTwoLevels() {
+        assertThat(SectionKindHeuristic.kind("Other Books You May Enjoy", 1)).isEqualTo(Kind.PUBLISHER_MATTER);
+        assertThat(SectionKindHeuristic.kind("Copyright and Credits", 1)).isEqualTo(Kind.PUBLISHER_MATTER);
+        assertThat(SectionKindHeuristic.kind("About the Author", 2)).isEqualTo(Kind.PUBLISHER_MATTER);
+        assertThat(SectionKindHeuristic.kind("Dedication", 1)).isEqualTo(Kind.PUBLISHER_MATTER);
+        assertThat(SectionKindHeuristic.kind("About the reviewers", 1)).isEqualTo(Kind.PUBLISHER_MATTER);
+        // deeper down a heading with such words is a section of the text
+        assertThat(SectionKindHeuristic.kind("Credits", 3)).isEqualTo(Kind.SECTION);
+        // the preface and acknowledgements stay front matter: they say something about the book
+        assertThat(SectionKindHeuristic.kind("Preface", 1)).isEqualTo(Kind.FRONT_MATTER);
+    }
 }

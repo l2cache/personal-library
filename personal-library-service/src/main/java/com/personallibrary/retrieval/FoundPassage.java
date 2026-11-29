@@ -29,7 +29,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param textRank     rank of the best chunk in the full-text leg, null when not in it
  * @param pdfPageStart 1-based PDF page of the first character; {@code pdfPageEnd} of the last
  * @param printedPageStart printed page label of the first page, null when the book shows none ({@link Gap#NO_PRINTED_PAGE})
- * @param relevance    the relevance filter's verdict, null when the filter was off
+ * @param textGeneration the generation of the book text the offsets refer to, read in the same statement as the chunks
  * @param gaps         what a citation cannot say about this passage
  */
 public record FoundPassage(
@@ -87,12 +87,17 @@ public record FoundPassage(
     }
 
     /**
-     * The relevance filter's verdict on the passage's best chunk.
+     * The relevance filter's verdict on the passage's best chunk. Three outcomes: {@code RELEVANT}, {@code KEPT_ANYWAY}
+     * (judged not relevant but kept to satisfy {@code minKept}) and {@code NOT_JUDGED} (the decision gave no usable
+     * answer for this passage; it is kept unfiltered and {@code reason} says why).
      *
-     * @param probability  the probability that the passage bears on the question
-     * @param keptAnyway   true when the passage is below the threshold but kept to satisfy {@code minKept}
+     * @param probability  the probability that the passage bears on the question; null when it was not judged
+     * @param reason       why the passage could not be judged; null otherwise
      */
-    public record RelevanceVerdict(double probability, boolean relevant, boolean keptAnyway) {
+    public record RelevanceVerdict(@Schema(nullable = true) Double probability, Status status,
+            @Schema(nullable = true) String reason) {
+
+        public enum Status { RELEVANT, KEPT_ANYWAY, NOT_JUDGED }
     }
 
     /** What a citation cannot say about a passage. */

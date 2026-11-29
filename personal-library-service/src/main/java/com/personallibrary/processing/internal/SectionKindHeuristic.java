@@ -23,7 +23,15 @@ final class SectionKindHeuristic {
     private static final List<String> FRONT = List.of("preface", "foreword", "prologue", "acknowledgements",
             "acknowledgments", "dedication", "introduction", "about this book", "how to use this book",
             "abbreviations", "vorwort", "einleitung", "avant-propos", "préface", "prefacio", "prefazione", "wstęp",
-            "title page", "copyright", "half title", "note to the reader");
+            "note to the reader");
+    /** Publisher and author boilerplate: no evidence for an answer (see {@code SectionTree.Kind.PUBLISHER_MATTER}). */
+    private static final List<String> PUBLISHER = List.of("copyright", "copyright and credits", "copyright information",
+            "credits", "title page", "half title", "dedication", "colophon", "about the author", "about the authors",
+            "about the reviewer", "about the reviewers", "about the technical reviewer", "about the technical reviewers",
+            "about the contributors", "contributors", "other books you may enjoy", "you may also enjoy",
+            "other books by", "also by", "more books from", "advertisement", "advertisements", "leave a review",
+            "why subscribe", "packt is searching for authors like you", "get in touch", "feedback from our readers",
+            "about the cover illustration", "impressum", "über den autor", "à propos de l'auteur");
     private static final List<String> CONTENTS = List.of("contents", "table of contents", "brief contents",
             "detailed contents", "list of figures", "list of tables", "list of illustrations", "inhalt",
             "inhaltsverzeichnis", "table des matières", "sommaire", "índice general", "indice generale");
@@ -33,8 +41,7 @@ final class SectionKindHeuristic {
             "further reading", "suggested reading", "selected bibliography", "literatur", "literaturverzeichnis",
             "bibliographie", "bibliografía", "bibliografia");
     private static final List<String> GLOSSARY = List.of("glossary", "glossar", "glossaire", "glosario", "glossario");
-    private static final List<String> BACK = List.of("notes", "endnotes", "about the author", "about the authors",
-            "afterword", "epilogue", "colophon", "credits", "postscript");
+    private static final List<String> BACK = List.of("notes", "endnotes", "afterword", "epilogue", "postscript");
 
     private SectionKindHeuristic() {
     }
@@ -47,6 +54,9 @@ final class SectionKindHeuristic {
         }
         if (PART.matcher(t).matches() && level <= 2) {
             return Kind.PART;
+        }
+        if (level <= 2 && matches(plain, PUBLISHER)) {
+            return Kind.PUBLISHER_MATTER;
         }
         if (level == 1) {
             if (matches(plain, CONTENTS)) {

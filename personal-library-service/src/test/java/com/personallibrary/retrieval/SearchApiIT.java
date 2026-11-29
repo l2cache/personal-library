@@ -94,7 +94,10 @@ class SearchApiIT extends AbstractIntegrationTest {
         assertThat(lib.post("/api/search/passages", "{\"query\":\"x\",\"scope\":{\"kind\":\"BOOK\"}}", 400).get("code")
                 .asText()).isEqualTo("SCOPE_INVALID");
         assertThat(lib.post("/api/search/passages", "{\"query\":\"x\",\"scope\":{\"kind\":\"GALAXY\"}}", 400)
-                .get("code").asText()).isEqualTo("BAD_REQUEST");
+                .get("code").asText()).isEqualTo("SCOPE_INVALID");
+        assertThat(lib.post("/api/search/passages", "{\"query\":\"x\",\"scope\":" + scope
+                + ",\"retrieval\":{\"mode\":\"TELEPATHY\"}}", 400).get("code").asText())
+                .isEqualTo("RETRIEVAL_SETTINGS_INVALID");
         assertThat(lib.post("/api/scopes/resolve", "{\"version\":5,\"kind\":\"LIBRARY\"}", 400).get("code").asText())
                 .isEqualTo("SCOPE_INVALID");
         assertThat(lib.post("/api/search/passages", "{\"query\":\"" + "a ".repeat(15_000) + "\",\"scope\":" + scope + "}",

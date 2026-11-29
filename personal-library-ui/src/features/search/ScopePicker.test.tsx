@@ -214,6 +214,28 @@ describe('ScopePicker', () => {
     expect(options[2]!).toHaveAttribute('data-active', 'true')
   })
 
+  it('disables a section that holds no text of its own and keeps a parent usable whose subsections hold text', async () => {
+    const user = userEvent.setup()
+    const tree = [
+      section('e1', null, 'Copyright and Credits', 'FRONT_MATTER', 1, 1730, 1730),
+      section('e2', null, 'Part One', 'PART', 2, 1730, 1730 + 400),
+      section('e3', 'e2', 'Chapter A', 'CHAPTER', 3, 1730, 2130),
+    ]
+    server.use(
+      booksHandler([sampleCard]),
+      http.get(`/api/books/${sampleCard.id}/sections`, () => HttpResponse.json({ source: 'TOC', sections: tree })),
+    )
+    renderPicker({ kind: 'SECTION' })
+
+    await user.click(await screen.findByTestId('book-select'))
+    await user.click(await screen.findByRole('option', { name: /Domain-Driven Design/ }))
+
+    const options = await screen.findAllByTestId('section-option')
+    expect(options[0]!).toHaveAttribute('data-disabled', 'true')
+    expect(options[0]!).toHaveTextContent('holds no text of its own')
+    expect(options[1]!).not.toHaveAttribute('data-disabled', 'true')
+  })
+
   it('keeps the chosen book when the kind changes to one that needs a book', async () => {
     const user = userEvent.setup()
     renderPicker({ kind: 'BOOK', bookId: 'b1' })

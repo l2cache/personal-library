@@ -50,6 +50,7 @@ const KIND_LABEL: Record<string, string> = {
   INDEX: 'Index',
   GLOSSARY: 'Glossary',
   BACK_MATTER: 'Back matter',
+  PUBLISHER_MATTER: 'Publisher matter',
 }
 
 /** A label for the kinds that are worth showing (chapters and sections are the normal case). */
