@@ -87,3 +87,26 @@ cold exact scan of 60,000 chunks was measured at 5.7 s once, so the exact path i
 Full text with two common words over the library: 103 ms / 93 ms. Exact cost grows with the scope; the approximate path
 is faster from about 10 books on, so the exact threshold is 10,000 chunks (it was 60,000), and the exact scan remains the
 fallback when the index under-fills.
+
+## Timings per scope kind
+
+`ScopedSearchTimingIT` (tag `timing`; `.\gradlew.bat timingTest --tests "*ScopedSearchTimingIT"`, about 4 minutes, not
+part of `check`) measures scope resolution and the whole retriever (query embedding by the stub, hybrid legs,
+diversification, neighbours, citation data) on 60 books x 1,500 chunks (90,000 chunks, 1,024 dimensions, HNSW built),
+default settings, limit 10. Median of 15 runs, in ms (measured while an e2e run shared the machine, so read as upper
+bounds):
+
+| Scope | resolve | retrieve |
+|---|---|---|
+| section (1 section) | 5 | 26 |
+| chapter (3 sections) | 7 | 31 |
+| one book (1,500 chunks) | 2 | 76 |
+| selected 10 books | 2 | 515 |
+| collection of 10 books | 5 | 534 |
+| selected 45 books | 4 | 332 |
+| entire library (60 books) | 6 | 366 |
+| entire library + relevance filter (stub decision) | - | 629 |
+
+Section and book scopes use the exact scan over their few chunks; scopes of several books pay for the vector leg (about
+550 ms of the 625 ms of a library search is the search, 65 ms the neighbour expansion). With a vendor, the relevance
+filter adds one round trip per judged batch of passages.

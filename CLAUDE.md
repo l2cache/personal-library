@@ -49,7 +49,7 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | Stop the stack (data is kept) | `cd personal-library-application; docker compose down` |
 | Recreate containers, optionally with an empty cache | `cd personal-library-application; .\scripts\recreate.ps1 [-WipeCache]` |
 | End-to-end specs against the isolated stub stack | `cd personal-library-application; .\scripts\e2e.ps1 [-NodeHome <dir>] [-Instance <name>]` |
-| Passage-search timing test (450,000 chunks, 6-9 minutes; not part of `check`) | `cd personal-library-service; .\gradlew.bat timingTest` |
+| Timing tests (passage search on 450,000 chunks, 6-9 minutes; scoped retrieval on 90,000 chunks, about 4 minutes; not part of `check`; narrow with `--tests "*ScopedSearchTimingIT"`) | `cd personal-library-service; .\gradlew.bat timingTest` |
 | Opt-in live model tests (real key loaded into the process, a few tokens; `BatchLiveTest` follows one real batch per vendor for `PL_LIVE_BATCH_WAIT_SECONDS`, default 240, then cancels it) | `cd personal-library-service; .\gradlew.bat liveTest` |
 | Dev loop | `docker compose up -d postgres`, `.\gradlew.bat bootRun --args="--spring.profiles.active=local"`, `npm run dev` |
 

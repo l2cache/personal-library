@@ -27,6 +27,8 @@ repository `CLAUDE.md`.
 | [processing/chunking.md](processing/chunking.md) | Changing how the text is cut into chunks (sizes, kinds, overlap), the `chunk` tables, or how chunks are replaced when the text or the tree changes |
 | [processing/embedding-spaces.md](processing/embedding-spaces.md) | Changing embeddings, the embedding space (vendor + model + dimensions), its HNSW index, the readiness of a book for questions, or the plan/obtain/store structure of `EMBED` |
 | [retrieval/passage-search.md](retrieval/passage-search.md) | Searching passages: vector, full-text and hybrid search, scopes (books, collection predicate, section range), the result shape |
+| [retrieval/scopes.md](retrieval/scopes.md) | Source scopes (five kinds), their JSON, question-time resolution, exclusion reasons, `POST /api/scopes/resolve` |
+| [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

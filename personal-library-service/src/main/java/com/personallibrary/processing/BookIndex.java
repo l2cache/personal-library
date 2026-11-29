@@ -129,6 +129,38 @@ public class BookIndex {
         return Optional.of(vector);
     }
 
+    /**
+     * How far a book is for questions in a space.
+     *
+     * @param chunkGeneration the text generation the book's chunks were cut from; null when it has no chunks
+     * @param ready           every chunk is embedded in the space (and there is at least one)
+     */
+    public record Readiness(UUID bookId, Long chunkGeneration, int embeddedChunks, int totalChunks, boolean ready) {
+    }
+
+    /** {@link Readiness} of the books that have chunks (a book without chunks has no entry), for one space. */
+    public java.util.Map<UUID, Readiness> readiness(java.util.Collection<UUID> bookIds, String spaceKey) {
+        java.util.Map<UUID, Readiness> result = new java.util.HashMap<>();
+        if (bookIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                SELECT cs.book_id, cs.text_generation, cs.chunk_count, coalesce(b.embedded_chunks, 0),
+                       b.ready_at IS NOT NULL
+                FROM chunk_set cs
+                LEFT JOIN embedding_space s ON s.key = :key
+                LEFT JOIN book_embedding_state b ON b.book_id = cs.book_id AND b.space_id = s.id
+                WHERE cs.book_id = ANY (CAST(:ids AS uuid[]))""")
+                .param("key", spaceKey).param("ids", "{" + bookIds.stream().map(UUID::toString)
+                        .collect(java.util.stream.Collectors.joining(",")) + "}")
+                .query((rs, n) -> {
+                    UUID id = rs.getObject(1, UUID.class);
+                    result.put(id, new Readiness(id, rs.getLong(2), rs.getInt(4), rs.getInt(3), rs.getBoolean(5)));
+                    return 0;
+                }).list();
+        return result;
+    }
+
     /** The books that are ready for questions in the space. */
     public List<UUID> readyBooks(String spaceKey) {
         return jdbc.sql("""

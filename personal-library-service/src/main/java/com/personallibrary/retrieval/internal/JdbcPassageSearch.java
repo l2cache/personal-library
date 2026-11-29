@@ -15,6 +15,7 @@ import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.retrieval.Passage;
 import com.personallibrary.retrieval.PassageScope;
 import com.personallibrary.retrieval.PassageSearch;
+import com.personallibrary.retrieval.RrfFusion;
 import com.personallibrary.retrieval.SearchOptions;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -97,34 +98,9 @@ class JdbcPassageSearch implements PassageSearch {
         return fuse(vectorHits, textHits, options.limit());
     }
 
-    /** Reciprocal rank fusion of two ranked lists: {@code sum of 1 / (k + rank)}; a passage in both legs wins. */
+    /** Reciprocal rank fusion of two ranked lists with equal weights ({@link RrfFusion}); a passage in both legs wins. */
     static List<Passage> fuse(List<Passage> vectorHits, List<Passage> textHits, int limit) {
-        Map<UUID, Passage> byChunk = new LinkedHashMap<>();
-        Map<UUID, Double> score = new LinkedHashMap<>();
-        Map<UUID, Integer> vectorRank = new LinkedHashMap<>();
-        Map<UUID, Integer> textRank = new LinkedHashMap<>();
-        for (int i = 0; i < vectorHits.size(); i++) {
-            Passage p = vectorHits.get(i);
-            byChunk.putIfAbsent(p.chunkId(), p);
-            score.merge(p.chunkId(), 1.0 / (RRF_K + i + 1), Double::sum);
-            vectorRank.put(p.chunkId(), i + 1);
-        }
-        for (int i = 0; i < textHits.size(); i++) {
-            Passage p = textHits.get(i);
-            byChunk.putIfAbsent(p.chunkId(), p);
-            score.merge(p.chunkId(), 1.0 / (RRF_K + i + 1), Double::sum);
-            textRank.put(p.chunkId(), i + 1);
-        }
-        List<Passage> fused = new ArrayList<>();
-        for (Map.Entry<UUID, Passage> e : byChunk.entrySet()) {
-            Passage p = e.getValue();
-            fused.add(new Passage(p.chunkId(), p.bookId(), p.sectionId(), p.sectionKind(), p.sectionTitle(),
-                    p.headingPath(), p.text(), p.charStart(), p.coreStart(), p.charEnd(), p.pageStart(), p.pageEnd(),
-                    p.labelStart(), p.labelEnd(), p.ordinal(), score.get(e.getKey()), vectorRank.get(e.getKey()),
-                    textRank.get(e.getKey())));
-        }
-        fused.sort(Comparator.comparingDouble(Passage::score).reversed());
-        return fused.size() > limit ? List.copyOf(fused.subList(0, limit)) : List.copyOf(fused);
+        return RrfFusion.fuse(vectorHits, textHits, 1.0, 1.0, RRF_K, limit);
     }
 
     // ----- legs
