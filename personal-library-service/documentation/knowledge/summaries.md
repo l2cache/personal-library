@@ -10,7 +10,7 @@ stage contract is in [../processing/pipeline-and-jobs.md](../processing/pipeline
 - `knowledge/internal/SummarizeStage` (the stage), `SummaryPlan` (which sections are units; pure, no database, no model),
   `SummaryRules` (limits), `SummaryStubs` (offline answers and test switches).
 - `knowledge/SectionSummaries` (public port: `select` for a book or a section, `hasBookSummary`), table `section_summary`
-  (migration `V118_1__summaries_and_intents.sql`).
+  (migrations `V118_1__summaries_and_intents.sql`, and `V118_2__summary_gaps.sql` for `summary_gap`).
 - `processing/BookIndex.chunksOfSections` and `chunkGeneration` (the text of the chunks without their overlap).
 - Prompts `prompts/knowledge/summarize-section` (generation, anthropic `claude-haiku-5-5`, effort low) and
   `summarize-book` (anthropic `claude-sonnet-5-5`, effort low); schema `prompts/schemas/summarize.json`
@@ -65,6 +65,27 @@ the book summarised; K model calls, R summaries reused".
 `READY` for questions without it. It runs after `CHUNK` only; it does not wait for embeddings or classification, and a
 re-run of those does not queue it again. `proceedsWhileOwnerDecides` is true (it needs text and chunks, not embeddings).
 
+## Gaps: a unit the model could not summarise
+
+A leaf or chapter whose call gives no usable summary (an empty or invalid answer, a refusal; `MAX_ATTEMPTS`, 2, calls per unit
+and run) is a **gap**, not a failure of the stage: the stage records it in `summary_gap` (title, range, reason, the input hash) and
+goes on.
+
+- The chapter above is written from the summaries it has and the text of the gap (its chunks join the chapter's own text, within
+  `CHAPTER_OWN_CHARS`); the book likewise (an excerpt of the unit stands in for a missing top summary). Both therefore exist and
+  can name chunks of the gap among their support.
+- The stage ends `DONE`; its result line says "N of M sections could not be summarised (titles)". `SectionSummaries.gaps` lists
+  them with their reasons for readers.
+- A later run asks for the gaps again (the attempts are reset when a run ends) and reuses everything else; the chapter and book
+  above a filled gap are written again because their input changed. A gap row goes when its unit has a summary, is no longer a
+  unit, or its text changed.
+- In batch mode an answered but unusable request counts as an attempt of the unit; after `MAX_ATTEMPTS` it is a gap and the
+  rounds go on without it. A request that was not answered at all (expired, errored) is asked again by the next round; when the
+  rounds are used up the owner decides, as for every batch stage.
+- The book's own call has no gap: its failure fails the stage. A vendor that is down (the stage waits) and a rejected key (the
+  stage fails) are not gaps.
+- A section with a gap is read by the summary intent from a sample of its passages ([../conversation/intents.md](../conversation/intents.md)).
+
 ## `section_summary`
 
 | Column | Meaning |
@@ -78,7 +99,7 @@ re-run of those does not queue it again. `proceedsWhileOwnerDecides` is true (it
 
 ## Reading (`SectionSummaries.select`)
 
-Only rows of the book's current text generation are served. For the whole book: the `BOOK` row and the top rows. For a
+Only rows of the book's current text generation are served. For the whole book: the `BOOK` row and the top rows, at most `MAX_SELECTED` (40): the book's own, then the chapters, then leaf sections spread evenly in reading order (`SectionSummaries.capped`), so a flat outline with hundreds of leaves gives a sample. For a
 section: its own row; when it has none (a chapter whose subsections were summarised, a section inside a leaf), the
 largest summarised units inside its range, at most 40. A reader never gets a summary of a text that is no longer the
 book's.
@@ -94,15 +115,15 @@ again only for what changed.
 
 - `MAX_SUMMARY_CHARS` (4,000) cuts a summary the model made too long; a summary that is empty or an answer that violates
   the schema fails the call (`MODEL_OUTPUT_INVALID`) and the stage retries like every stage.
-- A vendor failure fails or retries the job; nothing is stored for a unit whose call failed, and the book row is only
-  written after the chapters, so a half-summarised book never shows a book summary.
+- A vendor outage makes the job wait and a rejected key fails it; the book row is only written after the chapters. A unit the
+  model cannot summarise is a gap (above), not a failure.
 - Every call is in the call log with purpose `SUMMARIZE_SECTION` or `SUMMARIZE_BOOK` and the book.
 
 ## Stub vendor
 
 `SummaryStubs` answers a summary of the first words of the text (or of the parts) and names the first chunk labels as its
 support; `SummaryStubs.Controls` counts the requests (`sectionRequests`, `bookRequests`) and `fail` makes the vendor
-refuse. The counters are global within a test fork: a test resets them in `@AfterEach`.
+refuse and `emptyFor` gives one section an answer without a summary. The counters are global within a test fork: a test resets them in `@AfterEach`.
 
 ## How to change it
 

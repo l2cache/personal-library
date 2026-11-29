@@ -64,7 +64,7 @@ public class SectionSummaries {
     public List<SectionSummary> select(BookId bookId, UUID sectionId, long charStart, long charEnd) {
         long generation = index.chunkGeneration(bookId).orElse(-1L);
         if (sectionId == null) {
-            return query(bookId, generation, "level = 'BOOK' OR top", null, 0, 0);
+            return capped(query(bookId, generation, "level = 'BOOK' OR top", null, 0, 0));
         }
         List<SectionSummary> own = query(bookId, generation, "section_id = :section", sectionId, 0, 0);
         if (!own.isEmpty()) {
@@ -81,6 +81,54 @@ public class SectionSummaries {
             }
         }
         return chosen.size() > MAX_SELECTED ? chosen.subList(0, MAX_SELECTED) : chosen;
+    }
+
+    /**
+     * At most {@link #MAX_SELECTED} summaries: the book's own, then the chapters, then leaf sections spread evenly over
+     * the rest of the book, in reading order. A flat outline with hundreds of leaves therefore gives a sample of them
+     * instead of a list too long to show any of them.
+     */
+    static List<SectionSummary> capped(List<SectionSummary> all) {
+        if (all.size() <= MAX_SELECTED) {
+            return all;
+        }
+        List<SectionSummary> chosen = new ArrayList<>(all.stream().filter(s -> s.level() == Level.BOOK).toList());
+        for (SectionSummary s : all) {
+            if (s.level() == Level.CHAPTER && chosen.size() < MAX_SELECTED) {
+                chosen.add(s);
+            }
+        }
+        List<SectionSummary> leaves = all.stream().filter(s -> s.level() == Level.LEAF).toList();
+        int room = MAX_SELECTED - chosen.size();
+        for (int i = 0; i < room && !leaves.isEmpty(); i++) {
+            chosen.add(leaves.get((int) ((long) i * leaves.size() / room)));
+        }
+        return all.stream().filter(chosen::contains).toList();
+    }
+
+    /** A part of a book the stage could not summarise (and tried again for in each run); {@code charEnd} exclusive. */
+    public record Gap(Level level, UUID sectionId, String title, String headingPath, long charStart, long charEnd,
+            String reason) {
+    }
+
+    /**
+     * The sections of the book's current text that have no summary because the model gave none, in reading order; with
+     * {@code start}/{@code end} only those inside that range of the book text (characters, 0-based, end exclusive).
+     */
+    public List<Gap> gaps(BookId bookId, long start, long end) {
+        long generation = index.chunkGeneration(bookId).orElse(-1L);
+        return jdbc.sql("""
+                SELECT level, section_id, title, heading_path, char_start, char_end, reason FROM summary_gap
+                WHERE book_id = :book AND text_generation = :generation AND char_start >= :start AND char_end <= :end
+                ORDER BY char_start, section_id""").param("book", bookId.value()).param("generation", generation)
+                .param("start", start).param("end", end)
+                .query((rs, n) -> new Gap(Level.valueOf(rs.getString(1)), rs.getObject(2, UUID.class), rs.getString(3),
+                        rs.getString(4), rs.getLong(5), rs.getLong(6), rs.getString(7))).list();
+    }
+
+    /** All gaps of the book's current text. */
+    public List<Gap> gaps(BookId bookId) {
+        return gaps(bookId, 0, Long.MAX_VALUE);
     }
 
     /** Whether the book has a summary of its own now. */

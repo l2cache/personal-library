@@ -3,12 +3,16 @@ package com.personallibrary.conversation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.personallibrary.conversation.ConversationFixture.Asked;
+import com.personallibrary.conversation.internal.AnswerComposer;
 import com.personallibrary.conversation.internal.ResearchTools;
+import com.personallibrary.processing.SectionTree.Kind;
+import static com.personallibrary.retrieval.RetrievalLibrary.sec;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.GenerationTool;
 import com.personallibrary.processing.SectionService;
@@ -33,6 +37,8 @@ class ResearchToolLoopIT extends AbstractIntentIT {
     PassageRetriever retriever;
     @Autowired
     SectionService sectionService;
+    @Autowired
+    AnswerComposer composer;
 
     private Map<String, Function<String, String>> tools(SourceScope scope, ResearchTools[] holder) {
         ScopeResolution resolution = scopes.resolve(scope);
@@ -96,5 +102,86 @@ class ResearchToolLoopIT extends AbstractIntentIT {
         String found = t.get("search_passages").apply("{\"query\":\"aggregate root invariants factory\"}");
         assertThat(found).doesNotContain("factory builds").doesNotContain("guards the consistency");
         assertThat(holder[0].passages()).allSatisfy(p -> assertThat(chunksOf(1)).contains(p.passage().chunkId()));
+    }
+
+    @Test
+    void toolCallsAreBoundedAndTheAnswerRecordsThatItStoppedAtTheLimit() {
+        ResearchTools[] holder = new ResearchTools[1];
+        Map<String, Function<String, String>> t = tools(new SourceScope.OneBook(builders), holder);
+
+        for (int i = 0; i < ResearchTools.MAX_TOOL_CALLS; i++) {
+            assertThat(t.get("get_outline").apply("{}")).startsWith("Books in scope");
+        }
+        assertThat(holder[0].stoppedAtLimit()).isFalse();
+        assertThat(t.get("get_outline").apply("{}")).startsWith("Error:").contains("tool calls");
+        assertThat(t.get("search_passages").apply("{\"query\":\"aggregate\"}")).startsWith("Error:");
+
+        assertThat(holder[0].calls()).isEqualTo(ResearchTools.MAX_TOOL_CALLS);
+        assertThat(holder[0].refused()).isEqualTo(2);
+        assertThat(holder[0].stoppedAtLimit()).isTrue();
+        assertThat(holder[0].passages()).isEmpty();
+    }
+
+    @Test
+    void anAnswerThatAskedForMoreThanTheBudgetStoresThatItStoppedAtTheLimit() {
+        Conversation c = conversation(new SourceScope.OneBook(builders));
+
+        Asked asked = ask(c.id(), "How does the aggregate guard its boundary? RESEARCHLOOP", Intent.RESEARCH, null, false);
+
+        assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
+        MessageSnapshot.Research research = asked.answer().snapshot().research();
+        assertThat(research.stoppedAtLimit()).isTrue();
+        assertThat(research.callBudget()).isEqualTo(ResearchTools.MAX_TOOL_CALLS);
+        assertThat(research.toolCalls()).isEqualTo(ResearchTools.MAX_TOOL_CALLS);
+        assertThat(research.refused()).isGreaterThan(0);
+        // the stored message says it again when the conversation is read
+        Message stored = store.messages(c.id()).stream().filter(m -> m.id().equals(asked.answer().id())).findFirst().get();
+        assertThat(stored.snapshot().research().stoppedAtLimit()).isTrue();
+    }
+
+    @Test
+    void anAnswerThatStayedWithinTheBudgetRecordsItsCallsAndNoLimit() {
+        Conversation c = conversation(new SourceScope.OneBook(builders));
+
+        Asked asked = ask(c.id(), "How does the aggregate guard its boundary?", Intent.RESEARCH, null, false);
+
+        MessageSnapshot.Research research = asked.answer().snapshot().research();
+        assertThat(research.stoppedAtLimit()).isFalse();
+        assertThat(research.toolCalls()).isBetween(3, ResearchTools.MAX_TOOL_CALLS);
+    }
+
+    @Test
+    void aPassageThatWasOnlySearchedIsShownShortAndTheCheckIsGivenNoMoreThanWasShown() throws Exception {
+        UUID book = fixture.library.upload("Long passage " + System.nanoTime(), List.of("Carl Long"), List.of());
+        String head = "zebraquartz opens the chapter with its first claim. ";
+        String text = head + "Filler sentence about nothing in particular. ".repeat(100) + "The tail says TAILMARKERCLAIM.";
+        fixture.seeder.seed(book, 1, false, true, List.of(sec("Chapter 1 Long", Kind.CHAPTER, -1, text)));
+        ResearchTools[] holder = new ResearchTools[1];
+        Map<String, Function<String, String>> t = tools(new SourceScope.OneBook(book), holder);
+
+        String searched = t.get("search_passages").apply("{\"query\":\"zebraquartz\"}");
+
+        assertThat(searched).contains("[P1]").contains("zebraquartz").doesNotContain("TAILMARKERCLAIM");
+        assertThat(holder[0].passages().get(0).shownChars()).isEqualTo(ResearchTools.SEARCH_PASSAGE_CHARS);
+        assertThat(shownToTheCheck(holder[0])).doesNotContain("TAILMARKERCLAIM");
+
+        t.get("get_outline").apply("{}");
+        String outline = t.get("get_outline").apply("{\"book\":\"B1\"}");
+        String handle = outline.lines().filter(l -> l.contains("Chapter 1 Long")).findFirst().get().split("\s+")[0];
+        String read = t.get("read_passage").apply("{\"section\":\"" + handle + "\"}");
+
+        assertThat(read).contains("[P1]").contains("TAILMARKERCLAIM"); // the same label, now shown whole
+        assertThat(holder[0].passages()).hasSize(1);
+        assertThat(holder[0].passages().get(0).shownChars()).isEqualTo(ResearchTools.READ_PASSAGE_CHARS);
+        assertThat(shownToTheCheck(holder[0])).contains("TAILMARKERCLAIM");
+    }
+
+    /** The text of the passages in the variables the answer is generated and checked with. */
+    @SuppressWarnings("unchecked")
+    private String shownToTheCheck(ResearchTools tools) {
+        Map<String, Object> variables = composer.variables("q", tools.passages(), List.of(), GroundingMode.STRICT_LIBRARY,
+                false);
+        return ((List<Map<String, Object>>) variables.get("passages")).stream().map(p -> (String) p.get("text"))
+                .collect(Collectors.joining(" "));
     }
 }

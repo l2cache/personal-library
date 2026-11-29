@@ -32,13 +32,26 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class ResearchTools {
 
-    static final int MAX_PASSAGES = 60;
+    /** Passages one answer can label. */
+    static final int MAX_PASSAGES = 40;
     static final int PASSAGES_PER_CALL = 6;
-    static final int TOOL_PASSAGE_CHARS = 1500;
+    /** A passage found by a search is shown short; {@code read_passage} shows it as the other intents' answers see it. */
+    public static final int SEARCH_PASSAGE_CHARS = 1500;
+    public static final int READ_PASSAGE_CHARS = AnswerComposer.PASSAGE_PROMPT_CHARS;
+    /**
+     * Tool calls one answer may make, whatever the rounds: the call after the last is refused with an {@code Error:}
+     * result and the answer records that it stopped at its limit.
+     */
+    public static final int MAX_TOOL_CALLS = 24;
+    /**
+     * Characters of passage text all tool results of one answer show together: what the claim check can hold without
+     * cutting a passage ({@link ClaimSupport#STATE_CHARS}).
+     */
+    static final int SHOWN_BUDGET_CHARS = ClaimSupport.STATE_CHARS;
     static final int MAX_SECTIONS = 120;
     static final int MAX_BOOKS = 50;
     static final int MAX_OUTLINE_LEVEL = 3;
-    static final int READ_LIMIT = 8;
+    static final int READ_LIMIT = 4;
     static final int MAX_QUERY_CHARS = 500;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -54,6 +67,8 @@ public final class ResearchTools {
     private final Map<String, UUID> bookOfSection = new HashMap<>();
     private int calls;
     private int refused;
+    private int shownChars;
+    private boolean limitReached;
 
     public ResearchTools(ScopeResolution resolution, PassageRetriever retriever, SectionService sections,
             RetrievalSettings settings, CallContext context) {
@@ -106,12 +121,23 @@ public final class ResearchTools {
         return refused;
     }
 
+    /** A budget (tool calls, passages, shown text) ran out: the model was told and the answer may be incomplete. */
+    public synchronized boolean stoppedAtLimit() {
+        return limitReached;
+    }
+
     private interface Body {
         String run();
     }
 
     /** A refused or failed request is a result the model reads, never an exception that ends the answer. */
     private synchronized String guarded(Body body) {
+        if (calls >= MAX_TOOL_CALLS) {
+            refused++;
+            limitReached = true;
+            return "Error: the budget of " + MAX_TOOL_CALLS + " tool calls is used up; write the answer from the passages"
+                    + " you have.";
+        }
         calls++;
         try {
             return body.run();
@@ -170,7 +196,7 @@ public final class ResearchTools {
         var result = retriever.retrieve(Texts.cut(query.strip(), MAX_QUERY_CHARS), resolution, settings, context);
         List<FoundPassage> found = result.passages().stream().filter(p -> only == null || p.book().id().equals(only))
                 .limit(PASSAGES_PER_CALL).toList();
-        return format(found, "No passage in the scope matches this query.");
+        return format(found, "No passage in the scope matches this query.", SEARCH_PASSAGE_CHARS);
     }
 
     private String outline(String args) {
@@ -243,28 +269,55 @@ public final class ResearchTools {
         int offset = node.has("offset") && node.get("offset").isNumber() ? Math.max(0, node.get("offset").asInt()) : 0;
         List<FoundPassage> found = retriever.readSpan(resolution, bookOfSection.get(handle), section.charStart(),
                 section.charEnd(), offset, READ_LIMIT);
-        return format(found, "This section has no (more) passages.");
+        return format(found, "This section has no (more) passages.", READ_PASSAGE_CHARS);
     }
 
-    private String format(List<FoundPassage> found, String none) {
+    /**
+     * The passages as the model sees them, each cut to {@code maxChars} of its own text. A passage that was labelled
+     * before is shown longer when this call shows more of it (a read after a search); the label keeps the longest
+     * text shown, which is what the claim check judges against.
+     */
+    private String format(List<FoundPassage> found, String none, int maxChars) {
         if (found.isEmpty()) {
             return none;
         }
         StringBuilder out = new StringBuilder();
         for (FoundPassage p : found) {
+            String core = CitationBuilder.coreText(p);
+            int want = Math.min(maxChars, core.length());
             String label = labelOfChunk.get(p.chunkId());
+            int shown = maxChars;
             if (label == null) {
                 if (labelled.size() >= MAX_PASSAGES) {
+                    limitReached = true;
                     out.append("(passage limit reached: no further passage can be cited)\n");
+                    break;
+                }
+                if (shownChars + want > SHOWN_BUDGET_CHARS) {
+                    limitReached = true;
+                    out.append("(reading budget reached: no further passage can be shown)\n");
                     break;
                 }
                 label = "P" + (labelled.size() + 1);
                 labelOfChunk.put(p.chunkId(), label);
-                labelled.add(new AnswerComposer.Labelled(label, p));
+                labelled.add(new AnswerComposer.Labelled(label, p, maxChars));
+                shownChars += want;
+            } else {
+                int index = Integer.parseInt(label.substring(1)) - 1;
+                AnswerComposer.Labelled current = labelled.get(index);
+                int before = Math.min(current.shownChars(), core.length());
+                if (want > before) {
+                    if (shownChars - before + want > SHOWN_BUDGET_CHARS) {
+                        limitReached = true;
+                        shown = current.shownChars(); // no more of it can be shown: it stays as it was
+                    } else {
+                        labelled.set(index, new AnswerComposer.Labelled(label, p, maxChars));
+                        shownChars += want - before;
+                    }
+                }
             }
             out.append('[').append(label).append("] ").append(AnswerComposer.header(p)).append('\n')
-                    .append(Texts.cut(CitationBuilder.coreText(p).replaceAll("\\s+", " ").strip(), TOOL_PASSAGE_CHARS))
-                    .append("\n\n");
+                    .append(Texts.cut(core, shown).replaceAll("\\s+", " ").strip()).append("\n\n");
         }
         return out.toString();
     }

@@ -28,6 +28,10 @@ final class SummaryRules {
     static final int MAX_SUMMARY_CHARS = 4_000;
     /** Chunks a summary names as its support at most. */
     static final int MAX_SUPPORTS = 12;
+    /** Calls one unit gets when the model gives no usable summary; after them the unit is a gap. */
+    static final int MAX_ATTEMPTS = 2;
+    /** Titles of gaps the result line of a run names. */
+    static final int GAP_TITLES_SHOWN = 5;
     /** Chunks one part of a chapter or book contributes to its support. */
     static final int SUPPORTS_PER_PART = 2;
 

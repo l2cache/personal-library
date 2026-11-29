@@ -137,18 +137,33 @@ class ClaimSupport {
         return Texts.cut(before.claim(), 400);
     }
 
+    /**
+     * The longest text any passage keeps so that the passages together stay within {@link #STATE_CHARS}: passages shorter
+     * than the cap are kept whole and the longest ones share what is left. No cut at all when everything fits.
+     */
+    static int cap(List<Map<String, Object>> passages) {
+        List<Integer> lengths = passages.stream().map(p -> Math.min(PASSAGE_CHARS, String.valueOf(p.get("text")).length()))
+                .sorted().toList();
+        int left = STATE_CHARS;
+        for (int i = 0; i < lengths.size(); i++) {
+            int fair = left / (lengths.size() - i);
+            if (lengths.get(i) > fair) {
+                return fair;
+            }
+            left -= lengths.get(i);
+        }
+        return PASSAGE_CHARS;
+    }
+
     /** How many passages the budget cuts shorter than the answer saw them. */
     private static int shortened(List<Map<String, Object>> passages) {
-        if (passages.isEmpty()) {
-            return 0;
-        }
-        int each = Math.min(PASSAGE_CHARS, STATE_CHARS / passages.size());
+        int each = cap(passages);
         return (int) passages.stream().filter(p -> String.valueOf(p.get("text")).length() > each).count();
     }
 
     /** The passages of the state, each cut so that together they stay within the state budget. */
     private static List<Map<String, Object>> budget(List<Map<String, Object>> passages) {
-        int each = Math.min(PASSAGE_CHARS, passages.isEmpty() ? PASSAGE_CHARS : STATE_CHARS / passages.size());
+        int each = cap(passages);
         List<Map<String, Object>> state = new ArrayList<>();
         for (Map<String, Object> p : passages) {
             String text = String.valueOf(p.get("text"));

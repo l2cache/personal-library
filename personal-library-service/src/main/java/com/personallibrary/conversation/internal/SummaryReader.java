@@ -35,14 +35,18 @@ public class SummaryReader {
     static final int SUMMARIES_TOTAL_CHARS = 30_000;
     /** Passages of a part without summary that are read to choose the sample from. */
     static final int SAMPLE_POOL = 300;
+    /** Passages added from parts the stage could not summarise, over all of them. */
+    static final int GAP_PASSAGES = 4;
 
     /**
      * @param target    what is summarised, in words
      * @param summaries the stored summaries as prompt items ({@code label}, {@code title}, {@code text})
      * @param sampled   no stored summary was usable: the passages are a sample of the part
+     * @param gaps      titles of parts inside the scope that have no summary because the model gave none; some of their
+     *                  passages are among {@code passages}
      */
     public record Reading(String target, List<FoundPassage> passages, List<Map<String, Object>> summaries,
-            boolean sampled) {
+            boolean sampled, List<String> gaps) {
     }
 
     private final SectionSummaries stored;
@@ -90,7 +94,33 @@ public class SummaryReader {
         if (sampled) {
             passages = evenly(retriever.readSpan(resolution, bookId, start, end, 0, SAMPLE_POOL), MAX_PASSAGES);
         }
-        return new Reading(target, passages, items(summaries), sampled);
+        List<SectionSummaries.Gap> gaps = stored.gaps(new BookId(bookId), start, end);
+        if (!sampled && !gaps.isEmpty()) {
+            passages = withGapPassages(resolution, bookId, passages, gaps);
+        }
+        return new Reading(target, passages, items(summaries), sampled,
+                gaps.stream().map(SectionSummaries.Gap::title).limit(10).toList());
+    }
+
+    /** A few passages from the first gaps, so that a part without summary is not missing from the answer. */
+    private List<FoundPassage> withGapPassages(ScopeResolution resolution, UUID bookId, List<FoundPassage> passages,
+            List<SectionSummaries.Gap> gaps) {
+        List<FoundPassage> all = new ArrayList<>(passages);
+        Set<UUID> seen = new LinkedHashSet<>();
+        passages.forEach(p -> seen.add(p.chunkId()));
+        int units = Math.min(gaps.size(), GAP_PASSAGES);
+        int each = Math.max(1, GAP_PASSAGES / units);
+        for (int i = 0; i < units; i++) {
+            SectionSummaries.Gap gap = gaps.get(i);
+            List<FoundPassage> inGap = evenly(retriever.readSpan(resolution, bookId, gap.charStart(), gap.charEnd(), 0,
+                    SAMPLE_POOL), each);
+            for (FoundPassage p : inGap) {
+                if (seen.add(p.chunkId())) {
+                    all.add(p);
+                }
+            }
+        }
+        return all;
     }
 
     private static String titleOf(ScopeResolution resolution, UUID bookId) {

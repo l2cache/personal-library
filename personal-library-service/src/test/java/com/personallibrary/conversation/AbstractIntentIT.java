@@ -114,6 +114,17 @@ abstract class AbstractIntentIT extends AbstractIntegrationTest {
                 text, "{" + String.join(",", supports.stream().map(UUID::toString).toList()) + "}");
     }
 
+    /** Records that the SUMMARIZE stage could not summarise a chapter, as it does after its attempts. */
+    void gap(int section) {
+        long[] range = buildersSeeded.sectionRanges().get(section);
+        jdbc.update("""
+                INSERT INTO summary_gap (book_id, section_id, level, title, heading_path, char_start, char_end,
+                                         text_generation, input_hash, attempts, reason)
+                VALUES (?, ?, 'LEAF', ?, ?, ?, ?, ?, 'test', 0, 'The model returned no usable summary')""",
+                builders, buildersSeeded.sectionIds().get(section), "Chapter " + (section + 1),
+                "Chapter " + (section + 1), range[0], range[1], buildersSeeded.generation());
+    }
+
     Asked ask(UUID conversation, String question, Intent intent, IntentInputs inputs, boolean auto) {
         List<AnswerEvent> events = new ArrayList<>();
         Message answer = answers.ask(new AnswerService.Ask(conversation, null, false, question, intent, null, inputs,

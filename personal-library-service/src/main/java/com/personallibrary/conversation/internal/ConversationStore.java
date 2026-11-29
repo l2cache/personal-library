@@ -38,6 +38,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class ConversationStore {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ConversationStore.class);
+    private final java.util.Set<UUID> damagedLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /**
      * A conversation in the list.
      *
@@ -292,17 +295,21 @@ public class ConversationStore {
                 Message.Status.valueOf(rs.getString(11)), rs.getString(12), rs.getString(13),
                 rs.getObject(14, UUID.class), rs.getTimestamp(15).toInstant(),
                 completed == null ? null : completed.toInstant(),
-                inputs(rs.getString(17)));
+                inputs(rs.getObject(1, UUID.class), rs.getString(17)));
     }
 
     /** The inputs of an intent as stored; unreadable JSON reads as none, so one damaged row never breaks a conversation. */
-    private IntentInputs inputs(String stored) {
+    private IntentInputs inputs(UUID messageId, String stored) {
         if (stored == null) {
             return null;
         }
         try {
             return json.readValue(stored, IntentInputs.class);
         } catch (RuntimeException e) {
+            if (damagedLogged.size() < 1000 && damagedLogged.add(messageId)) { // once per message, bounded
+                log.warn("The intent inputs of message {} cannot be read ({}); the message is shown without them",
+                        messageId, e.getClass().getSimpleName());
+            }
             return null;
         }
     }

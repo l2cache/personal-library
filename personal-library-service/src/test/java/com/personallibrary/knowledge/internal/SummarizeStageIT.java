@@ -25,6 +25,8 @@ class SummarizeStageIT extends AbstractClassifyIT {
     @Autowired
     SummaryStubs.Controls summaryControls;
     @Autowired
+    com.personallibrary.knowledge.SectionSummaries sectionSummaries;
+    @Autowired
     com.personallibrary.model.EmbeddingGateway embeddings;
     @Autowired
     EmbeddingSpaces spaces;
@@ -176,5 +178,74 @@ class SummarizeStageIT extends AbstractClassifyIT {
         assertThat(jdbc.queryForObject("SELECT count(DISTINCT model_batch_id) FROM llm_call WHERE book_id = ? AND "
                 + "purpose = 'SUMMARIZE_SECTION' AND mode = 'BATCH'", Integer.class, book))
                 .as("the leaves in one vendor batch, the chapter in the next").isEqualTo(2);
+    }
+
+    @Test
+    void aSectionThatCannotBeSummarisedIsAGapTheChapterAndBookAreWrittenAroundItAndARetryFillsOnlyTheGap()
+            throws Exception {
+        UUID book = upload("Summary Book " + System.nanoTime(), null);
+        RetrievalLibrary.Seeded seeded = seed(book, 1, "repositories");
+        summaryControls.emptyFor = "Roots";
+        start(book);
+
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(book, "SUMMARIZE")).as("a gap does not fail the stage").isEqualTo("DONE");
+        assertThat(summaries(book, "LEAF")).isEqualTo(2);
+        assertThat(summaries(book, "CHAPTER")).as("written around the gap").isEqualTo(1);
+        assertThat(summaries(book, "BOOK")).isEqualTo(1);
+        // the gap leaf was asked for twice (its attempts), the others once, plus the chapter
+        assertThat(summaryControls.sectionRequests.get()).isEqualTo(5);
+        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 sections could not be summarised")
+                .contains("\"Roots\"");
+        var gaps = sectionSummaries.gaps(new com.personallibrary.shared.BookId(book));
+        assertThat(gaps).singleElement().satisfies(g -> {
+            assertThat(g.title()).isEqualTo("Roots");
+            assertThat(g.sectionId()).isEqualTo(seeded.sectionIds().get(1));
+            assertThat(g.reason()).contains("no usable summary");
+        });
+        assertThat(jdbc.queryForObject("SELECT attempts FROM summary_gap WHERE book_id = ?", Integer.class, book))
+                .as("attempts start again in the next run").isZero();
+        // the chapter rests on the text of the gap as well as on the summary of the other leaf
+        List<UUID> rootChunks = new ArrayList<>();
+        for (int i = 0; i < seeded.chunkIds().size(); i++) {
+            if (seeded.chunkSections().get(i) == 1) {
+                rootChunks.add(seeded.chunkIds().get(i));
+            }
+        }
+        List<UUID> chapterSupports = jdbc.queryForObject("SELECT supporting_chunk_ids FROM section_summary WHERE "
+                + "book_id = ? AND level = 'CHAPTER'", (rs, n) -> List.of((UUID[]) rs.getArray(1).getArray()), book);
+        assertThat(chapterSupports).containsAnyElementsOf(rootChunks);
+
+        // the model works again: only the gap and what is above it are asked for
+        summaryControls.reset();
+        start(book);
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(book, "SUMMARIZE")).isEqualTo("DONE");
+        assertThat(summaryControls.sectionRequests.get()).as("the gap and the chapter above it").isEqualTo(2);
+        assertThat(summaryControls.bookRequests.get()).isEqualTo(1);
+        assertThat(summaries(book, "LEAF")).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM summary_gap WHERE book_id = ?", Integer.class, book)).isZero();
+        assertThat(stageSummary(book, "SUMMARIZE")).doesNotContain("could not be summarised");
+    }
+
+    @Test
+    void aGapInBatchModeIsRecordedAfterTheAttemptsOfTheRoundsAndTheStageStillFinishes() throws Exception {
+        UUID book = upload("Summary Book " + System.nanoTime(), "BATCH");
+        seed(book, 1, "repositories");
+        summaryControls.emptyFor = "Roots";
+        start(book);
+
+        for (int i = 0; i < 10 && !"DONE".equals(stageStatus(book, "SUMMARIZE")); i++) {
+            turn();
+        }
+
+        assertThat(stageStatus(book, "SUMMARIZE")).isEqualTo("DONE");
+        assertThat(summaries(book, "LEAF")).isEqualTo(2);
+        assertThat(summaries(book, "CHAPTER")).isEqualTo(1);
+        assertThat(summaries(book, "BOOK")).isEqualTo(1);
+        assertThat(stageSummary(book, "SUMMARIZE")).contains("1 of 4 sections could not be summarised");
+        assertThat(calls(book, "SUMMARIZE_SECTION", "ONLINE")).as("no online call for batchable work").isZero();
     }
 }

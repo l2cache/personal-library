@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  * The offline answers of the two summary prompts, so tests and the e2e stack run without a key. A section summary is
  * "Summary of <title>: <the first words of its first passage>" that rests on the first passage ("C1") or, for a chapter,
  * on its first summary ("S1"); the book summary names its title and the number of chapters. A test counts the requests
- * and switches the vendor off through {@link Controls}.
+ * and switches the vendor off or makes one section's answer empty through {@link Controls}.
  */
 @Configuration
 class SummaryStubs {
@@ -26,8 +26,11 @@ class SummaryStubs {
         final AtomicInteger sectionRequests = new AtomicInteger();
         final AtomicInteger bookRequests = new AtomicInteger();
         volatile boolean fail;
+        /** A section with this title gets an answer without a summary (a model that gives no usable summary). */
+        volatile String emptyFor;
 
         void reset() {
+            emptyFor = null;
             sectionRequests.set(0);
             bookRequests.set(0);
             fail = false;
@@ -54,6 +57,9 @@ class SummaryStubs {
                     throw ModelException.unavailable("The stub vendor is switched off");
                 }
                 Map<String, Object> v = request.variables();
+                if (v.get("sectionTitle").equals(controls.emptyFor)) {
+                    return json.writeValueAsString(Map.of("summary", " ", "supports", List.of()));
+                }
                 String lead = firstWords(first(v.get("chunks"), "text"), 12);
                 if (lead.isEmpty()) {
                     lead = firstWords(first(v.get("parts"), "summary"), 12);

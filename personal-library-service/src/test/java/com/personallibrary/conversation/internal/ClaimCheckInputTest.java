@@ -161,4 +161,51 @@ class ClaimCheckInputTest {
                 .isEmpty();
         assertThat(labelsOf.get("This can be shortened to Config().apply(block).")).containsExactly("P4");
     }
+
+    @Test
+    void aSentenceWhoseNeighbourIsSupportedButWhichIsNotItselfIsFlaggedAndTheNeighbourIsNotEvidence() {
+        ParsedAnswer answer = CitationMarkerParser.parse(
+                "A nested lambda gets its own receiver [P1]. The same call then fails to compile [P2].", LABELS, false);
+        List<Map<String, Object>>[] seen = new List[1];
+        ClaimSupport support = new ClaimSupport(request -> {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> sentences = (List<Map<String, Object>>) request.variables().get("sentences");
+            seen[0] = sentences;
+            Map<String, DecisionAnswer> answers = new LinkedHashMap<>();
+            for (Map<String, Object> sentence : sentences) {
+                boolean supported = !String.valueOf(sentence.get("text")).startsWith("The same call");
+                answers.put("substantive#" + sentence.get("key"), new DecisionAnswer.YesNo(0.9, true));
+                answers.put("supported#" + sentence.get("key"), new DecisionAnswer.YesNo(supported ? 0.9 : 0.1, supported));
+            }
+            return new DecisionOutcome(null, List.of(), null, "stub", 1, null, TokenUsage.NONE, 0, answers, Map.of());
+        });
+
+        ClaimSupport.Result result = support.check(answer, List.of(passage("P1", "A nested lambda gets its own receiver."),
+                passage("P2", "Marking receivers is explained here.")),
+                new CallContext(null, "answer.support-check", null, null, null, null));
+
+        assertThat(result.flagged()).singleElement().satisfies(f -> assertThat(f.sentence()).startsWith("The same call"));
+        Map<String, Object> judged = seen[0].get(1);
+        assertThat(judged.get("cited")).isEqualTo("P2");
+        // the neighbour is context: given as text, while the labels the sentence is judged by stay its own
+        assertThat((String) judged.get("context")).startsWith("A nested lambda gets its own receiver");
+    }
+
+    @Test
+    void ellipsisBoundaries() {
+        assertThat(claims("Use f(a, ..., z) here. Next one.")).containsExactly("Use f(a, ..., z) here.", "Next one.");
+        // a capital letter, a digit or a marker after an ellipsis starts a new sentence
+        assertThat(claims("It trails off... Then it ends. And 2... 3 follows [P1]."))
+                .containsExactly("It trails off...", "Then it ends.", "And 2...", "3 follows.");
+        assertThat(claims("The text stops… [P1]. Done.")).hasSize(2);
+        // an ellipsis at the end of a line ends the sentence
+        assertThat(claims("It stops...\nNext line.")).containsExactly("It stops...", "Next line.");
+        // the limit of the rule: a second claim that starts lower-case after an ellipsis stays in the same sentence
+        assertThat(claims("The first claim is made... and the second claim follows.")).hasSize(1);
+    }
+
+    private static List<String> claims(String text) {
+        return CitationMarkerParser.parse(text, LABELS, false).sentences().stream()
+                .map(ParsedAnswer.AnswerSentence::claim).toList();
+    }
 }

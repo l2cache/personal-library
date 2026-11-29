@@ -37,6 +37,20 @@ describe('the intent of an answer', () => {
     expect(screen.getByTestId('intent-routed')).toHaveTextContent('Chosen from your question (92%).')
   })
 
+  it('says that a research stopped at its limit, also in a stored answer, and says nothing when it did not', () => {
+    const research = (stoppedAtLimit: boolean) =>
+      answerOf({
+        intent: 'RESEARCH',
+        intentSource: 'USER',
+        snapshot: { ...base, research: { toolCalls: 24, refused: 3, stoppedAtLimit, callBudget: 24 } } as never,
+      })
+    const { unmount } = renderWithProviders(<AnswerCard view={research(true)} />)
+    expect(screen.getByTestId('research-limit')).toHaveTextContent('Research stopped at its limit (24 of 24 tool calls, 3 refused)')
+    unmount()
+    renderWithProviders(<AnswerCard view={research(false)} />)
+    expect(screen.queryByTestId('research-limit')).toBeNull()
+  })
+
   it('says when the choice was not sure enough and the question was answered directly', () => {
     renderWithProviders(
       <AnswerCard

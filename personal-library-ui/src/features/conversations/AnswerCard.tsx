@@ -34,6 +34,8 @@ export interface AnswerView {
   intentSource: string | null
   intentInputs: IntentInputs | null
   routing: Routing | null
+  /** What a research answer did with its tools (from the snapshot). */
+  research: MessageSnapshot['research'] | null
 }
 
 export function viewOfMessage({ message, citations, passages }: MessageView): AnswerView {
@@ -52,11 +54,12 @@ export function viewOfMessage({ message, citations, passages }: MessageView): An
     intentSource: message.intentSource ?? message.snapshot?.intentSource ?? null,
     intentInputs: message.intentInputs ?? message.snapshot?.intentInputs ?? null,
     routing: message.snapshot?.routing ?? null,
+    research: message.snapshot?.research ?? null,
   }
 }
 
 export function viewOfStream(answer: StreamedAnswer): AnswerView {
-  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null }
+  return { ...answer, content: answer.text, snapshot: null, intent: null, intentSource: null, intentInputs: null, routing: null, research: null }
 }
 
 export function QuestionBubble({
@@ -178,6 +181,13 @@ function IntentLine({ view }: { view: AnswerView }) {
               ? `Chosen from your question: ${intentLabel(routing.chosen)}${percent} was not certain enough, so it was answered directly.`
               : 'The kind of request could not be chosen, so the question was answered directly.'
             : `Chosen from your question${percent}.`}
+        </Text>
+      )}
+      {view.research?.stoppedAtLimit && (
+        <Text size="xs" c="orange" data-testid="research-limit">
+          Research stopped at its limit ({view.research.toolCalls} of {view.research.callBudget} tool calls
+          {view.research.refused > 0 ? `, ${view.research.refused} refused` : ''}); the answer may rest on less than was
+          available.
         </Text>
       )}
       {view.intentInputs?.problem && (

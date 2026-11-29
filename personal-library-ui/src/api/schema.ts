@@ -2322,6 +2322,7 @@ export interface components {
             intentSource?: string | null;
             intentInputs?: components["schemas"]["IntentInputs"];
             routing?: components["schemas"]["Routing"];
+            research?: components["schemas"]["Research"];
         };
         MessageView: {
             message: components["schemas"]["Message"];
@@ -2341,6 +2342,15 @@ export interface components {
                 [key: string]: unknown;
             };
             willAnswer?: string | null;
+        };
+        Research: {
+            /** Format: int32 */
+            toolCalls: number;
+            /** Format: int32 */
+            refused: number;
+            stoppedAtLimit: boolean;
+            /** Format: int32 */
+            callBudget: number;
         };
         Routing: {
             options: ("ANSWER" | "EXPLAIN" | "SUMMARIZE" | "TRANSLATE_EXPLAIN" | "APPLY" | "RESEARCH")[];

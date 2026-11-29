@@ -302,7 +302,7 @@ public class AnswerService {
         MessageSnapshot snapshot = new MessageSnapshot(MessageSnapshot.CURRENT_VERSION, intent, settings.grounding(),
                 MessageSnapshot.ScopeSnapshot.of(resolution), model.snapshot(), retrieval.effective(),
                 composer.promptVersions(effective, settings, condensing), null, null,
-                settings.withRelevanceFilterWrittenOut(), regeneratedFrom, intentSource, resolvedInputs, null);
+                settings.withRelevanceFilterWrittenOut(), regeneratedFrom, intentSource, resolvedInputs, null, null);
         if (existingQuestion == null) {
             store.insertMessage(questionId, conversation.id(), parent, Message.Role.USER, intent, intentSource,
                     resolvedInputs, question, Message.Status.COMPLETE, null, trace);
@@ -521,6 +521,7 @@ public class AnswerService {
                 extra.put("target", reading.target());
                 extra.put("summaries", reading.summaries());
                 extra.put("sampled", reading.sampled());
+                extra.put("gaps", reading.gaps().stream().map(t -> Map.of("title", t)).toList());
             } else if (!resolution.usable()) {
                 emit(new AnswerEvent.Status("RETRIEVING"));
                 report = report.scopeUnusable();
@@ -605,7 +606,8 @@ public class AnswerService {
             MessageSnapshot.SearchQuery search = new MessageSnapshot.SearchQuery(question, question,
                     MessageSnapshot.SearchQuery.Source.TYPED, tools.calls() + " tool calls, " + tools.refused()
                             + " refused", null);
-            snapshot = snapshot.withSearch(search);
+            snapshot = snapshot.withSearch(search).withResearch(new MessageSnapshot.Research(tools.calls(),
+                    tools.refused(), tools.stoppedAtLimit(), ResearchTools.MAX_TOOL_CALLS));
             emit(new AnswerEvent.Passages(passages.stream().map(p -> PassageView.of(p.label(), p.passage())).toList(),
                     report, search));
             if (passages.isEmpty() && mode == GroundingMode.STRICT_LIBRARY) {

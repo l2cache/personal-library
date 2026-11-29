@@ -38,8 +38,21 @@ public class AnswerComposer {
     static final int TITLE_CHARS = 80;
     private static final String SEPARATOR = " › ";
 
-    /** A passage with the label the answer cites it by. */
-    public record Labelled(String label, FoundPassage passage) {
+    /**
+     * A passage with the label the answer cites it by.
+     *
+     * @param shownChars how much of the passage's own text the model was shown: at most this many characters. The claim
+     *                   check judges a claim against exactly that text, so it never sees more than the model read.
+     */
+    public record Labelled(String label, FoundPassage passage, int shownChars) {
+        public Labelled(String label, FoundPassage passage) {
+            this(label, passage, PASSAGE_PROMPT_CHARS);
+        }
+
+        /** The text of the passage the model was shown. */
+        String shownText() {
+            return Texts.cut(CitationBuilder.coreText(passage), shownChars);
+        }
     }
 
     /** The outcome of the claim check. */
@@ -150,12 +163,11 @@ public class AnswerComposer {
             GroundingMode mode, boolean weakEvidence) {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Labelled p : passages) {
-            String text = CitationBuilder.coreText(p.passage());
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("label", p.label());
             item.put("title", p.passage().book().title());
             item.put("header", header(p.passage()));
-            item.put("text", Texts.cut(text, PASSAGE_PROMPT_CHARS));
+            item.put("text", p.shownText());
             items.add(item);
         }
         Map<String, Object> variables = new LinkedHashMap<>();

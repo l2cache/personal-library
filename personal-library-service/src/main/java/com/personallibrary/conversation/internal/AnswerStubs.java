@@ -80,6 +80,7 @@ class AnswerStubs {
     /**
      * {@code answer/research}: the stub plays the model with tools: it reads the outline of the books, searches for the
      * question, reads the first section of the outline and answers with the first two passages the tools returned. {@code
+     * RESEARCHLOOP} in the question makes it ask for the outline more often than the call budget allows. {@code
      * RESEARCHOUT} in the question also asks for a book and a section that are not in the scope; the tools refuse them,
      * and the answer says how many of the three refused calls it saw.
      */
@@ -100,6 +101,11 @@ class AnswerStubs {
                     return "No tools were offered.";
                 }
                 String outline = tools.get("get_outline").handler().apply("{}");
+                if (question.contains("RESEARCHLOOP")) {
+                    for (int i = 0; i < ResearchTools.MAX_TOOL_CALLS + 6; i++) { // more calls than the budget allows
+                        tools.get("get_outline").handler().apply("{}");
+                    }
+                }
                 String refused = "";
                 if (question.contains("RESEARCHOUT")) {
                     refused = tools.get("search_passages").handler().apply("{\"query\":\"x\",\"book\":\"B999\"}") + "\n"

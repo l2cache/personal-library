@@ -30,13 +30,14 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *               null in answers stored before intents were chosen
  * @param intentInputs what the intent was given besides the question (the problem, the language used)
  * @param routing how the intent was chosen, when it was; null when the owner chose it
+ * @param research what a {@code RESEARCH} answer did with its tools; null for every other intent
  */
 public record MessageSnapshot(int version, Intent intent, GroundingMode grounding, ScopeSnapshot scope,
         ModelSnapshot model, RetrievalSettings retrieval, Map<String, Integer> promptVersions,
         @Schema(nullable = true) SearchQuery search, @Schema(nullable = true) AnswerSnapshot answer,
         @Schema(nullable = true) ConversationSettings settings, @Schema(nullable = true) UUID regeneratedFrom,
         @Schema(nullable = true) String intentSource, @Schema(nullable = true) IntentInputs intentInputs,
-        @Schema(nullable = true) Routing routing) {
+        @Schema(nullable = true) Routing routing, @Schema(nullable = true) Research research) {
 
     public static final int CURRENT_VERSION = 1;
 
@@ -46,19 +47,24 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
 
     public MessageSnapshot withAnswer(AnswerSnapshot answer) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
-                settings, regeneratedFrom, intentSource, intentInputs, routing);
+                settings, regeneratedFrom, intentSource, intentInputs, routing, research);
     }
 
     public MessageSnapshot withSearch(SearchQuery search) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
-                settings, regeneratedFrom, intentSource, intentInputs, routing);
+                settings, regeneratedFrom, intentSource, intentInputs, routing, research);
+    }
+
+    public MessageSnapshot withResearch(Research research) {
+        return new MessageSnapshot(version, intent, grounding, scope, model, retrieval, promptVersions, search, answer,
+                settings, regeneratedFrom, intentSource, intentInputs, routing, research);
     }
 
     /** The snapshot of an answer whose intent was chosen from the question: the intent, its model and prompts follow. */
     public MessageSnapshot withIntent(Intent intent, String intentSource, ModelSnapshot model,
             Map<String, Integer> promptVersions, IntentInputs intentInputs, Routing routing) {
         return new MessageSnapshot(version, intent, grounding, scope, model, retrieval,
-                promptVersions, search, answer, settings, regeneratedFrom, intentSource, intentInputs, routing);
+                promptVersions, search, answer, settings, regeneratedFrom, intentSource, intentInputs, routing, research);
     }
 
     /**
@@ -79,6 +85,18 @@ public record MessageSnapshot(int version, Intent intent, GroundingMode groundin
         public Routing {
             options = List.copyOf(options);
         }
+    }
+
+    /**
+     * What a research answer did with its tools.
+     *
+     * @param toolCalls      calls that were handled, those refused as malformed or out of scope included
+     * @param refused        calls that were refused (outside the scope, malformed, or beyond the call budget)
+     * @param stoppedAtLimit a budget ran out (the tool calls, the passages that can be labelled or the text that can be
+     *                       shown): the answer may rest on less than the model would have read
+     * @param callBudget     the tool-call budget of one answer
+     */
+    public record Research(int toolCalls, int refused, boolean stoppedAtLimit, int callBudget) {
     }
 
     /**

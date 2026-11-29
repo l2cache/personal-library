@@ -104,6 +104,8 @@ Frozen when the question is asked; later changes of the conversation never alter
 - `regeneratedFrom`: the answer this one was made again from; null for an answer to a question as first asked.
 - `intentSource` (`USER` or `ROUTED`), `intentInputs` (the problem, the language used) and `routing` (how Auto chose the intent:
   options, choice, probability, accepted, call id) for the intent *this answer* was made with ([intents.md](intents.md)).
+- `research` (research answers only): tool calls, refused calls, the call budget and whether the answer stopped at a limit
+  ([intents.md](intents.md#research)).
 
 Capabilities are those of the requested catalog model, so "unsupported temperature recorded as ignored" holds under the
 stub profile as well (where the call itself is answered by the stub).

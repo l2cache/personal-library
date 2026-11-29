@@ -166,16 +166,30 @@ wording were not among them and are unchanged.
    most of the flags that remained after repair. `ClaimSupport.PASSAGE_CHARS` is now the same constant, and the state budget
    (`STATE_CHARS`, 90,000 characters, about 30,000 tokens) holds ten passages whole. When more passages than the budget holds
    are given, each is cut to its share and `report.support.reason` says how many were shortened, so a flag that may come from
-   the cut is not presented as a finding about the book.
+   the cut is not presented as a finding about the book. The cut is shared out (`ClaimSupport.cap`): passages shorter than
+   the cap stay whole and the longest ones share what is left, so nothing is cut while everything fits.
+
+**The check judges a claim against exactly the text the answering model was shown for that label.** The text of a passage in
+the variables of the answer is `AnswerComposer.Labelled.shownText()` (the passage's own text cut to `shownChars`), and the check
+is given those variables. For every intent but research `shownChars` is `PASSAGE_PROMPT_CHARS`. The research tools show a
+searched passage short (`ResearchTools.SEARCH_PASSAGE_CHARS`, 1,500) and a read passage up to `READ_PASSAGE_CHARS`; the label
+keeps the longest text that was shown, so a passage that was only found by a search is checked against its short form, and a
+claim that only the unread rest of it supports is flagged ([intents.md](intents.md#research)).
 3. **An ellipsis ended a sentence.** `Sentences.split` took "..." or "…" followed by a space as a sentence end, so a quoted
    phrase such as "builder { ... } returns" became two fragments, each judged alone. An ellipsis followed by a character that
-   is not a capital, a digit or a marker no longer ends the sentence; one followed by a capital still does.
+   is not a capital, a digit or a marker no longer ends the sentence; one followed by a capital, a digit, a marker, a quote or
+   a dash, or at the end of a line, still does. The limit of the rule: a second claim that starts with a lower-case letter
+   after an ellipsis ("The first claim is made... and the second claim follows.") stays in the same sentence and is judged as
+   one (`ClaimCheckInputTest.ellipsisBoundaries` holds the cases).
 4. **A sentence that refers to the one before it** ("The same call ...", "This is why ...") was judged alone. The decision
    (`answer/claim-support` version 3) now also receives the previous sentence of the same paragraph or list item as context; it
-   states that the context is not cited for the sentence and does not support it.
+   states that the context is not cited for the sentence and does not support it: it is never evidence. The prompt carries
+   that instruction and nothing else enforces it; the test only holds the shape (the neighbour is given as `context`, the
+   sentence is judged with its own labels, and a decision of "not supported" for it is flagged although the neighbour is
+   supported). Whether the model honours the instruction is measured on real answers.
 
 Tests: `ClaimCheckInputTest` (the real first draft of an answer from the call log is `fixtures/claim-check/builder-dsl-first-draft.md`;
-the passages are generated), `StrictModeRepairIT`, `NonClaimsTest`. After a deploy the figure to read is the share of
+the passages are generated), `ResearchToolLoopIT`, `StrictModeRepairIT`, `NonClaimsTest`. After a deploy the figure to read is the share of
 answers whose `report.support.flagged` is non-zero on the first check (`report.support.repaired` true) and the flags left after
 repair (`message.unsupported_claims`), per answer, over the next dozen questions; `report.support.reason` names the shortened
 passages when there are any.

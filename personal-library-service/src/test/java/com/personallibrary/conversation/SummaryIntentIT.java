@@ -9,18 +9,27 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.personallibrary.conversation.ConversationFixture.Asked;
+import com.personallibrary.conversation.internal.SummaryReader;
+import com.personallibrary.retrieval.ScopeResolver;
 import com.personallibrary.retrieval.SourceScope;
 import com.personallibrary.shared.ApiException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /** The summary of a chapter cites the passages of that chapter and no other; a part without a stored summary is sampled. */
 class SummaryIntentIT extends AbstractIntentIT {
 
+    @Autowired
+    SummaryReader reader;
+    @Autowired
+    ScopeResolver scopes;
+
     @BeforeEach
     void summaries() {
         jdbc.update("DELETE FROM section_summary WHERE book_id = ?", builders);
+        jdbc.update("DELETE FROM summary_gap WHERE book_id = ?", builders);
     }
 
     @Test
@@ -77,5 +86,34 @@ class SummaryIntentIT extends AbstractIntentIT {
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo("INTENT_SCOPE_UNSUPPORTED"));
         assertThat(store.messages(conversation.id())).isEmpty();
+    }
+
+    @Test
+    void aChapterThatIsAGapIsReadFromASampleAndTheReadingNamesIt() {
+        gap(2);
+
+        var reading = reader.read(scopes.resolve(chapter(2)));
+        Asked asked = ask(conversation(chapter(2)).id(), "Summarise this chapter", Intent.SUMMARIZE, null, false);
+
+        assertThat(reading.sampled()).isTrue();
+        assertThat(reading.gaps()).containsExactly("Chapter 3");
+        assertThat(reading.passages()).isNotEmpty().allSatisfy(p -> assertThat(chunksOf(2)).contains(p.chunkId()));
+        assertThat(asked.answer().status()).isEqualTo(Message.Status.COMPLETE);
+        assertThat(asked.done().citations()).isNotEmpty()
+                .allSatisfy(c -> assertThat(chunksOf(2)).contains(c.chunkId()));
+    }
+
+    @Test
+    void aWholeBookWithAGapReadsSomePassagesOfTheGapBesideTheSummariesOfTheRest() {
+        summarise(0, "Roots.", chunksOf(0));
+        summarise(1, "Repositories.", chunksOf(1));
+        gap(2);
+
+        var reading = reader.read(scopes.resolve(new SourceScope.OneBook(builders)));
+
+        assertThat(reading.sampled()).isFalse();
+        assertThat(reading.gaps()).containsExactly("Chapter 3");
+        assertThat(reading.passages().stream().map(p -> p.chunkId()).toList()).containsAnyElementsOf(chunksOf(2));
+        assertThat(reading.passages().stream().map(p -> p.chunkId()).toList()).containsAnyElementsOf(chunksOf(0));
     }
 }

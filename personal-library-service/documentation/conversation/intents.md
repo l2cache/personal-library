@@ -27,7 +27,7 @@ check, citations, events) is that of [answering-and-grounding.md](answering-and-
 | `SUMMARIZE` | the summaries and supporting chunks of the selected book or section | none | scope: one book or one section (`INTENT_SCOPE_UNSUPPORTED` otherwise) |
 | `TRANSLATE_EXPLAIN` | search | `language` | the language of the settings when the question names none, else the language of the question |
 | `APPLY` | search for the question and the problem | `problem` (required, at most 4,000 characters) | the books' statements and the application are kept apart in the prompt |
-| `RESEARCH` | what the model's tool calls return | none | up to `AnswerService.RESEARCH_ROUNDS` (8) rounds; needs a usable scope |
+| `RESEARCH` | what the model's tool calls return | none | up to `AnswerService.RESEARCH_ROUNDS` (8) rounds and 24 tool calls; needs a usable scope |
 
 All of them are answered under the grounding mode of the question; in strict mode the claim check and the repair pass run
 on the text with the passages that were labelled, exactly as for `ANSWER`.
@@ -39,8 +39,10 @@ on the text with the passages that were labelled, exactly as for `ANSWER`.
 book's own first) and reads them through `PassageRetriever.readChunks`, which returns only chunks inside the resolved scope:
 a summary of one chapter can cite that chapter only, whatever chunk ids a stored row names. The summaries themselves are
 given to the model for orientation and are not citable. A part with no stored summary (a book without enough text, a stage
-that has not run yet) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 12
-given) and the prompt says that it is a sample. No search, no relevance filter.
+that has not run yet, a section the stage could not summarise) is read from a sample of its passages spread evenly over it (`readSpan`, at most 300 passages read, 12
+given) and the prompt says that it is a sample. No search, no relevance filter. Parts inside the scope that the stage could not summarise
+(`SectionSummaries.gaps`) add up to four passages of their own to the reading and are named to the prompt (`gaps`), which tells the
+model that they are a sample.
 
 ### TRANSLATE_EXPLAIN
 
@@ -64,11 +66,20 @@ Handles (`B1`, `S1`) are assigned by the tools of this answer only. The scope is
 retriever: a book handle that is not one of the consulted books, a section handle no outline of this answer showed, a
 section outside a section scope, malformed arguments and a missing query give a result that starts `Error:` (the model reads
 it; the answer goes on), and no passage outside the scope is ever returned. Every passage a tool returns is labelled
-(`P1`, `P2`, ... in the order first returned; the same chunk keeps its label), stored in `message_passage`, and citable. At
-most 60 passages are labelled, six per search and eight per read, 1,500 characters each in the tool result. The tool search
-runs without the relevance filter (the model judges what it reads). The text arrives as one `delta` (a model with tools is
-not streamed); the status phases are `ROUTING` (Auto only), `RESEARCHING`, `GENERATING`, then the usual ones. The
-snapshot's search line records how many tool calls were made and how many were refused.
+(`P1`, `P2`, ... in the order first returned; the same chunk keeps its label), stored in `message_passage`, and citable.
+
+Bounds (`ResearchTools`): 24 tool calls per answer whatever the rounds (the call after the last gets an `Error:` result),
+40 labelled passages, six passages per search and four per read, and 90,000 characters of passage text over all results
+(`SHOWN_BUDGET_CHARS`, what the claim check holds without cutting). A search shows each passage up to 1,500 characters, a read
+up to 6,000; a passage shown short and read later keeps its label and is shown longer. The claim check judges against the text
+shown ([answering-and-grounding.md](answering-and-grounding.md)). The tool search runs without the relevance filter (the model
+judges what it reads). The text arrives as one `delta` (a model with tools is not streamed); the status phases are `ROUTING`
+(Auto only), `RESEARCHING`, `GENERATING`, then the usual ones.
+
+The snapshot's `research` (`MessageSnapshot.Research`) records the tool calls, the refused ones, the call budget and
+`stoppedAtLimit`: true when the call budget, the passage limit or the shown-text budget ran out, so the answer may rest on less
+than was available; the UI says so, also after reopening. The vendor's own limit of rounds (`RESEARCH_ROUNDS`, 8) is not
+visible to the tools and is not recorded.
 
 ## Routing (intent Auto)
 
@@ -126,7 +137,7 @@ which is what *Edit and ask again* needs.
 chooses by words of the question: "summar" (`SUMMARIZE`), "translate", "apply" or "my problem", "research" or "investigate",
 otherwise `ANSWER`; `ROUTELOW` gives a confidence below the threshold and `ROUTEFAIL` makes the decision refuse. The research
 stub reads the outline of the first book, searches for the question and reads its first section; `RESEARCHOUT` makes it also
-ask for a book and a section outside the scope.
+ask for a book and a section outside the scope, `RESEARCHLOOP` asks for the outline more often than the call budget allows.
 
 ## How to add an intent
 
