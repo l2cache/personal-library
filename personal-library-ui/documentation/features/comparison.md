@@ -23,8 +23,10 @@ confirmed, and the evidence of each author on its own. Behavior of the service: 
 - Disagreements: a table with the point and each side's text and chips. When none was confirmed the view says so, and says
   when the check was not available. Without a claim check (library-first and general grounding) a note says that a
   disagreement rests on the check of the two statements alone.
-- "Proposed disagreements that were not confirmed" and "Statements left out" are folded lists, each entry with its reason and, when the service gives one, the detail (what the model wrote as author, which labels are no passage)
-  in words (the check found the statements agreeing, alternative or unrelated, was not sure, could not be made, or a side
+- "Proposed disagreements that were not confirmed" and "Statements left out" are folded lists, each entry with its
+  reason and, when the service gives one, the detail (what the model wrote as author, which labels are no passage). The
+  reasons are in words (a statement repeating another of the same author is left out as a duplicate; for a disagreement:
+  the check found the statements agreeing, alternative or unrelated, was not sure, could not be made, or a side
   is not supported by its passage).
 - An item the claim check doubted carries the badge "not supported by the passage".
 - Coverage notes name authors that were not compared (limit) and authors without passages.

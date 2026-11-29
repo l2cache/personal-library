@@ -32,7 +32,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       the model attributed the claim to the first, and nothing says the second holds it;</li>
  *   <li>an item without text or for an author that is not in the comparison is dropped ({@code INVALID}); a category holds
  *       at most {@value #MAX_ITEMS_FIRST} items of one author (fewer on a second try), the rest is dropped
- *       ({@code OVER_LIMIT}); a text that repeats another item of the same author and category is ignored;</li>
+ *       ({@code OVER_LIMIT}); a text that repeats another item of the same author and category is dropped
+ *       ({@code DUPLICATE});</li>
  *   <li>a proposed disagreement must name two items by their ids, of two different authors; others are counted as
  *       malformed, and those beyond {@value #MAX_PROPOSALS} are counted as over the limit.</li>
  * </ul>
@@ -153,6 +154,8 @@ final class CompareResultValidator {
                         continue;
                     }
                     if (!seenText.computeIfAbsent(key + category, k -> new HashSet<>()).add(sameText(text))) {
+                        dropped.add(new ComparedDroppedItem(key, category, text, written, ItemDropReason.DUPLICATE,
+                                "it repeats another statement of the same author in the same category"));
                         continue;
                     }
                     List<ComparedItem> list = items.get(key).get(category);

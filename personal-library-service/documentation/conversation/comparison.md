@@ -77,8 +77,9 @@ Decisions and their limits:
 4. Rule checks (`CompareResultValidator`), no model: a label of another author is removed from the item; an item left with
    no label of its own is dropped (`NO_OWN_CITATION`), never moved to the author whose passage it cites; an item without text is
    `EMPTY_TEXT` and one for an author that is none of the comparison is `UNKNOWN_AUTHOR`, whose `detail` says what the
-   model wrote (`NO_OWN_CITATION` says which labels are no passage of the question); at most 5 items per author and category (`OVER_LIMIT`); a proposal must name two existing
-   items of two different authors (otherwise counted in `checks.disagreementsMalformed`), at most 6 proposals are kept.
+   model wrote (`NO_OWN_CITATION` says which labels are no passage of the question); at most 5 items per author and
+   category (`OVER_LIMIT`); a text that repeats another item of the same author and category is dropped (`DUPLICATE`); a
+   proposal must name two existing items of two different authors (otherwise counted in `checks.disagreementsMalformed`), at most 6 proposals are kept.
 5. Strict mode only: every item is checked against its own passages with the `supported` question of
    `answer/claim-support` (`ClaimSupport.checkItems`); an item without a label is doubted without a question. Flagged
    items go to one repair pass (`answer/repair-comparison`) that may reword an item with its own labels or remove it

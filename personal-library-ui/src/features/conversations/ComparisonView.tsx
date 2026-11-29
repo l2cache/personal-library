@@ -350,4 +350,5 @@ const DROP_TEXT: Record<Comparison['droppedItems'][number]['reason'], string> = 
   INVALID: 'named no author of this comparison or had no text',
   OVER_LIMIT: 'beyond the number of statements one author keeps in a category',
   REMOVED_BY_REPAIR: 'removed because the passages do not support it',
+  DUPLICATE: 'repeats another statement of the same author',
 }

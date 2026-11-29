@@ -178,7 +178,9 @@ public record Comparison(int version, ComparisonOutcome outcome, @Schema(nullabl
         /** More items than one category of one author may hold. */
         OVER_LIMIT,
         /** The repair pass removed it because the passages do not support it. */
-        REMOVED_BY_REPAIR
+        REMOVED_BY_REPAIR,
+        /** The text repeats another item of the same author and category. */
+        DUPLICATE
     }
 
     /**

@@ -76,6 +76,22 @@ class CompareResultValidatorTest {
     }
 
     @Test
+    void aTextThatRepeatsAnotherOfTheSameAuthorIsDroppedAndListed() {
+        var v = validate(result(item("x", "Claim one.", "P1") + "," + item("z", "claim  one", "P2"),
+                item("y", "Claim one.", "P3"), ""));
+
+        assertThat(v.items().get("A1").get(ItemCategory.POSITION)).singleElement();
+        assertThat(v.items().get("A2").get(ItemCategory.POSITION)).singleElement();
+        assertThat(v.dropped()).singleElement().satisfies(d -> {
+            assertThat(d.reason()).isEqualTo(Comparison.ItemDropReason.DUPLICATE);
+            assertThat(d.author()).isEqualTo("A1");
+            assertThat(d.labels()).containsExactly("P2");
+            assertThat(d.detail()).isNotBlank();
+            assertThat(d.structural()).isFalse();
+        });
+    }
+
+    @Test
     void anUnknownAuthorAndAnEmptyTextAreInvalidAndAnItemBeyondTheLimitIsListed() {
         String many = String.join(",", java.util.stream.IntStream.rangeClosed(1, 7)
                 .mapToObj(i -> item("m" + i, "Position number " + i + ".", "P1")).toList());
