@@ -72,6 +72,8 @@ export type MessageView = components['schemas']['MessageView']
 export type Message = components['schemas']['Message']
 export type MessageSnapshot = components['schemas']['MessageSnapshot']
 export type AskBody = components['schemas']['AskBody']
+export type RegenerateBody = components['schemas']['RegenerateBody']
+export type ConversationOrder = 'RECENT' | 'CREATED' | 'TITLE'
 export type Intent = NonNullable<AskBody['intent']>
 export type Citation = components['schemas']['Citation']
 export type CitationGap = Citation['gaps'][number]
@@ -450,7 +452,17 @@ export const api = {
     sendEmpty<Collection>('DELETE', `/api/collections/${id}/books/${bookId}`),
   /** The manual collections that hold the book. */
   bookCollections: (bookId: string) => getJson<{ items: CollectionRef[] }>(`/api/books/${bookId}/collections`),
-  conversations: () => getJson<{ items: ConversationListItem[] }>('/api/conversations'),
+  /** The conversations; `q` keeps those with the text in the title or in any question or answer of any branch. */
+  conversations: (filter: { q?: string; order?: ConversationOrder } = {}) => {
+    const params = new URLSearchParams()
+    if (filter.q?.trim()) params.set('q', filter.q.trim())
+    if (filter.order && filter.order !== 'RECENT') params.set('order', filter.order)
+    const query = params.toString()
+    return getJson<{ items: ConversationListItem[] }>(`/api/conversations${query ? `?${query}` : ''}`)
+  },
+  /** Shows another path of the tree: the active leaf becomes the leaf the path through the message ends in. */
+  selectPath: (id: string, messageId: string) =>
+    sendJson<Conversation>('PUT', `/api/conversations/${id}/active-leaf`, { messageId }),
   conversation: (id: string) => getJson<ConversationDetail>(`/api/conversations/${id}`),
   /** One citation, with the rectangles of its passage (computed by the service on the first read when it has none). */
   citation: (id: string) => getJson<Citation>(`/api/citations/${id}`),

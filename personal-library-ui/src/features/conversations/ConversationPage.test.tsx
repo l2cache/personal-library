@@ -327,7 +327,7 @@ describe('ConversationPage: the composer and the conversation settings', () => {
     await screen.findAllByTestId('answer')
 
     await user.click(screen.getByTestId('composer-settings-toggle'))
-    await user.click(screen.getByRole('radio', { name: /Library first/ }))
+    await user.click(await screen.findByRole('radio', { name: /Library first/ }))
     await user.type(screen.getByTestId('composer-text'), 'Next?')
     await user.click(screen.getByTestId('composer-send'))
 
@@ -351,7 +351,7 @@ describe('ConversationPage: the composer and the conversation settings', () => {
     await screen.findAllByTestId('answer')
 
     await user.click(screen.getByTestId('composer-settings-toggle'))
-    await user.click(screen.getByRole('radio', { name: /General/ }))
+    await user.click(await screen.findByRole('radio', { name: /General/ }))
     await user.type(screen.getByTestId('composer-text'), 'Keep this question')
     await user.click(screen.getByTestId('composer-send'))
 

@@ -1,4 +1,4 @@
-import { ApiProblem, problemFrom, type AskBody } from '../../api/client'
+import { ApiProblem, problemFrom, type AskBody, type RegenerateBody } from '../../api/client'
 import { createSseParser, type SseFrame } from './sse'
 
 /**
@@ -7,17 +7,39 @@ import { createSseParser, type SseFrame } from './sse'
  * arrives. Aborting `signal` stops reading and closes the connection, which cancels the answer on the service; the
  * promise then rejects with the abort error. A network failure is an `ApiProblem` with code `NETWORK_ERROR`.
  */
-export async function askStream(
+export function askStream(
   conversationId: string,
   body: AskBody,
   onFrame: (frame: SseFrame) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  return postStream(`/api/conversations/${conversationId}/messages`, body, onFrame, signal)
+}
+
+/** Makes another answer to the question of an answer (`POST /api/messages/{id}/regenerate`); the stream is the same. */
+export function regenerateStream(
+  answerId: string,
+  body: RegenerateBody,
+  onFrame: (frame: SseFrame) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return postStream(`/api/messages/${answerId}/regenerate`, body, onFrame, signal)
+}
+
+async function postStream(
+  url: string,
+  body: AskBody | RegenerateBody,
+  onFrame: (frame: SseFrame) => void,
+  signal?: AbortSignal,
+): Promise<void> {
   let response: Response
   try {
-    response = await fetch(`/api/conversations/${conversationId}/messages`, {
+    response = await fetch(url, {
       method: 'POST',
-      headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify(body),
       signal,
     })

@@ -31,6 +31,7 @@ repository `CLAUDE.md`.
 | [retrieval/scopes.md](retrieval/scopes.md) | Source scopes (five kinds), their JSON, question-time resolution, exclusion reasons, `POST /api/scopes/resolve` |
 | [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
 | [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
+| [conversation/history.md](conversation/history.md) | Reopening a conversation, the active path, branches, regenerating an answer, the one-answer-at-a-time rule, the conversation list (search, order), titles |
 | [conversation/answering-and-grounding.md](conversation/answering-and-grounding.md) | Asking a question: flow, grounding modes, relevance filter, strict-mode claim check and repair, SSE events, stub answers |
 | [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, supporting span, excerpt policy, reader link, highlight rectangles and their backfill, relocation through the anchor, durability |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |

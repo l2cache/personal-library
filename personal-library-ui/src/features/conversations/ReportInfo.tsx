@@ -2,6 +2,7 @@ import { Alert, Badge, Button, Collapse, Group, List, Stack, Text } from '@manti
 import { useState } from 'react'
 import type { AnswerReport, MessageSnapshot, SearchQuery } from '../../api/client'
 import { EXCLUSION_LABEL } from '../search/scope'
+import { retrievalLine } from './settingsDiff'
 
 type Note = AnswerReport['notes'][number]
 
@@ -55,8 +56,8 @@ export function ReportAlerts({ report }: { report: AnswerReport | null | undefin
       )}
       {report.weakEvidence && (
         <Alert color="yellow" p="xs" data-testid="report-weak-evidence">
-          The passages found were kept only to give the answer something to work with; the relevance check judged none of
-          them to bear on the question.
+          The passages found were kept only to give the answer something to work with; the relevance check judged none
+          of them to bear on the question.
         </Alert>
       )}
       {report.support?.status === 'UNAVAILABLE' && (
@@ -69,7 +70,8 @@ export function ReportAlerts({ report }: { report: AnswerReport | null | undefin
       )}
       {report.support?.status === 'PARTIAL' && (
         <Alert color="yellow" p="xs" title="Claim check incomplete" data-testid="report-support-partial">
-          {report.support.unchecked} sentence{report.support.unchecked === 1 ? ' was' : 's were'} not checked
+          {report.support.unchecked} sentence
+          {report.support.unchecked === 1 ? ' was' : 's were'} not checked
           {report.support.reason ? `: ${report.support.reason}` : '.'}
         </Alert>
       )}
@@ -124,6 +126,9 @@ export function ReportDetails({
                   .
                 </Text>
               )}
+              <Text size="sm" data-testid="report-retrieval">
+                <b>Retrieval:</b> {retrievalLine(snapshot.retrieval)}
+              </Text>
               <Text size="sm">
                 <b>Books consulted:</b> {snapshot.scope.bookCount}
                 {snapshot.scope.section ? ' (one chapter or section)' : ''}
@@ -151,13 +156,15 @@ export function ReportDetails({
           )}
           {report && (
             <Text size="sm" data-testid="report-passages">
-              {report.passageCount} passage{report.passageCount === 1 ? '' : 's'} used
+              {report.passageCount} passage
+              {report.passageCount === 1 ? '' : 's'} used
               {report.droppedPassages > 0 ? `, ${report.droppedPassages} dropped as not relevant` : ''}.
             </Text>
           )}
           {report?.relevance && report.relevance.requested && !report.relevance.applied && (
             <Text size="sm" c="orange.8" data-testid="report-relevance-unavailable">
-              Relevance unavailable{report.relevance.reason ? `: ${report.relevance.reason}` : ''}.
+              Relevance unavailable
+              {report.relevance.reason ? `: ${report.relevance.reason}` : ''}.
             </Text>
           )}
           {report?.support && report.support.status !== 'UNAVAILABLE' && (
@@ -174,8 +181,8 @@ export function ReportDetails({
           )}
           {report && report.unsourced.length > 0 && (
             <Text size="sm" data-testid="report-unsourced">
-              {report.unsourced.length} sentence{report.unsourced.length === 1 ? '' : 's'} state something without
-              naming a source.
+              {report.unsourced.length} sentence
+              {report.unsourced.length === 1 ? '' : 's'} state something without naming a source.
             </Text>
           )}
           {snapshot?.search && snapshot.search.source !== 'TYPED' && (

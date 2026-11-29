@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pathToLeaf } from './messagePath'
+import { branchPosition, pathToLeaf, siblingsOf } from './messagePath'
 
 const m = (id: string, parentId: string | null) => ({ message: { id, parentId } })
 
@@ -24,5 +24,23 @@ describe('pathToLeaf', () => {
   it('stops at a missing parent and does not loop on a cycle', () => {
     expect(pathToLeaf([m('a1', 'gone')], 'a1').map((x) => x.message.id)).toEqual(['a1'])
     expect(pathToLeaf([m('a', 'b'), m('b', 'a')], 'a').map((x) => x.message.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('siblingsOf and branchPosition', () => {
+  const node = (id: string, parentId: string | null) => ({ message: { id, parentId } })
+  const tree = [node('q1', null), node('a1', 'q1'), node('a1b', 'q1'), node('q2', 'a1'), node('q3', 'a1'), node('r1', null)]
+
+  it('lists the messages that share a parent, in the order of the list, itself included', () => {
+    expect(siblingsOf(tree, 'q3').map((m) => m.message.id)).toEqual(['q2', 'q3'])
+    expect(siblingsOf(tree, 'a1').map((m) => m.message.id)).toEqual(['a1', 'a1b'])
+    expect(siblingsOf(tree, 'q1').map((m) => m.message.id)).toEqual(['q1', 'r1'])
+    expect(siblingsOf(tree, 'nope')).toEqual([])
+  })
+
+  it('says where a message stands among them', () => {
+    expect(branchPosition(tree, 'q3')).toMatchObject({ index: 1, count: 2 })
+    expect(branchPosition(tree, 'q2')).toMatchObject({ index: 0, count: 2 })
+    expect(branchPosition(tree, 'a1b')).toMatchObject({ index: 1, count: 2 })
   })
 })

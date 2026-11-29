@@ -22,17 +22,19 @@ three grounding modes, the claim check with its repair pass, and the events. `An
 
 ## Flow of one question
 
-1. `AnswerService.start` (request thread, before any stream): the question is stripped (`QUESTION_EMPTY`,
+1. `AnswerService.start` (request thread, before any stream; `regenerate` does the same for another answer to a stored
+   question, see [history.md](history.md)): the question is stripped (`QUESTION_EMPTY`,
    `QUESTION_TOO_LONG` over 20,000 characters). One transaction locks the conversation row and then reads everything the
    question depends on: a conversation that is still answering is refused (`ANSWER_IN_PROGRESS`, 409), the parent is the
-   given `parentId` or the conversation's active leaf as it is now (`PARENT_NOT_FOUND`), the settings are the
+   given `parentId` (an answer: `PARENT_NOT_FOUND`, `PARENT_INVALID`), `atRoot` or the conversation's active leaf as it is now, the settings are the
    conversation's merged with the question's override and normalised, the model selection is applied, the scope is
    resolved **now**, and the question and an empty `STREAMING` answer are stored with the snapshot. Anything that is
    refused is refused here, so an HTTP client gets an ordinary error and no stream. Settings that cannot be read are
    `CONVERSATION_SETTINGS_CORRUPT` (500); the override of a question is stored in that answer's snapshot only and never
    changes the conversation.
 2. `Pending.run` (worker thread): event `message`.
-3. Search query: the first question of a path is searched as typed and costs no call. A follow-up (the path has earlier
+3. Search query: the first question of a path, and any question when `retrieval.rewriteQuery` is false, is searched as
+   typed and costs no call. A follow-up (the path has earlier
    complete messages) gets `status CONDENSING` and one generation call, `answer/condense-question`, from the earlier
    turns and the question, which returns a query that stands on its own. The call has no model selection of the
    conversation (it uses the prompt file's model), is logged against the answer and its trace, and its output is cleaned
@@ -145,6 +147,19 @@ as support, and to say what they establish and where the evidence ends.
    was made, and a reason. Status: `CHECKED`, `PARTIAL` (some sentences could not be checked: more than the limit, or no
    usable verdict), `UNAVAILABLE`, `SKIPPED` (nothing to check: no sources).
 
+### Why the first check used to flag about a third of the sentences
+
+Read from the call log (`answer/claim-support` requests and answers of three real answers, first checks): 18 of 52 checked
+sentences were flagged, 16 as `UNCITED` and 2 as `UNSUPPORTED`. Of the 16 uncited sentences 14 stood in a bullet or paragraph
+whose other sentence carried the marker: the model wrote one label at the end of a run of sentences ("A. B. C [P4]"), the
+marker belongs to C only, and A and B were correctly seen as uncited. The other two were a remark on how the question was read
+(now caught by `NonClaims`) and a sentence of the model's own that connects two passages (rightly flagged). The two
+`UNSUPPORTED` ones were a claim that is not in the passage (probability 0.12) and a synthesis of two passages (0.63 against
+the 0.65 threshold); the thresholds and the decision wording were not the cause and are unchanged. After the repair pass, which
+puts a label after every sentence, nothing of the group kind remained. The fix is at the source: the strict grounding file,
+`answer/answer` and `answer/explain` (version 3) state that a label covers only the sentence it follows. A genuinely
+unsupported or uncited claim is still flagged.
+
 ## Events (`POST /api/conversations/{id}/messages`, `text/event-stream`)
 
 Each event is `event: <name>` and a JSON `data:` line; the payloads are the `AnswerEvent` records named here:
@@ -186,6 +201,7 @@ establish no answer. Words in the question switch behaviour for tests:
 | `REPAIRFAIL` | the repair call fails |
 | `RECHECKFAIL` | the repaired answer holds a sentence whose check fails |
 | `CONDENSEFAIL` | the condense call fails |
+| `TITLEFAIL` | the title call fails (the title stays the one cut from the question) |
 
 The stub for `answer/condense-question` returns the owner's last earlier question followed by the new question. The stub
 decision of `answer/claim-support` treats a sentence of at least four words as substantive and one containing
@@ -203,6 +219,9 @@ decision of `answer/claim-support` treats a sentence of at least four words as s
 - The prompt files declare their variables; a variable added to `answer/answer` must be added to `explain.md`, `repair.md`
   and `AnswerComposer.variables` / `repairVariables` together, or the call fails with `PROMPT_VARIABLES_MISMATCH`.
 - Grounding files are prompt files (the contract test runs them) that are never called on their own.
+- Citing is per sentence: a marker covers only the sentence it directly follows. A marker at the end of a bullet or paragraph
+  leaves the sentences before it uncited, and the claim check flags them `UNCITED`. The strict grounding file, `answer/answer`
+  and `answer/explain` say so, and the repair prompt is the safety net.
 - The generation sees the question as typed and the history (at most the last six complete messages, answers without
   markers, each cut at a character boundary); only the search uses the condensed query.
 - The relevance decision is memoised per question and passage text: two tests that ask the same question see one call.

@@ -15,6 +15,7 @@ test("a citation link marks the passage again after the stack was recreated with
   const title = unique("Durable Link Book");
   const bookId = await uploadIndexedBook(page, title);
   const { citationId, readerPath } = await askAboutBook(page, title);
+  const conversationUrl = page.url();
   await page.goto(readerPath);
   await expect(page.getByTestId("pdf-page")).toHaveAttribute("data-rendered", "true");
   await expect(page.getByTestId("highlight-rect").first()).toBeVisible();
@@ -42,4 +43,12 @@ test("a citation link marks the passage again after the stack was recreated with
   await expect(page.getByTestId("pdf-page")).toHaveAttribute("data-rendered", "true", { timeout: 60_000 });
   await expect(page.getByTestId("highlight-rect")).toHaveCount(marked);
   await expect(page.getByTestId("reader-highlight-marked")).toContainText("Marked on PDF");
+
+  // the conversation itself is reopened from PostgreSQL: its question, its answer, and the same link on the chip
+  await page.goto(conversationUrl);
+  await expect(page.getByTestId("question")).toHaveText("Some words of running text on a page");
+  const answer = page.getByTestId("answer").first();
+  await expect(answer).toHaveAttribute("data-state", "complete");
+  await answer.getByTestId("citation-chip").first().click();
+  await expect(page.getByTestId("citation-open")).toHaveAttribute("href", readerPath);
 });

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -75,5 +75,65 @@ describe('ConversationsPage', () => {
     } finally {
       window.confirm = confirm
     }
+  })
+  it('searches by text and order: the query goes to the service, and the matching message is shown', async () => {
+    const seen: string[] = []
+    server.use(
+      http.get('/api/conversations', ({ request }) => {
+        const url = new URL(request.url)
+        seen.push(url.search)
+        const q = url.searchParams.get('q')
+        return HttpResponse.json({
+          items: q
+            ? [item({ id: 'c9', title: 'Repositories', snippet: '…a repository loads whole aggregates…', lastQuestion: 'Newest' })]
+            : [item({ lastQuestion: 'How does an aggregate guard its boundary?' })],
+        })
+      }),
+    )
+    const user = userEvent.setup()
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    expect(await screen.findByTestId('conversation-last-question')).toHaveTextContent('How does an aggregate')
+    await user.type(screen.getByTestId('conversation-search'), 'repository')
+    expect(await screen.findByTestId('conversation-snippet')).toHaveTextContent('a repository loads whole aggregates')
+    await user.click(screen.getByTestId('conversation-order'))
+    await user.click(await screen.findByRole('option', { name: 'Title, A to Z' }))
+
+    await waitFor(() => expect(seen.at(-1)).toBe('?q=repository&order=TITLE'))
+    expect(seen[0]).toBe('')
+  })
+
+  it('says when a search finds nothing', async () => {
+    server.use(
+      http.get('/api/conversations', ({ request }) =>
+        HttpResponse.json({ items: new URL(request.url).searchParams.get('q') ? [] : [item({})] }),
+      ),
+    )
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    await userEvent.setup().type(await screen.findByTestId('conversation-search'), 'zzz')
+
+    expect(await screen.findByTestId('conversations-empty')).toHaveTextContent('No conversation has that text.')
+  })
+
+  it('renames a conversation from the list', async () => {
+    const renamed: unknown[] = []
+    server.use(
+      http.get('/api/conversations', () => HttpResponse.json({ items: [item({})] })),
+      http.patch('/api/conversations/c1', async ({ request }) => {
+        renamed.push(await request.json())
+        return HttpResponse.json({ id: 'c1' })
+      }),
+    )
+    const user = userEvent.setup()
+    renderRoutes({ '/conversations': <ConversationsPage /> }, '/conversations')
+
+    await user.click(await screen.findByTestId('rename-conversation'))
+    const input = screen.getByTestId('rename-input')
+    await user.clear(input)
+    await user.type(input, 'Boundaries of aggregates')
+    await user.click(screen.getByTestId('rename-save'))
+
+    await waitFor(() => expect(renamed).toEqual([{ title: 'Boundaries of aggregates' }]))
   })
 })

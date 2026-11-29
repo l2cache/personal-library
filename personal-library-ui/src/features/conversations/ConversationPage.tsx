@@ -1,12 +1,15 @@
-import { Alert, Button, Center, Group, Loader, Stack, Text, Title } from '@mantine/core'
+import { ActionIcon, Alert, Button, Center, Group, Loader, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ApiProblem, api, type ConversationDetail, type ConversationSettings } from '../../api/client'
+import { ApiProblem, api, type ConversationDetail, type ConversationSettings, type MessageView } from '../../api/client'
 import { scopeFromParams } from '../search/scope'
 import { useGenerationModels } from '../settings/useModels'
 import { AnswerCard, QuestionBubble, viewOfMessage, viewOfStream } from './AnswerCard'
-import { askStream } from './askStream'
+import { askStream, regenerateStream } from './askStream'
+import { BranchSwitcher } from './BranchSwitcher'
+import { CompareAnswers } from './CompareAnswers'
+import { RegenerateDialog } from './RegenerateDialog'
 import { Composer } from './Composer'
 import {
   capabilitiesOf,
@@ -15,7 +18,7 @@ import {
   settingsChanges,
   type ComposerState,
 } from './composerSettings'
-import { pathToLeaf } from './messagePath'
+import { branchPosition, pathToLeaf } from './messagePath'
 import {
   breakAnswer,
   cancelAnswer,
@@ -30,13 +33,39 @@ import {
   useConversation,
   useConversationDefaults,
   useDeleteConversation,
+  useRenameConversation,
+  useSelectPath,
 } from './useConversations'
 
 interface Live {
-  question: string
+  /** The question being asked; null while an answer is made again (the question is on the path already). */
+  question: string | null
   intent: ComposerState['intent']
   answer: StreamedAnswer
+  /**
+   * While this answer is written the path is shown only up to this message (inclusive): the answer is another version of
+   * what follows it, or a branch after it. Null: before the first message. Undefined: the whole path.
+   */
+  after?: string | null
 }
+
+/** What the next question is asked after, when it is not the end of the shown path: a branch. */
+interface Branch {
+  /** The answer the question follows; null: it is another first question. */
+  parentId: string | null
+  /** What the banner says. */
+  label: string
+}
+
+/** What `send` does: ask a question (after the shown path or after a branch point) or make an answer again. */
+type SendRequest =
+  | { kind: 'ask'; branch: Branch | null }
+  | {
+      kind: 'regenerate'
+      answerId: string
+      questionId: string
+      settings: ConversationSettings
+    }
 
 /**
  * `/conversations/:conversationId` (and `/conversations/new`): the path of messages from the first question to the
@@ -55,6 +84,11 @@ export function ConversationPage() {
   const [problem, setProblem] = useState<string | null>(null)
   /** A question that was refused goes back to the text field. */
   const [restore, setRestore] = useState<{ id: number; text: string } | null>(null)
+  /** The next question starts a branch after this answer (or at the root). */
+  const [branch, setBranch] = useState<Branch | null>(null)
+  /** The answer whose regeneration dialog is open. */
+  const [regenerating, setRegenerating] = useState<MessageView | null>(null)
+  const selectPath = useSelectPath(conversationId)
   /** The conversation this page created for its first question: the composer stays as it is when the address changes to it. */
   const [adopted, setAdopted] = useState<string | null>(null)
   const models = useGenerationModels()
@@ -78,15 +112,34 @@ export function ConversationPage() {
   )
   const busy = live?.answer.state === 'streaming'
 
-  async function send(text: string, state: ComposerState, settings: ConversationSettings) {
+  /** The path as it is shown: while an answer is written after an earlier message, what follows that message is hidden. */
+  const shown = useMemo(() => {
+    if (!live || live.after === undefined) return path
+    if (live.after === null) return []
+    const at = path.findIndex((e) => e.message.id === live.after)
+    return at < 0 ? path : path.slice(0, at + 1)
+  }, [path, live])
+
+  async function send(
+    text: string,
+    state: ComposerState,
+    settings: ConversationSettings,
+    request: SendRequest = { kind: 'ask', branch },
+  ) {
     setProblem(null)
     const controller = new AbortController()
     abort.current = controller
     let answer = startedAnswer()
-    setLive({ question: text, intent: state.intent, answer })
+    const regenerate = request.kind === 'regenerate'
+    const after =
+      request.kind === 'regenerate' ? request.questionId : request.branch ? request.branch.parentId : undefined
+    const question = regenerate ? null : text
+    setLive({ question, intent: state.intent, answer, after })
     let target = isNew ? created.current : conversationId
     try {
-      if (!target) {
+      if (regenerate) {
+        // the conversation's own settings do not change: the new answer carries its own
+      } else if (!target) {
         target = (await api.createConversation({ settings })).id
         created.current = target
         createdSettings.current = settings
@@ -98,20 +151,28 @@ export function ConversationPage() {
         for (const change of changes) await api.updateConversation(target, { settings: change })
         if (changes.length > 0) {
           if (isNew) createdSettings.current = settings
-          else await queryClient.invalidateQueries({ queryKey: conversationKey(target) })
+          else
+            await queryClient.invalidateQueries({
+              queryKey: conversationKey(target),
+            })
         }
       }
-      await askStream(
-        target,
-        { text, intent: state.intent },
-        (frame) => {
-          const event = decodeFrame(frame)
-          if (!event) return
-          answer = reduceAnswer(answer, event)
-          setLive({ question: text, intent: state.intent, answer })
-        },
-        controller.signal,
-      )
+      const onFrame = (frame: Parameters<typeof decodeFrame>[0]) => {
+        const event = decodeFrame(frame)
+        if (!event) return
+        answer = reduceAnswer(answer, event)
+        setLive({ question, intent: state.intent, answer, after })
+      }
+      if (request.kind === 'regenerate') {
+        await regenerateStream(request.answerId, { settings: request.settings }, onFrame, controller.signal)
+      } else {
+        const where = request.branch
+          ? request.branch.parentId
+            ? { parentId: request.branch.parentId }
+            : { atRoot: true }
+          : {}
+        await askStream(target as string, { text, intent: state.intent, ...where }, onFrame, controller.signal)
+      }
       answer = breakAnswer(answer, 'The answer stream ended before the answer was complete.')
     } catch (error) {
       if (controller.signal.aborted) {
@@ -124,7 +185,7 @@ export function ConversationPage() {
             ? 'The conversation is still answering the previous question.'
             : `${error.code}: ${error.message}`,
         )
-        setRestore((previous) => ({ id: (previous?.id ?? 0) + 1, text }))
+        if (!regenerate) setRestore((previous) => ({ id: (previous?.id ?? 0) + 1, text }))
         return
       } else {
         answer = breakAnswer(answer, error instanceof Error ? error.message : 'The answer broke off.')
@@ -132,12 +193,17 @@ export function ConversationPage() {
     } finally {
       if (abort.current === controller) abort.current = null
     }
-    setLive({ question: text, intent: state.intent, answer })
+    setLive({ question, intent: state.intent, answer, after })
+    if (request.kind === 'ask' && request.branch) setBranch(null)
     if (target) {
       await queryClient.invalidateQueries({ queryKey: conversationsKey })
       try {
         // the stored conversation is in the cache before the address changes to it, so nothing flashes or reloads
-        await queryClient.fetchQuery({ queryKey: conversationKey(target), queryFn: () => api.conversation(target), staleTime: 0 })
+        await queryClient.fetchQuery({
+          queryKey: conversationKey(target),
+          queryFn: () => api.conversation(target),
+          staleTime: 0,
+        })
       } catch {
         // the page shows what the service says when it loads the conversation
       }
@@ -182,7 +248,11 @@ export function ConversationPage() {
               variant="light"
               loading={remove.isPending}
               data-testid="conversation-delete"
-              onClick={() => remove.mutate(conversationId, { onSuccess: () => void navigate('/conversations') })}
+              onClick={() =>
+                remove.mutate(conversationId, {
+                  onSuccess: () => void navigate('/conversations'),
+                })
+              }
             >
               Delete this conversation
             </Button>
@@ -197,8 +267,12 @@ export function ConversationPage() {
 
   return (
     <Stack p="md" maw={900} data-testid="conversation-page">
-      <Group justify="space-between">
-        <Title order={2}>{isNew ? 'New conversation' : (detail.data?.conversation.title ?? 'Conversation')}</Title>
+      <Group justify="space-between" wrap="nowrap">
+        {isNew ? (
+          <Title order={2}>New conversation</Title>
+        ) : (
+          <TitleBar id={conversationId} title={detail.data?.conversation.title ?? null} />
+        )}
         <Button component={Link} to="/conversations" variant="subtle" size="xs">
           All conversations
         </Button>
@@ -206,16 +280,62 @@ export function ConversationPage() {
 
       {isNew && !live && (
         <Text c="dimmed" size="sm">
-          Ask a question about your books. Choose the books and how strictly the answer must rest on them under Settings.
+          Ask a question about your books. Choose the books and how strictly the answer must rest on them under
+          Settings.
         </Text>
       )}
-      <Messages detail={detail.data} path={path} live={live} />
+      <Messages
+        detail={detail.data}
+        path={shown}
+        live={live}
+        busy={!!busy}
+        onSelect={(id) => selectPath.mutate(id)}
+        onRegenerate={(view) => setRegenerating(view)}
+        onBranch={(view) =>
+          setBranch({
+            parentId: view.message.id,
+            label: 'a new question after this answer (a branch)',
+          })
+        }
+        onEdit={(view) => {
+          setBranch({
+            parentId: view.message.parentId ?? null,
+            label: view.message.parentId
+              ? 'another question in place of this one (a branch)'
+              : 'another first question',
+          })
+          setRestore((previous) => ({
+            id: (previous?.id ?? 0) + 1,
+            text: view.message.content,
+          }))
+        }}
+      />
+      {regenerating && (
+        <RegenerateDialog
+          key={regenerating.message.id}
+          opened
+          snapshot={regenerating.message.snapshot}
+          onClose={() => setRegenerating(null)}
+          onRegenerate={(settings) => {
+            const answerId = regenerating.message.id
+            const questionId = regenerating.message.parentId ?? ''
+            const state = composer ?? initialComposer()
+            void send('', state, {}, { kind: 'regenerate', answerId, questionId, settings })
+          }}
+        />
+      )}
       {problem && (
         <Alert color="red" data-testid="ask-problem" withCloseButton onClose={() => setProblem(null)}>
           {problem}
         </Alert>
       )}
       <div ref={bottom} />
+      {branch && (
+        <Alert color="blue" data-testid="branch-banner" withCloseButton onClose={() => setBranch(null)}>
+          Your next question is {branch.label}. The conversation keeps the other branch; switch between them with the
+          arrows.
+        </Alert>
+      )}
       {composer && (
         <Composer
           key={isNew || conversationId === adopted ? 'draft' : conversationId}
@@ -231,15 +351,84 @@ export function ConversationPage() {
   )
 }
 
+function TitleBar({ id, title }: { id: string; title: string | null }) {
+  const rename = useRenameConversation()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  if (editing) {
+    return (
+      <form
+        style={{ flex: 1 }}
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (draft.trim()) rename.mutate({ id, title: draft.trim() }, { onSuccess: () => setEditing(false) })
+        }}
+      >
+        <Group gap="xs" wrap="nowrap">
+          <TextInput
+            aria-label="Conversation title"
+            value={draft}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            maxLength={200}
+            autoFocus
+            style={{ flex: 1 }}
+            data-testid="title-input"
+          />
+          <Button type="submit" size="xs" loading={rename.isPending} disabled={!draft.trim()} data-testid="title-save">
+            Save
+          </Button>
+          <Button size="xs" variant="subtle" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </Group>
+        {rename.isError && (
+          <Text c="red" size="xs">
+            The title could not be saved.
+          </Text>
+        )}
+      </form>
+    )
+  }
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Title order={2} data-testid="conversation-title">
+        {title ?? 'Conversation'}
+      </Title>
+      <ActionIcon
+        variant="subtle"
+        aria-label="Rename the conversation"
+        onClick={() => {
+          setDraft(title ?? '')
+          setEditing(true)
+        }}
+        data-testid="title-edit"
+      >
+        ✎
+      </ActionIcon>
+    </Group>
+  )
+}
+
 function Messages({
   detail,
   path,
   live,
+  busy,
+  onSelect,
+  onRegenerate,
+  onBranch,
+  onEdit,
 }: {
   detail: ConversationDetail | undefined
   path: ConversationDetail['messages']
   live: Live | null
+  busy: boolean
+  onSelect: (messageId: string) => void
+  onRegenerate: (answer: MessageView) => void
+  onBranch: (answer: MessageView) => void
+  onEdit: (question: MessageView) => void
 }) {
+  const all = detail?.messages ?? []
   return (
     <Stack gap="md" data-testid="messages">
       {detail && path.length === 0 && !live && (
@@ -247,16 +436,59 @@ function Messages({
           No questions yet.
         </Text>
       )}
-      {path.map((entry) =>
-        entry.message.role === 'USER' ? (
-          <QuestionBubble key={entry.message.id} text={entry.message.content} intent={entry.message.intent} />
+      {path.map((entry) => {
+        const { index, count, siblings } = branchPosition(all, entry.message.id)
+        const pick = (i: number) => {
+          const sibling = siblings[i]
+          if (sibling) onSelect(sibling.message.id)
+        }
+        return entry.message.role === 'USER' ? (
+          <Stack key={entry.message.id} gap={2} align="flex-end" data-testid="question-block">
+            <QuestionBubble text={entry.message.content} intent={entry.message.intent} />
+            <Group gap="xs">
+              <BranchSwitcher index={index} count={count} onSelect={pick} disabled={busy} label="questions" />
+              <Button
+                variant="subtle"
+                size="compact-xs"
+                disabled={busy}
+                onClick={() => onEdit(entry)}
+                data-testid="edit-question"
+              >
+                Edit and ask again
+              </Button>
+            </Group>
+          </Stack>
         ) : (
-          <AnswerCard key={entry.message.id} view={viewOfMessage(entry)} />
-        ),
-      )}
+          <Stack key={entry.message.id} gap={4} data-testid="answer-block">
+            <AnswerCard view={viewOfMessage(entry)} />
+            <Group gap="xs">
+              <BranchSwitcher index={index} count={count} onSelect={pick} disabled={busy} label="answers" />
+              <Button
+                variant="subtle"
+                size="compact-xs"
+                disabled={busy}
+                onClick={() => onRegenerate(entry)}
+                data-testid="regenerate"
+              >
+                Regenerate…
+              </Button>
+              <Button
+                variant="subtle"
+                size="compact-xs"
+                disabled={busy}
+                onClick={() => onBranch(entry)}
+                data-testid="branch-from-here"
+              >
+                Branch from here
+              </Button>
+            </Group>
+            {count > 1 && <CompareAnswers current={entry} versions={siblings} />}
+          </Stack>
+        )
+      })}
       {live && (
         <>
-          <QuestionBubble text={live.question} intent={live.intent} />
+          {live.question !== null && <QuestionBubble text={live.question} intent={live.intent} />}
           <AnswerCard view={viewOfStream(live.answer)} />
         </>
       )}

@@ -9,8 +9,10 @@ Code: `src/features/conversations/`. The service side is described in the servic
 ## Code locations
 
 - `routes.tsx` - the feature (routes and the sidebar entry).
-- `ConversationsPage.tsx` - the list, most recent first as the service orders it: title, number of questions,
-  grounding, scope kind, last activity, delete (with confirmation) and "New conversation".
+- `ConversationsPage.tsx` - the list: a search box (debounced; the service searches titles and the questions and answers of
+  every branch and returns a snippet of the first match), an order (last used, newest, title), per row the title (the way
+  to reopen it), the newest question or the matching snippet, number of questions, grounding, scope kind, last activity,
+  rename (inline), delete (with confirmation) and "New conversation".
 - `ConversationPage.tsx` - the view and the asking logic (see below). `AnswerCard.tsx` - question bubble and answer card
   (`AnswerView` is what a card shows, built from a stored message or from a streamed answer). `ReportInfo.tsx` - what the
   answer report and the settings snapshot say.
@@ -18,7 +20,10 @@ Code: `src/features/conversations/`. The service side is described in the servic
   `settingsChanges` turns the difference between the conversation's settings and the composer into requests.
 - `useConversations.ts` - the queries (`useConversation`, `useConversationDefaults`) and the delete mutation.
 - `ExcerptPolicyControl.tsx`, `bookPageSection.tsx` - "Excerpts in citations" on the book page (see [citations.md](citations.md)).
-- `messagePath.ts` - `pathToLeaf`, the path of messages from the first question to a leaf.
+- `messagePath.ts` - `pathToLeaf`, the path of messages from the first question to a leaf; `siblingsOf` and
+  `branchPosition`, the other versions of a message (same parent).
+- `BranchSwitcher.tsx` ("2 / 3" with arrows), `RegenerateDialog.tsx` (and `regenerateSettings`, what it sends),
+  `CompareAnswers.tsx` (two versions side by side), `settingsDiff.ts` (`retrievalLine`, `settingsDiff`).
 - `sse.ts` - `createSseParser` / `parseSse`; `StreamedAnswer.ts` - `decodeFrame` and the reducer `reduceAnswer`;
   `askStream.ts` - the fetch that reads the stream.
 - `answerMarkup.ts` - the answer text as a tree; `AnswerBody.tsx` - the tree as React; `CitationChip.tsx`,
@@ -49,9 +54,35 @@ The search query comes from `snapshot.search` (stored answers) or from the `pass
 written). A condensed follow-up shows "Searched for: ..."; a follow-up whose condensing failed shows "The question could
 not be condensed (reason); searched as typed."; a question searched as typed shows nothing.
 
+## Branches, versions and regeneration
+
+The conversation is a tree, the view shows one path (above); the service remembers the path (`activeLeafId`), so a reload
+or another visit shows the same one. In the path:
+
+- A question or an answer that has siblings shows a `BranchSwitcher` ("2 / 3"). Questions with siblings are branches (other
+  questions asked after the same answer, or other first questions), answers with siblings are versions of the answer to
+  that question. The arrows call `PUT /api/conversations/{id}/active-leaf` with the sibling (`useSelectPath`); the service
+  answers with the leaf below it (the newest end of that branch) and the conversation is read again. Switchers are
+  disabled while an answer is written.
+- "Branch from here" under an answer sets the branch (`Branch`, with a banner above the composer that can be dismissed): the
+  next question is sent with `parentId` of that answer. "Edit and ask again" under a question puts its text back in the
+  composer and branches after the answer before it (`atRoot` for the first question). The banner goes away when the
+  question was asked.
+- "Regenerate..." under an answer opens `RegenerateDialog`: top K, at most per book, neighbouring chunks, search mode, the
+  rewrite switch, grounding, model, effort and temperature, prefilled from the answer's snapshot (`snapshot.retrieval`,
+  `snapshot.settings.model`). `regenerateSettings` sends only the parts that differ (retrieval as a whole when any of it
+  differs, so the rest stays as the answer had it; a new limit without a new per-book cap lets the service derive one) to
+  `POST /api/messages/{id}/regenerate` (`regenerateStream`, same stream as asking). While it is written the path is shown only
+  up to the question (`Live.after`) and the new answer appears under it; afterwards the new version is the end of the path.
+- With more than one version "Compare versions" shows two versions side by side (`CompareAnswers`), each with its
+  retrieval line (top K, per-book cap, mode, neighbours, rewriting) and the list of what differs
+  (`settingsDiff`: passages, per-book cap, mode, neighbours, rewriting, relevance filter, grounding, model, books consulted).
+  "How this was answered" of every answer also lists its retrieval settings.
+- The title in the header has a rename button (`PATCH`; a title the owner typed is never replaced by a generated one).
+
 ## Asking
 
-`ConversationPage.send` runs one question:
+`ConversationPage.send` runs one question (or a regeneration):
 
 1. For `/conversations/new` it first creates the conversation (`POST /api/conversations` with the settings), then asks
    (`POST /api/conversations/{id}/messages` with `{text, intent}`). For a stored conversation it first sends the
@@ -136,7 +167,11 @@ anything else stays text, and React escapes it.
 `answerMarkup.test.ts` (including every cut point of a streamed text), `AnswerBody.test.tsx` (positions, divergent
 citations, emoji before a marker, markers in code, unsourced sentences), `CitationChip.test.tsx`, `Composer.test.tsx`,
 `composerSettings.test.ts` (what is sent to the conversation), `ReportInfo.test.tsx`, `ExcerptPolicyControl.test.tsx`,
-`ConversationsPage.test.tsx`, `ConversationPage.test.tsx` (stored path, report, failed and stopped answers, asking with
+`ConversationsPage.test.tsx` (also search, order, rename), `BranchSwitcher.test.tsx`, `RegenerateDialog.test.tsx`,
+`ConversationTree.test.tsx` (switching, comparing, branching, editing, regenerating), `settingsDiff.test.ts`,
+`ConversationPage.test.tsx` (stored path, report, failed and stopped answers, asking with
 a mocked stream, stop, refusal, 409, the PATCH before the question, the composer kept after the first question, the
 search query, an unreadable conversation), `LibraryPage.test.tsx` (select books), `ScopePicker.test.tsx` (initial
-scope). MSW serves the stream as a `ReadableStream` in small chunks (`sseResponse`). e2e: `e2e/ask.spec.ts`.
+scope). MSW serves the stream as a `ReadableStream` in small chunks (`sseResponse`). e2e: `e2e/ask.spec.ts`, `e2e/conversation-tree.spec.ts` (reopen after a reload, follow-up, branch, switch, regenerate,
+compare, rename, search), and the end of `e2e/recreation/citation-link.spec.ts` (the conversation and its citation link after
+the containers were recreated).

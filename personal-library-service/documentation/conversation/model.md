@@ -7,15 +7,16 @@ whose parent it is. Module `conversation` (depends on `shared`, `catalog`, `proc
 ## Code locations
 
 - Public API (`conversation/`): `ConversationService` (create, list, read, change, delete, defaults, citation lookup),
-  `AnswerService` (ask), value types `Conversation`, `ConversationSettings`, `ConversationDefaults`, `ModelSelection`,
+  `AnswerService` (ask, regenerate), `MessageTree` ([history.md](history.md)), value types `Conversation`, `ConversationSettings`, `ConversationDefaults`, `ModelSelection`,
   `GroundingMode`, `Intent`, `Message`, `MessageSnapshot`, `AnswerReport`, `Citation`, `CitationGap`, `UnsupportedClaim`,
   `PassageView`, the events `AnswerEvent`, `ClientDisconnectedException`.
 - `conversation/internal/`: `ConversationStore` (all SQL), `ModelSelections` (catalog check and what a call is made
-  with), `AnswerComposer`, `QueryCondenser` and the answer-reading classes described in
+  with), `AnswerComposer`, `QueryCondenser`, `ConversationTitler` and the answer-reading classes described in
   [answering-and-grounding.md](answering-and-grounding.md) and [citations.md](citations.md).
 - `conversation/web/`: `ConversationController`, `AnswerController` (server-sent events), `RequestBodyProblems`.
 - Migrations `V116_2__conversations.sql` (tables `conversation`, `message`, `message_passage`, `citation`),
-  `V116_1__book_excerpt_policy.sql` (`book.excerpt_policy`) and `V116_3__citation_marker_and_anchor.sql`.
+  `V116_1__book_excerpt_policy.sql` (`book.excerpt_policy`), `V116_3__citation_marker_and_anchor.sql` and
+  `V117_1__conversation_history.sql` (`conversation.title_source`, search indexes).
 - Tests: `AskQuestionIT`, `ConversationApiIT`, `ConversationConcurrencyIT`, `ScopeAndModeIndependenceIT`,
   `UnsupportedTemperatureIT`, `ConversationSettingsTest`.
 
@@ -28,7 +29,7 @@ whose parent it is. Module `conversation` (depends on `shared`, `catalog`, `proc
 | `scope` | `retrieval/ScopeDocument` ([scopes](../retrieval/scopes.md)) | the whole library |
 | `grounding` | `GroundingMode`: `STRICT_LIBRARY`, `LIBRARY_FIRST`, `GENERAL` | `STRICT_LIBRARY` |
 | `model` | `ModelSelection` | all null: the model of the prompt file |
-| `retrieval` | `RetrievalSettings` ([passage-retrieval.md](../retrieval/passage-retrieval.md)) | its defaults |
+| `retrieval` | `RetrievalSettings` ([passage-retrieval.md](../retrieval/passage-retrieval.md)); its `rewriteQuery` turns the standalone search query of a follow-up on (default) or off | its defaults |
 | `relevanceFilter` | `Boolean`, null: on in `STRICT_LIBRARY`, off otherwise | null |
 
 Rules:
@@ -66,10 +67,11 @@ The columns of `message` are in `V116_2__conversations.sql`. Ids are UUIDv7, so 
   `parentId` follows the conversation's `active_leaf_message_id` (the root when the conversation is empty); an unknown
   `parentId` is `PARENT_NOT_FOUND`. `conversation.active_leaf_message_id` moves to the answer when it ends, whatever its
   status. The API returns the whole tree (`GET /api/conversations/{id}`, oldest first) and a reader follows `parentId` from
-  the active leaf.
-- The questions of one conversation are taken one at a time: asking locks the conversation row, and while any answer of
-  the conversation is `STREAMING` a new question is refused with `ANSWER_IN_PROGRESS` (409). The parent is read after the
-  lock, so two questions never follow the same message.
+  the active leaf. Branches, regenerated versions of an answer, the active path and its rules are in
+  [history.md](history.md).
+- The answers of one conversation are made one at a time: asking, regenerating and choosing another path lock the
+  conversation row, and while any answer of the conversation is `STREAMING` they are refused with `ANSWER_IN_PROGRESS`
+  (409), whatever the branch. The parent is read after the lock, so two questions never follow the same message.
 - `intent` is on the question; `intent_source` is `USER` (the only value written).
 - `status`: `STREAMING` (being written), `COMPLETE`, `FAILED` (`error_code`, `error_message`, the text written so far is
   kept), `CANCELLED` (the reader went away). A message ends only from `STREAMING`: once it is `COMPLETE`, `FAILED` or
@@ -95,6 +97,9 @@ Frozen when the question is asked; later changes of the conversation never alter
   `FALLBACK`) and the condense call ([answering-and-grounding.md](answering-and-grounding.md)).
 - `answer` (filled when the generation finished): the `llm_call` id, vendor, model, the id the vendor reports, prompt
   version.
+- `settings`: the `ConversationSettings` the question was asked with (the conversation's merged with the question's
+  override, normalised): the input a regeneration starts from. Null in answers stored before it was kept.
+- `regeneratedFrom`: the answer this one was made again from; null for an answer to a question as first asked.
 
 Capabilities are those of the requested catalog model, so "unsupported temperature recorded as ignored" holds under the
 stub profile as well (where the call itself is answered by the stub).
@@ -110,9 +115,11 @@ when a book is processed again. `GET /api/conversations/{id}` returns the passag
 | Endpoint | Behaviour |
 |---|---|
 | `POST /api/conversations` | `{title?, settings?}`, 201; settings checked as above |
-| `GET /api/conversations` | at most 200, most recently used first, with question count, grounding and scope kind |
+| `GET /api/conversations` | at most 200, with question count, grounding, scope kind and the newest question; `q` searches, `order` sorts ([history.md](history.md#the-list)) |
+| `PUT /api/conversations/{id}/active-leaf` | `{messageId}`: shows the path through that message ([history.md](history.md)) |
+| `POST /api/messages/{id}/regenerate` | another answer to the question of that answer, streamed like a question ([history.md](history.md#regeneration)) |
 | `GET /api/conversations/{id}` | the conversation and every message with its citations and passages; 404 `CONVERSATION_NOT_FOUND`; 500 `CONVERSATION_SETTINGS_CORRUPT` |
-| `PATCH /api/conversations/{id}` | rename and/or merge settings |
+| `PATCH /api/conversations/{id}` | rename (the title is then the owner's) and/or merge settings |
 | `DELETE /api/conversations/{id}` | removes messages, passages and citations (cascade) |
 | `GET /api/conversation-defaults` | what a conversation falls back on |
 | `POST /api/conversations/{id}/messages` | asks; see [answering-and-grounding.md](answering-and-grounding.md) |

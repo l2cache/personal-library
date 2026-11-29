@@ -59,6 +59,9 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
 
 ## RetrievalSettings (version 1)
 
+`rewriteQuery` (default true) is read by conversations, not by the retriever: with false a follow-up is searched as typed
+instead of being condensed into a standalone query ([../conversation/answering-and-grounding.md](../conversation/answering-and-grounding.md)).
+
 Defaults: mode HYBRID, limit 10 (max 50), candidates 60 (max 200), vectorWeight 1, textWeight 1, rrfK 60, diversify
 true, perBookMin `min(2, limit)`, perBookMax half the limit rounded up, perBookFloor 0.3, neighbours 1 (max 3),
 maxMergedChunks 5, includeBibliography false, includePublisherMatter false (contents and index never), relevance off
