@@ -210,4 +210,24 @@ describe('LibraryPage', () => {
     ).toBeInTheDocument()
     expect(listRequests).toBe(1)
   })
+
+  it('selects books and asks about them in a new conversation', async () => {
+    const cards: BookCard[] = ['A', 'B', 'C'].map((name, i) => ({ ...sampleCard, id: `book-${i}`, title: `Book ${name}` }))
+    server.use(booksHandler(cards))
+    renderPage()
+    const user = userEvent.setup()
+    await screen.findByText('Book A')
+
+    expect(screen.queryByTestId('book-select-box')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('select-books-toggle'))
+    expect(screen.getByTestId('ask-about-books')).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Select Book A' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select Book C' }))
+    expect(screen.getByTestId('ask-about-books')).toHaveTextContent('Ask about these books (2)')
+    await user.click(screen.getByRole('checkbox', { name: 'Select Book C' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select Book B' }))
+    await user.click(screen.getByTestId('ask-about-books'))
+
+    expect(screen.getByTestId('location')).toHaveTextContent('?books=book-0&books=book-1')
+  })
 })

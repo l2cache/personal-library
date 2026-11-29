@@ -27,6 +27,11 @@ The library page: covers of catalog-ready books. Code in `src/features/library`,
   (`/api/books/{id}/file?download=true`). The links carry `aria-label`s `Read <title>` / `Download <title>`.
 - After an upload the dialog invalidates `['books']` (all cached lists), so the new card appears without a reload.
 
+- Selection mode: "Select books" in the page header puts a checkbox on every card (`LibraryGrid` prop `selection`, passed
+  through `BookResults`); "Ask about these books (n)" opens `/conversations/new?books=<id>&books=<id>`, where the
+  composer's scope is Selected books with those books (see [conversations.md](conversations.md)). The choice is kept
+  while the search or the filters change and is dropped when the mode is left.
+
 ## Rules
 
 - Anything that lists books MUST use `BookCard` (the grid line) from `api/client.ts`; the full `BookDetail` is only for

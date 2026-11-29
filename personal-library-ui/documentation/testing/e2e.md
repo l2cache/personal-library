@@ -9,6 +9,9 @@ it at the same time through instances (`-Instance`, own ports, containers and da
 
 - `playwright.config.ts` - projects, base URL (`PL_BASE_URL`), one worker.
 - `e2e/fresh-database/` - specs that need an empty library.
+- `e2e/books.ts` - `unique(prefix)` and `uploadIndexedBook(page, title, pdf?)`: uploads a generated PDF (default: the
+  23-page book of `tocPdf.ts`, two roman front pages, so the printed page is the PDF page minus two) and waits until it
+  is ready for questions; `ask.spec.ts` and `passage-search.spec.ts` use it.
 - `e2e/*.spec.ts` - all other specs; `e2e/testPdf.ts` - generated PDFs (pages with text, `/PageLabels`, `/Rotate`, large
   padded files written without holding them in memory).
 
@@ -29,6 +32,9 @@ it at the same time through instances (`-Instance`, own ports, containers and da
   `baseURL`, which `e2e.ps1` sets.
 - `batch-indexing.spec.ts` relies on the e2e overlay's stub batch settings (`compose.e2e.yaml`: a stub batch stays in progress for
   12 s, polled every second), which make the pending state visible for a few seconds.
+- `ask.spec.ts` asks in the stub profile, whose answers are deterministic ("According to <title>, <first sentence> [P1].");
+  it checks the citation card for both page numbers and the reader link. The stream passes through nginx, which must not
+  buffer `/api/` and must wait long between events (`proxy_buffering off`, 600 s timeouts in `nginx.conf`).
 - Specs MUST NOT need a live API key (the stack uses the `stub` model profile).
 
 ## Measuring rather than assuming

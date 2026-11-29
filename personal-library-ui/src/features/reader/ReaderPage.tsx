@@ -45,7 +45,8 @@ export function ReaderPage() {
       const to = Math.min(Math.max(1, target), Math.max(pageCount, 1))
       next.set('page', String(to))
       if (to !== page) {
-        // `hl` and `gen` describe one passage on the page it was opened at; they do not belong to any other page
+        // `citation`, `hl` and `gen` describe one passage on the page it was opened at; they do not belong to any other page
+        next.delete('citation')
         next.delete('hl')
         next.delete('gen')
       }

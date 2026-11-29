@@ -62,6 +62,23 @@ export type RetrievalSettings = components['schemas']['RetrievalSettings']
 export type PassageSearchRequest = components['schemas']['PassageSearchRequest']
 export type PassageSearchResult = components['schemas']['PassageSearchResponse']
 export type FoundPassage = components['schemas']['FoundPassage']
+export type ConversationSettings = components['schemas']['ConversationSettings']
+export type ModelSelection = components['schemas']['ModelSelection']
+export type Grounding = NonNullable<ConversationSettings['grounding']>
+export type Conversation = components['schemas']['Conversation']
+export type ConversationListItem = components['schemas']['ConversationListItem']
+export type ConversationDetail = components['schemas']['ConversationDetail']
+export type MessageView = components['schemas']['MessageView']
+export type Message = components['schemas']['Message']
+export type MessageSnapshot = components['schemas']['MessageSnapshot']
+export type AskBody = components['schemas']['AskBody']
+export type Intent = NonNullable<AskBody['intent']>
+export type Citation = components['schemas']['Citation']
+export type CitationGap = Citation['gaps'][number]
+export type PassageView = components['schemas']['PassageView']
+export type AnswerReport = components['schemas']['AnswerReport']
+export type UnsupportedClaim = components['schemas']['UnsupportedClaim']
+export type CatalogModel = components['schemas']['CatalogModelInfo']
 
 /**
  * What the owner can supply with an upload besides the file (the JSON part `metadata`); empty values are not sent.
@@ -116,7 +133,7 @@ function fallbackProblem(status: number): ApiProblem {
   return new ApiProblem(status, `HTTP_${status}`, `Request failed with status ${status}`)
 }
 
-function problemFrom(status: number, text: string): ApiProblem {
+export function problemFrom(status: number, text: string): ApiProblem {
   try {
     const body = JSON.parse(text) as Record<string, unknown>
     const code = typeof body.code === 'string' ? body.code : `HTTP_${status}`
@@ -428,6 +445,11 @@ export const api = {
     sendEmpty<Collection>('DELETE', `/api/collections/${id}/books/${bookId}`),
   /** The manual collections that hold the book. */
   bookCollections: (bookId: string) => getJson<{ items: CollectionRef[] }>(`/api/books/${bookId}/collections`),
+  conversations: () => getJson<{ items: ConversationListItem[] }>('/api/conversations'),
+  conversation: (id: string) => getJson<ConversationDetail>(`/api/conversations/${id}`),
+  createConversation: (body: { title?: string | null; settings?: ConversationSettings }) =>
+    postJson<Conversation>('/api/conversations', body),
+  deleteConversation: (id: string) => sendNoContent('DELETE', `/api/conversations/${id}`),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),

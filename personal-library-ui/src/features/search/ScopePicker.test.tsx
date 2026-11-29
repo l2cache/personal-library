@@ -245,3 +245,33 @@ describe('ScopePicker', () => {
     expect(screen.getByTestId('scope-json')).toHaveTextContent('{"kind":"SECTION","bookId":"b1"}')
   })
 })
+
+describe('ScopePicker without a value of its own', () => {
+  it('starts at the initial scope, keeps the choice itself and reports every change', async () => {
+    const changes: ScopeDocument[] = []
+    server.use(
+      booksHandler([sampleCard]),
+      http.post('/api/scopes/resolve', async ({ request }) =>
+        HttpResponse.json(resolutionFor((await request.json()) as ScopeDocument)),
+      ),
+    )
+    render(
+      <MantineProvider env="test">
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter>
+            <ScopePicker initialScope={{ kind: 'SELECTED_BOOKS', bookIds: [sampleCard.id] }} onChange={(s) => changes.push(s)} />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </MantineProvider>,
+    )
+    const user = userEvent.setup()
+
+    expect(screen.getByRole('radio', { name: 'Selected books' })).toBeChecked()
+    expect(await screen.findByTestId('scope-summary')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'Entire library' }))
+
+    expect(screen.getByRole('radio', { name: 'Entire library' })).toBeChecked()
+    expect(changes).toEqual([{ kind: 'LIBRARY' }])
+  })
+})

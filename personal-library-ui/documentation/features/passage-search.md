@@ -7,10 +7,11 @@ Page `/search` (sidebar "Search inside books"; the book page has a "Search insid
 
 - `SearchPage.tsx` - query, `ScopePicker`, search settings (passages, mode, judge relevance, diversify, bibliography),
   results.
-- `ScopePicker.tsx` - **reusable** controlled component: `value: ScopeDocument`, `onChange`, `showSummary`. Kinds: entire
+- `ScopePicker.tsx` - **reusable** component: `value: ScopeDocument` and `onChange` (controlled), or `initialScope` with an
+  optional `onChange` (the picker keeps the scope itself), `showSummary`. Kinds: entire
   library, collection, selected books (`BookSelect.tsx`), one book, chapter or section (`SectionPicker.tsx`: the contents
   of the book as a tree built with `buildTree`; contents, index and sections not placed in the text are disabled). The
-  conversation composer is meant to reuse it.
+  conversation composer uses it ([conversations.md](conversations.md)).
 - `ScopeSummary.tsx` - asks `POST /api/scopes/resolve` (never cached: a collection is evaluated each time) and shows
   "This question will consult: ..." with the books, the section and its pages, and the books left out with the reason; an
   unusable scope shows the problem instead.
@@ -21,8 +22,8 @@ Page `/search` (sidebar "Search inside books"; the book page has a "Search insid
 ## Open link
 
 `/books/:id/read?page=<first PDF page>&hl=<coreStart>-<charEnd>&gen=<text generation>`. The reader opens the page; the
-range and generation travel in the URL as the description of that passage on that page. The reader does not read them
-yet and drops them when the owner moves to another page (they would describe a passage that is not on it).
+range and generation travel in the URL as the description of that passage on that page. The reader does not use them
+yet (see [reader.md](reader.md)).
 
 ## Tests
 

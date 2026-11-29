@@ -1,6 +1,6 @@
 import { Button, Drawer, Group, Stack, TextInput, Title } from '@mantine/core'
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { useDebouncedValue } from '../../shared/useDebouncedValue'
 import { SaveSmartCollection } from '../collections/SaveSmartCollection'
 import { UploadDialog } from '../upload/UploadDialog'
@@ -24,7 +24,18 @@ import {
 export function LibraryPage() {
   const [params, setParams] = useSearchParams()
   const criteria = useMemo(() => criteriaFromParams(params), [params])
+  const navigate = useNavigate()
   const [uploadOpen, setUploadOpen] = useState(false)
+  /** Selection mode: the books chosen for a question; they stay chosen while the search or the filters change. */
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const toggle = (id: string) =>
+    setSelected((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+  function askAbout() {
+    const books = new URLSearchParams()
+    selected.forEach((id) => books.append('books', id))
+    void navigate(`/conversations/new?${books.toString()}`)
+  }
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [text, setText] = useState(criteria.text)
   const typed = useDebouncedValue(text, 300)
@@ -49,7 +60,24 @@ export function LibraryPage() {
     <Stack>
       <Group justify="space-between">
         <Title order={2}>Library</Title>
-        <Button onClick={() => setUploadOpen(true)}>Add book</Button>
+        <Group gap="xs">
+          {selecting && (
+            <Button disabled={selected.length === 0} onClick={askAbout} data-testid="ask-about-books">
+              {selected.length > 0 ? `Ask about these books (${selected.length})` : 'Ask about these books'}
+            </Button>
+          )}
+          <Button
+            variant={selecting ? 'filled' : 'default'}
+            onClick={() => {
+              setSelecting((on) => !on)
+              setSelected([])
+            }}
+            data-testid="select-books-toggle"
+          >
+            {selecting ? 'Cancel selection' : 'Select books'}
+          </Button>
+          <Button onClick={() => setUploadOpen(true)}>Add book</Button>
+        </Group>
       </Group>
 
       <Group align="flex-end" gap="xs">
@@ -78,7 +106,11 @@ export function LibraryPage() {
         )}
       </Group>
 
-      <BookResults criteria={criteria} onCriteriaChange={update} />
+      <BookResults
+        criteria={criteria}
+        onCriteriaChange={update}
+        selection={selecting ? { ids: selected, onToggle: toggle } : undefined}
+      />
 
       <Drawer opened={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters" position="right" size="md">
         <CriteriaEditor value={criteria} onChange={(next) => update(next)} />

@@ -1,4 +1,5 @@
 import { Alert, Group, Radio, Select, Stack, Text } from '@mantine/core'
+import { useState } from 'react'
 import type { ScopeDocument, ScopeKind } from '../../api/client'
 import { useCollections } from '../collections/useCollections'
 import { BookMultiSelect, BookSingleSelect } from './BookSelect'
@@ -13,14 +14,24 @@ import { SectionPicker } from './SectionPicker'
  * `showSummary` it also asks the service what the scope means now and shows "This question will consult: ...".
  */
 export function ScopePicker({
-  value,
-  onChange,
+  value: controlled,
+  initialScope,
+  onChange: notify,
   showSummary = true,
 }: {
-  value: ScopeDocument
-  onChange: (scope: ScopeDocument) => void
+  /** The scope, when the parent owns it. Without it the picker keeps the scope itself, starting at `initialScope`. */
+  value?: ScopeDocument
+  initialScope?: ScopeDocument
+  onChange?: (scope: ScopeDocument) => void
   showSummary?: boolean
 }) {
+  const [own, setOwn] = useState<ScopeDocument>(initialScope ?? emptyScope('LIBRARY'))
+  const value = controlled ?? own
+  const onChange = (scope: ScopeDocument) => {
+    setOwn(scope)
+    notify?.(scope)
+  }
+
   function changeKind(kind: ScopeKind) {
     if (kind === value.kind) return
     // a book that was chosen stays chosen when the kind still needs one

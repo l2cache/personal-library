@@ -135,6 +135,19 @@ describe('a passage link', () => {
     expect(screen.getByTestId('url')).not.toHaveTextContent('hl=')
     expect(screen.getByTestId('url')).not.toHaveTextContent('gen=')
   })
+
+  it('opens a citation link at its page, keeps `citation` there and drops it on another page', async () => {
+    server.use(...readerHandlers(sampleBook, labels))
+    renderAt(readUrl('?page=7&citation=c-1&hl=100-250&gen=3'))
+    await indicator('p. 3 · PDF 7')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=7&citation=c-1&hl=100-250&gen=3'))
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }))
+
+    await indicator('p. 4 · PDF 8')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=8'))
+    expect(screen.getByTestId('url')).not.toHaveTextContent('citation=')
+  })
 })
 
 describe('reader navigation', () => {

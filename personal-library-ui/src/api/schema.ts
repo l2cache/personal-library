@@ -45,6 +45,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/excerpt-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How much of the book a citation may quote
+         * @description FULL (the supporting passage), SHORT (at most 400 characters, the default) or NONE.
+         */
+        get: operations["get"];
+        /**
+         * Sets how much of the book a citation may quote
+         * @description 404 BOOK_NOT_FOUND.
+         */
+        put: operations["put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/reading-state": {
         parameters: {
             query?: never;
@@ -182,6 +206,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The conversations, most recently used first
+         * @description At most 200, with the number of questions, the grounding mode and the scope kind they use.
+         */
+        get: operations["list_1"];
+        put?: never;
+        /**
+         * Starts a conversation
+         * @description Settings are checked: 400 SCOPE_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG, TEMPERATURE_INVALID, RETRIEVAL_SETTINGS_INVALID. A scope that cannot be used right now is accepted; asking says why it cannot be used.
+         */
+        post: operations["create_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Asks a question and streams the answer
+         * @description The question and an empty answer are stored first; a malformed request is refused with an ordinary error (404 CONVERSATION_NOT_FOUND, PARENT_NOT_FOUND; 400 QUESTION_EMPTY, QUESTION_TOO_LONG and the settings errors of the conversation). Then the response is a stream of events named message (the ids), status (RETRIEVING, GENERATING, CHECKING, REPAIRING), passages, delta (text as it is written), citation (one per valid marker), and done or error. A failure after the stream started is the error event; the message is then stored as FAILED. Closing the connection cancels the answer.
+         */
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections": {
         parameters: {
             query?: never;
@@ -190,13 +258,13 @@ export interface paths {
             cookie?: never;
         };
         /** The collections by name, each with its current book count */
-        get: operations["list_1"];
+        get: operations["list_2"];
         put?: never;
         /**
          * Creates a manual collection, or a smart one from catalog criteria
          * @description A smart collection holds no books: it holds the criteria and its books are whatever they match when it is read. Criteria that filter nothing are refused (COLLECTION_INVALID).
          */
-        post: operations["create_1"];
+        post: operations["create_2"];
         delete?: never;
         options?: never;
         head?: never;
@@ -273,7 +341,7 @@ export interface paths {
         /** The two-level taxonomy with book counts */
         get: operations["tree"];
         put?: never;
-        post: operations["create_2"];
+        post: operations["create_3"];
         delete?: never;
         options?: never;
         head?: never;
@@ -311,7 +379,7 @@ export interface paths {
          * Catalog-ready books that match the criteria, one page at a time
          * @description Every parameter narrows the result. q searches title, subtitle and authors (word beginnings, typo-tolerant); author, category, readingStatus, language and indexingStatus match any of the values given, tag requires all. sort defaults to RELEVANCE with q and ADDED (newest first) without.
          */
-        get: operations["list_2"];
+        get: operations["list_3"];
         put?: never;
         /**
          * Uploads a PDF; the optional JSON part 'metadata' carries what the owner knows
@@ -347,7 +415,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get"];
+        get: operations["get_1"];
         put?: never;
         post: operations["setMode"];
         delete?: never;
@@ -457,7 +525,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_1"];
+        get: operations["get_2"];
         put?: never;
         post?: never;
         /** Deletes the tag and removes it from every book */
@@ -471,6 +539,28 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A conversation with every message of its tree
+         * @description Oldest message first; each message has its citations and the passages it was given (without their text). 404 CONVERSATION_NOT_FOUND.
+         */
+        get: operations["get_3"];
+        put?: never;
+        post?: never;
+        /** Deletes a conversation with its messages and citations */
+        delete: operations["delete_1"];
+        options?: never;
+        head?: never;
+        /** Renames a conversation or changes the settings its next question uses */
+        patch: operations["update_1"];
+        trace?: never;
+    };
     "/api/collections/{id}": {
         parameters: {
             query?: never;
@@ -478,18 +568,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_2"];
+        get: operations["get_4"];
         put?: never;
         post?: never;
         /** Deletes the collection; its books stay in the library */
-        delete: operations["delete_1"];
+        delete: operations["delete_2"];
         options?: never;
         head?: never;
         /**
          * Renames, describes or (smart collections) changes the criteria
          * @description Send the version of the collection you loaded as If-Match (an ETag as returned by GET); 412 COLLECTION_VERSION_CONFLICT when it changed since. New criteria must refer only to existing tags, authors and categories (400 CRITERIA_REFERENCE_UNKNOWN lists the others); they are also how a collection that needs attention or is unreadable is repaired.
          */
-        patch: operations["update_1"];
+        patch: operations["update_2"];
         trace?: never;
     };
     "/api/categories/{id}": {
@@ -499,14 +589,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_3"];
+        get: operations["get_5"];
         put?: never;
         post?: never;
         /** Deletes the category and its subcategories; the books stay in the library */
-        delete: operations["delete_2"];
+        delete: operations["delete_3"];
         options?: never;
         head?: never;
-        patch: operations["update_2"];
+        patch: operations["update_3"];
         trace?: never;
     };
     "/api/books/{id}": {
@@ -516,7 +606,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_4"];
+        get: operations["get_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -572,7 +662,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_3"];
+        get: operations["list_4"];
         put?: never;
         post?: never;
         delete?: never;
@@ -636,7 +726,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list_4"];
+        get: operations["list_5"];
         put?: never;
         post?: never;
         delete?: never;
@@ -652,7 +742,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_5"];
+        get: operations["get_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -681,6 +771,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/citations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A citation with the place it points at
+         * @description Everything is a snapshot taken when the answer was made: it resolves after the book was processed again and without the cache. {@code readerPath} opens the book at the cited page. 404 CITATION_NOT_FOUND.
+         */
+        get: operations["citation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/category-suggestions": {
         parameters: {
             query?: never;
@@ -692,7 +802,7 @@ export interface paths {
          * Lists the categories the model proposed
          * @description Newest first. status narrows to OPEN, ACCEPTED or DISMISSED; bookId to one book.
          */
-        get: operations["list_5"];
+        get: operations["list_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -708,7 +818,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_6"];
+        get: operations["get_8"];
         put?: never;
         post?: never;
         delete?: never;
@@ -724,7 +834,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_7"];
+        get: operations["get_9"];
         put?: never;
         post?: never;
         delete?: never;
@@ -850,7 +960,7 @@ export interface paths {
          * Authors of catalog-ready books with their book counts, by sort name
          * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
          */
-        get: operations["list_6"];
+        get: operations["list_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -866,7 +976,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_8"];
+        get: operations["get_10"];
         put?: never;
         post?: never;
         delete?: never;
@@ -960,6 +1070,10 @@ export interface components {
             /** Format: int64 */
             bookCount: number;
             children: components["schemas"]["CategoryResponse"][];
+        };
+        ExcerptPolicyBody: {
+            /** @enum {string} */
+            policy: "FULL" | "SHORT" | "NONE";
         };
         ReadingStatePatch: {
             favorite?: boolean | null;
@@ -1314,6 +1428,190 @@ export interface components {
             /** Format: int32 */
             rebuilt: number;
         };
+        ConversationSettings: {
+            /** Format: int32 */
+            version?: number | null;
+            scope?: components["schemas"]["ScopeDocument"];
+            /** @enum {string|null} */
+            grounding?: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL" | null;
+            model?: components["schemas"]["ModelSelection"];
+            retrieval?: components["schemas"]["RetrievalSettings"];
+            relevanceFilter?: boolean | null;
+        };
+        CreateConversation: {
+            title?: string | null;
+            settings?: components["schemas"]["ConversationSettings"];
+        };
+        ModelSelection: {
+            vendor?: string | null;
+            model?: string | null;
+            /** @enum {string|null} */
+            effort?: "LOW" | "MEDIUM" | "HIGH" | "XHIGH" | "MAX" | null;
+            /** Format: double */
+            temperature?: number | null;
+        };
+        Conversation: {
+            /** Format: uuid */
+            id: string;
+            title?: string | null;
+            settings: components["schemas"]["ConversationSettings"];
+            /** Format: uuid */
+            activeLeafId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AskBody: {
+            /** Format: uuid */
+            parentId?: string | null;
+            text: string;
+            /** @enum {string|null} */
+            intent?: "ANSWER" | "EXPLAIN" | null;
+            settings?: components["schemas"]["ConversationSettings"];
+        };
+        AnswerReport: {
+            /** @enum {string|null} */
+            outcome?: "FOUND" | "NO_MATCHES" | "SCOPE_UNUSABLE" | null;
+            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
+            booksWithoutEvidence: components["schemas"]["MissingBook"][];
+            /** Format: int32 */
+            droppedPassages: number;
+            relevance?: components["schemas"]["RelevanceReport"];
+            /** Format: int32 */
+            passageCount: number;
+            unknownLabels: string[];
+            support?: components["schemas"]["Support"];
+            /** Format: uuid */
+            searchTraceId?: string | null;
+        };
+        AnswerStream: {
+            message: components["schemas"]["Started"];
+            status: components["schemas"]["Status"];
+            passages: components["schemas"]["Passages"];
+            delta: components["schemas"]["Delta"];
+            citation: components["schemas"]["CitationMade"];
+            done: components["schemas"]["Done"];
+            error: components["schemas"]["Failed"];
+        };
+        Citation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            messageId: string;
+            /** Format: int32 */
+            ordinal: number;
+            label: string;
+            /** Format: uuid */
+            chunkId?: string | null;
+            /** Format: uuid */
+            bookId: string;
+            /** Format: uuid */
+            sectionId?: string | null;
+            title: string;
+            authors: string[];
+            edition?: string | null;
+            chapterTitle?: string | null;
+            sectionTitle?: string | null;
+            headingPath?: string | null;
+            printedPage?: string | null;
+            printedPageEnd?: string | null;
+            /** Format: int32 */
+            pdfPage: number;
+            /** Format: int32 */
+            pdfPageEnd: number;
+            /** Format: int64 */
+            textGeneration?: number | null;
+            /** Format: int64 */
+            charStart?: number | null;
+            /** Format: int64 */
+            charEnd?: number | null;
+            claim?: string | null;
+            excerpt?: string | null;
+            gaps: ("NO_PRINTED_PAGE" | "NO_EDITION" | "NO_AUTHOR" | "NO_CHAPTER" | "SECTION_KINDS_UNKNOWN" | "EXCERPT_NOT_PERMITTED")[];
+            highlight?: components["schemas"]["JsonNode"];
+            /** Format: date-time */
+            createdAt: string;
+            readerPath: string;
+        };
+        CitationMade: {
+            citation: components["schemas"]["Citation"];
+        };
+        Delta: {
+            text: string;
+        };
+        Done: {
+            /** Format: uuid */
+            answerId: string;
+            content: string;
+            citations: components["schemas"]["Citation"][];
+            unsupportedClaims: components["schemas"]["UnsupportedClaim"][];
+            report: components["schemas"]["AnswerReport"];
+            /** @enum {string} */
+            status: "STREAMING" | "COMPLETE" | "FAILED" | "CANCELLED";
+        };
+        Failed: {
+            /** Format: uuid */
+            answerId: string;
+            code: string;
+            message: string;
+            partial?: string | null;
+        };
+        JsonNode: unknown;
+        PassageView: {
+            label: string;
+            /** Format: int32 */
+            rank: number;
+            book: components["schemas"]["BookRef"];
+            chapterTitle?: string | null;
+            sectionTitle: string;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPageStart: number;
+            /** Format: int32 */
+            pdfPageEnd: number;
+            printedPageStart?: string | null;
+            printedPageEnd?: string | null;
+            gaps: ("NO_PRINTED_PAGE" | "NO_EDITION" | "NO_AUTHOR" | "NO_CHAPTER" | "SECTION_KINDS_UNKNOWN" | "EXCERPT_NOT_PERMITTED")[];
+            /** Format: double */
+            relevance?: number | null;
+        };
+        Passages: {
+            passages: components["schemas"]["PassageView"][];
+            report: components["schemas"]["AnswerReport"];
+        };
+        Started: {
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            questionId: string;
+            /** Format: uuid */
+            answerId: string;
+            /** Format: uuid */
+            traceId: string;
+        };
+        Status: {
+            phase: string;
+        };
+        Support: {
+            /** @enum {string} */
+            status: "CHECKED" | "UNAVAILABLE" | "SKIPPED";
+            /** Format: int32 */
+            checkedSentences: number;
+            /** Format: int32 */
+            flaggedFirst: number;
+            repaired: boolean;
+            /** Format: int32 */
+            unchecked: number;
+            reason?: string | null;
+        };
+        UnsupportedClaim: {
+            sentence: string;
+            labels: string[];
+            reason: string;
+            /** Format: double */
+            probability?: number | null;
+        };
         CollectionCreate: {
             name: string;
             description?: string | null;
@@ -1498,6 +1796,10 @@ export interface components {
         TagPatch: {
             name?: string | null;
             description?: string | null;
+        };
+        UpdateConversation: {
+            title?: string | null;
+            settings?: components["schemas"]["ConversationSettings"];
         };
         CollectionPatch: {
             name?: string | null;
@@ -1711,6 +2013,112 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             responseText?: string | null;
+        };
+        ConversationList: {
+            items: components["schemas"]["ConversationListItem"][];
+        };
+        ConversationListItem: {
+            /** Format: uuid */
+            id: string;
+            title?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: int32 */
+            questions: number;
+            grounding?: string | null;
+            scopeKind?: string | null;
+        };
+        AnswerSnapshot: {
+            /** Format: uuid */
+            callId?: string | null;
+            vendor: string;
+            model: string;
+            answeringModel?: string | null;
+            /** Format: int32 */
+            promptVersion: number;
+        };
+        ConversationDetail: {
+            conversation: components["schemas"]["Conversation"];
+            messages: components["schemas"]["MessageView"][];
+        };
+        Message: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            /** @enum {string} */
+            role: "USER" | "ASSISTANT";
+            /** @enum {string|null} */
+            intent?: "ANSWER" | "EXPLAIN" | null;
+            intentSource?: string | null;
+            content: string;
+            unsupportedClaims: components["schemas"]["UnsupportedClaim"][];
+            snapshot?: components["schemas"]["MessageSnapshot"];
+            report?: components["schemas"]["AnswerReport"];
+            /** @enum {string} */
+            status: "STREAMING" | "COMPLETE" | "FAILED" | "CANCELLED";
+            errorCode?: string | null;
+            errorMessage?: string | null;
+            /** Format: uuid */
+            traceId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            completedAt?: string | null;
+        };
+        MessageSnapshot: {
+            /** Format: int32 */
+            version: number;
+            /** @enum {string} */
+            intent: "ANSWER" | "EXPLAIN";
+            /** @enum {string} */
+            grounding: "STRICT_LIBRARY" | "LIBRARY_FIRST" | "GENERAL";
+            scope: components["schemas"]["ScopeSnapshot"];
+            model: components["schemas"]["ModelSnapshot"];
+            retrieval: components["schemas"]["RetrievalSettings"];
+            promptVersions: {
+                [key: string]: number;
+            };
+            answer?: components["schemas"]["AnswerSnapshot"];
+        };
+        MessageView: {
+            message: components["schemas"]["Message"];
+            citations: components["schemas"]["Citation"][];
+            passages: components["schemas"]["PassageView"][];
+        };
+        ModelSnapshot: {
+            vendor: string;
+            model: string;
+            effort?: string | null;
+            /** Format: double */
+            temperature?: number | null;
+            effortApplied?: string | null;
+            /** Format: double */
+            temperatureApplied?: number | null;
+            ignored: {
+                [key: string]: unknown;
+            };
+            willAnswer?: string | null;
+        };
+        ScopeSnapshot: {
+            scope?: components["schemas"]["ScopeDocument"];
+            spaceKey: string;
+            /** Format: date-time */
+            resolvedAt: string;
+            usable: boolean;
+            problem?: components["schemas"]["Problem"];
+            books: components["schemas"]["ConsultedBook"][];
+            /** Format: int32 */
+            bookCount: number;
+            excluded: components["schemas"]["Exclusion"][];
+            /** Format: int32 */
+            excludedCount: number;
+            section?: components["schemas"]["SectionSpan"];
+            collection?: components["schemas"]["CollectionInfo"];
         };
         CollectionListResponse: {
             items: components["schemas"]["CollectionResponse"][];
@@ -1998,6 +2406,54 @@ export interface operations {
             };
         };
     };
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExcerptPolicyBody"];
+                };
+            };
+        };
+    };
+    put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExcerptPolicyBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExcerptPolicyBody"];
+                };
+            };
+        };
+    };
     readingState: {
         parameters: {
             query?: never;
@@ -2237,6 +2693,76 @@ export interface operations {
     };
     list_1: {
         parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationList"];
+                };
+            };
+        };
+    };
+    create_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConversation"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AnswerStream"];
+                };
+            };
+        };
+    };
+    list_2: {
+        parameters: {
             query?: {
                 kind?: "MANUAL" | "SMART";
             };
@@ -2257,7 +2783,7 @@ export interface operations {
             };
         };
     };
-    create_1: {
+    create_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -2367,7 +2893,7 @@ export interface operations {
             };
         };
     };
-    create_2: {
+    create_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -2417,7 +2943,7 @@ export interface operations {
             };
         };
     };
-    list_2: {
+    list_3: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -2501,7 +3027,7 @@ export interface operations {
             };
         };
     };
-    get: {
+    get_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -2689,7 +3215,7 @@ export interface operations {
             };
         };
     };
-    get_1: {
+    get_2: {
         parameters: {
             query?: never;
             header?: never;
@@ -2757,7 +3283,7 @@ export interface operations {
             };
         };
     };
-    get_2: {
+    get_3: {
         parameters: {
             query?: never;
             header?: never;
@@ -2774,7 +3300,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionResponse"];
+                    "application/json": components["schemas"]["ConversationDetail"];
                 };
             };
         };
@@ -2802,9 +3328,7 @@ export interface operations {
     update_1: {
         parameters: {
             query?: never;
-            header?: {
-                "If-Match"?: string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -2812,7 +3336,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CollectionPatch"];
+                "application/json": components["schemas"]["UpdateConversation"];
             };
         };
         responses: {
@@ -2822,12 +3346,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionResponse"];
+                    "application/json": components["schemas"]["Conversation"];
                 };
             };
         };
     };
-    get_3: {
+    get_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -2844,7 +3368,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CategoryResponse"];
+                    "application/json": components["schemas"]["CollectionResponse"];
                 };
             };
         };
@@ -2872,6 +3396,76 @@ export interface operations {
     update_2: {
         parameters: {
             query?: never;
+            header?: {
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+        };
+    };
+    get_5: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+        };
+    };
+    delete_3: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_3: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 id: string;
@@ -2895,7 +3489,7 @@ export interface operations {
             };
         };
     };
-    get_4: {
+    get_6: {
         parameters: {
             query?: never;
             header?: never;
@@ -2985,7 +3579,7 @@ export interface operations {
             };
         };
     };
-    list_3: {
+    list_4: {
         parameters: {
             query?: never;
             header?: never;
@@ -3069,7 +3663,7 @@ export interface operations {
             };
         };
     };
-    list_4: {
+    list_5: {
         parameters: {
             query?: {
                 purpose?: string;
@@ -3103,7 +3697,7 @@ export interface operations {
             };
         };
     };
-    get_5: {
+    get_7: {
         parameters: {
             query?: never;
             header?: never;
@@ -3151,7 +3745,29 @@ export interface operations {
             };
         };
     };
-    list_5: {
+    citation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Citation"];
+                };
+            };
+        };
+    };
+    list_6: {
         parameters: {
             query?: {
                 status?: "OPEN" | "ACCEPTED" | "DISMISSED";
@@ -3175,7 +3791,7 @@ export interface operations {
             };
         };
     };
-    get_6: {
+    get_8: {
         parameters: {
             query?: never;
             header?: never;
@@ -3197,7 +3813,7 @@ export interface operations {
             };
         };
     };
-    get_7: {
+    get_9: {
         parameters: {
             query?: never;
             header?: never;
@@ -3355,7 +3971,7 @@ export interface operations {
             };
         };
     };
-    list_6: {
+    list_7: {
         parameters: {
             query?: {
                 q?: string;
@@ -3380,7 +3996,7 @@ export interface operations {
             };
         };
     };
-    get_8: {
+    get_10: {
         parameters: {
             query?: never;
             header?: never;

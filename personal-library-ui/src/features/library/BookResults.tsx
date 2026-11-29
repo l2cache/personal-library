@@ -11,11 +11,14 @@ export function BookResults({
   criteria,
   emptyText,
   onCriteriaChange,
+  selection,
 }: {
   criteria: Criteria
   emptyText?: string
   /** Lets the owner drop references to deleted tags, authors or categories from the search. */
   onCriteriaChange?: (next: Criteria) => void
+  /** Selection mode of the grid, when the page offers it. */
+  selection?: { ids: string[]; onToggle: (id: string) => void }
 }) {
   const query = useBooks(criteria)
   const books = query.data?.pages.flatMap((page) => page.items) ?? []
@@ -75,7 +78,7 @@ export function BookResults({
           </Stack>
         </Center>
       )}
-      {query.isSuccess && books.length > 0 && <LibraryGrid books={books} />}
+      {query.isSuccess && books.length > 0 && <LibraryGrid books={books} selection={selection} />}
       {query.hasNextPage && (
         <Center>
           <Button variant="default" onClick={() => query.fetchNextPage()} loading={query.isFetchingNextPage}>

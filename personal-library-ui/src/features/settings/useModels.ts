@@ -17,3 +17,12 @@ export function useTestModel() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['llm-calls'] }),
   })
 }
+
+/** The models a question can be answered with: the catalog entries of the generation role. */
+export function useGenerationModels() {
+  return useQuery({
+    queryKey: ['models'],
+    queryFn: api.modelsOverview,
+    select: (overview) => overview.models.filter((m) => m.roles.includes('generation')),
+  })
+}

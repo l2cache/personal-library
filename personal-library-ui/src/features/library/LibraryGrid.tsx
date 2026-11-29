@@ -1,4 +1,4 @@
-import { Anchor, Card, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Anchor, Card, Checkbox, Group, SimpleGrid, Stack, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { bookFileUrl, type BookCard } from '../../api/client'
@@ -11,8 +11,11 @@ import { FavoriteToggle, ReadingStatusMenu } from '../organization/ReadingContro
 export function LibraryGrid({
   books,
   extra,
+  selection,
 }: {
   books: BookCard[]
+  /** Selection mode: a checkbox on every card; the ids that are chosen and the toggle. */
+  selection?: { ids: string[]; onToggle: (id: string) => void }
   /** Page-specific controls under a card (the collection page puts move and remove here). */
   extra?: (book: BookCard, index: number) => ReactNode
 }) {
@@ -21,6 +24,15 @@ export function LibraryGrid({
       {books.map((book, index) => (
         <Card key={book.id} withBorder padding="sm" data-testid="book-card">
           <Stack gap="xs" h="100%">
+            {selection && (
+              <Checkbox
+                label="Select"
+                aria-label={`Select ${book.title}`}
+                checked={selection.ids.includes(book.id)}
+                onChange={() => selection.onToggle(book.id)}
+                data-testid="book-select-box"
+              />
+            )}
             <Link to={`/books/${book.id}`} aria-label={`Open ${book.title}`}>
               <BookCover bookId={book.id} title={book.title} hasCover={book.hasCover} size="thumb" />
             </Link>

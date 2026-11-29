@@ -1,45 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
-import { tocAtBackBook } from "./tocPdf";
+import { expect, test } from "@playwright/test";
+import { unique, uploadIndexedBook as uploadBook } from "./books";
 
 // Every test uploads its own uniquely named book and looks only at that book.
-
-function unique(prefix: string) {
-  return `${prefix} ${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-async function uploadBook(page: Page, title: string) {
-  const name = `${title.replace(/\s+/g, "-")}.pdf`;
-  await page.goto("/");
-  await page.getByRole("button", { name: "Add book" }).click();
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({ name, mimeType: "application/pdf", buffer: tocAtBackBook().pdf });
-  await page.getByLabel("Title", { exact: true }).fill(title);
-  await page.getByRole("button", { name: "Upload" }).click();
-  await expect(page.getByTestId("upload-success")).toBeVisible({ timeout: 120_000 });
-  await page.getByRole("button", { name: "Close" }).click();
-  const { items } = (await (await page.request.get("/api/books?limit=200")).json()) as {
-    items: { id: string; title: string }[];
-  };
-  const book = items.find((b) => b.title === title);
-  if (!book) throw new Error(`Book ${title} not found`);
-  // ready for questions: chunked, embedded in the active space, and the contents read
-  await expect
-    .poll(
-      async () => {
-        const detail = (await (await page.request.get(`/api/books/${book.id}`)).json()) as {
-          questions?: unknown;
-        };
-        const sections = (await (await page.request.get(`/api/books/${book.id}/sections`)).json()) as {
-          source: string | null;
-        };
-        return Boolean(detail.questions) && sections.source === "TOC";
-      },
-      { timeout: 120_000 },
-    )
-    .toBe(true);
-  return book.id;
-}
 
 test("search inside a chapter: the scope picker shows what will be consulted, the results show their place and open the reader", async ({
   page,

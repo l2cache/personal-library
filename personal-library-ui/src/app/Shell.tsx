@@ -4,7 +4,7 @@ import { CollectionsSidebar } from '../features/collections/CollectionsSidebar'
 import { SystemFooter } from '../features/system/SystemFooter'
 import { navItems } from './routes'
 
-const PLACEHOLDERS = ['Conversations', 'Discovery']
+const PLACEHOLDERS = ['Discovery']
 
 export function Shell() {
   const sidebar = navItems.filter((item) => item.placement === 'sidebar')
