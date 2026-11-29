@@ -43,3 +43,28 @@ export async function uploadIndexedBook(page: Page, title: string, pdf: Buffer =
     .toBe(true);
   return book.id;
 }
+
+/**
+ * Asks a question about one book in strict mode through the UI, waits for the stored answer and returns the first
+ * citation as the service has it (`GET /api/citations/{id}`), found through the chip's reader link.
+ */
+export async function askAboutBook(page: Page, title: string, question = "Some words of running text on a page") {
+  await page.goto("/conversations");
+  await page.getByTestId("new-conversation").click();
+  await page.getByRole("radio", { name: "One book" }).check();
+  await page.getByTestId("book-select").fill(title);
+  await page.getByRole("option", { name: new RegExp(title) }).click();
+  await expect(page.getByTestId("scope-books")).toContainText(title);
+  await page.getByTestId("composer-text").fill(question);
+  await page.getByTestId("composer-send").click();
+  await expect(page).toHaveURL(/\/conversations\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+  const answer = page.getByTestId("answer").last();
+  await expect(answer).toHaveAttribute("data-state", "complete");
+  const chip = answer.getByTestId("citation-chip").first();
+  await expect(chip).toBeVisible();
+  await chip.click();
+  const href = await page.getByTestId("citation-open").getAttribute("href");
+  const id = /citation=([0-9a-f-]{36})/.exec(href ?? "")?.[1];
+  if (!id) throw new Error(`No citation in ${href}`);
+  return { citationId: id, readerPath: href! };
+}

@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # The script changes PL_E2E_*, PL_BASE_URL and Path for compose and Playwright; whatever happens (including a failing
 # Node check), they are restored on exit so a second run in the same session starts clean.
 $savedEnv = @{}
-foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_BASE_URL', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE', 'PL_BASE_URL', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $appDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 $uiDir = Join-Path (Split-Path -Parent $appDir) 'personal-library-ui'
@@ -54,11 +54,13 @@ try {
         if ($PostgresPort) { $ports.Postgres = $PostgresPort }
         $e2eDataDir = Join-Path (Get-DataRoot $appDir) "e2e-instances\$Instance\e2e"
         $project = "pl-e2e-$Instance"
+        $env:PL_E2E_INSTANCE = $Instance
         $env:PL_E2E_HTTP_PORT = "$($ports.Http)"
         $env:PL_E2E_POSTGRES_PORT = "$($ports.Postgres)"
     }
     else {
         $project = 'pl-e2e'
+        $env:PL_E2E_INSTANCE = ''
         $e2eDataDir = if ($savedEnv['PL_E2E_DATA_DIR']) { $savedEnv['PL_E2E_DATA_DIR'] } else { Join-Path (Split-Path -Parent $appDir) '..\personal-library-data\e2e' }
         if ($HttpPort) { $env:PL_E2E_HTTP_PORT = "$HttpPort" }
         if ($PostgresPort) { $env:PL_E2E_POSTGRES_PORT = "$PostgresPort" }

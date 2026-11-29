@@ -48,6 +48,7 @@ $env:Path = "D:\development\tools\node\node-v26.13.1;$env:Path"; node -v   # mus
 | Start the stack, wait for healthy, open `http://localhost:8080` | `cd personal-library-application; .\scripts\up.ps1` |
 | Stop the stack (data is kept) | `cd personal-library-application; docker compose down` |
 | Recreate containers, optionally with an empty cache | `cd personal-library-application; .\scripts\recreate.ps1 [-WipeCache]` |
+| Recreate the isolated e2e stack with an empty cache (what the citation-link spec does; the instance from `e2e.ps1`) | `cd personal-library-application; .\scripts\recreate.ps1 -E2e [-Instance <name>] -WipeCache` |
 | End-to-end specs against the isolated stub stack | `cd personal-library-application; .\scripts\e2e.ps1 [-NodeHome <dir>] [-Instance <name>]` |
 | Timing tests (passage search on 450,000 chunks, 6-9 minutes; scoped retrieval on 90,000 chunks, about 4 minutes; not part of `check`; narrow with `--tests "*ScopedSearchTimingIT"`) | `cd personal-library-service; .\gradlew.bat timingTest` |
 | Opt-in live model tests (real key loaded into the process, a few tokens; `BatchLiveTest` follows one real batch per vendor for `PL_LIVE_BATCH_WAIT_SECONDS`, default 240, then cancels it) | `cd personal-library-service; .\gradlew.bat liveTest` |

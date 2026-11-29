@@ -31,11 +31,11 @@ public class HighlightService {
      * A rectangle as fractions (0..1) of the page crop box as displayed: the page's own rotation applied, origin at the
      * top-left corner, x to the right and y downwards.
      */
-    public record Rect(double x, double y, double width, double height) {
+    public record HighlightRect(double x, double y, double width, double height) {
     }
 
     /** The rectangles of one page, in reading order, one per visual line. */
-    public record PageRects(int page, List<Rect> rects) {
+    public record HighlightPage(int page, List<HighlightRect> rects) {
     }
 
     /** Why a range was or was not located. */
@@ -49,7 +49,7 @@ public class HighlightService {
     }
 
     /** @param pages the pages with rectangles, in page order; empty unless {@code outcome} is {@code LOCATED} */
-    public record Located(Outcome outcome, List<PageRects> pages) {
+    public record Located(Outcome outcome, List<HighlightPage> pages) {
         public static Located of(Outcome outcome) {
             return new Located(outcome, List.of());
         }
@@ -125,7 +125,7 @@ public class HighlightService {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        List<PageRects> pages = new ArrayList<>();
+        List<HighlightPage> pages = new ArrayList<>();
         for (PageRow row : rows) {
             PdfTextExtractor.PageGeometry page = geometry.get(row.pageNo());
             if (page == null) {
@@ -140,10 +140,10 @@ public class HighlightService {
             int count = alignment.codePointCount();
             int from = (int) Math.max(0, Math.min(count, charStart - row.start()));
             int to = (int) Math.max(0, Math.min(count, charEnd - row.start()));
-            List<Rect> rects = alignment.rectangles(from, to).stream()
-                    .map(r -> new Rect(r.x(), r.y(), r.width(), r.height())).toList();
+            List<HighlightRect> rects = alignment.rectangles(from, to).stream()
+                    .map(r -> new HighlightRect(r.x(), r.y(), r.width(), r.height())).toList();
             if (!rects.isEmpty()) {
-                pages.add(new PageRects(row.pageNo(), rects));
+                pages.add(new HighlightPage(row.pageNo(), rects));
             }
         }
         return pages.isEmpty() ? Located.of(Outcome.NOT_ALIGNED) : new Located(Outcome.LOCATED, List.copyOf(pages));

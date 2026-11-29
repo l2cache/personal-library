@@ -12,16 +12,22 @@ interface Props {
   scale: number
   /** Rectangles normalised to the displayed page (see `HighlightOverlay`). */
   highlights?: NormalizedRect[]
+  /** Called each time the page (canvas, text layer) is completely drawn, at its final size. */
+  onRendered?: () => void
 }
 
 /** Renders one page: canvas, selectable text layer and the highlight overlay. */
-export function PdfPageView({ pdf, pageNumber, scale, highlights = [] }: Props) {
+export function PdfPageView({ pdf, pageNumber, scale, highlights = [], onRendered }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [renderedKey, setRenderedKey] = useState('')
   const [failed, setFailed] = useState<{ key: string; message: string }>()
   const key = `${pageNumber}@${scale}`
+  const renderedCallback = useRef(onRendered)
+  useEffect(() => {
+    renderedCallback.current = onRendered
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -58,7 +64,10 @@ export function PdfPageView({ pdf, pageNumber, scale, highlights = [] }: Props) 
           textLayer.cancel()
         }
         await Promise.all([renderTask.promise, textLayer.render()])
-        if (!cancelled) setRenderedKey(key)
+        if (!cancelled) {
+          setRenderedKey(key)
+          renderedCallback.current?.()
+        }
       } catch (error) {
         // A render that was cancelled because the page or zoom changed is expected; anything else is shown.
         if (!cancelled && !isCancellation(error)) {

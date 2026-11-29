@@ -17,14 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 class HighlightController {
 
     /** @param status LOCATED, TEXT_CHANGED (the book's text is another generation now) or NOT_LOCATED */
-    record HighlightResponse(String status, List<PageRects> pages) {
-    }
-
-    /** Rectangles as fractions (0..1) of the page crop box as displayed, origin top-left, y downwards. */
-    record PageRects(int page, List<Rect> rects) {
-    }
-
-    record Rect(double x, double y, double width, double height) {
+    record HighlightResponse(String status, List<HighlightService.HighlightPage> pages) {
     }
 
     private final HighlightService highlights;
@@ -46,7 +39,6 @@ class HighlightController {
             case TEXT_CHANGED -> "TEXT_CHANGED";
             case NOT_ALIGNED -> "NOT_LOCATED";
         };
-        return new HighlightResponse(status, located.pages().stream().map(p -> new PageRects(p.page(),
-                p.rects().stream().map(r -> new Rect(r.x(), r.y(), r.width(), r.height())).toList())).toList());
+        return new HighlightResponse(status, located.pages());
     }
 }

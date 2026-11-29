@@ -10,7 +10,7 @@ three grounding modes, the claim check with its repair pass, and the events. `An
   `AnswerEvent`, `AnswerReport`.
 - `conversation/internal/`: `AnswerComposer` (retrieval settings, labels, prompt variables, history, repair variables,
   sentences that name no source), `QueryCondenser` (the search query of a follow-up), `CitationMarkerParser` /
-  `ParsedAnswer` / `Sentences` (reading the answer), `ClaimSupport` and `StrictModeCheck` (the claim check),
+  `ParsedAnswer` / `Sentences` (reading the answer), `ClaimSupport`, `NonClaims` and `StrictModeCheck` (the claim check),
   `ModelSelections`, `Texts` (cutting text without splitting a character), `AnswerStubs` (offline answers).
 - `conversation/web/AnswerController` (server-sent events).
 - Prompt files in `src/main/resources/prompts/answer/`: `answer.md`, `explain.md`, `repair.md`, `condense-question.md`,
@@ -111,10 +111,20 @@ as support, and to say what they establish and where the evidence ends.
 
 ## Claim check and repair (strict mode)
 
-1. `ClaimSupport` puts the sentences of the answer (general-knowledge sentences and sentences without letters are skipped)
+1. `ClaimSupport` puts the sentences of the answer (general-knowledge sentences, sentences without letters and uncited
+   non-claims, see below, are skipped)
    to the decision `answer/claim-support`: state = the labelled passages (each cut so that all stay within about 24,000
    estimated tokens), questions `substantive` and `supported` per sentence (item key = sentence index), with the
    interactive retry profile. At most 120 sentences are put to it; the rest count as unchecked and the report says so.
+1a. **Pre-filter `NonClaims`.** A sentence without a citation that is plainly not a claim about the subject is not put to the
+   decision, so it is never flagged `UNCITED` and never triggers the paid repair: Markdown headings, a line that is only
+   emphasised words, a short Title Case line, a lead-in ending with a colon, a question; a remark on how the question was
+   read ("I'm reading ... as ...", "Taking ... to mean ..."); a statement about the limits of the evidence ("The passages
+   don't say whether ...", "None of the selected books discusses ...", "There is no mention of ... in the sources"). A
+   sentence that goes on after such an opening with a contrast or an explanation ("..., but ...", "; ...", "..., which ...") is
+   left to the model, and a sentence that cites a passage is always checked for support. The decision file
+   (`answer/claim-support` question `substantive`) and the strict grounding prompt say the same in words, for what the
+   pre-filter does not catch. Tests: `NonClaimsTest`, `StrictModeRepairIT`.
 2. `StrictModeCheck.evaluate` combines the answers: not substantive is ignored; substantive without a citation is flagged
    `UNCITED`; substantive and cited but not accepted as supported is flagged `UNSUPPORTED` (with the probability); a
    sentence whose answers are refused or invalid is neither flagged nor passed: it is counted as unchecked.

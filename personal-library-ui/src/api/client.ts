@@ -75,6 +75,8 @@ export type AskBody = components['schemas']['AskBody']
 export type Intent = NonNullable<AskBody['intent']>
 export type Citation = components['schemas']['Citation']
 export type CitationGap = Citation['gaps'][number]
+export type CitationHighlight = NonNullable<Citation['highlight']>
+export type PassageHighlight = components['schemas']['HighlightResponse']
 export type PassageView = components['schemas']['PassageView']
 export type AnswerReport = components['schemas']['AnswerReport']
 export type UnsupportedClaim = components['schemas']['UnsupportedClaim']
@@ -450,6 +452,11 @@ export const api = {
   bookCollections: (bookId: string) => getJson<{ items: CollectionRef[] }>(`/api/books/${bookId}/collections`),
   conversations: () => getJson<{ items: ConversationListItem[] }>('/api/conversations'),
   conversation: (id: string) => getJson<ConversationDetail>(`/api/conversations/${id}`),
+  /** One citation, with the rectangles of its passage (computed by the service on the first read when it has none). */
+  citation: (id: string) => getJson<Citation>(`/api/citations/${id}`),
+  /** Where a character range of a book's text is drawn; for a passage that is not a citation (a search result). */
+  highlight: (bookId: string, generation: number, start: number, end: number) =>
+    getJson<PassageHighlight>(`/api/books/${bookId}/highlight?generation=${generation}&start=${start}&end=${end}`),
   createConversation: (body: { title?: string | null; settings?: ConversationSettings }) =>
     postJson<Conversation>('/api/conversations', body),
   /** Renames and/or changes the settings the conversation's next questions use; parts left out stay as they are. */

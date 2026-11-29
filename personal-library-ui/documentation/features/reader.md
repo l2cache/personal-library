@@ -13,7 +13,8 @@ The integrated PDF reader. Code in `src/features/reader`.
 - `ReaderPageIndicator.tsx`, `pageLabel.ts` - the "p. xii · PDF 14" indicator and `?page=` parsing.
 - `OutlineSidebar.tsx` - PDF outline tree and destination resolution. `ReaderSidebar.tsx` - the side panel: the contents
   from the book's sections (`features/contents`) with a Contents / PDF outline switch.
-- `HighlightOverlay.tsx` - highlight rectangles and `rectToPixels`.
+- `HighlightOverlay.tsx` - highlight rectangles and `rectToPixels`; `useReaderHighlight.ts` - what the address asks to mark;
+  `ReaderCitationPanel.tsx` - the citation card and the notes beside the page.
 - `useBookData.ts` - queries for the book and its page labels (`GET /api/books/{id}`, `GET /api/books/{id}/pages`;
   labels use `staleTime: 30_000`: they change once, when the processing pipeline finishes inferring them, and the
   processing panel refreshes them then).
@@ -84,11 +85,31 @@ of `pdfjs-dist` are copied into the build under `/pdfjs/` by the `pdfjsAssets` p
 ## Links from passages and citations
 
 The reader is opened by the passage search (`?page=N&hl=A-B&gen=G`) and by citation cards (`?page=N&citation=ID&hl=A-B&gen=G`,
-the path comes from the service as `citation.readerPath`). It uses only `page`. `citation`, `hl` and `gen` are
-tolerated: they stay in the address while the owner is on that page, and are dropped when the owner moves to another
-page, because they describe one passage on the page it was opened at. A page that is out of range is corrected as before
-and keeps the other parameters. The passage is not marked on the page: `hl` is a character range of text generation
-`gen`, and `ReaderPage` passes no rectangles to the overlay. Test: `ReaderPage.test.tsx` ("a passage link").
+the path comes from the service as `citation.readerPath`). `page` is the only parameter that moves the reader; `citation`,
+`hl` and `gen` ask for a marked passage and stay in the address when the owner moves to another page (a passage may run
+over a page break, and the same address must keep working), until the owner presses Close in the panel (replaces the
+history entry without them). Code: `useReaderHighlight.ts`, `ReaderCitationPanel.tsx`, `ReaderPage.tsx`.
+
+- **Citation.** `GET /api/citations/{id}` (`queryKeys.citation`). The service stores the rectangles per page
+  (`citation.highlight.pages`) and computes them on the first read for a citation that has none, so the hook only reads
+  them. `ReaderPage` passes the rectangles of the page that is shown to `PdfPageView`; a passage over a page break is marked
+  on both pages, and the panel offers "Go to PDF page N" for the pages other than the one shown.
+- **Search result.** `hl` and `gen` without `citation`: `GET /api/books/{id}/highlight?generation=&start=&end=`
+  (`queryKeys.passageHighlight`), computed on demand and not stored.
+- **Scrolling.** The page opens at its top; once the page is drawn (`PdfPageView.onRendered`, at its final size) the first
+  rectangle is scrolled to the middle of the scroll area (`scrollIntoView`), also again after a zoom.
+- **Panel** (`reader-citation-panel`, above the outline; the outline can be closed, the panel stays while the address names a
+  passage): title, authors, edition, chapter and section, the pages as the card shows them ("p. 23 · PDF p. 41", so both
+  numbers are visible on arrival; the toolbar indicator shows the shown page the same way), the excerpt or "excerpt not
+  permitted", the gaps in words, and what is marked: "Marked on PDF pages 41, 42" (`reader-highlight-marked`), with
+  "(found again in the current text of the book)" for status `RELOCATED`.
+- **Honesty.** Status `NOT_LOCATED` (citation) shows `reader-highlight-note`: the passage could not be located in the current
+  text of the book, nothing is marked, the page is the one the citation was made from. `TEXT_CHANGED` (search link whose text
+  generation is gone): the text was extracted again, the passage cannot be marked. A citation that cannot be read shows
+  `reader-citation-error`. In every case the page opens.
+- Tests: `ReaderCitationHighlight.test.tsx` (scaled rectangles, both pages, scrolling, notes, search link), the "a passage
+  link" tests of `ReaderPage.test.tsx`, Playwright `e2e/citation-highlight.spec.ts` (rectangles measured over the text layer;
+  page numbers) and `e2e/recreation/citation-link.spec.ts` (after recreation with an empty cache).
 
 ## Highlight overlay
 
@@ -105,7 +126,9 @@ and keeps the other parameters. The passage is not marked on the page: `hl` is a
 0.05}` is 45 pt from the left, 60 pt from the top, 135 pt wide and 15 pt high in that displayed page; at 100 % zoom
 (600 x 400 px) it is `left 60, top 80, width 180, height 20` px.
 
-`PdfPageView` renders the overlay when it is given `highlights`; `ReaderPage` passes none, only tests exercise it.
+`PdfPageView` renders the overlay when it is given `highlights`; `ReaderPage` passes the rectangles of the shown page that the
+service computed (see above), and the service produces them in exactly this convention
+([highlight geometry](../../../personal-library-service/documentation/processing/highlight.md)).
 
 ## Rules
 

@@ -20,6 +20,7 @@ repository `CLAUDE.md`.
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
 | [processing/pipeline-and-jobs.md](processing/pipeline-and-jobs.md) | Changing the job engine, leases, retries or the book's indexing status; adding a pipeline stage; the processing endpoints |
 | [processing/text-extraction.md](processing/text-extraction.md) | Changing how page text is extracted or stored, the no-text-layer rule, character offsets, the cover backfill |
+| [processing/highlight.md](processing/highlight.md) | Computing rectangles for a character range of the text (glyph positions, crop box, rotation, page breaks); `GET /api/books/{id}/highlight` |
 | [processing/printed-pages.md](processing/printed-pages.md) | Changing how printed page labels are decided or inferred from headers and footers; `GET /api/books/{id}/pages` sources |
 | [processing/toc-location.md](processing/toc-location.md) | Changing how the table-of-contents pages are located (user pages, outline, scoring) |
 | [processing/classify-stage.md](processing/classify-stage.md) | Changing the CLASSIFY stage: candidate tag generation, the tag, category and subcategory decisions and thresholds, category suggestions, the enrichment flag, re-classification |
@@ -31,7 +32,7 @@ repository `CLAUDE.md`.
 | [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
 | [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
 | [conversation/answering-and-grounding.md](conversation/answering-and-grounding.md) | Asking a question: flow, grounding modes, relevance filter, strict-mode claim check and repair, SSE events, stub answers |
-| [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, excerpt policy, reader link, durability |
+| [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, supporting span, excerpt policy, reader link, highlight rectangles and their backfill, relocation through the anchor, durability |
 | [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |

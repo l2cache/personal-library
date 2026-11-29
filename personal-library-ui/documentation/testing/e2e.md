@@ -12,6 +12,9 @@ it at the same time through instances (`-Instance`, own ports, containers and da
 - `e2e/books.ts` - `unique(prefix)` and `uploadIndexedBook(page, title, pdf?)`: uploads a generated PDF (default: the
   23-page book of `tocPdf.ts`, two roman front pages, so the printed page is the PDF page minus two) and waits until it
   is ready for questions; `ask.spec.ts` and `passage-search.spec.ts` use it.
+- `e2e/recreation/` - specs that restart the stack; the Playwright project `recreation` depends on `specs` and runs last.
+  `recreation/citation-link.spec.ts` calls `scripts/recreate.ps1 -E2e [-Instance <name>] -WipeCache` (the instance comes from
+  `PL_E2E_INSTANCE`, which `e2e.ps1` sets) and proves that a citation link marks its passage again.
 - `e2e/*.spec.ts` - all other specs; `e2e/testPdf.ts` - generated PDFs (pages with text, `/PageLabels`, `/Rotate`, large
   padded files written without holding them in memory).
 
@@ -35,6 +38,8 @@ it at the same time through instances (`-Instance`, own ports, containers and da
 - `ask.spec.ts` asks in the stub profile, whose answers are deterministic ("According to <title>, <first sentence> [P1].");
   it checks the citation card for both page numbers and the reader link. The stream passes through nginx, which must not
   buffer `/api/` and must wait long between events (`proxy_buffering off`, 600 s timeouts in `nginx.conf`).
+- `citation-highlight.spec.ts` measures the highlight: every rectangle must lie on the page and cover text that pdf.js drew in
+  the text layer (`askAboutBook` in `books.ts` asks through the UI and returns the first citation).
 - Specs MUST NOT need a live API key (the stack uses the `stub` model profile).
 
 ## Measuring rather than assuming

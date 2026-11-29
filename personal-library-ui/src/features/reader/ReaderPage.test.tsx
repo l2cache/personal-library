@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../app/App'
+import { citation } from '../conversations/fixtures'
 import { readerHandlers, sampleBook } from '../../test/handlers'
 import { server } from '../../test/server'
 
@@ -122,8 +124,15 @@ describe('reader deep link', () => {
 })
 
 describe('a passage link', () => {
-  it('keeps the passage parameters on its page and drops them when the owner goes to another page', async () => {
-    server.use(...readerHandlers(sampleBook, labels))
+  const rect = { x: 0.1, y: 0.2, width: 0.3, height: 0.05 }
+
+  it('keeps the passage parameters when the owner moves to another page: the passage may run over a break', async () => {
+    server.use(
+      ...readerHandlers(sampleBook, labels),
+      http.get(`/api/books/${sampleBook.id}/highlight`, () =>
+        HttpResponse.json({ status: 'LOCATED', pages: [{ page: 7, rects: [rect] }, { page: 8, rects: [rect] }] }),
+      ),
+    )
     renderAt(readUrl('?page=7&hl=100-250&gen=3'))
     await indicator('p. 3 · PDF 7')
     expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=7&hl=100-250&gen=3'))
@@ -131,25 +140,24 @@ describe('a passage link', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }))
 
     await indicator('p. 4 · PDF 8')
-    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=8'))
-    expect(screen.getByTestId('url')).not.toHaveTextContent('hl=')
-    expect(screen.getByTestId('url')).not.toHaveTextContent('gen=')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=8&hl=100-250&gen=3'))
   })
 
-  it('opens a citation link at its page, keeps `citation` there and drops it on another page', async () => {
-    server.use(...readerHandlers(sampleBook, labels))
+  it('keeps `citation` too, and the Close button of the panel removes the passage from the address', async () => {
+    server.use(
+      ...readerHandlers(sampleBook, labels),
+      http.get('/api/citations/c-1', () => HttpResponse.json(citation({ id: 'c-1', pdfPage: 7, pdfPageEnd: 7 }))),
+    )
     renderAt(readUrl('?page=7&citation=c-1&hl=100-250&gen=3'))
     await indicator('p. 3 · PDF 7')
     expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=7&citation=c-1&hl=100-250&gen=3'))
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Close the citation' }))
 
-    await indicator('p. 4 · PDF 8')
-    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=8'))
-    expect(screen.getByTestId('url')).not.toHaveTextContent('citation=')
+    expect(screen.getByTestId('url')).toHaveTextContent(readUrl('?page=7'))
+    expect(screen.queryByTestId('reader-citation-panel')).not.toBeInTheDocument()
   })
 })
-
 describe('reader navigation', () => {
   it('moves with Next and Back steps through the visited pages', async () => {
     server.use(...readerHandlers(sampleBook, labels))

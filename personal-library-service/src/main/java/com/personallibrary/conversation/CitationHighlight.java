@@ -2,6 +2,8 @@ package com.personallibrary.conversation;
 
 import java.util.List;
 
+import com.personallibrary.processing.HighlightService;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -21,7 +23,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                           located is looked for again when the book's text changes
  */
 public record CitationHighlight(Status status, @Schema(nullable = true) Long textGeneration,
-        @Schema(nullable = true) Long charStart, @Schema(nullable = true) Long charEnd, List<Page> pages,
+        @Schema(nullable = true) Long charStart, @Schema(nullable = true) Long charEnd, List<HighlightService.HighlightPage> pages,
         @Schema(nullable = true) Long checkedGeneration) {
 
     /**
@@ -31,15 +33,6 @@ public record CitationHighlight(Status status, @Schema(nullable = true) Long tex
      */
     public enum Status {
         LOCATED, RELOCATED, NOT_LOCATED
-    }
-
-    public record Rect(double x, double y, double width, double height) {
-    }
-
-    public record Page(int page, List<Rect> rects) {
-        public Page {
-            rects = List.copyOf(rects);
-        }
     }
 
     public CitationHighlight {

@@ -25,8 +25,9 @@ it has no card because the citation is not made while the answer is written.
 ## Reader link
 
 `readerPath` is `/books/<id>/read?page=<first PDF page>&citation=<id>&hl=<charStart>-<charEnd>&gen=<text generation>`.
-What the reader does with it is in [reader.md](reader.md): it opens the PDF page; the other parameters are kept in the
-address while the owner stays on that page.
+What the reader does with it is in [reader.md](reader.md): it opens the PDF page, marks the passage (rectangles stored with the
+citation) and shows the citation beside the page; the address keeps working after the containers were recreated with an
+empty cache.
 
 ## Excerpts in citations
 

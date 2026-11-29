@@ -57,7 +57,7 @@ class CitationHighlightIT extends AbstractHighlightBookIT {
         CitationHighlight highlight = made.highlight();
         assertThat(highlight).isNotNull();
         assertThat(highlight.status()).isEqualTo(CitationHighlight.Status.LOCATED);
-        assertThat(highlight.pages()).extracting(CitationHighlight.Page::page).containsExactly(1, 2);
+        assertThat(highlight.pages()).extracting(com.personallibrary.processing.HighlightService.HighlightPage::page).containsExactly(1, 2);
         assertThat(highlight.pages().get(0).rects()).hasSize(2); // two lines on the first page
         assertThat(highlight.pages().get(1).rects()).hasSize(1); // the first line of the second page only
         for (var page : highlight.pages()) {

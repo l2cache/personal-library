@@ -91,9 +91,6 @@ public class CitationHighlighter {
         if (located.outcome() != HighlightService.Outcome.LOCATED) {
             return CitationHighlight.notLocated(checked);
         }
-        List<CitationHighlight.Page> pages = located.pages().stream().map(p -> new CitationHighlight.Page(p.page(),
-                p.rects().stream().map(r -> new CitationHighlight.Rect(r.x(), r.y(), r.width(), r.height()))
-                        .toList())).toList();
-        return new CitationHighlight(status, generation, start, end, pages, checked);
+        return new CitationHighlight(status, generation, start, end, located.pages(), checked);
     }
 }

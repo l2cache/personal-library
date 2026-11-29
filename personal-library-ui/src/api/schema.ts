@@ -880,6 +880,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{id}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The rectangles of a character range of the book's text
+         * @description Computed from the PDF when asked (nothing is stored). The range is in the text generation given; when the book has another generation now the answer is TEXT_CHANGED, and the span cannot be found again because only citations keep what is needed for that. 404 BOOK_NOT_FOUND.
+         */
+        get: operations["highlight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{id}/file": {
         parameters: {
             query?: never;
@@ -1553,10 +1573,23 @@ export interface components {
             claim?: string | null;
             excerpt?: string | null;
             gaps: ("NO_PRINTED_PAGE" | "NO_EDITION" | "NO_AUTHOR" | "NO_CHAPTER" | "SECTION_KINDS_UNKNOWN" | "EXCERPT_NOT_PERMITTED")[];
-            highlight?: components["schemas"]["JsonNode"];
+            highlight?: components["schemas"]["CitationHighlight"];
             /** Format: date-time */
             createdAt: string;
             readerPath: string;
+        };
+        CitationHighlight: {
+            /** @enum {string} */
+            status: "LOCATED" | "RELOCATED" | "NOT_LOCATED";
+            /** Format: int64 */
+            textGeneration?: number | null;
+            /** Format: int64 */
+            charStart?: number | null;
+            /** Format: int64 */
+            charEnd?: number | null;
+            pages: components["schemas"]["HighlightPage"][];
+            /** Format: int64 */
+            checkedGeneration?: number | null;
         };
         CitationMade: {
             citation: components["schemas"]["Citation"];
@@ -1581,7 +1614,21 @@ export interface components {
             message: string;
             partial?: string | null;
         };
-        JsonNode: unknown;
+        HighlightPage: {
+            /** Format: int32 */
+            page: number;
+            rects: components["schemas"]["HighlightRect"][];
+        };
+        HighlightRect: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
+            /** Format: double */
+            width: number;
+            /** Format: double */
+            height: number;
+        };
         PassageView: {
             label: string;
             /** Format: int32 */
@@ -2311,6 +2358,10 @@ export interface components {
             ready: boolean;
             /** Format: date-time */
             readyAt?: string | null;
+        };
+        HighlightResponse: {
+            status: string;
+            pages: components["schemas"]["HighlightPage"][];
         };
         BookCollectionsResponse: {
             items: components["schemas"]["CollectionRefResponse"][];
@@ -3932,6 +3983,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageLabelsResponse"];
+                };
+            };
+        };
+    };
+    highlight: {
+        parameters: {
+            query: {
+                generation: number;
+                start: number;
+                end: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightResponse"];
                 };
             };
         };

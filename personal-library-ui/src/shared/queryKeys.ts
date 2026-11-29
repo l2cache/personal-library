@@ -28,6 +28,11 @@ export const queryKeys = {
   bookPages: (bookId: string) => ['books', bookId, 'pages'] as const,
   /** The chapters and sections of one book. */
   bookSections: (bookId: string) => ['books', bookId, 'sections'] as const,
+  /** One citation (the reader reads it for the rectangles and the card). */
+  citation: (id: string) => ['citations', id] as const,
+  /** The rectangles of a character range of a book, for a passage that is not a citation. */
+  passageHighlight: (bookId: string, generation: number, start: number, end: number) =>
+    ['books', bookId, 'highlight', generation, start, end] as const,
   /** Every cached tag query (vocabulary, suggestions, search, by ids). */
   tags: ['tags'] as const,
   tagSuggestions: (text: string) => ['tags', 'suggest', text] as const,

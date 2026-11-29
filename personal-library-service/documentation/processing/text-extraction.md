@@ -9,6 +9,7 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   by page, de-hyphenation, margin tokens, normalisation, `EXTRACTOR_VERSION`; `PageLayout` - columns and reading order.
 - Tables `book_page` (one row per page and generation), `book_text` (one row per book, names the active generation) and
   the view `book_page_active` (the pages of the active generation), migration `V060_1__processing.sql`.
+- `PdfTextExtractor.geometry` extracts chosen pages again with the position of every glyph, for highlights: see [highlight.md](highlight.md).
 - `processing/internal/CoverStage` -> `catalog/CoverService` - cover backfill.
 - Tests: `TextExtractionDeterminismTest`, `ReadingOrderTest`, `PipelineRunsLocalStagesIT`, `NoTextLayerIT`,
   `StageFencingIT`, `CoverBackfillIT`.

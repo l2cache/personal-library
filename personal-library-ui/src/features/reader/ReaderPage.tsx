@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { bookFileUrl } from '../../api/client'
 import { PdfPageView } from './PdfPageView'
+import { ReaderCitationPanel } from './ReaderCitationPanel'
 import { ReaderPageIndicator } from './ReaderPageIndicator'
 import { ReaderSidebar } from './ReaderSidebar'
 import { parsePageParam } from './pageLabel'
 import { useBook, usePageLabels } from './useBookData'
 import { usePdf } from './usePdf'
+import { useReaderHighlight } from './useReaderHighlight'
 import { DEFAULT_ZOOM_INDEX, ZOOM_STEPS, viewportScale } from './zoom'
 
 /** True when a key press belongs to a form control and must not be taken as page navigation. */
@@ -29,6 +31,8 @@ export function ReaderPage() {
   const labels = usePageLabels(bookId)
   const pdf = usePdf(bookFileUrl(bookId))
   const [params, setParams] = useSearchParams()
+  const highlight = useReaderHighlight(bookId, params)
+  const [renderCount, setRenderCount] = useState(0)
   const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX)
   const [outlineOpen, setOutlineOpen] = useState(true)
   const [draft, setDraft] = useState<string | null>(null)
@@ -44,16 +48,18 @@ export function ReaderPage() {
       const next = new URLSearchParams(params)
       const to = Math.min(Math.max(1, target), Math.max(pageCount, 1))
       next.set('page', String(to))
-      if (to !== page) {
-        // `citation`, `hl` and `gen` describe one passage on the page it was opened at; they do not belong to any other page
-        next.delete('citation')
-        next.delete('hl')
-        next.delete('gen')
-      }
-      setParams(next)
+      setParams(next) // `citation`, `hl` and `gen` stay: the passage may run over a page break
     },
-    [params, setParams, pageCount, page],
+    [params, setParams, pageCount],
   )
+
+  const closePassage = useCallback(() => {
+    const next = new URLSearchParams(params)
+    next.delete('citation')
+    next.delete('hl')
+    next.delete('gen')
+    setParams(next, { replace: true })
+  }, [params, setParams])
 
   // Show the page that is actually displayed in the URL (missing, non-numeric or out-of-range values become valid).
   useEffect(() => {
@@ -64,10 +70,20 @@ export function ReaderPage() {
     }
   }, [ready, rawPage, page, params, setParams])
 
-  // A new page starts at its top.
+  const rects = highlight.pages.find((p) => p.page === page)?.rects ?? []
+  const firstRect = rects[0]
+  const firstRectKey = firstRect ? `${page}:${firstRect.x}:${firstRect.y}` : ''
+
+  // A new page starts at its top; a page with a marked passage starts with the passage in view, once the page is drawn
+  // (before that the rectangles have no size) and again after every zoom.
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [page])
+  useEffect(() => {
+    if (!firstRectKey) return
+    const mark = scrollRef.current?.querySelector('[data-testid="highlight-rect"]')
+    mark?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+  }, [firstRectKey, renderCount])
 
   useEffect(() => {
     if (!ready) return
@@ -184,17 +200,26 @@ export function ReaderPage() {
       </Group>
 
       <Group align="flex-start" wrap="nowrap" gap="md">
-        {outlineOpen && (
-          <div style={{ width: 260, flexShrink: 0, maxHeight: '75vh', overflow: 'auto' }}>
-            <ReaderSidebar bookId={bookId} pdf={pdf.pdf} onNavigate={goTo} />
-          </div>
+        {(outlineOpen || highlight.kind !== 'none') && (
+          <Stack gap="sm" style={{ width: 260, flexShrink: 0, maxHeight: '75vh', overflow: 'auto' }}>
+            {highlight.kind !== 'none' && (
+              <ReaderCitationPanel highlight={highlight} page={page} onGoToPage={goTo} onClose={closePassage} />
+            )}
+            {outlineOpen && <ReaderSidebar bookId={bookId} pdf={pdf.pdf} onNavigate={goTo} />}
+          </Stack>
         )}
         <div
           ref={scrollRef}
           data-testid="reader-scroll"
           style={{ flex: 1, overflow: 'auto', maxHeight: '75vh', minWidth: 0 }}
         >
-          <PdfPageView pdf={pdf.pdf} pageNumber={page} scale={viewportScale(zoom)} />
+          <PdfPageView
+            pdf={pdf.pdf}
+            pageNumber={page}
+            scale={viewportScale(zoom)}
+            highlights={rects}
+            onRendered={() => setRenderCount((n) => n + 1)}
+          />
         </div>
       </Group>
     </Stack>
