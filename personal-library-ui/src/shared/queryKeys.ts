@@ -28,6 +28,10 @@ export const queryKeys = {
   bookPages: (bookId: string) => ['books', bookId, 'pages'] as const,
   /** The chapters and sections of one book. */
   bookSections: (bookId: string) => ['books', bookId, 'sections'] as const,
+  /** The works a book refers to, and the books that refer to it. */
+  bookReferences: (bookId: string) => ['books', bookId, 'references'] as const,
+  bookCitedBy: (bookId: string) => ['books', bookId, 'cited-by'] as const,
+  /** The works a book refers to, and the books that refer to it. */
   /** One citation (the reader reads it for the rectangles and the card). */
   citation: (id: string) => ['citations', id] as const,
   /** The rectangles of a character range of a book, for a passage that is not a citation. */

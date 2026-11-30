@@ -1,6 +1,7 @@
 package com.personallibrary.knowledge;
 
 import java.time.Instant;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,11 +58,11 @@ public class KnowledgeGraph {
 
     /** A concept as a book has it: how often and how it is mentioned, one example, and the other books that have it. */
     public record BookConcept(UUID id, String name, String description, int mentions, Map<String, Integer> kinds,
-            ConceptMention example, List<SharedWith> alsoIn) {
+            @Schema(nullable = true) ConceptMention example, List<SharedWith> alsoIn) {
     }
 
     /** @param ready the book is ready for discovery on its current text */
-    public record DiscoveryReadiness(boolean ready, Instant readyAt, String space, Long textGeneration) {
+    public record DiscoveryReadiness(boolean ready, @Schema(nullable = true) Instant readyAt, @Schema(nullable = true) String space, @Schema(nullable = true) Long textGeneration) {
     }
 
     public record KnowledgeCounts(int concepts, int conceptsInOtherBooks, int mentions, int relations, int references,

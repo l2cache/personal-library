@@ -1,0 +1,53 @@
+# OVERLAP stage: what books share, and readiness for discovery
+
+The indexing stage that finds the sections two books of the library have in common and then marks the book *ready for
+discovery*. Module `knowledge` (`knowledge/internal/OverlapStage`); the concepts it uses for the topic are in
+[concept-graph.md](concept-graph.md). The stage runs after `LINK_KNOWLEDGE` and only enriches the book.
+
+## Code locations
+
+- `knowledge/internal/OverlapStage`, `KnowledgeRules` (`MAX_ANCHORS`, `MATCHES_PER_ANCHOR`, `MATCH_SIMILARITY`,
+  `MAX_CONFIRMED_PAIRS`, `OVERLAP_GROUP`, `PASSAGE_CHARS`, `TOPIC_CANDIDATES`, `SAMPLE_PAIRS`), `KnowledgeLocks`.
+- `knowledge/BookOverlaps` (public read port), `knowledge/KnowledgeGraph.discoveryReady/readiness/discoveryReadyBooks`.
+- `catalog/IndexingProgress.setDiscoveryReadiness`, `catalog/BookCardProjector` (card column `discovery_ready_at`).
+- Decision `prompts/knowledge/section-overlap`; tables `section_overlap`, `book_overlap`, `overlap_check`,
+  `book_discovery_readiness`; column `book_card.discovery_ready_at`.
+- Tests: `OverlapStageIT`, `DiscoveryReadyIT`.
+
+## Flow
+
+1. **Candidates, no model.** Up to `MAX_ANCHORS` = 300 chunks of the book, spread evenly over its own text, are compared with
+   every chunk of each other book that is ready for discovery, in the active embedding space. The `MATCHES_PER_ANCHOR` = 2
+   nearest chunks of a book at a cosine similarity of at least `MATCH_SIMILARITY` = 0.75 are matches; the matches of two
+   sections are a candidate pair of sections. The comparison is exact, not an index scan, which could miss a book that is a
+   small part of the library.
+2. **Confirmation.** The best `MAX_CONFIRMED_PAIRS` = 12 section pairs of two books, by the sum of the similarities of their
+   matches, go to the decision `knowledge/section-overlap` (in groups of `OVERLAP_GROUP` = 6, online): a rubric score of how
+   much the two representative passages say the same (`min-level: overlapping`; the levels are `same-topic`,
+   `overlapping` and `near-duplicate`) and, among the concepts both sections mention, the one they are about (or OTHER). A
+   pair below the level is not stored but remembered in `overlap_check` with a hash of both passages, so it is not asked again
+   while neither changes. No generation call.
+3. **Result.** `section_overlap` for each confirmed pair (level, mean similarity of the sampled chunk pairs, topic concept and
+   label; when the decision names no concept the label is made of the two headings), `book_overlap` for each pair of books
+   with at least one pair of sections (score and the shares of each book that are shared). A pair of books is stored once
+   (`book_a < book_b`). A book that becomes ready later finds the pairs with the earlier ones in its own run, because only
+   ready books are compared; one run at a time.
+
+A run that repeats asks no new question ("N asked, M remembered"). A book with no text of its own finishes `SKIPPED` and is not
+ready.
+
+## Readiness for discovery
+
+A book is ready for discovery when its `OVERLAP` stage is done for the text it has now: `book_discovery_readiness` holds the
+embedding space and the text generation, `book_card.discovery_ready_at` the instant. It is cleared when the book's question
+readiness is cleared and `ready` is true only for the generation the book has now, so a book whose text was extracted again is
+not ready until the stages ran on the new text. The discovery features read it through `KnowledgeGraph.discoveryReadyBooks()` and
+`readiness(bookId)`.
+
+## API
+
+- `GET /api/books/{id}/overlaps`: `{overlaps: [{other, score, sharedMine, sharedTheirs, sections: [{mine, theirs, level,
+  score, similarity, topic, topicConceptId}]}]}`, seen from the book asked about; each side has the section, its heading path,
+  PDF page and a `readerPath`.
+- `discoveryReadyAt` on `GET /api/books/{id}` and on every card of `GET /api/books`; `readiness` in
+  `GET /api/books/{id}/knowledge`.

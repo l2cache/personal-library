@@ -1,6 +1,7 @@
 package com.personallibrary.knowledge;
 
 import java.util.ArrayList;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,7 +29,7 @@ public class BookOverlaps {
 
     /** @param level {@code overlapping} or {@code near-duplicate}; {@code similarity} mean cosine of the matching chunks */
     public record SectionOverlapPair(OverlapSide mine, OverlapSide theirs, String level, double score, double similarity, String topic,
-            UUID topicConceptId) {
+            @Schema(nullable = true) UUID topicConceptId) {
     }
 
     /**

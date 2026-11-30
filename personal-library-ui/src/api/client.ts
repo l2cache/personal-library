@@ -44,6 +44,10 @@ export type IndexingStatus = ProcessingState['indexingStatus']
 export type IndexingMode = ProcessingState['indexingMode']
 export type ProcessingBatch = NonNullable<ProcessingStage['batch']>
 export type SectionList = components['schemas']['SectionsResponse']
+export type BookReferences = components['schemas']['ReferencesResponse']
+export type WorkReference = components['schemas']['WorkReference']
+export type ReferenceMention = components['schemas']['ReferenceMention']
+export type BookCitedBy = components['schemas']['CitedByResponse']
 export type SectionItem = components['schemas']['SectionResponse']
 export type ModelsOverview = components['schemas']['ModelsOverview']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
@@ -332,6 +336,8 @@ export const api = {
     sendJson<ProcessingState>('POST', `/api/books/${id}/indexing`, { mode }),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   sections: (id: string) => getJson<SectionList>(`/api/books/${id}/sections`),
+  references: (id: string) => getJson<BookReferences>(`/api/books/${id}/references`),
+  citedBy: (id: string) => getJson<BookCitedBy>(`/api/books/${id}/cited-by`),
   resolveScope: (scope: ScopeDocument) => postJson<ScopeResolution>('/api/scopes/resolve', scope),
   searchPassages: (request: PassageSearchRequest) =>
     postJson<PassageSearchResult>('/api/search/passages', request),

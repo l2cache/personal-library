@@ -42,6 +42,13 @@ contents text, `processing/toc-page` says a page is contents when it lists entri
 with the finish reason `length`, as at a vendor's output limit), an answer of that prompt that is not the schema's JSON
 (finish reason `stop`), a vendor failure of that prompt, and failures of the two decisions.
 
+`knowledge` owns the stubs of its files (`KnowledgeStubs`): `knowledge/extract-knowledge` takes the three most frequent
+words of seven letters or more of a part as its concepts and reads `see "Title" by Author Name.` as a reference;
+`knowledge/merge-concepts` makes every concept new unless a test names the concept it is the same as; `knowledge/resolve-reference`
+chooses the candidate whose title matches the reference; `knowledge/section-overlap` scores the passages by their shared words
+and names a shared concept as the topic. A test can switch `KnowledgeStubs.Controls`: a vendor failure or an invalid answer
+of the extraction, answers below the threshold, a level for the overlap and no topic.
+
 ## How to add a decider
 
 Create a `@Component` implementing `StubDecider` next to the code that owns the decision file; component scanning finds

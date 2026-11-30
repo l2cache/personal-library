@@ -438,3 +438,11 @@ export function userSettingsHandlers(initial: string | null = null) {
 export function excerptPolicyHandler(policy: 'FULL' | 'SHORT' | 'NONE' = 'SHORT') {
   return http.get('/api/books/:id/excerpt-policy', () => HttpResponse.json({ policy }))
 }
+
+/** No references and nobody cites the book: the "References" tab of the book page is empty. */
+export function knowledgeHandlers() {
+  return [
+    http.get('/api/books/:id/references', () => HttpResponse.json({ references: [] })),
+    http.get('/api/books/:id/cited-by', () => HttpResponse.json({ citedBy: [] })),
+  ]
+}

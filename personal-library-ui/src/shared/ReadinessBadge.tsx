@@ -10,6 +10,8 @@ interface ReadinessBadgeProps {
   identificationState?: IdentificationState
   /** Set when every passage of the book is embedded in the space that questions are answered from. */
   questions?: { space: string; readyAt: string; empty?: boolean } | null
+  /** Set when the book's concepts, references and overlaps are computed: it can be used for discovery. */
+  discoveryReadyAt?: string | null
   /** What the card says while a vendor batch is awaited: when it was submitted and how many requests are answered. */
   batch?: { submittedAt?: string | null; done: number; requests: number } | null
   /** Also say, below the badge, in which embedding space and since when the book is ready for questions. */
@@ -32,6 +34,7 @@ export function ReadinessBadge({
   indexingStatus,
   identificationState,
   questions,
+  discoveryReadyAt,
   batch,
   detail,
 }: ReadinessBadgeProps) {
@@ -56,6 +59,11 @@ export function ReadinessBadge({
         <Badge color={color} variant="light" data-testid="readiness-badge">
           {text}
         </Badge>
+        {ready && discoveryReadyAt && (
+          <Badge color="teal" variant="light" data-testid="discovery-badge">
+            Ready for discovery
+          </Badge>
+        )}
         {identificationState === 'FALLBACK' && (
           <Badge color="orange" variant="light" data-testid="identification-badge">
             Not identified
@@ -71,6 +79,7 @@ export function ReadinessBadge({
       {ready && detail && (
         <Text size="xs" c="dimmed" data-testid="readiness-detail">
           Embedded in {questions.space} · {formatInstant(questions.readyAt)}
+          {discoveryReadyAt ? ` · discovery ready ${formatInstant(discoveryReadyAt)}` : ''}
         </Text>
       )}
     </Stack>

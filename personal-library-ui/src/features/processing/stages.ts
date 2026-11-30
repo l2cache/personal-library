@@ -13,6 +13,9 @@ const LABELS: Record<string, string> = {
   EMBED: 'Embeddings',
   CLASSIFY: 'Tags and categories',
   SUMMARIZE: 'Summaries',
+  EXTRACT_KNOWLEDGE: 'Concepts and references',
+  LINK_KNOWLEDGE: 'Link concepts and references',
+  OVERLAP: 'Overlap with other books',
 }
 
 export function stageLabel(stage: string): string {

@@ -51,6 +51,19 @@ describe('ReadinessBadge', () => {
     expect(screen.queryByTestId('readiness-detail')).toBeNull()
   })
 
+  it('says that the book is ready for discovery only when it is ready for questions as well', () => {
+    show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' }, discoveryReadyAt: '2026-01-02T11:00:00Z', detail: true })
+    expect(screen.getByTestId('discovery-badge')).toHaveTextContent('Ready for discovery')
+    expect(screen.getByTestId('readiness-detail')).toHaveTextContent('discovery ready')
+  })
+
+  it('shows no discovery badge while the discovery computation is missing or the book is not ready', () => {
+    show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' }, discoveryReadyAt: null })
+    expect(screen.queryByTestId('discovery-badge')).toBeNull()
+    show({ indexingStatus: 'RUNNING', discoveryReadyAt: '2026-01-02T11:00:00Z' })
+    expect(screen.queryByTestId('discovery-badge')).toBeNull()
+  })
+
   it('shows plain processing before the book is catalogued', () => {
     show({ catalogReadyAt: null })
     expect(screen.getByTestId('readiness-badge')).toHaveTextContent('Processing')

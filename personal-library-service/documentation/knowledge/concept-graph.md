@@ -1,0 +1,87 @@
+# Concept graph: EXTRACT_KNOWLEDGE and LINK_KNOWLEDGE
+
+Two indexing stages that turn the text of a book into the library's concept graph: the concepts the author speaks of, the
+places where the author speaks of them, the relations the text states between concepts, and the same concept across books.
+References to other works are in [references.md](references.md), the comparison of books in [overlap.md](overlap.md). Module
+`knowledge`; the stage contract is in [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md). Both stages
+only enrich the book (`enrichment()`): they take no part in its indexing status and never hold up questions.
+
+## Code locations
+
+- `knowledge/KnowledgeStages` (the stage keys), `knowledge/internal/ExtractKnowledgeStage`, `ExtractionPlan` (which parts of
+  the book are read; pure), `ConceptLinker`, `LinkKnowledgeStage`, `KnowledgeRules` (every limit and the stage versions),
+  `Concepts` (name normalisation), `KnowledgeLocks`, `StageVendor`, `KnowledgeStubs` (offline answers and test switches).
+- `knowledge/KnowledgeGraph` (public read port: `concept`, `concepts`, `book`, `discoveryReady`, `readiness`) and
+  `knowledge/Concepts`; controller `knowledge/web/KnowledgeController`.
+- Migration `V119_1__knowledge_graph.sql`.
+- Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
+  the decision `prompts/knowledge/merge-concepts`.
+- Tests: `ExtractionPlanTest`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
+
+## EXTRACT_KNOWLEDGE
+
+Reads the book's own text (parts, chapters, sections, appendices; never contents, index, bibliography or front and back
+matter) part by part with `BookIndex.contentChunks`.
+
+- **Parts** (`ExtractionPlan`): consecutive chunks up to `PART_CHARS` (14,000 characters); a part is closed at a section
+  boundary once it is half full. A part with fewer than `MIN_PART_CHARS` (600) characters is not read (`TOO_SMALL`).
+- **Cost bound**: at most `MAX_PARTS` (40) parts are read. A longer book is read at parts spread evenly over it, the first and
+  the last included; the others are recorded as skipped (`OVER_LIMIT`) and the result line says how many.
+- **One call per part** (`knowledge/extract-knowledge`): concepts with mentions (`label`, `kind`, `statement`), relations and
+  referenced works. Only labelled passages of the request can be named; the answer is checked before it is stored (a label
+  that is not in the request, a concept without a place and a relation between names that are no concepts of the answer are
+  dropped). Every place is kept as a chunk id with a position inside the chunk's own text.
+- **Gaps**: a part whose calls give no usable answer in `MAX_ATTEMPTS` (2) attempts is a gap with the reason; the stage still
+  finishes ("N parts could not be read") and the next run asks only for the gaps.
+- **Reuse**: the answer is stored in `knowledge_extraction` (status `DONE`, `GAP`, `SKIPPED`) with the hash of everything the
+  call was given, so a run that repeats, and a run after the chunks were made again without a change of text, asks no model
+  ("no model call"). Raising `KnowledgeRules.EXTRACT_VERSION` reads every book again.
+- **Batch**: in `BATCH` indexing mode the parts without an answer go into one vendor batch (`supportsBatch`); the stage waits
+  (`AWAITING_BATCH`) and collects the results as `SUMMARIZE` does.
+- **Vendor failures**: an authentication failure is fatal for the stage; an unavailable vendor makes it wait and retry.
+- The stage follows `EMBED` softly (`softAfter`): it runs after the embedding when that finishes and is not held by its
+  failure.
+
+## LINK_KNOWLEDGE: concepts
+
+The stage writes the graph of one book anew in the transaction that completes it (one book at a time, `KnowledgeLocks`). The
+concepts and their aliases are kept between runs.
+
+`ConceptLinker` decides which concept of the library each concept name of the book is (the `MAX_BOOK_CONCEPTS` = 250 names
+with the most mentions):
+
+1. A name that is the normalised name or an alias of a concept is that concept (`EXACT`, no model).
+2. Otherwise the concepts nearest in the embedding space (vector of "name - description", `concept_embedding`, at most
+   `SHORTLIST` = 20 with cosine similarity of at least `SHORTLIST_FLOOR` = 0.25) are the options of the decision
+   `knowledge/merge-concepts`, with `NEW` as the option for none of them. A name without a near concept is `NEW` without a
+   question.
+3. A choice of a concept at or above the threshold merges the name into it (`MERGED`) and the name becomes its alias. A
+   choice below the threshold, a refusal or an invalid answer leaves a new concept (`NEW_UNSURE`; the result line counts "not
+   sure enough to merge").
+4. Names are decided in groups of `MERGE_GROUP` = 10; the concepts a group creates are among the options of the next, so two
+   names of one book that mean the same are found out.
+
+What was decided for a name is kept in `book_concept_link` with a hash of the name and description, so a run that repeats asks
+nothing. The decision runs online in both indexing modes.
+
+## Tables
+
+| Table | Holds |
+|---|---|
+| `knowledge_extraction` | One row per part answer: status, result (jsonb), `input_hash`; unique per book and hash |
+| `concept`, `concept_alias`, `concept_embedding` | The library's concepts, their other names and the vector of each in the active embedding space |
+| `concept_mention` | Where a book speaks of a concept: chunk, position, PDF page, kind, the statement |
+| `concept_relation` | A relation of a type between two concepts that a book states, with the mention it rests on |
+| `book_concept_link` | How a name of a book became a concept (`EXACT`, `MERGED`, `NEW`, `NEW_UNSURE`), with the input hash |
+
+## API
+
+- `GET /api/concepts/{id}`: name, description, aliases, every book that speaks of it with its mentions and example places
+  (each with a `readerPath` to the passage), and the relations to other concepts. 404 `CONCEPT_NOT_FOUND`.
+- `GET /api/concepts?shared=&q=&limit=`: concepts of the library, optionally only those of more than one book or matching a
+  name.
+- `GET /api/books/{id}/knowledge`: the book's graph at a glance, for checking a processed book: readiness for discovery, the
+  counts (concepts, concepts shared with other books, mentions, relations, references, resolved references, cited-by,
+  overlapping books and sections), what the extraction read, could not read (gaps) and skipped on purpose with the reason,
+  the model calls the knowledge stages made by purpose, and the concepts with an example mention each and the other books
+  that have the concept.

@@ -2862,11 +2862,11 @@ export interface components {
             title: string;
             authors: string[];
             /** Format: int32 */
-            year: number;
+            year?: number | null;
             resolution: string;
-            resolvedBook: components["schemas"]["KnowledgeBook"];
+            resolvedBook?: components["schemas"]["KnowledgeBook"];
             /** Format: double */
-            confidence: number;
+            confidence?: number | null;
             mentions: components["schemas"]["ReferenceMention"][];
         };
         BookOverlap: {
@@ -2901,7 +2901,7 @@ export interface components {
             similarity: number;
             topic: string;
             /** Format: uuid */
-            topicConceptId: string;
+            topicConceptId?: string | null;
         };
         BookConcept: {
             /** Format: uuid */
@@ -2913,7 +2913,7 @@ export interface components {
             kinds: {
                 [key: string]: number;
             };
-            example: components["schemas"]["ConceptMention"];
+            example?: components["schemas"]["ConceptMention"];
             alsoIn: components["schemas"]["SharedWith"][];
         };
         BookKnowledge: {
@@ -2926,10 +2926,10 @@ export interface components {
         DiscoveryReadiness: {
             ready: boolean;
             /** Format: date-time */
-            readyAt: string;
-            space: string;
+            readyAt?: string | null;
+            space?: string | null;
             /** Format: int64 */
-            textGeneration: number;
+            textGeneration?: number | null;
         };
         KnowledgeCost: {
             /** Format: int32 */
@@ -3046,7 +3046,7 @@ export interface components {
             title: string;
             authors: string[];
             /** Format: int32 */
-            year: number;
+            year?: number | null;
             mentions: components["schemas"]["ReferenceMention"][];
         };
         CitedByResponse: {

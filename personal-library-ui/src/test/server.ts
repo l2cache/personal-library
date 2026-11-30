@@ -4,6 +4,7 @@ import {
   collectionHandlers,
   conversationDefaultsHandler,
   excerptPolicyHandler,
+  knowledgeHandlers,
   organizationHandlers,
   processingHandler,
   systemInfoHandler,
@@ -19,4 +20,5 @@ export const server = setupServer(
   processingHandler(),
   ...organizationHandlers(),
   ...collectionHandlers(),
+  ...knowledgeHandlers(),
 )

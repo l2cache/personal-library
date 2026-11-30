@@ -19,8 +19,10 @@
   [book-processing.md](book-processing.md)), `features/collections/bookPageSection.tsx` the collections
   ([collections.md](collections.md)) and `features/contents/bookPageSection.tsx` the Contents list: every section with
   its printed and PDF page, linking to `/books/:id/read?page=N` (`ContentsPanel.tsx`, `data-testid="contents-panel"`;
-  hidden until sections exist).
-- Tests: `BookPage.test.tsx`; Playwright `e2e/catalog.spec.ts`.
+  hidden until sections exist) and `features/knowledge/bookPageSection.tsx` the References section
+  (`ReferencesTab.tsx`, `useReferences.ts`).
+- Tests: `BookPage.test.tsx`, `features/knowledge/ReferencesTab.test.tsx`; Playwright `e2e/catalog.spec.ts`,
+  `e2e/references.spec.ts`.
 
 ## Behaviour
 
@@ -38,6 +40,15 @@
   "Entered by you" are kept; a worse model answer never erases an earlier good one) and shows the outcome in
   `identification-outcome`: "Identified again.", "The earlier identification was kept: <reason>" (outcome `KEPT`) or
   "Not identified: <reason>" (outcome `FALLBACK`). A 409 `BOOK_IDENTIFICATION_IN_PROGRESS` is shown as the error.
+- The readiness badge adds "Ready for discovery" (`data-testid="discovery-badge"`) when the book is ready for questions and
+  `discoveryReadyAt` is set; the detail line below it gives the instant. The same badge is on the library grid cards.
+- The References section (`data-testid="references-section"`) has two tabs. "Works referenced" lists each work the author
+  names once (`reference`): title, authors, year, "In your library" with a link to the book (`reference-book`) or "Not in your
+  library" ("Not sure it is in your library" while the resolution is undecided), and every place where the author names it
+  (`reference-mention`), each a link to the reader at those words (`PDF p. N`, with "(passage)" when only the page is known).
+  "Cited by" lists the books of the library that name this one, each with its own places. Both tabs say so when empty and
+  show an error alert when their request fails. Data: `GET /api/books/{id}/references` and `/cited-by`
+  ([../../../personal-library-service/documentation/knowledge/references.md](../../../personal-library-service/documentation/knowledge/references.md)).
 
 ## Rules
 

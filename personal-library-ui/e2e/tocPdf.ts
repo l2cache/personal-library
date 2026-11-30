@@ -22,8 +22,9 @@ const ROMAN_PAGES = 2;
 /**
  * A 23-page book: two front pages numbered i and ii, 20 numbered pages, and the contents on the last page. Chapter
  * headings are the first line of the page they start on; the contents list "title ........ printed page".
+ * `sentence`, when given, is repeated at the foot of the printed pages 1 to 3 (a line of the author's own words).
  */
-export function tocAtBackBook(): TocBook {
+export function tocAtBackBook(sentence?: string): TocBook {
   const chapters = [
     { title: "Chapter 1 Memory", printed: 1 },
     { title: "Chapter 2 Attention", printed: 5 },
@@ -41,6 +42,7 @@ export function tocAtBackBook(): TocBook {
     if (chapter) lines.push({ size: 18, y: 500, text: chapter.title });
     lines.push({ size: 12, y: 300, text: `Some words of running text on page ${p}` });
     lines.push({ size: 12, y: 280, text: "More words that do not look like a table of contents" });
+    if (sentence && printed >= 1 && printed <= 3) lines.push({ size: 8, y: 260, text: sentence });
     pages.push(lines);
   }
   const contents: Line[] = [{ size: 12, y: 530, text: "Contents" }];

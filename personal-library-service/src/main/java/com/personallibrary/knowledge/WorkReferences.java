@@ -1,6 +1,7 @@
 package com.personallibrary.knowledge;
 
 import java.util.ArrayList;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,12 +35,12 @@ public class WorkReferences {
      * @param resolution {@code RESOLVED} (a book of the library, {@code resolvedBook}), {@code NONE} (not in the
      *                   library) or {@code UNDECIDED} (the decision was not sure enough)
      */
-    public record WorkReference(UUID id, String title, List<String> authors, Integer year, String resolution,
-            KnowledgeBook resolvedBook, Double confidence, List<ReferenceMention> mentions) {
+    public record WorkReference(UUID id, String title, List<String> authors, @Schema(nullable = true) Integer year, String resolution,
+            @Schema(nullable = true) KnowledgeBook resolvedBook, @Schema(nullable = true) Double confidence, List<ReferenceMention> mentions) {
     }
 
     /** A book that refers to this one: the work it names, as it names it, and where. */
-    public record CitedBy(KnowledgeBook citingBook, String title, List<String> authors, Integer year, List<ReferenceMention> mentions) {
+    public record CitedBy(KnowledgeBook citingBook, String title, List<String> authors, @Schema(nullable = true) Integer year, List<ReferenceMention> mentions) {
     }
 
     private final JdbcClient jdbc;

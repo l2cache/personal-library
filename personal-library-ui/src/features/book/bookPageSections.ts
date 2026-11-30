@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import type { BookDetail } from '../../api/client'
 import { collectionsBookPageSection } from '../collections/bookPageSection'
 import { conversationsBookPageSection } from '../conversations/bookPageSection'
+import { knowledgeBookPageSection } from '../knowledge/bookPageSection'
 import { contentsBookPageSection } from '../contents/bookPageSection'
 import { organizationBookPageSection } from '../organization/bookPageSection'
 import { processingBookPageSection } from '../processing/bookPageSection'
@@ -25,6 +26,7 @@ export const bookPageSections: BookPageSection[] = [
   searchBookPageSection,
   organizationBookPageSection,
   contentsBookPageSection,
+  knowledgeBookPageSection,
   processingBookPageSection,
   conversationsBookPageSection,
   collectionsBookPageSection,
