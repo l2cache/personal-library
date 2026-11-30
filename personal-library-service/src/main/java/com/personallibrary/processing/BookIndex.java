@@ -120,6 +120,50 @@ public class BookIndex {
                 }).list();
     }
 
+    /**
+     * A chunk with its own text placed in the book: {@code coreStart} is the offset of the first character of
+     * {@code text} in the book text of the chunk set's generation (Unicode code points, 0-based) and {@code charEnd} the
+     * end, exclusive. {@code text} is the chunk's own text without the overlap that repeats the previous chunk.
+     * {@code sectionKind} is the kind name of the section it was cut from.
+     */
+    public record PlacedChunk(UUID id, UUID sectionId, String sectionKind, String sectionTitle, String headingPath,
+            int ordinal, long coreStart, long charEnd, int pageStart, int pageEnd, String text, String textHash) {
+    }
+
+    private static PlacedChunk placed(java.sql.ResultSet rs) throws java.sql.SQLException {
+        String text = rs.getString("text");
+        int overlap = (int) Math.min(rs.getLong("core_start") - rs.getLong("char_start"),
+                text.codePointCount(0, text.length()));
+        return new PlacedChunk(rs.getObject("id", UUID.class), rs.getObject("section_id", UUID.class),
+                rs.getString("section_kind"), rs.getString("section_title"), rs.getString("heading_path"),
+                rs.getInt("ordinal"), rs.getLong("core_start"), rs.getLong("char_end"), rs.getInt("page_start"),
+                rs.getInt("page_end"), text.substring(text.offsetByCodePoints(0, overlap)), rs.getString("text_hash"));
+    }
+
+    private static final String PLACED_COLUMNS = "id, section_id, section_kind, section_title, heading_path, ordinal,"
+            + " char_start, core_start, char_end, page_start, page_end, text, text_hash";
+
+    /**
+     * The chunks of the book's own text (parts, chapters, sections and appendices; not the front matter, contents,
+     * index, bibliography, glossary or back matter), in reading order. Empty while the book has no chunks.
+     */
+    public List<PlacedChunk> contentChunks(BookId bookId) {
+        return jdbc.sql("SELECT " + PLACED_COLUMNS + " FROM chunk WHERE book_id = :id AND section_kind IN ('PART',"
+                + " 'CHAPTER', 'SECTION', 'APPENDIX') ORDER BY ordinal").param("id", bookId.value())
+                .query((rs, n) -> placed(rs)).list();
+    }
+
+    /** The chunks with these ids (those the book still has), in reading order. */
+    public List<PlacedChunk> chunksByIds(BookId bookId, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT " + PLACED_COLUMNS + " FROM chunk WHERE book_id = :id AND id = ANY (CAST(:ids AS uuid[]))"
+                + " ORDER BY ordinal").param("id", bookId.value())
+                .param("ids", "{" + chunkIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","))
+                        + "}").query((rs, n) -> placed(rs)).list();
+    }
+
     private List<SpaceState> spaces(BookId bookId) {
         return jdbc.sql("""
                 SELECT s.id, s.key, s.vendor, s.model, s.dimensions, s.status, coalesce(b.embedded_chunks, 0),

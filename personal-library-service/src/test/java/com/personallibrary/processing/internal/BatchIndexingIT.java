@@ -68,7 +68,7 @@ class BatchIndexingIT extends AbstractBatchIT {
                     AND batch_custom_id IS NOT NULL AND input_tokens > 0""", Integer.class, id)).isPositive();
         assertThat(stageSummary(id, "EMBED")).contains("batch API");
         assertThat(batchStatuses(id, "EMBED")).containsOnly("COMPLETED");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM model_batch WHERE book_id = ? AND stage <> 'CLASSIFY' AND consumed_at IS NULL",
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM model_batch WHERE book_id = ? AND stage NOT IN ('CLASSIFY', 'EXTRACT_KNOWLEDGE') AND consumed_at IS NULL",
                 Integer.class, id)).isZero();
         // the decisions of the section map are online, never batched
         assertThat(jdbc.queryForObject("""

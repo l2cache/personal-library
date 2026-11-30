@@ -35,7 +35,7 @@ class BookCardProjector {
                                        status, identification_state, has_cover, language, published_year,
                                        title_search, authors_search, search_tsv, symbol_terms,
                                        catalog_ready_at, created_at, questions_ready_at, questions_space,
-                                       questions_empty)
+                                       questions_empty, discovery_ready_at)
                 SELECT b.id, b.title, b.subtitle, au.names, au.ids, b.original_filename, b.page_count,
                        b.indexing_status, b.identification_state,
                        EXISTS (SELECT 1 FROM book_image i WHERE i.book_id = b.id AND i.kind = 'COVER'),
@@ -47,9 +47,10 @@ class BookCardProjector {
                        book_card_symbol_terms(b.title || ' ' || coalesce(b.subtitle, '') || ' '
                                               || array_to_string(au.names, ' ')),
                        b.catalog_ready_at, b.created_at, q.ready_at, q.space_key,
-                       coalesce(q.empty, false)
+                       coalesce(q.empty, false), d.ready_at
                 FROM book b
                 LEFT JOIN book_question_readiness q ON q.book_id = b.id
+                LEFT JOIN book_discovery_readiness d ON d.book_id = b.id
                 CROSS JOIN LATERAL (
                     SELECT coalesce(array_agg(a.display_name ORDER BY ba.ordinal), ARRAY[]::text[]) AS names,
                            coalesce(array_agg(a.id ORDER BY ba.ordinal), ARRAY[]::uuid[]) AS ids
@@ -65,7 +66,7 @@ class BookCardProjector {
                     search_tsv = EXCLUDED.search_tsv, symbol_terms = EXCLUDED.symbol_terms,
                     catalog_ready_at = EXCLUDED.catalog_ready_at,
                     questions_ready_at = EXCLUDED.questions_ready_at, questions_space = EXCLUDED.questions_space,
-                    questions_empty = EXCLUDED.questions_empty
+                    questions_empty = EXCLUDED.questions_empty, discovery_ready_at = EXCLUDED.discovery_ready_at
                 RETURNING (xmax = 0) AS created""")
                 .param("id", event.bookId().value()).query(Boolean.class).optional().orElse(false);
         if (created) {

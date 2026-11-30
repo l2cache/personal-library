@@ -17,11 +17,12 @@ public record BookCardResponse(UUID id, String title, List<String> authors, Stri
         IndexingStatus indexingStatus, IdentificationState identificationState, Instant catalogReadyAt,
         boolean hasCover, boolean favorite, ReadingStatus readingStatus,
         @io.swagger.v3.oas.annotations.media.Schema(nullable = true) QuestionReadiness questions,
-        @io.swagger.v3.oas.annotations.media.Schema(nullable = true) BatchHint batch) {
+        @io.swagger.v3.oas.annotations.media.Schema(nullable = true) BatchHint batch,
+        @io.swagger.v3.oas.annotations.media.Schema(nullable = true) Instant discoveryReadyAt) {
 
     static BookCardResponse of(BookCard card) {
         return new BookCardResponse(card.id(), card.title(), card.authors(), card.originalFilename(),
                 card.pageCount(), card.indexingStatus(), card.identificationState(), card.catalogReadyAt(),
-                card.hasCover(), card.favorite(), card.readingStatus(), card.questions(), card.batch());
+                card.hasCover(), card.favorite(), card.readingStatus(), card.questions(), card.batch(), card.discoveryReadyAt());
     }
 }

@@ -1,5 +1,6 @@
 package com.personallibrary.catalog;
 
+import java.time.Instant;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,7 @@ public class BookService {
 
     /** Everything about one book: the aggregate, its file, authors resolved, cover presence. */
     public record BookView(Book book, BlobInfo file, List<Author> authors, boolean hasCover,
-            QuestionReadiness questions) {
+            QuestionReadiness questions, Instant discoveryReadyAt) {
     }
 
     /** An encoded cover image; {@code id} identifies its immutable bytes and serves as the ETag. */
@@ -170,7 +171,10 @@ public class BookService {
                 .param("id", book.id()).query((rs, n) -> QuestionReadiness.of(rs.getString("space_key"),
                         rs.getObject("ready_at", java.time.OffsetDateTime.class), rs.getBoolean("empty")))
                 .optional().orElse(null);
-        return new BookView(book, entry.file(), bookAuthors, hasCover, questions);
+        Instant discoveryReadyAt = jdbc.sql("SELECT ready_at FROM book_discovery_readiness WHERE book_id = :id")
+                .param("id", book.id()).query((rs, n) -> rs.getObject("ready_at", java.time.OffsetDateTime.class).toInstant())
+                .optional().orElse(null);
+        return new BookView(book, entry.file(), bookAuthors, hasCover, questions, discoveryReadyAt);
     }
 
     private static void change(Map<IdentField, Sourced> fields, IdentField field, String value, boolean clearable) {

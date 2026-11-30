@@ -83,6 +83,9 @@ public class IndexingProgress {
     @Transactional
     public void setQuestionReadiness(BookId id, String spaceKey, java.time.Instant readyAt, boolean empty) {
         if (spaceKey == null) {
+            // a book that cannot be asked questions any more (its text or its vectors are being made again) is not
+            // ready for discovery either: discovery is computed from the same chunks
+            setDiscoveryReadiness(id, null, 0, null);
             int removed = jdbc.sql("DELETE FROM book_question_readiness WHERE book_id = :id")
                     .param("id", id.value()).update();
             if (removed > 0) {
@@ -107,6 +110,33 @@ public class IndexingProgress {
                     .param("id", id.value()).param("space", spaceKey).param("empty", empty)
                     .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
         }
+    }
+
+    /**
+     * Records that the book is ready for discovery: its concepts, references and overlaps are computed on the text of
+     * {@code textGeneration}, in the embedding space {@code spaceKey}; a null key records that it is not (yet, or any
+     * more). The grid card follows in the same transaction.
+     */
+    @Transactional
+    public void setDiscoveryReadiness(BookId id, String spaceKey, long textGeneration, java.time.Instant readyAt) {
+        if (spaceKey == null) {
+            int removed = jdbc.sql("DELETE FROM book_discovery_readiness WHERE book_id = :id")
+                    .param("id", id.value()).update();
+            if (removed > 0) {
+                jdbc.sql("UPDATE book_card SET discovery_ready_at = NULL WHERE book_id = :id")
+                        .param("id", id.value()).update();
+            }
+            return;
+        }
+        jdbc.sql("""
+                INSERT INTO book_discovery_readiness (book_id, space_key, text_generation, ready_at)
+                VALUES (:id, :space, :generation, :at)
+                ON CONFLICT (book_id) DO UPDATE SET space_key = EXCLUDED.space_key,
+                    text_generation = EXCLUDED.text_generation, ready_at = EXCLUDED.ready_at""")
+                .param("id", id.value()).param("space", spaceKey).param("generation", textGeneration)
+                .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
+        jdbc.sql("UPDATE book_card SET discovery_ready_at = :at WHERE book_id = :id").param("id", id.value())
+                .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
     }
 
     /**

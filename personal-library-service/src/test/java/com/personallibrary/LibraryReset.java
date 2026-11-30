@@ -27,6 +27,7 @@ public final class LibraryReset {
     private static final String SQL = """
             DO $$ BEGIN
                 IF to_regclass('book') IS NOT NULL THEN TRUNCATE book CASCADE; END IF;
+                IF to_regclass('concept') IS NOT NULL THEN TRUNCATE concept CASCADE; END IF;
                 IF to_regclass('event_publication') IS NOT NULL THEN TRUNCATE event_publication; END IF;
             END $$""";
 

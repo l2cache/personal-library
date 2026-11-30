@@ -1,0 +1,352 @@
+package com.personallibrary.knowledge.internal;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import com.personallibrary.catalog.Author;
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.knowledge.KnowledgeStages;
+import com.personallibrary.processing.BookIndex;
+import com.personallibrary.processing.BookIndex.PlacedChunk;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.shared.BookId;
+import com.personallibrary.shared.UuidV7;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * {@code LINK_KNOWLEDGE}: turns what {@code EXTRACT_KNOWLEDGE} read into the library's knowledge graph.
+ *
+ * <ol>
+ *   <li><b>Concepts.</b> Each concept name of the book becomes a concept of the library ({@link ConceptLinker}: the same
+ *       name, an alias, a decision among the nearest concepts, or a new concept). The mentions and relations of the book
+ *       are written against the concepts they became, with the place of each in the book text and its PDF page.</li>
+ *   <li><b>References.</b> Each referenced work is stored once with its mentions (where the author names it, exactly when
+ *       the quoted words were found) and resolved to a book of the library when one is the work
+ *       ({@link ReferenceResolver}); then the unresolved references of the other books are asked about again if the book
+ *       just linked could be the work they name.</li>
+ * </ol>
+ *
+ * The stage writes the graph of one book (its mentions, relations, references) anew each time, in the transaction that
+ * completes it; the concepts, aliases and the decisions' memory ({@code book_concept_link}, {@code work_reference}) are
+ * kept between runs, so a run that repeats asks no model. Only one book is linked at a time ({@link KnowledgeLocks}).
+ * The model decisions run online in both indexing modes.
+ */
+@Component
+class LinkKnowledgeStage implements Stage {
+
+    static final StageKey KEY = KnowledgeStages.LINK;
+
+    private record MentionDraft(UUID chunk, String kind, String statement) {
+    }
+
+    private static final class ConceptDraft {
+        final String norm;
+        final String name;
+        String description = "";
+        final List<MentionDraft> mentions = new ArrayList<>();
+
+        ConceptDraft(String norm, String name) {
+            this.norm = norm;
+            this.name = name;
+        }
+    }
+
+    private record RelationDraft(String from, String to, String type, UUID chunk) {
+    }
+
+    private record ReferenceMention(UUID chunk, String quote, Integer start, Integer end) {
+    }
+
+    private static final class ReferenceDraft {
+        final String key;
+        final String title;
+        List<String> authors = List.of();
+        Integer year;
+        final List<ReferenceMention> mentions = new ArrayList<>();
+
+        ReferenceDraft(String key, String title) {
+            this.key = key;
+            this.title = title;
+        }
+    }
+
+    private final BookIndex index;
+    private final BookService books;
+    private final JdbcClient jdbc;
+    private final JsonMapper json;
+    private final ConceptLinker linker;
+    private final ReferenceResolver resolver;
+    private final KnowledgeLocks locks;
+
+    LinkKnowledgeStage(BookIndex index, BookService books, JdbcClient jdbc, JsonMapper json, ConceptLinker linker,
+            ReferenceResolver resolver, KnowledgeLocks locks) {
+        this.index = index;
+        this.books = books;
+        this.jdbc = jdbc;
+        this.json = json;
+        this.linker = linker;
+        this.resolver = resolver;
+        this.locks = locks;
+    }
+
+    @Override
+    public StageKey key() {
+        return KEY;
+    }
+
+    @Override
+    public Set<StageKey> after() {
+        return Set.of(KnowledgeStages.EXTRACT);
+    }
+
+    @Override
+    public int version() {
+        return KnowledgeRules.LINK_VERSION;
+    }
+
+    @Override
+    public boolean enrichment() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresTextLayer() {
+        return true;
+    }
+
+    @Override
+    public StageOutcome runOnline(StageContext context) {
+        locks.link.lock();
+        try {
+            return link(context);
+        } finally {
+            locks.link.unlock();
+        }
+    }
+
+    private StageOutcome link(StageContext context) {
+        BookId bookId = context.bookId();
+        Optional<Long> generation = index.chunkGeneration(bookId);
+        if (generation.isEmpty()) {
+            return context.complete(t -> {
+                clear(t, bookId);
+                return StageOutcome.skipped("The book has no chunks");
+            });
+        }
+        BookService.BookView view = books.view(bookId);
+        String title = view.book().identification().title();
+        String authors = String.join(", ", view.authors().stream().map(Author::displayName).toList());
+        Map<String, ConceptDraft> concepts = new LinkedHashMap<>();
+        Map<String, RelationDraft> relations = new LinkedHashMap<>();
+        Map<String, ReferenceDraft> references = new LinkedHashMap<>();
+        aggregate(bookId, concepts, relations, references);
+
+        Set<UUID> wanted = new LinkedHashSet<>();
+        concepts.values().forEach(c -> c.mentions.forEach(m -> wanted.add(m.chunk())));
+        relations.values().forEach(r -> wanted.add(r.chunk()));
+        references.values().forEach(r -> r.mentions.forEach(m -> wanted.add(m.chunk())));
+        Map<UUID, PlacedChunk> chunks = new LinkedHashMap<>();
+        index.chunksByIds(bookId, wanted).forEach(c -> chunks.put(c.id(), c));
+
+        // a concept keeps only the places that are still in the book; a concept with none is not in the graph
+        List<ConceptDraft> kept = concepts.values().stream()
+                .peek(c -> c.mentions.removeIf(m -> !chunks.containsKey(m.chunk())))
+                .filter(c -> !c.mentions.isEmpty())
+                .sorted(Comparator.comparingInt((ConceptDraft c) -> c.mentions.size()).reversed())
+                .limit(KnowledgeRules.MAX_BOOK_CONCEPTS).toList();
+
+        List<ConceptLinker.Draft> drafts = kept.stream().map(c -> new ConceptLinker.Draft(c.norm, c.name,
+                c.description, c.mentions.get(0).statement())).toList();
+        ConceptLinker.Result linked = linker.link(context, bookId, title, authors.isBlank() ? "unknown" : authors,
+                drafts);
+
+        int referenceCount = writeReferences(context, bookId, generation.get(), chunks, references);
+        ReferenceResolver.Result resolution = resolver.decideBook(context, bookId, title,
+                authors.isBlank() ? "unknown" : authors);
+        ReferenceResolver.Result others = resolver.decideOthers(context, bookId);
+
+        Map<String, UUID> conceptOf = linked.concepts;
+        int mentionCount = kept.stream().mapToInt(c -> c.mentions.size()).sum();
+        List<RelationDraft> keptRelations = relations.values().stream()
+                .filter(r -> conceptOf.containsKey(r.from()) && conceptOf.containsKey(r.to())
+                        && !conceptOf.get(r.from()).equals(conceptOf.get(r.to())))
+                .toList();
+        long resolved = jdbc.sql("SELECT count(*) FROM work_reference WHERE citing_book_id = :id AND resolved_book_id"
+                + " IS NOT NULL").param("id", bookId.value()).query(Long.class).single();
+        int modelCalls = linked.calls + linked.embedCalls + resolution.calls + others.calls;
+        String text = kept.size() + " concepts (" + linked.exact + " known by name, " + linked.merged
+                + " merged into concepts of the library, " + linked.created + " new"
+                + (linked.unsure == 0 ? "" : ", " + linked.unsure + " not sure enough to merge")
+                + (linked.reused == 0 ? "" : ", " + linked.reused + " reused") + "), " + mentionCount + " mentions, "
+                + keptRelations.size() + " relations, " + referenceCount + " referenced works (" + resolved
+                + " in the library"
+                + (others.resolved == 0 ? "" : "; " + others.resolved + " references of other books now resolved")
+                + "); " + (modelCalls == 0 ? "no model call" : modelCalls + " model calls");
+        long gen = generation.get();
+        return context.complete(t -> {
+            t.update("DELETE FROM concept_mention WHERE book_id = ?", bookId.value());
+            t.update("DELETE FROM concept_relation WHERE book_id = ?", bookId.value());
+            for (ConceptDraft c : kept) {
+                UUID concept = conceptOf.get(c.norm);
+                for (MentionDraft m : c.mentions) {
+                    PlacedChunk chunk = chunks.get(m.chunk());
+                    t.update("""
+                            INSERT INTO concept_mention (id, concept_id, book_id, chunk_id, section_id, kind, statement,
+                                text_generation, char_start, char_end, pdf_page)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", UuidV7.generate(), concept, bookId.value(),
+                            chunk.id(), chunk.sectionId(), m.kind(), m.statement(), gen, chunk.coreStart(),
+                            chunk.charEnd(), chunk.pageStart());
+                }
+            }
+            Map<String, Integer> support = new LinkedHashMap<>();
+            Map<String, RelationDraft> unique = new LinkedHashMap<>();
+            for (RelationDraft r : keptRelations) {
+                String key = conceptOf.get(r.from()) + "|" + conceptOf.get(r.to()) + "|" + r.type();
+                unique.putIfAbsent(key, r);
+                support.merge(key, 1, Integer::sum);
+            }
+            unique.forEach((key, r) -> t.update("""
+                    INSERT INTO concept_relation (id, from_concept_id, to_concept_id, type, book_id, evidence_chunk_id,
+                        support) VALUES (?, ?, ?, ?, ?, ?, ?)""", UuidV7.generate(), conceptOf.get(r.from()),
+                    conceptOf.get(r.to()), r.type(), bookId.value(), r.chunk(), support.get(key)));
+            t.update("DELETE FROM book_concept_link WHERE book_id = ? AND NOT (normalized_name = ANY (?))", ps -> {
+                ps.setObject(1, bookId.value());
+                ps.setArray(2, ps.getConnection().createArrayOf("text", conceptOf.keySet().toArray()));
+            });
+            t.update("""
+                    DELETE FROM concept c WHERE NOT EXISTS (SELECT 1 FROM concept_mention m WHERE m.concept_id = c.id)
+                      AND NOT EXISTS (SELECT 1 FROM book_concept_link l WHERE l.concept_id = c.id)""");
+            return StageOutcome.done(text);
+        });
+    }
+
+    private static void clear(JdbcTemplate t, BookId bookId) {
+        t.update("DELETE FROM concept_mention WHERE book_id = ?", bookId.value());
+        t.update("DELETE FROM concept_relation WHERE book_id = ?", bookId.value());
+        t.update("DELETE FROM book_concept_link WHERE book_id = ?", bookId.value());
+        t.update("DELETE FROM work_reference WHERE citing_book_id = ?", bookId.value());
+    }
+
+    // ---------------------------------------------------------------------------------------------- references
+
+    /** Writes the references and their mentions of the book anew (resolutions stay); returns how many there are. */
+    private int writeReferences(StageContext context, BookId bookId, long generation, Map<UUID, PlacedChunk> chunks,
+            Map<String, ReferenceDraft> references) {
+        List<ReferenceDraft> kept = references.values().stream()
+                .peek(r -> r.mentions.removeIf(m -> !chunks.containsKey(m.chunk())))
+                .filter(r -> !r.mentions.isEmpty()).limit(KnowledgeRules.MAX_BOOK_REFERENCES).toList();
+        // the place of each mention: the quoted words when they were found, otherwise the chunk's own text
+        record Placed(ReferenceDraft ref, ReferenceMention mention, long start, long end, int page, boolean exact) {
+        }
+        List<Placed> placed = new ArrayList<>();
+        for (ReferenceDraft r : kept) {
+            for (ReferenceMention m : r.mentions.stream().limit(KnowledgeRules.MENTIONS_PER_REFERENCE).toList()) {
+                PlacedChunk chunk = chunks.get(m.chunk());
+                boolean exact = m.start() != null && m.end() != null;
+                long start = exact ? chunk.coreStart() + m.start() : chunk.coreStart();
+                long end = exact ? chunk.coreStart() + m.end() : chunk.charEnd();
+                int page = exact ? index.pageSpan(bookId.value(), generation, start, end)
+                        .map(BookIndex.PageSpan::startPage).orElse(chunk.pageStart()) : chunk.pageStart();
+                placed.add(new Placed(r, m, start, end, page, exact));
+            }
+        }
+        context.fenced(t -> {
+            for (ReferenceDraft r : kept) {
+                String raw = r.mentions.get(0).quote().isBlank() ? r.title : r.mentions.get(0).quote();
+                t.update("""
+                        INSERT INTO work_reference (id, citing_book_id, normalized_key, title, authors, year, raw_text,
+                            resolution)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'UNDECIDED')
+                        ON CONFLICT (citing_book_id, normalized_key) DO UPDATE SET title = EXCLUDED.title,
+                            authors = EXCLUDED.authors, year = EXCLUDED.year, raw_text = EXCLUDED.raw_text""",
+                        UuidV7.generate(), bookId.value(), r.key, r.title, r.authors.toArray(new String[0]), r.year,
+                        raw);
+            }
+            t.update("DELETE FROM work_reference WHERE citing_book_id = ? AND NOT (normalized_key = ANY (?))", ps -> {
+                ps.setObject(1, bookId.value());
+                ps.setArray(2, ps.getConnection().createArrayOf("text", kept.stream().map(r -> r.key).toArray()));
+            });
+            t.update("DELETE FROM work_reference_mention WHERE work_reference_id IN (SELECT id FROM work_reference"
+                    + " WHERE citing_book_id = ?)", bookId.value());
+            for (Placed p : placed) {
+                t.update("""
+                        INSERT INTO work_reference_mention (id, work_reference_id, chunk_id, text_generation,
+                            char_start, char_end, pdf_page, quote, exact)
+                        VALUES (?, (SELECT id FROM work_reference WHERE citing_book_id = ? AND normalized_key = ?), ?, ?,
+                            ?, ?, ?, ?, ?)""", UuidV7.generate(), bookId.value(), p.ref().key, p.mention().chunk(),
+                        generation, p.start(), p.end(), p.page(),
+                        p.mention().quote().isBlank() ? p.ref().title : p.mention().quote(), p.exact());
+            }
+            return null;
+        });
+        return kept.size();
+    }
+
+    // ----------------------------------------------------------------------------------------------- aggregation
+
+    /** The answers of the book's parts merged by concept name, relation and referenced work. */
+    private void aggregate(BookId bookId, Map<String, ConceptDraft> concepts, Map<String, RelationDraft> relations,
+            Map<String, ReferenceDraft> references) {
+        List<String> results = jdbc.sql("SELECT result::text FROM knowledge_extraction WHERE book_id = :id AND status ="
+                + " 'DONE' ORDER BY ordinal").param("id", bookId.value()).query(String.class).list();
+        for (String result : results) {
+            JsonNode node = json.readTree(result);
+            for (JsonNode c : node.path("concepts")) {
+                String name = c.path("name").asString("");
+                String norm = Concepts.normalize(name);
+                if (norm.isEmpty()) {
+                    continue;
+                }
+                ConceptDraft draft = concepts.computeIfAbsent(norm, k -> new ConceptDraft(norm, name));
+                if (draft.description.isBlank()) {
+                    draft.description = c.path("description").asString("");
+                }
+                for (JsonNode m : c.path("mentions")) {
+                    draft.mentions.add(new MentionDraft(UUID.fromString(m.path("chunk").asString()),
+                            m.path("kind").asString("MENTIONS"), m.path("statement").asString("")));
+                }
+            }
+            for (JsonNode r : node.path("relations")) {
+                String from = r.path("from").asString("");
+                String to = r.path("to").asString("");
+                String type = r.path("type").asString("");
+                relations.putIfAbsent(from + "|" + to + "|" + type, new RelationDraft(from, to, type,
+                        UUID.fromString(r.path("chunk").asString())));
+            }
+            for (JsonNode r : node.path("references")) {
+                String title = r.path("title").asString("");
+                String key = Concepts.normalize(title);
+                if (key.isEmpty()) {
+                    continue;
+                }
+                ReferenceDraft draft = references.computeIfAbsent(key, k -> new ReferenceDraft(key, title));
+                if (draft.authors.isEmpty()) {
+                    List<String> authors = new ArrayList<>();
+                    r.path("authors").forEach(a -> authors.add(a.asString("")));
+                    draft.authors = authors;
+                }
+                if (draft.year == null && r.path("year").isNumber()) {
+                    draft.year = r.path("year").asInt();
+                }
+                draft.mentions.add(new ReferenceMention(UUID.fromString(r.path("chunk").asString()),
+                        r.path("quote").asString(""), r.path("start").isNumber() ? r.path("start").asInt() : null,
+                        r.path("end").isNumber() ? r.path("end").asInt() : null));
+            }
+        }
+    }
+}

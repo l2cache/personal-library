@@ -1,0 +1,498 @@
+package com.personallibrary.knowledge.internal;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import com.personallibrary.catalog.BookService;
+import com.personallibrary.catalog.IndexingProgress;
+import com.personallibrary.knowledge.KnowledgeStages;
+import com.personallibrary.model.CallContext;
+import com.personallibrary.model.ClassificationGateway;
+import com.personallibrary.model.DecisionAnswer;
+import com.personallibrary.model.DecisionCall;
+import com.personallibrary.model.DecisionOutcome;
+import com.personallibrary.model.PromptRepository;
+import com.personallibrary.processing.BookIndex;
+import com.personallibrary.processing.BookIndex.PlacedChunk;
+import com.personallibrary.processing.EmbeddingSpace;
+import com.personallibrary.processing.EmbeddingSpaces;
+import com.personallibrary.processing.Stage;
+import com.personallibrary.processing.StageContext;
+import com.personallibrary.processing.StageKey;
+import com.personallibrary.processing.StageMemo;
+import com.personallibrary.processing.StageOutcome;
+import com.personallibrary.processing.StageWaitingException;
+import com.personallibrary.shared.BookId;
+import com.personallibrary.shared.UuidV7;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * {@code OVERLAP}: what the book shares with the books of the library that are ready for discovery, and then the book is
+ * ready for discovery itself.
+ *
+ * <ol>
+ *   <li><b>Candidates (no model).</b> Up to {@link KnowledgeRules#MAX_ANCHORS} chunks of the book, spread evenly over its
+ *       own text, are compared with every chunk of each other ready book in the active embedding space; the
+ *       {@link KnowledgeRules#MATCHES_PER_ANCHOR} nearest chunks of a book at a cosine similarity of at least
+ *       {@link KnowledgeRules#MATCH_SIMILARITY} are a match, and the matches of two sections are a candidate pair of
+ *       sections. The comparison is exact (an index scan could miss a book that is a small part of the library).</li>
+ *   <li><b>Confirmation.</b> The best {@link KnowledgeRules#MAX_CONFIRMED_PAIRS} pairs of two books, by the sum of the
+ *       similarities of their matches, go to the decision {@value #DECISION}: a rubric level of how much the two
+ *       representative passages say the same ({@code min-level: overlapping}) and, among the concepts both sections
+ *       mention, the one they are about (or the headings when the decision names none). A pair below the level is not
+ *       stored, but remembered ({@code overlap_check}) so that it is not asked again while neither passage changes. No
+ *       generation call.</li>
+ *   <li><b>Result.</b> {@code section_overlap} for every confirmed pair, {@code book_overlap} for every pair of books
+ *       with at least one, and the readiness of the book for discovery. Pairs are stored once ({@code book_a < book_b}),
+ *       and a book that becomes ready later finds the pairs with the earlier ones in its own run, because only ready
+ *       books are compared; one run at a time ({@link KnowledgeLocks}).</li>
+ * </ol>
+ */
+@Component
+class OverlapStage implements Stage {
+
+    static final StageKey KEY = KnowledgeStages.OVERLAP;
+    static final String DECISION = "knowledge/section-overlap";
+
+    /** The candidate pair of two sections of two books. */
+    private static final class SectionPair {
+        final UUID sectionA;
+        final UUID sectionB;
+        int matches;
+        double sum;
+        PlacedChunk bestA;
+        PlacedChunk bestB;
+        double best = -1;
+        final List<Map<String, Object>> samples = new ArrayList<>();
+
+        SectionPair(UUID sectionA, UUID sectionB) {
+            this.sectionA = sectionA;
+            this.sectionB = sectionB;
+        }
+    }
+
+    /** A pair the decision found overlapping. */
+    private record Confirmed(UUID otherBook, SectionPair pair, String level, double score, String topicLabel,
+            UUID topicConcept, double similarity) {
+    }
+
+    private record Verdict(boolean accepted, String level, Double score, UUID topicConcept) {
+    }
+
+    private final BookIndex index;
+    private final BookService books;
+    private final EmbeddingSpaces spaces;
+    private final JdbcClient jdbc;
+    private final JsonMapper json;
+    private final ClassificationGateway classification;
+    private final PromptRepository prompts;
+    private final IndexingProgress progress;
+    private final KnowledgeLocks locks;
+
+    OverlapStage(BookIndex index, BookService books, EmbeddingSpaces spaces, JdbcClient jdbc, JsonMapper json,
+            ClassificationGateway classification, PromptRepository prompts, IndexingProgress progress,
+            KnowledgeLocks locks) {
+        this.index = index;
+        this.books = books;
+        this.spaces = spaces;
+        this.jdbc = jdbc;
+        this.json = json;
+        this.classification = classification;
+        this.prompts = prompts;
+        this.progress = progress;
+        this.locks = locks;
+    }
+
+    @Override
+    public StageKey key() {
+        return KEY;
+    }
+
+    @Override
+    public Set<StageKey> after() {
+        return Set.of(KnowledgeStages.LINK, StageKey.EMBED);
+    }
+
+    @Override
+    public int version() {
+        return KnowledgeRules.OVERLAP_VERSION;
+    }
+
+    @Override
+    public boolean enrichment() {
+        return true;
+    }
+
+    @Override
+    public boolean requiresTextLayer() {
+        return true;
+    }
+
+    @Override
+    public StageOutcome runOnline(StageContext context) {
+        locks.overlap.lock();
+        try {
+            return run(context);
+        } finally {
+            locks.overlap.unlock();
+        }
+    }
+
+    private StageOutcome run(StageContext context) {
+        BookId bookId = context.bookId();
+        UUID self = bookId.value();
+        EmbeddingSpace space = spaces.active();
+        java.util.Optional<Long> generation = index.chunkGeneration(bookId);
+        List<PlacedChunk> mine = generation.isEmpty() ? List.of() : index.contentChunks(bookId);
+        if (mine.isEmpty()) {
+            return context.complete(t -> {
+                clear(t, self);
+                progress.setDiscoveryReadiness(bookId, null, 0, null);
+                return StageOutcome.skipped("The book has no text of its own to compare");
+            });
+        }
+        if (!index.readyForQuestions(bookId, space.key())) {
+            throw new StageWaitingException("the book is not embedded in the active embedding space (" + space.key()
+                    + ") yet", null);
+        }
+        BookService.BookView view = books.view(bookId);
+        String title = view.book().identification().title();
+        List<UUID> anchors = spread(mine, KnowledgeRules.MAX_ANCHORS).stream().map(PlacedChunk::id).toList();
+        Map<UUID, PlacedChunk> mineById = new HashMap<>();
+        mine.forEach(c -> mineById.put(c.id(), c));
+        List<UUID> others = jdbc.sql("""
+                SELECT r.book_id FROM book_discovery_readiness r
+                JOIN chunk_set cs ON cs.book_id = r.book_id AND cs.text_generation = r.text_generation
+                WHERE r.space_key = :key AND r.book_id <> :self ORDER BY r.ready_at, r.book_id""")
+                .param("key", space.key()).param("self", self).query(UUID.class).list();
+
+        List<Confirmed> confirmed = new ArrayList<>();
+        Map<UUID, Integer> candidatePairs = new LinkedHashMap<>();
+        int calls = 0;
+        int asked = 0;
+        int remembered = 0;
+        for (UUID other : others) {
+            context.checkActive();
+            List<PlacedChunk> theirs = index.contentChunks(new BookId(other));
+            Map<UUID, PlacedChunk> theirsById = new HashMap<>();
+            theirs.forEach(c -> theirsById.put(c.id(), c));
+            List<SectionPair> pairs = candidates(space, anchors, other, mineById, theirsById);
+            candidatePairs.put(other, pairs.size());
+            if (pairs.isEmpty()) {
+                continue;
+            }
+            String otherTitle = jdbc.sql("SELECT title FROM book_card WHERE book_id = :id").param("id", other)
+                    .query(String.class).optional().orElse("");
+            Verdicts verdicts = confirm(context, bookId, title, other, otherTitle, pairs);
+            calls += verdicts.calls;
+            asked += verdicts.asked;
+            remembered += verdicts.remembered;
+            for (SectionPair pair : pairs) {
+                Verdict v = verdicts.byPair.get(pair);
+                if (v == null || !v.accepted()) {
+                    continue;
+                }
+                String name = v.topicConcept() == null ? "" : conceptName(v.topicConcept());
+                // a concept that is gone since the decision leaves the headings as the label
+                UUID topic = name.isBlank() ? null : v.topicConcept();
+                String label = topic != null ? name : pair.bestA.sectionTitle() + " / " + pair.bestB.sectionTitle();
+                confirmed.add(new Confirmed(other, pair, v.level(), v.score() == null ? 0 : v.score(), label, topic,
+                        pair.sum / pair.matches));
+            }
+        }
+        long gen = generation.get();
+        Map<UUID, Long> charsOfSection = new HashMap<>();
+        mine.forEach(c -> charsOfSection.merge(c.sectionId(), (long) c.text().length(), Long::sum));
+        long totalChars = mine.stream().mapToLong(c -> c.text().length()).sum();
+        Map<UUID, Map<UUID, Long>> theirChars = new HashMap<>();
+        Map<UUID, Long> theirTotals = new HashMap<>();
+        Map<UUID, Map<UUID, PlacedChunk>> theirChunks = new HashMap<>();
+        for (Confirmed c : confirmed) {
+            theirChunks.computeIfAbsent(c.otherBook(), b -> {
+                Map<UUID, PlacedChunk> m = new HashMap<>();
+                index.contentChunks(new BookId(b)).forEach(x -> m.put(x.id(), x));
+                Map<UUID, Long> perSection = new HashMap<>();
+                m.values().forEach(x -> perSection.merge(x.sectionId(), (long) x.text().length(), Long::sum));
+                theirChars.put(b, perSection);
+                theirTotals.put(b, m.values().stream().mapToLong(x -> x.text().length()).sum());
+                return m;
+            });
+        }
+        String text = confirmed.size() + " overlapping section pairs with "
+                + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + others.size()
+                + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
+                + " candidate pairs, " + asked + " asked, " + remembered + " remembered); "
+                + (calls == 0 ? "no model call" : calls + " model calls");
+        return context.complete(t -> {
+            clear(t, self);
+            Map<UUID, List<Confirmed>> byBook = new LinkedHashMap<>();
+            confirmed.forEach(c -> byBook.computeIfAbsent(c.otherBook(), k -> new ArrayList<>()).add(c));
+            for (Map.Entry<UUID, List<Confirmed>> entry : byBook.entrySet()) {
+                UUID other = entry.getKey();
+                boolean selfFirst = self.compareTo(other) < 0;
+                Map<UUID, PlacedChunk> theirsById = theirChunks.get(other);
+                Set<UUID> sectionsMine = new java.util.LinkedHashSet<>();
+                Set<UUID> sectionsTheirs = new java.util.LinkedHashSet<>();
+                for (Confirmed c : entry.getValue()) {
+                    sectionsMine.add(c.pair().sectionA);
+                    sectionsTheirs.add(c.pair().sectionB);
+                    PlacedChunk a = c.pair().bestA;
+                    PlacedChunk b = c.pair().bestB;
+                    long[] rangeA = range(mine, c.pair().sectionA);
+                    long[] rangeB = range(theirsById.values(), c.pair().sectionB);
+                    t.update("""
+                            INSERT INTO section_overlap (id, book_a, book_b, section_a, section_b, title_a, title_b,
+                                heading_path_a, heading_path_b, char_start_a, char_end_a, char_start_b, char_end_b,
+                                pdf_page_a, pdf_page_b, level, score, similarity, topic_label, topic_concept_id,
+                                sample_pairs)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))""",
+                            UuidV7.generate(), selfFirst ? self : other, selfFirst ? other : self,
+                            selfFirst ? a.sectionId() : b.sectionId(), selfFirst ? b.sectionId() : a.sectionId(),
+                            selfFirst ? a.sectionTitle() : b.sectionTitle(),
+                            selfFirst ? b.sectionTitle() : a.sectionTitle(),
+                            selfFirst ? a.headingPath() : b.headingPath(), selfFirst ? b.headingPath() : a.headingPath(),
+                            selfFirst ? rangeA[0] : rangeB[0], selfFirst ? rangeA[1] : rangeB[1],
+                            selfFirst ? rangeB[0] : rangeA[0], selfFirst ? rangeB[1] : rangeA[1],
+                            selfFirst ? a.pageStart() : b.pageStart(), selfFirst ? b.pageStart() : a.pageStart(),
+                            c.level(), c.score(), c.similarity(), c.topicLabel(), c.topicConcept(),
+                            samples(c.pair(), selfFirst));
+                }
+                double ratioMine = sectionsMine.stream().mapToLong(s -> charsOfSection.getOrDefault(s, 0L)).sum()
+                        / (double) Math.max(1, totalChars);
+                double ratioTheirs = sectionsTheirs.stream()
+                        .mapToLong(s -> theirChars.get(other).getOrDefault(s, 0L)).sum()
+                        / (double) Math.max(1, theirTotals.get(other));
+                long otherGeneration = jdbc.sql("SELECT text_generation FROM chunk_set WHERE book_id = :id")
+                        .param("id", other).query(Long.class).single();
+                t.update("""
+                        INSERT INTO book_overlap (book_a, book_b, space_id, score, shared_ratio_a, shared_ratio_b,
+                            section_pairs, generation_a, generation_b)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", selfFirst ? self : other, selfFirst ? other : self,
+                        space.id(), Math.min(1, Math.max(ratioMine, ratioTheirs)), Math.min(1, selfFirst ? ratioMine
+                                : ratioTheirs), Math.min(1, selfFirst ? ratioTheirs : ratioMine),
+                        entry.getValue().size(), selfFirst ? gen : otherGeneration, selfFirst ? otherGeneration : gen);
+            }
+            progress.setDiscoveryReadiness(bookId, space.key(), gen, Instant.now());
+            return StageOutcome.done(text);
+        });
+    }
+
+    private static void clear(org.springframework.jdbc.core.JdbcTemplate t, UUID self) {
+        t.update("DELETE FROM section_overlap WHERE book_a = ? OR book_b = ?", self, self);
+        t.update("DELETE FROM book_overlap WHERE book_a = ? OR book_b = ?", self, self);
+    }
+
+    private String samples(SectionPair pair, boolean selfFirst) {
+        List<Map<String, Object>> samples = new ArrayList<>();
+        for (Map<String, Object> s : pair.samples) {
+            Map<String, Object> sample = new LinkedHashMap<>();
+            sample.put("chunkA", selfFirst ? s.get("mine") : s.get("theirs"));
+            sample.put("chunkB", selfFirst ? s.get("theirs") : s.get("mine"));
+            sample.put("pageA", selfFirst ? s.get("pageMine") : s.get("pageTheirs"));
+            sample.put("pageB", selfFirst ? s.get("pageTheirs") : s.get("pageMine"));
+            sample.put("similarity", s.get("similarity"));
+            samples.add(sample);
+        }
+        return json.writeValueAsString(samples);
+    }
+
+    /** First character, end (exclusive) of the section's own chunks in the book text. */
+    private static long[] range(java.util.Collection<PlacedChunk> chunks, UUID section) {
+        long start = Long.MAX_VALUE;
+        long end = 0;
+        for (PlacedChunk c : chunks) {
+            if (c.sectionId().equals(section)) {
+                start = Math.min(start, c.coreStart());
+                end = Math.max(end, c.charEnd());
+            }
+        }
+        return new long[] {start == Long.MAX_VALUE ? 0 : start, end};
+    }
+
+    private String conceptName(UUID id) {
+        return jdbc.sql("SELECT name FROM concept WHERE id = :id").param("id", id).query(String.class).optional()
+                .orElse("");
+    }
+
+    // ----------------------------------------------------------------------------------------------- candidates
+
+    /** The pairs of sections whose chunks match, best first, at most {@link KnowledgeRules#MAX_CONFIRMED_PAIRS}. */
+    private List<SectionPair> candidates(EmbeddingSpace space, List<UUID> anchors, UUID other,
+            Map<UUID, PlacedChunk> mine, Map<UUID, PlacedChunk> theirs) {
+        String d = Integer.toString(space.dimensions());
+        // "+ 0" keeps the planner from answering the nearest-chunk query with the approximate vector index, which can
+        // return fewer chunks than asked for when most of its candidates belong to other books
+        List<Object[]> rows = jdbc.sql("SELECT ea.chunk_id, m.chunk_id, 1 - m.dist FROM chunk_embedding ea CROSS JOIN"
+                + " LATERAL (SELECT eb.chunk_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
+                + ")) AS dist FROM chunk_embedding eb JOIN chunk cb ON cb.id = eb.chunk_id WHERE eb.space_id = :space"
+                + " AND eb.book_id = :other AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX')"
+                + " ORDER BY ((eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d + ")) + 0) LIMIT :k) m"
+                + " WHERE ea.space_id = :space AND ea.chunk_id = ANY (CAST(:anchors AS uuid[])) AND m.dist <= :dist")
+                .param("space", space.id()).param("other", other).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
+                .param("anchors", "{" + anchors.stream().map(UUID::toString)
+                        .collect(java.util.stream.Collectors.joining(",")) + "}")
+                .param("dist", 1 - KnowledgeRules.MATCH_SIMILARITY)
+                .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getDouble(3)}).list();
+        Map<String, SectionPair> pairs = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            PlacedChunk a = mine.get((UUID) row[0]);
+            PlacedChunk b = theirs.get((UUID) row[1]);
+            if (a == null || b == null) {
+                continue;
+            }
+            double similarity = (Double) row[2];
+            SectionPair pair = pairs.computeIfAbsent(a.sectionId() + "|" + b.sectionId(),
+                    k -> new SectionPair(a.sectionId(), b.sectionId()));
+            pair.matches++;
+            pair.sum += similarity;
+            if (similarity > pair.best) {
+                pair.best = similarity;
+                pair.bestA = a;
+                pair.bestB = b;
+            }
+            if (pair.samples.size() < KnowledgeRules.SAMPLE_PAIRS) {
+                Map<String, Object> sample = new LinkedHashMap<>();
+                sample.put("mine", a.id());
+                sample.put("theirs", b.id());
+                sample.put("pageMine", a.pageStart());
+                sample.put("pageTheirs", b.pageStart());
+                sample.put("similarity", Math.round(similarity * 1000) / 1000.0);
+                pair.samples.add(sample);
+            }
+        }
+        return pairs.values().stream().sorted(Comparator.comparingDouble((SectionPair p) -> p.sum).reversed()
+                .thenComparing(p -> p.bestA.ordinal())).limit(KnowledgeRules.MAX_CONFIRMED_PAIRS).toList();
+    }
+
+    private static <T> List<T> spread(List<T> items, int count) {
+        if (items.size() <= count) {
+            return items;
+        }
+        List<T> picked = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            picked.add(items.get((int) ((long) i * items.size() / count)));
+        }
+        return picked;
+    }
+
+    // ---------------------------------------------------------------------------------------------- confirmation
+
+    private static final class Verdicts {
+        final Map<SectionPair, Verdict> byPair = new LinkedHashMap<>();
+        int calls;
+        int asked;
+        int remembered;
+    }
+
+    /** The decision's verdict for each pair: remembered ones are read, the others asked in groups. */
+    private Verdicts confirm(StageContext context, BookId bookId, String title, UUID other, String otherTitle,
+            List<SectionPair> pairs) {
+        Verdicts result = new Verdicts();
+        String promptVersion = Integer.toString(prompts.get(DECISION).version());
+        boolean selfFirst = bookId.value().compareTo(other) < 0;
+        Map<SectionPair, String> hashes = new LinkedHashMap<>();
+        Map<SectionPair, List<Object[]>> concepts = new HashMap<>();
+        List<SectionPair> toAsk = new ArrayList<>();
+        for (SectionPair pair : pairs) {
+            List<Object[]> shared = sharedConcepts(pair);
+            concepts.put(pair, shared);
+            String hash = StageMemo.hash("OVERLAP", Integer.toString(KnowledgeRules.OVERLAP_VERSION), promptVersion,
+                    pair.bestA.textHash(), pair.bestB.textHash(), String.join(",", shared.stream()
+                            .map(c -> c[0].toString()).toList()));
+            hashes.put(pair, hash);
+            var memo = jdbc.sql("SELECT accepted, level, score, topic FROM overlap_check WHERE input_hash = :h")
+                    .param("h", hash).query((rs, n) -> new Verdict(rs.getBoolean(1), rs.getString(2),
+                            (Double) rs.getObject(3), rs.getString(4) == null ? null : UUID.fromString(rs.getString(4))))
+                    .optional();
+            if (memo.isPresent()) {
+                result.byPair.put(pair, memo.get());
+                result.remembered++;
+            } else {
+                toAsk.add(pair);
+            }
+        }
+        for (int from = 0; from < toAsk.size(); from += KnowledgeRules.OVERLAP_GROUP) {
+            context.checkActive();
+            List<SectionPair> group = toAsk.subList(from, Math.min(toAsk.size(), from + KnowledgeRules.OVERLAP_GROUP));
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (SectionPair pair : group) {
+                List<Map<String, Object>> candidates = new ArrayList<>();
+                List<Object[]> shared = concepts.get(pair);
+                for (int i = 0; i < shared.size(); i++) {
+                    candidates.add(Map.of("key", "K" + (i + 1), "name", shared.get(i)[1]));
+                }
+                items.add(Map.of("key", hashes.get(pair), "titleA", selfFirst ? pair.bestA.headingPath()
+                        : pair.bestB.headingPath(), "titleB", selfFirst ? pair.bestB.headingPath()
+                                : pair.bestA.headingPath(), "textA", cut(selfFirst ? pair.bestA.text()
+                                        : pair.bestB.text()), "textB", cut(selfFirst ? pair.bestB.text()
+                                                : pair.bestA.text()), "candidates", candidates));
+            }
+            Map<String, Object> variables = Map.of("boundary", "b" + UuidV7.generate().toString().replace("-", "")
+                    .substring(20), "bookA", selfFirst ? title : otherTitle, "bookB", selfFirst ? otherTitle : title,
+                    "pairs", items);
+            DecisionOutcome outcome = StageVendor.call("comparing the book with the library", () ->
+                    classification.decide(DecisionCall.of(DECISION, variables,
+                            CallContext.of("OVERLAP_CONFIRM").forBook(bookId.value()))));
+            result.calls += Math.max(1, outcome.callIds().size());
+            for (SectionPair pair : group) {
+                String key = hashes.get(pair);
+                DecisionAnswer overlap = outcome.answer("overlap", key);
+                DecisionAnswer topic = outcome.answer("topic", key);
+                boolean accepted = overlap instanceof DecisionAnswer.Score s && s.accepted();
+                String level = overlap instanceof DecisionAnswer.Score s ? s.levelLabel() : null;
+                Double score = overlap instanceof DecisionAnswer.Score s ? s.value() : null;
+                UUID concept = null;
+                if (accepted && topic instanceof DecisionAnswer.Choice choice && choice.accepted()) {
+                    List<Object[]> shared = concepts.get(pair);
+                    for (int i = 0; i < shared.size(); i++) {
+                        if (("K" + (i + 1)).equals(choice.option())) {
+                            concept = (UUID) shared.get(i)[0];
+                        }
+                    }
+                }
+                Verdict verdict = new Verdict(accepted, level, score, concept);
+                result.byPair.put(pair, verdict);
+                result.asked++;
+                UUID callId = outcome.callId();
+                context.fenced(t -> t.update("""
+                        INSERT INTO overlap_check (input_hash, book_a, book_b, level, score, accepted, topic,
+                            llm_call_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (input_hash) DO UPDATE SET level = EXCLUDED.level, score = EXCLUDED.score,
+                            accepted = EXCLUDED.accepted, topic = EXCLUDED.topic, llm_call_id = EXCLUDED.llm_call_id,
+                            created_at = now()""", key, selfFirst ? bookId.value() : other,
+                        selfFirst ? other : bookId.value(), verdict.level(), verdict.score(), verdict.accepted(),
+                        verdict.topicConcept() == null ? null : verdict.topicConcept().toString(), callId));
+            }
+        }
+        return result;
+    }
+
+    /** The concepts both sections of the pair mention: id and name, at most {@link KnowledgeRules#TOPIC_CANDIDATES}. */
+    private List<Object[]> sharedConcepts(SectionPair pair) {
+        return jdbc.sql("""
+                SELECT c.id, c.name FROM concept c
+                WHERE EXISTS (SELECT 1 FROM concept_mention m JOIN chunk k ON k.id = m.chunk_id
+                              WHERE m.concept_id = c.id AND k.section_id = :a)
+                  AND EXISTS (SELECT 1 FROM concept_mention m JOIN chunk k ON k.id = m.chunk_id
+                              WHERE m.concept_id = c.id AND k.section_id = :b)
+                ORDER BY c.name, c.id LIMIT :limit""").param("a", pair.sectionA).param("b", pair.sectionB)
+                .param("limit", KnowledgeRules.TOPIC_CANDIDATES)
+                .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2)}).list();
+    }
+
+    private static String cut(String text) {
+        return text.length() <= KnowledgeRules.PASSAGE_CHARS ? text : text.substring(0, KnowledgeRules.PASSAGE_CHARS);
+    }
+}

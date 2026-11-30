@@ -835,6 +835,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/concepts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The concepts of the library
+         * @description The concepts spoken of in most books first; shared=true: only those of at least two books; q: names or aliases that contain the text. At most 200.
+         */
+        get: operations["concepts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/concepts/{conceptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One concept of the library
+         * @description The names it is known by, the books that speak of it with example mentions (what the author says, with a reader link) and the relations to other concepts. 404 CONCEPT_NOT_FOUND.
+         */
+        get: operations["concept"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections/{id}/books": {
         parameters: {
             query?: never;
@@ -1000,6 +1040,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The works the author of a book refers to
+         * @description Each work once, with the book of the library it is when there is one, and every place where the author names it (a PDF page and a reader link; exact: the quoted words were found there, otherwise the place is the chunk the model pointed at).
+         */
+        get: operations["references"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/overlaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The books that share content with a book
+         * @description For each book with overlapping sections: the share of each book's text in them and the pairs of sections with the shared topic, each side with a reader link.
+         */
+        get: operations["overlaps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the knowledge stages made of a book
+         * @description Readiness for discovery (ready is true only for the text the book has now), counts of concepts (and how many the book shares with other books), mentions, relations, references, overlaps, what the extraction read and could not read (gaps, parts skipped on purpose with the reason), the model calls it cost by purpose, and the concepts of the book with an example mention each and the other books that have the concept.
+         */
+        get: operations["knowledge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/collections": {
         parameters: {
             query?: never;
@@ -1029,6 +1129,26 @@ export interface paths {
          * @description The proposals and what became of each, the tags assigned with their probabilities, the category decision and the calls (in the call log) that decided. While a new run is queued or running the last finished run stays (running is true).
          */
         get: operations["report"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/cited-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The books of the library that refer to a book
+         * @description Each reference names the work as the citing book does and points to where it does.
+         */
+        get: operations["citedBy"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1935,6 +2055,8 @@ export interface components {
             /** Format: uuid */
             identificationCallId?: string | null;
             questions?: components["schemas"]["QuestionReadiness"];
+            /** Format: date-time */
+            discoveryReadyAt?: string | null;
         };
         PageRange: {
             /** Format: int32 */
@@ -2527,6 +2649,59 @@ export interface components {
             vendor: string;
             model: string;
         };
+        ConceptLine: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /** Format: int32 */
+            books: number;
+            /** Format: int32 */
+            mentions: number;
+        };
+        ConceptsResponse: {
+            concepts: components["schemas"]["ConceptLine"][];
+        };
+        ConceptBook: {
+            book: components["schemas"]["KnowledgeBook"];
+            /** Format: int32 */
+            mentions: number;
+            examples: components["schemas"]["ConceptMention"][];
+        };
+        ConceptDetail: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            aliases: string[];
+            books: components["schemas"]["ConceptBook"][];
+            relations: components["schemas"]["RelatedConcept"][];
+        };
+        ConceptMention: {
+            kind: string;
+            statement: string;
+            /** Format: int32 */
+            pdfPage: number;
+            sectionTitle: string;
+            headingPath: string;
+            readerPath: string;
+        };
+        KnowledgeBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+        };
+        RelatedConcept: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            type: string;
+            outgoing: boolean;
+            /** Format: uuid */
+            bookId: string;
+            bookTitle: string;
+        };
         CollectionListResponse: {
             items: components["schemas"]["CollectionResponse"][];
         };
@@ -2558,6 +2733,8 @@ export interface components {
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
             questions: components["schemas"]["QuestionReadiness"];
             batch: components["schemas"]["BatchHint"];
+            /** Format: date-time */
+            discoveryReadyAt: string;
         };
         CollectionBooksResponse: {
             items: components["schemas"]["BookCard"][];
@@ -2595,6 +2772,8 @@ export interface components {
             readingStatus: "UNREAD" | "WANT_TO_READ" | "READING" | "FINISHED" | "ABANDONED";
             questions?: components["schemas"]["QuestionReadiness"];
             batch?: components["schemas"]["BatchHint"];
+            /** Format: date-time */
+            discoveryReadyAt?: string | null;
         };
         DanglingResponse: {
             authorIds: string[];
@@ -2665,6 +2844,147 @@ export interface components {
             partial: boolean;
             pages: components["schemas"]["HighlightPage"][];
         };
+        ReferenceMention: {
+            /** Format: int32 */
+            pdfPage: number;
+            quote: string;
+            exact: boolean;
+            sectionTitle: string;
+            headingPath: string;
+            readerPath: string;
+        };
+        ReferencesResponse: {
+            references: components["schemas"]["WorkReference"][];
+        };
+        WorkReference: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            /** Format: int32 */
+            year: number;
+            resolution: string;
+            resolvedBook: components["schemas"]["KnowledgeBook"];
+            /** Format: double */
+            confidence: number;
+            mentions: components["schemas"]["ReferenceMention"][];
+        };
+        BookOverlap: {
+            other: components["schemas"]["KnowledgeBook"];
+            /** Format: double */
+            score: number;
+            /** Format: double */
+            sharedMine: number;
+            /** Format: double */
+            sharedTheirs: number;
+            sections: components["schemas"]["SectionOverlapPair"][];
+        };
+        OverlapSide: {
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPage: number;
+            readerPath: string;
+        };
+        OverlapsResponse: {
+            overlaps: components["schemas"]["BookOverlap"][];
+        };
+        SectionOverlapPair: {
+            mine: components["schemas"]["OverlapSide"];
+            theirs: components["schemas"]["OverlapSide"];
+            level: string;
+            /** Format: double */
+            score: number;
+            /** Format: double */
+            similarity: number;
+            topic: string;
+            /** Format: uuid */
+            topicConceptId: string;
+        };
+        BookConcept: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /** Format: int32 */
+            mentions: number;
+            kinds: {
+                [key: string]: number;
+            };
+            example: components["schemas"]["ConceptMention"];
+            alsoIn: components["schemas"]["SharedWith"][];
+        };
+        BookKnowledge: {
+            readiness: components["schemas"]["DiscoveryReadiness"];
+            counts: components["schemas"]["KnowledgeCounts"];
+            extraction: components["schemas"]["KnowledgeExtraction"];
+            cost: components["schemas"]["KnowledgeCost"];
+            concepts: components["schemas"]["BookConcept"][];
+        };
+        DiscoveryReadiness: {
+            ready: boolean;
+            /** Format: date-time */
+            readyAt: string;
+            space: string;
+            /** Format: int64 */
+            textGeneration: number;
+        };
+        KnowledgeCost: {
+            /** Format: int32 */
+            modelCalls: number;
+            byPurpose: {
+                [key: string]: number;
+            };
+        };
+        KnowledgeCounts: {
+            /** Format: int32 */
+            concepts: number;
+            /** Format: int32 */
+            conceptsInOtherBooks: number;
+            /** Format: int32 */
+            mentions: number;
+            /** Format: int32 */
+            relations: number;
+            /** Format: int32 */
+            references: number;
+            /** Format: int32 */
+            resolvedReferences: number;
+            /** Format: int32 */
+            citedBy: number;
+            /** Format: int32 */
+            overlappingBooks: number;
+            /** Format: int32 */
+            overlappingSections: number;
+        };
+        KnowledgeExtraction: {
+            /** Format: int32 */
+            parts: number;
+            /** Format: int32 */
+            read: number;
+            /** Format: int32 */
+            gaps: number;
+            /** Format: int32 */
+            skipped: number;
+            unread: components["schemas"]["UnreadPart"][];
+        };
+        SharedWith: {
+            /** Format: uuid */
+            bookId: string;
+            title: string;
+            /** Format: int32 */
+            mentions: number;
+        };
+        UnreadPart: {
+            /** Format: int32 */
+            ordinal: number;
+            title: string;
+            status: string;
+            reason: string;
+            /** Format: int32 */
+            chars: number;
+        };
         BookCollectionsResponse: {
             items: components["schemas"]["CollectionRefResponse"][];
         };
@@ -2720,6 +3040,17 @@ export interface components {
             /** Format: double */
             probability: number;
             isNew: boolean;
+        };
+        CitedBy: {
+            citingBook: components["schemas"]["KnowledgeBook"];
+            title: string;
+            authors: string[];
+            /** Format: int32 */
+            year: number;
+            mentions: components["schemas"]["ReferenceMention"][];
+        };
+        CitedByResponse: {
+            citedBy: components["schemas"]["CitedBy"][];
         };
         AuthorPageResponse: {
             items: components["schemas"]["AuthorResponse"][];
@@ -4250,6 +4581,52 @@ export interface operations {
             };
         };
     };
+    concepts: {
+        parameters: {
+            query?: {
+                shared?: boolean;
+                q?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConceptsResponse"];
+                };
+            };
+        };
+    };
+    concept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conceptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConceptDetail"];
+                };
+            };
+        };
+    };
     books: {
         parameters: {
             query?: {
@@ -4462,6 +4839,72 @@ export interface operations {
             };
         };
     };
+    references: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencesResponse"];
+                };
+            };
+        };
+    };
+    overlaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverlapsResponse"];
+                };
+            };
+        };
+    };
+    knowledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookKnowledge"];
+                };
+            };
+        };
+    };
     ofBook: {
         parameters: {
             query?: never;
@@ -4502,6 +4945,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClassificationResponse"];
+                };
+            };
+        };
+    };
+    citedBy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitedByResponse"];
                 };
             };
         };

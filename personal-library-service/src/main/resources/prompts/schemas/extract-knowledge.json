@@ -1,0 +1,61 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["concepts", "relations", "references"],
+  "properties": {
+    "concepts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "mentions"],
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "kind", "statement"],
+              "properties": {
+                "label": { "type": "string" },
+                "kind": { "type": "string", "enum": ["DEFINES", "EXPLAINS", "APPLIES", "CRITIQUES", "MENTIONS"] },
+                "statement": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "type", "label"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "type": { "type": "string", "enum": ["PREREQUISITE_OF", "ALTERNATIVE_TO", "PART_OF", "CONTRASTS_WITH"] },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "authors", "year", "label", "quote"],
+        "properties": {
+          "title": { "type": "string" },
+          "authors": { "type": "array", "items": { "type": "string" } },
+          "year": { "type": ["integer", "null"] },
+          "label": { "type": "string" },
+          "quote": { "type": "string" }
+        }
+      }
+    }
+  }
+}
