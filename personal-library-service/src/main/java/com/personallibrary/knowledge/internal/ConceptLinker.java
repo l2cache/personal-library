@@ -56,6 +56,9 @@ class ConceptLinker {
         int reused;
         int calls;
         int embedCalls;
+        /** Names the model gave no usable answer for: they are not linked now and are asked again on the next run. */
+        int failed;
+        String problem;
     }
 
     private final JdbcClient jdbc;
@@ -181,18 +184,21 @@ class ConceptLinker {
             if (!p.candidates().isEmpty()) {
                 DecisionAnswer answer = outcome.answer("same-as", p.draft().norm());
                 callId = outcome.callId();
-                if (answer instanceof DecisionAnswer.Choice choice) {
-                    confidence = choice.confidence();
-                    Candidate chosen = p.candidates().stream().filter(c -> c.key().equals(choice.option())).findFirst()
-                            .orElse(null);
-                    if (chosen != null && choice.accepted()) {
-                        target = chosen.id();
-                        how = "MERGED";
-                    } else if (chosen != null) {
-                        how = "NEW_UNSURE"; // the decision leaned to a concept but was not sure enough
-                    }
-                } else {
-                    how = "NEW_UNSURE"; // refused or invalid: the declared fallback is a concept of its own
+                if (!(answer instanceof DecisionAnswer.Choice choice)) {
+                    // the model failed or refused: that is not "not sure". The name is left out of the graph and asked
+                    // about again on the next run (a concept made now would be found by name and never asked about)
+                    result.failed++;
+                    result.problem = answer == null ? "no answer" : answer.problem();
+                    continue;
+                }
+                confidence = choice.confidence();
+                Candidate chosen = p.candidates().stream().filter(c -> c.key().equals(choice.option())).findFirst()
+                        .orElse(null);
+                if (chosen != null && choice.accepted()) {
+                    target = chosen.id();
+                    how = "MERGED";
+                } else if (chosen != null) {
+                    how = "NEW_UNSURE"; // the decision leaned to a concept but was not sure enough
                 }
             }
             String shortlist = json.writeValueAsString(p.candidates().stream().map(Candidate::name).toList());

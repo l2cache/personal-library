@@ -131,7 +131,7 @@ class LinkKnowledgeStage implements Stage {
 
     @Override
     public StageOutcome runOnline(StageContext context) {
-        locks.link.lock();
+        KnowledgeLocks.acquire(locks.link, context);
         try {
             return link(context);
         } finally {
@@ -181,11 +181,15 @@ class LinkKnowledgeStage implements Stage {
         ReferenceResolver.Result others = resolver.decideOthers(context, bookId);
 
         Map<String, UUID> conceptOf = linked.concepts;
-        int mentionCount = kept.stream().mapToInt(c -> c.mentions.size()).sum();
+        int mentionCount = kept.stream().filter(c -> conceptOf.containsKey(c.norm)).mapToInt(c -> c.mentions.size())
+                .sum();
         List<RelationDraft> keptRelations = relations.values().stream()
                 .filter(r -> conceptOf.containsKey(r.from()) && conceptOf.containsKey(r.to())
                         && !conceptOf.get(r.from()).equals(conceptOf.get(r.to())))
                 .toList();
+        int failed = linked.failed + resolution.failed + others.failed;
+        String problem = linked.problem != null ? linked.problem : resolution.problem != null ? resolution.problem
+                : others.problem;
         long resolved = jdbc.sql("SELECT count(*) FROM work_reference WHERE citing_book_id = :id AND resolved_book_id"
                 + " IS NOT NULL").param("id", bookId.value()).query(Long.class).single();
         int modelCalls = linked.calls + linked.embedCalls + resolution.calls + others.calls;
@@ -196,13 +200,21 @@ class LinkKnowledgeStage implements Stage {
                 + keptRelations.size() + " relations, " + referenceCount + " referenced works (" + resolved
                 + " in the library"
                 + (others.resolved == 0 ? "" : "; " + others.resolved + " references of other books now resolved")
-                + "); " + (modelCalls == 0 ? "no model call" : modelCalls + " model calls");
+                + "); " + (modelCalls == 0 ? "no model call" : modelCalls + " model calls"
+                        + (others.calls == 0 ? "" : ", " + others.calls + " of them for references of other books"))
+                + (failed == 0 ? "" : "; " + failed + " questions got no usable answer (" + problem + "), asked again"
+                        + " on the next run");
+        String degraded = failed == 0 ? null : failed + " questions about concepts or references got no usable answer: "
+                + problem;
         long gen = generation.get();
         return context.complete(t -> {
             t.update("DELETE FROM concept_mention WHERE book_id = ?", bookId.value());
             t.update("DELETE FROM concept_relation WHERE book_id = ?", bookId.value());
             for (ConceptDraft c : kept) {
                 UUID concept = conceptOf.get(c.norm);
+                if (concept == null) {
+                    continue; // not linked now: the model gave no answer for the name
+                }
                 for (MentionDraft m : c.mentions) {
                     PlacedChunk chunk = chunks.get(m.chunk());
                     t.update("""
@@ -231,7 +243,7 @@ class LinkKnowledgeStage implements Stage {
             t.update("""
                     DELETE FROM concept c WHERE NOT EXISTS (SELECT 1 FROM concept_mention m WHERE m.concept_id = c.id)
                       AND NOT EXISTS (SELECT 1 FROM book_concept_link l WHERE l.concept_id = c.id)""");
-            return StageOutcome.done(text);
+            return degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded);
         });
     }
 

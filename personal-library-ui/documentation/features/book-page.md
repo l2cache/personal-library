@@ -41,7 +41,12 @@
   `identification-outcome`: "Identified again.", "The earlier identification was kept: <reason>" (outcome `KEPT`) or
   "Not identified: <reason>" (outcome `FALLBACK`). A 409 `BOOK_IDENTIFICATION_IN_PROGRESS` is shown as the error.
 - The readiness badge adds "Ready for discovery" (`data-testid="discovery-badge"`) when the book is ready for questions and
-  `discoveryReadyAt` is set; the detail line below it gives the instant. The same badge is on the library grid cards.
+  `discoveryReadyAt` is set; the detail line below it gives the instant. When `discoveryGaps` is above zero the badge reads
+  "Ready for discovery · partly read" and the detail line says how many parts could not be read. A book that is ready for
+  questions and not yet ready for discovery shows "Discovery pending" (`discovery-pending`). The grid cards show the badge
+  (without the gap count).
+- The processing panel's polling refreshes the References section when `LINK_KNOWLEDGE` finishes and the book and the grid
+  when `OVERLAP` finishes (`useProcessing.ts`).
 - The References section (`data-testid="references-section"`) has two tabs. "Works referenced" lists each work the author
   names once (`reference`): title, authors, year, "In your library" with a link to the book (`reference-book`) or "Not in your
   library" ("Not sure it is in your library" while the resolution is undecided), and every place where the author names it

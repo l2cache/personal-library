@@ -28,7 +28,10 @@ those words (`/books/{id}/read?page=P&hl=S-E&gen=G`); otherwise it opens at the 
 2. Without a candidate the work is not in the library (`NONE`, no question).
 3. With candidates the decision `knowledge/resolve-reference` chooses one of them or `NONE`, in groups of `REFERENCE_GROUP`
    = 15 references. A choice at or above the threshold is `RESOLVED` with the confidence; `NONE` is `NONE`; a choice below the
-   threshold, a refusal or an invalid answer leaves the reference `UNDECIDED` (the UI says "Not sure it is in your library").
+   threshold leaves the reference `UNDECIDED` (the UI says "Not sure it is in your library"). A refusal or an invalid answer
+   is not an answer: the reference keeps what it had, nothing is remembered and the stage ends degraded, so the engine asks
+   again. When the book a reference was resolved to is deleted, the reference becomes `UNDECIDED` with no remembered
+   candidates (a trigger on `work_reference`) and is asked about again when a book that could be the work arrives.
 4. What was asked is kept as `candidates_hash` (the reference, its candidates and the decision file's version): a reference
    is asked again only when a book that could be the work has arrived or gone. A book that finishes linking therefore makes
    the stage ask about the unresolved references of the other books that could name it ("N references of other books now

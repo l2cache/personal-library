@@ -47,7 +47,7 @@ words of seven letters or more of a part as its concepts and reads `see "Title" 
 `knowledge/merge-concepts` makes every concept new unless a test names the concept it is the same as; `knowledge/resolve-reference`
 chooses the candidate whose title matches the reference; `knowledge/section-overlap` scores the passages by their shared words
 and names a shared concept as the topic. A test can switch `KnowledgeStubs.Controls`: a vendor failure or an invalid answer
-of the extraction, answers below the threshold, a level for the overlap and no topic.
+of the extraction, a vendor that rejects its requests, decisions that are all refused, answers below the threshold, a level for the overlap and no topic.
 
 ## How to add a decider
 

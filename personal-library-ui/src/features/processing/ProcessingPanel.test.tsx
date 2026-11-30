@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { processingHandler, sampleBook, sampleProcessing, type ProcessingState } from '../../test/handlers'
+import { queryKeys } from '../../shared/queryKeys'
 import { server } from '../../test/server'
 import { ProcessingPanel } from './ProcessingPanel'
 
@@ -142,6 +143,45 @@ describe('ProcessingPanel', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('stage-CLASSIFY')).getByTestId('stage-status')).toHaveTextContent('Done'),
     )
+  })
+
+  it('refreshes the references and the book when the knowledge stages finish', async () => {
+    const stage = (name: string, after: string[]) => ({
+      stage: name,
+      after,
+      status: 'DONE',
+      attempts: 1,
+      enrichment: true,
+      waitingForOwner: false,
+      error: null,
+      finishedAt: '2026-11-28T10:05:00Z',
+    })
+    server.use(
+      processingHandler({
+        ...sampleProcessing,
+        stages: [
+          ...sampleProcessing.stages,
+          stage('LINK_KNOWLEDGE', ['EXTRACT_KNOWLEDGE']),
+          stage('OVERLAP', ['LINK_KNOWLEDGE']),
+        ],
+      }),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(queryKeys.bookReferences(sampleBook.id), { references: [] })
+    client.setQueryData(queryKeys.bookCitedBy(sampleBook.id), { citedBy: [] })
+    client.setQueryData(queryKeys.book(sampleBook.id), sampleBook)
+    render(
+      <MantineProvider>
+        <QueryClientProvider client={client}>
+          <ProcessingPanel bookId={sampleBook.id} />
+        </QueryClientProvider>
+      </MantineProvider>,
+    )
+
+    await waitFor(() => {
+      expect(client.getQueryState(queryKeys.bookReferences(sampleBook.id))?.isInvalidated).toBe(true)
+      expect(client.getQueryState(queryKeys.bookCitedBy(sampleBook.id))?.isInvalidated).toBe(true)
+    })
   })
 
   it('polls slowly while a model batch is awaited instead of every two seconds', async () => {

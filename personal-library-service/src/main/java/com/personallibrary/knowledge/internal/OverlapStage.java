@@ -140,7 +140,7 @@ class OverlapStage implements Stage {
 
     @Override
     public StageOutcome runOnline(StageContext context) {
-        locks.overlap.lock();
+        KnowledgeLocks.acquire(locks.overlap, context);
         try {
             return run(context);
         } finally {
@@ -149,15 +149,16 @@ class OverlapStage implements Stage {
     }
 
     private StageOutcome run(StageContext context) {
+        long started = System.nanoTime();
         BookId bookId = context.bookId();
         UUID self = bookId.value();
         EmbeddingSpace space = spaces.active();
         java.util.Optional<Long> generation = index.chunkGeneration(bookId);
-        List<PlacedChunk> mine = generation.isEmpty() ? List.of() : index.contentChunks(bookId);
+        List<PlacedChunk> mine = generation.isEmpty() ? List.of() : index.contentOutline(bookId);
         if (mine.isEmpty()) {
             return context.complete(t -> {
                 clear(t, self);
-                progress.setDiscoveryReadiness(bookId, null, 0, null);
+                progress.setDiscoveryReadiness(bookId, null, 0, null, 0);
                 return StageOutcome.skipped("The book has no text of its own to compare");
             });
         }
@@ -170,20 +171,29 @@ class OverlapStage implements Stage {
         List<UUID> anchors = spread(mine, KnowledgeRules.MAX_ANCHORS).stream().map(PlacedChunk::id).toList();
         Map<UUID, PlacedChunk> mineById = new HashMap<>();
         mine.forEach(c -> mineById.put(c.id(), c));
-        List<UUID> others = jdbc.sql("""
-                SELECT r.book_id FROM book_discovery_readiness r
+        // the text generation of each other book at the moment it is read; the result is written only if it still is
+        Map<UUID, Long> otherGenerations = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT r.book_id, cs.text_generation FROM book_discovery_readiness r
                 JOIN chunk_set cs ON cs.book_id = r.book_id AND cs.text_generation = r.text_generation
                 WHERE r.space_key = :key AND r.book_id <> :self ORDER BY r.ready_at, r.book_id""")
-                .param("key", space.key()).param("self", self).query(UUID.class).list();
+                .param("key", space.key()).param("self", self)
+                .query((rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getLong(2))).list()
+                .forEach(e -> otherGenerations.put(e.getKey(), e.getValue()));
+        List<UUID> others = List.copyOf(otherGenerations.keySet());
+        Map<UUID, List<PlacedChunk>> outlines = new HashMap<>();
 
         List<Confirmed> confirmed = new ArrayList<>();
         Map<UUID, Integer> candidatePairs = new LinkedHashMap<>();
         int calls = 0;
         int asked = 0;
         int remembered = 0;
+        int failed = 0;
+        String problem = null;
         for (UUID other : others) {
             context.checkActive();
-            List<PlacedChunk> theirs = index.contentChunks(new BookId(other));
+            List<PlacedChunk> theirs = index.contentOutline(new BookId(other));
+            outlines.put(other, theirs);
             Map<UUID, PlacedChunk> theirsById = new HashMap<>();
             theirs.forEach(c -> theirsById.put(c.id(), c));
             List<SectionPair> pairs = candidates(space, anchors, other, mineById, theirsById);
@@ -194,6 +204,10 @@ class OverlapStage implements Stage {
             String otherTitle = jdbc.sql("SELECT title FROM book_card WHERE book_id = :id").param("id", other)
                     .query(String.class).optional().orElse("");
             Verdicts verdicts = confirm(context, bookId, title, other, otherTitle, pairs);
+            failed += verdicts.failed;
+            if (verdicts.problem != null) {
+                problem = verdicts.problem;
+            }
             calls += verdicts.calls;
             asked += verdicts.asked;
             remembered += verdicts.remembered;
@@ -212,35 +226,47 @@ class OverlapStage implements Stage {
         }
         long gen = generation.get();
         Map<UUID, Long> charsOfSection = new HashMap<>();
-        mine.forEach(c -> charsOfSection.merge(c.sectionId(), (long) c.text().length(), Long::sum));
-        long totalChars = mine.stream().mapToLong(c -> c.text().length()).sum();
+        mine.forEach(c -> charsOfSection.merge(c.sectionId(), extent(c), Long::sum));
+        long totalChars = mine.stream().mapToLong(OverlapStage::extent).sum();
         Map<UUID, Map<UUID, Long>> theirChars = new HashMap<>();
         Map<UUID, Long> theirTotals = new HashMap<>();
-        Map<UUID, Map<UUID, PlacedChunk>> theirChunks = new HashMap<>();
         for (Confirmed c : confirmed) {
-            theirChunks.computeIfAbsent(c.otherBook(), b -> {
-                Map<UUID, PlacedChunk> m = new HashMap<>();
-                index.contentChunks(new BookId(b)).forEach(x -> m.put(x.id(), x));
+            theirChars.computeIfAbsent(c.otherBook(), b -> {
                 Map<UUID, Long> perSection = new HashMap<>();
-                m.values().forEach(x -> perSection.merge(x.sectionId(), (long) x.text().length(), Long::sum));
-                theirChars.put(b, perSection);
-                theirTotals.put(b, m.values().stream().mapToLong(x -> x.text().length()).sum());
-                return m;
+                outlines.get(b).forEach(x -> perSection.merge(x.sectionId(), extent(x), Long::sum));
+                theirTotals.put(b, outlines.get(b).stream().mapToLong(OverlapStage::extent).sum());
+                return perSection;
             });
         }
+        long millis = (System.nanoTime() - started) / 1_000_000;
         String text = confirmed.size() + " overlapping section pairs with "
                 + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + others.size()
                 + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
                 + " candidate pairs, " + asked + " asked, " + remembered + " remembered); "
-                + (calls == 0 ? "no model call" : calls + " model calls");
+                + (calls == 0 ? "no model call" : calls + " model calls") + "; " + millis + " ms"
+                + (failed == 0 ? "" : "; " + failed + " pairs could not be decided (" + problem + "), asked again"
+                        + " on the next run");
+        String degraded = failed == 0 ? null : failed + " section pairs could not be decided: " + problem;
         return context.complete(t -> {
+            // what was read must still be what the books are: the text generations are held until this commits
+            Long mineNow = generationHeld(t, self);
+            if (mineNow == null || mineNow != gen) {
+                throw new IllegalStateException("The text of the book changed while it was compared; run again");
+            }
+            for (UUID other : confirmed.stream().map(Confirmed::otherBook).distinct().toList()) {
+                Long theirNow = generationHeld(t, other);
+                if (theirNow == null || !theirNow.equals(otherGenerations.get(other))) {
+                    throw new IllegalStateException("The text of a compared book changed while it was compared; run"
+                            + " again");
+                }
+            }
             clear(t, self);
             Map<UUID, List<Confirmed>> byBook = new LinkedHashMap<>();
             confirmed.forEach(c -> byBook.computeIfAbsent(c.otherBook(), k -> new ArrayList<>()).add(c));
             for (Map.Entry<UUID, List<Confirmed>> entry : byBook.entrySet()) {
                 UUID other = entry.getKey();
                 boolean selfFirst = self.compareTo(other) < 0;
-                Map<UUID, PlacedChunk> theirsById = theirChunks.get(other);
+                List<PlacedChunk> theirOutline = outlines.get(other);
                 Set<UUID> sectionsMine = new java.util.LinkedHashSet<>();
                 Set<UUID> sectionsTheirs = new java.util.LinkedHashSet<>();
                 for (Confirmed c : entry.getValue()) {
@@ -249,7 +275,7 @@ class OverlapStage implements Stage {
                     PlacedChunk a = c.pair().bestA;
                     PlacedChunk b = c.pair().bestB;
                     long[] rangeA = range(mine, c.pair().sectionA);
-                    long[] rangeB = range(theirsById.values(), c.pair().sectionB);
+                    long[] rangeB = range(theirOutline, c.pair().sectionB);
                     t.update("""
                             INSERT INTO section_overlap (id, book_a, book_b, section_a, section_b, title_a, title_b,
                                 heading_path_a, heading_path_b, char_start_a, char_end_a, char_start_b, char_end_b,
@@ -272,8 +298,7 @@ class OverlapStage implements Stage {
                 double ratioTheirs = sectionsTheirs.stream()
                         .mapToLong(s -> theirChars.get(other).getOrDefault(s, 0L)).sum()
                         / (double) Math.max(1, theirTotals.get(other));
-                long otherGeneration = jdbc.sql("SELECT text_generation FROM chunk_set WHERE book_id = :id")
-                        .param("id", other).query(Long.class).single();
+                long otherGeneration = otherGenerations.get(other);
                 t.update("""
                         INSERT INTO book_overlap (book_a, book_b, space_id, score, shared_ratio_a, shared_ratio_b,
                             section_pairs, generation_a, generation_b)
@@ -282,9 +307,28 @@ class OverlapStage implements Stage {
                                 : ratioTheirs), Math.min(1, selfFirst ? ratioTheirs : ratioMine),
                         entry.getValue().size(), selfFirst ? gen : otherGeneration, selfFirst ? otherGeneration : gen);
             }
-            progress.setDiscoveryReadiness(bookId, space.key(), gen, Instant.now());
-            return StageOutcome.done(text);
+            progress.setDiscoveryReadiness(bookId, space.key(), gen, Instant.now(), extractionGaps(t, self));
+            return degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded);
         });
+    }
+
+    /** The book's text generation, read with a share lock so that it cannot change before the transaction ends. */
+    private static Long generationHeld(org.springframework.jdbc.core.JdbcTemplate t, UUID book) {
+        List<Long> found = t.queryForList("SELECT text_generation FROM chunk_set WHERE book_id = ? FOR SHARE", Long.class,
+                book);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    /** Parts of the book's reading that are gaps: the book is ready, with that much of it unread. */
+    private static int extractionGaps(org.springframework.jdbc.core.JdbcTemplate t, UUID book) {
+        Integer gaps = t.queryForObject("SELECT count(*)::int FROM knowledge_extraction WHERE book_id = ? AND status ="
+                + " 'GAP'", Integer.class, book);
+        return gaps == null ? 0 : gaps;
+    }
+
+    /** Characters of the book text the chunk covers (its own part, without the overlap with the one before). */
+    private static long extent(PlacedChunk c) {
+        return Math.max(0, c.charEnd() - c.coreStart());
     }
 
     private static void clear(org.springframework.jdbc.core.JdbcTemplate t, UUID self) {
@@ -393,6 +437,9 @@ class OverlapStage implements Stage {
         int calls;
         int asked;
         int remembered;
+        /** Pairs the model gave no usable answer for (not remembered: they are asked again). */
+        int failed;
+        String problem;
     }
 
     /** The decision's verdict for each pair: remembered ones are read, the others asked in groups. */
@@ -408,7 +455,8 @@ class OverlapStage implements Stage {
             List<Object[]> shared = sharedConcepts(pair);
             concepts.put(pair, shared);
             String hash = StageMemo.hash("OVERLAP", Integer.toString(KnowledgeRules.OVERLAP_VERSION), promptVersion,
-                    pair.bestA.textHash(), pair.bestB.textHash(), String.join(",", shared.stream()
+                    selfFirst ? pair.bestA.textHash() : pair.bestB.textHash(),
+                    selfFirst ? pair.bestB.textHash() : pair.bestA.textHash(), String.join(",", shared.stream()
                             .map(c -> c[0].toString()).toList()));
             hashes.put(pair, hash);
             var memo = jdbc.sql("SELECT accepted, level, score, topic FROM overlap_check WHERE input_hash = :h")
@@ -425,6 +473,7 @@ class OverlapStage implements Stage {
         for (int from = 0; from < toAsk.size(); from += KnowledgeRules.OVERLAP_GROUP) {
             context.checkActive();
             List<SectionPair> group = toAsk.subList(from, Math.min(toAsk.size(), from + KnowledgeRules.OVERLAP_GROUP));
+            Map<UUID, String> texts = textsOf(bookId, other, group);
             List<Map<String, Object>> items = new ArrayList<>();
             for (SectionPair pair : group) {
                 List<Map<String, Object>> candidates = new ArrayList<>();
@@ -434,9 +483,9 @@ class OverlapStage implements Stage {
                 }
                 items.add(Map.of("key", hashes.get(pair), "titleA", selfFirst ? pair.bestA.headingPath()
                         : pair.bestB.headingPath(), "titleB", selfFirst ? pair.bestB.headingPath()
-                                : pair.bestA.headingPath(), "textA", cut(selfFirst ? pair.bestA.text()
-                                        : pair.bestB.text()), "textB", cut(selfFirst ? pair.bestB.text()
-                                                : pair.bestA.text()), "candidates", candidates));
+                                : pair.bestA.headingPath(), "textA", cut(texts.get(selfFirst ? pair.bestA.id()
+                                        : pair.bestB.id())), "textB", cut(texts.get(selfFirst ? pair.bestB.id()
+                                                : pair.bestA.id())), "candidates", candidates));
             }
             Map<String, Object> variables = Map.of("boundary", "b" + UuidV7.generate().toString().replace("-", "")
                     .substring(20), "bookA", selfFirst ? title : otherTitle, "bookB", selfFirst ? otherTitle : title,
@@ -449,6 +498,14 @@ class OverlapStage implements Stage {
                 String key = hashes.get(pair);
                 DecisionAnswer overlap = outcome.answer("overlap", key);
                 DecisionAnswer topic = outcome.answer("topic", key);
+                if (overlap == null || !overlap.isUsable() || topic != null && !topic.isUsable()) {
+                    // the model failed or refused: that is not an answer, so it is not remembered and the pair is
+                    // asked again on the next run
+                    result.failed++;
+                    result.problem = overlap == null ? "no answer" : overlap.isUsable() ? topic.problem()
+                            : overlap.problem();
+                    continue;
+                }
                 boolean accepted = overlap instanceof DecisionAnswer.Score s && s.accepted();
                 String level = overlap instanceof DecisionAnswer.Score s ? s.levelLabel() : null;
                 Double score = overlap instanceof DecisionAnswer.Score s ? s.value() : null;
@@ -477,6 +534,16 @@ class OverlapStage implements Stage {
             }
         }
         return result;
+    }
+
+    /** The text of the representative chunks of the pairs, by chunk id (the only text the stage reads of the books). */
+    private Map<UUID, String> textsOf(BookId self, UUID other, List<SectionPair> pairs) {
+        Map<UUID, String> texts = new HashMap<>();
+        index.chunksByIds(self, pairs.stream().flatMap(p -> java.util.stream.Stream.of(p.bestA.id(), p.bestB.id()))
+                .toList()).forEach(c -> texts.put(c.id(), c.text()));
+        index.chunksByIds(new BookId(other), pairs.stream().flatMap(p -> java.util.stream.Stream.of(p.bestA.id(),
+                p.bestB.id())).toList()).forEach(c -> texts.put(c.id(), c.text()));
+        return texts;
     }
 
     /** The concepts both sections of the pair mention: id and name, at most {@link KnowledgeRules#TOPIC_CANDIDATES}. */

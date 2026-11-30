@@ -3,6 +3,7 @@ package com.personallibrary.knowledge.web;
 import java.util.List;
 import java.util.UUID;
 
+import com.personallibrary.catalog.BookService;
 import com.personallibrary.knowledge.BookOverlaps;
 import com.personallibrary.knowledge.KnowledgeGraph;
 import com.personallibrary.knowledge.WorkReferences;
@@ -33,11 +34,13 @@ class KnowledgeController {
     public record ConceptsResponse(List<KnowledgeGraph.ConceptLine> concepts) {
     }
 
+    private final BookService books;
     private final KnowledgeGraph graph;
     private final WorkReferences references;
     private final BookOverlaps overlaps;
 
-    KnowledgeController(KnowledgeGraph graph, WorkReferences references, BookOverlaps overlaps) {
+    KnowledgeController(BookService books, KnowledgeGraph graph, WorkReferences references, BookOverlaps overlaps) {
+        this.books = books;
         this.graph = graph;
         this.references = references;
         this.overlaps = overlaps;
@@ -51,6 +54,7 @@ class KnowledgeController {
                     + " mention each and the other books that have the concept.")
     @GetMapping("/api/books/{bookId}/knowledge")
     KnowledgeGraph.BookKnowledge knowledge(@PathVariable UUID bookId) {
+        books.requireExists(new BookId(bookId));
         return graph.book(new BookId(bookId));
     }
 
@@ -60,6 +64,7 @@ class KnowledgeController {
                     + " otherwise the place is the chunk the model pointed at).")
     @GetMapping("/api/books/{bookId}/references")
     ReferencesResponse references(@PathVariable UUID bookId) {
+        books.requireExists(new BookId(bookId));
         return new ReferencesResponse(references.of(new BookId(bookId)));
     }
 
@@ -67,6 +72,7 @@ class KnowledgeController {
             description = "Each reference names the work as the citing book does and points to where it does.")
     @GetMapping("/api/books/{bookId}/cited-by")
     CitedByResponse citedBy(@PathVariable UUID bookId) {
+        books.requireExists(new BookId(bookId));
         return new CitedByResponse(references.citedBy(new BookId(bookId)));
     }
 
@@ -75,6 +81,7 @@ class KnowledgeController {
                     + " of sections with the shared topic, each side with a reader link.")
     @GetMapping("/api/books/{bookId}/overlaps")
     OverlapsResponse overlaps(@PathVariable UUID bookId) {
+        books.requireExists(new BookId(bookId));
         return new OverlapsResponse(overlaps.of(new BookId(bookId)));
     }
 

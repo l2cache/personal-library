@@ -2057,6 +2057,8 @@ export interface components {
             questions?: components["schemas"]["QuestionReadiness"];
             /** Format: date-time */
             discoveryReadyAt?: string | null;
+            /** Format: int32 */
+            discoveryGaps?: number | null;
         };
         PageRange: {
             /** Format: int32 */
@@ -2930,6 +2932,9 @@ export interface components {
             space?: string | null;
             /** Format: int64 */
             textGeneration?: number | null;
+            /** Format: int32 */
+            gaps: number;
+            partial: boolean;
         };
         KnowledgeCost: {
             /** Format: int32 */

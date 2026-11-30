@@ -34,7 +34,15 @@ discovery*. Module `knowledge` (`knowledge/internal/OverlapStage`); the concepts
    ready books are compared; one run at a time.
 
 A run that repeats asks no new question ("N asked, M remembered"). A book with no text of its own finishes `SKIPPED` and is not
-ready.
+ready. A pair the model refused or answered invalidly is not an answer and is not remembered: the stage writes what it has,
+ends degraded ("N pairs could not be decided") and the engine runs it again. The result line ends with the duration of the
+run in milliseconds.
+
+The stage reads the other books without their text: it loads where the chunks lie (`BookIndex.contentOutline`: sections, pages,
+hashes, extent) and the text of only the chunks of the pairs it sends to the decision. The text generations of the books it
+compared are read when it starts and held (`FOR SHARE`) when it commits; if one changed in between, the stage fails and runs
+again instead of writing section ids of text that is gone. The memory of a pair is keyed by the passages in the order of the two
+books (`book_a < book_b`), whichever of them is being processed.
 
 ## Readiness for discovery
 
@@ -44,10 +52,16 @@ readiness is cleared and `ready` is true only for the generation the book has no
 not ready until the stages ran on the new text. The discovery features read it through `KnowledgeGraph.discoveryReadyBooks()` and
 `readiness(bookId)`.
 
+A book is ready whatever gaps its extraction has; `gaps` (and `partial`, true when `gaps` > 0) say how many parts of the book
+could not be read when it became ready, so that readiness is not read as full coverage. The book page shows "Ready for
+discovery · partly read" for such a book, and "Discovery pending" while it is ready for questions and not yet ready for
+discovery.
+
 ## API
 
 - `GET /api/books/{id}/overlaps`: `{overlaps: [{other, score, sharedMine, sharedTheirs, sections: [{mine, theirs, level,
   score, similarity, topic, topicConceptId}]}]}`, seen from the book asked about; each side has the section, its heading path,
-  PDF page and a `readerPath`.
-- `discoveryReadyAt` on `GET /api/books/{id}` and on every card of `GET /api/books`; `readiness` in
+  PDF page and a `readerPath`; a side whose book has been cut into text again since the pair was computed has a path to the page
+  without a highlight.
+- `discoveryReadyAt` on `GET /api/books/{id}` and on every card of `GET /api/books` (and `discoveryGaps` on the detail); `readiness` in
   `GET /api/books/{id}/knowledge`.

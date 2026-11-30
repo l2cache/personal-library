@@ -67,6 +67,20 @@ export function useProcessing(bookId: string) {
     void queryClient.invalidateQueries({ queryKey: queryKeys.tags })
     void queryClient.invalidateQueries({ queryKey: queryKeys.categories })
   }, [classified, bookId, queryClient])
+  // The references (and who cites the book) are written when LINK_KNOWLEDGE finishes, the readiness for discovery when
+  // OVERLAP does; both can be long after the book is ready for questions.
+  const linked = query.data?.stages.find((s) => s.stage === 'LINK_KNOWLEDGE' && s.status === 'DONE')?.finishedAt
+  useEffect(() => {
+    if (!linked) return
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookReferences(bookId) })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bookCitedBy(bookId) })
+  }, [linked, bookId, queryClient])
+  const overlapped = query.data?.stages.find((s) => s.stage === 'OVERLAP' && s.status === 'DONE')?.finishedAt
+  useEffect(() => {
+    if (!overlapped) return
+    void queryClient.invalidateQueries({ queryKey: queryKeys.book(bookId), exact: true })
+    void queryClient.invalidateQueries({ predicate: (q) => isBookListKey(q.queryKey) })
+  }, [overlapped, bookId, queryClient])
   return query
 }
 

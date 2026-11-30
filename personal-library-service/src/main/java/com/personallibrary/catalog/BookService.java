@@ -30,7 +30,8 @@ public class BookService {
 
     /** Everything about one book: the aggregate, its file, authors resolved, cover presence. */
     public record BookView(Book book, BlobInfo file, List<Author> authors, boolean hasCover,
-            QuestionReadiness questions, Instant discoveryReadyAt) {
+            QuestionReadiness questions, Instant discoveryReadyAt,
+            Integer discoveryGaps) {
     }
 
     /** An encoded cover image; {@code id} identifies its immutable bytes and serves as the ETag. */
@@ -171,10 +172,12 @@ public class BookService {
                 .param("id", book.id()).query((rs, n) -> QuestionReadiness.of(rs.getString("space_key"),
                         rs.getObject("ready_at", java.time.OffsetDateTime.class), rs.getBoolean("empty")))
                 .optional().orElse(null);
-        Instant discoveryReadyAt = jdbc.sql("SELECT ready_at FROM book_discovery_readiness WHERE book_id = :id")
-                .param("id", book.id()).query((rs, n) -> rs.getObject("ready_at", java.time.OffsetDateTime.class).toInstant())
+        Object[] discovery = jdbc.sql("SELECT ready_at, gaps FROM book_discovery_readiness WHERE book_id = :id")
+                .param("id", book.id()).query((rs, n) -> new Object[] {
+                        rs.getObject("ready_at", java.time.OffsetDateTime.class).toInstant(), rs.getInt("gaps")})
                 .optional().orElse(null);
-        return new BookView(book, entry.file(), bookAuthors, hasCover, questions, discoveryReadyAt);
+        return new BookView(book, entry.file(), bookAuthors, hasCover, questions,
+                discovery == null ? null : (Instant) discovery[0], discovery == null ? null : (Integer) discovery[1]);
     }
 
     private static void change(Map<IdentField, Sourced> fields, IdentField field, String value, boolean clearable) {

@@ -153,6 +153,21 @@ public class BookIndex {
                 .query((rs, n) -> placed(rs)).list();
     }
 
+    /**
+     * Like {@link #contentChunks} without the text: {@code text} is empty, every other field is as there. For work that
+     * only needs where the chunks lie (their sections, pages, hashes and extent) and reads the text of a few of them
+     * with {@link #chunksByIds}.
+     */
+    public List<PlacedChunk> contentOutline(BookId bookId) {
+        return jdbc.sql("SELECT id, section_id, section_kind, section_title, heading_path, ordinal, core_start, char_end,"
+                + " page_start, page_end, text_hash FROM chunk WHERE book_id = :id AND section_kind IN ('PART',"
+                + " 'CHAPTER', 'SECTION', 'APPENDIX') ORDER BY ordinal").param("id", bookId.value())
+                .query((rs, n) -> new PlacedChunk(rs.getObject("id", UUID.class), rs.getObject("section_id", UUID.class),
+                        rs.getString("section_kind"), rs.getString("section_title"), rs.getString("heading_path"),
+                        rs.getInt("ordinal"), rs.getLong("core_start"), rs.getLong("char_end"), rs.getInt("page_start"),
+                        rs.getInt("page_end"), "", rs.getString("text_hash"))).list();
+    }
+
     /** The chunks with these ids (those the book still has), in reading order. */
     public List<PlacedChunk> chunksByIds(BookId bookId, java.util.Collection<UUID> chunkIds) {
         if (chunkIds.isEmpty()) {

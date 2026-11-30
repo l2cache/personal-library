@@ -12,6 +12,8 @@ interface ReadinessBadgeProps {
   questions?: { space: string; readyAt: string; empty?: boolean } | null
   /** Set when the book's concepts, references and overlaps are computed: it can be used for discovery. */
   discoveryReadyAt?: string | null
+  /** Parts of the book that could not be read when it became ready for discovery; above zero it is ready in part. */
+  discoveryGaps?: number | null
   /** What the card says while a vendor batch is awaited: when it was submitted and how many requests are answered. */
   batch?: { submittedAt?: string | null; done: number; requests: number } | null
   /** Also say, below the badge, in which embedding space and since when the book is ready for questions. */
@@ -35,6 +37,7 @@ export function ReadinessBadge({
   identificationState,
   questions,
   discoveryReadyAt,
+  discoveryGaps,
   batch,
   detail,
 }: ReadinessBadgeProps) {
@@ -48,6 +51,7 @@ export function ReadinessBadge({
   const finished = indexingStatus === 'READY' && questions != null
   const nothing = finished && questions.empty === true
   const ready = finished && !nothing
+  const partial = (discoveryGaps ?? 0) > 0
   const { color, text } = nothing
     ? { color: 'gray', text: 'Catalogued · nothing to index' }
     : ready
@@ -60,8 +64,18 @@ export function ReadinessBadge({
           {text}
         </Badge>
         {ready && discoveryReadyAt && (
-          <Badge color="teal" variant="light" data-testid="discovery-badge">
-            Ready for discovery
+          <Badge
+            color={partial ? 'yellow' : 'teal'}
+            variant="light"
+            data-testid="discovery-badge"
+            data-partial={partial ? 'true' : 'false'}
+          >
+            {partial ? 'Ready for discovery · partly read' : 'Ready for discovery'}
+          </Badge>
+        )}
+        {ready && !discoveryReadyAt && (
+          <Badge color="gray" variant="light" data-testid="discovery-pending">
+            Discovery pending
           </Badge>
         )}
         {identificationState === 'FALLBACK' && (
@@ -80,6 +94,9 @@ export function ReadinessBadge({
         <Text size="xs" c="dimmed" data-testid="readiness-detail">
           Embedded in {questions.space} · {formatInstant(questions.readyAt)}
           {discoveryReadyAt ? ` · discovery ready ${formatInstant(discoveryReadyAt)}` : ''}
+          {discoveryReadyAt && partial
+            ? ` · ${discoveryGaps} part${discoveryGaps === 1 ? '' : 's'} of the book could not be read`
+            : ''}
         </Text>
       )}
     </Stack>

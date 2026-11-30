@@ -76,10 +76,12 @@ class ExtractKnowledgeStage implements Stage {
         int reused;
         final List<String> gapTitles = new ArrayList<>();
         final Set<String> gapHashes = new LinkedHashSet<>();
+        /** Gaps whose model call failed (a vendor error); the other gaps are answers that were not usable. */
+        int vendorGaps;
     }
 
     /** A stored row, as far as the stage needs it. */
-    private record Row(UUID id, String status, int attempts, String hash, String result) {
+    private record Row(UUID id, String status, int attempts, String hash, String result, String reason) {
     }
 
     /** One part to read: what to ask and how to find the chunk of a label. */
@@ -202,7 +204,7 @@ class ExtractKnowledgeStage implements Stage {
                     || item.status() == BatchGateway.ItemStatus.ERRORED) {
                 recordFailure(context, in, w, rows, answered ? "The model returned no usable answer"
                         : item.status() == BatchGateway.ItemStatus.ERRORED
-                                ? "The vendor reported an error for the request"
+                                ? VENDOR_ERROR + " for the request"
                                 : "The model's answer did not satisfy the output schema");
             }
         }
@@ -249,7 +251,10 @@ class ExtractKnowledgeStage implements Stage {
                         + KnowledgeRules.MAX_PARTS + " parts a book; the others are spread over the book)")
                 + (skippedSmall == 0 ? "" : "; " + skippedSmall + " small parts not read")
                 + (gaps == 0 ? "" : "; " + gaps + " parts could not be read (" + gapNames(run.gapTitles, gaps)
-                        + "), the next run asks for them again");
+                        + "), " + (run.vendorGaps == 0 ? "a retry asks for them again" : run.vendorGaps
+                                + " because the model call failed: the stage is run again"));
+        String degraded = run.vendorGaps == 0 ? null : run.vendorGaps + (run.vendorGaps == 1 ? " part" : " parts")
+                + " could not be read because the model call failed";
         return context.complete(t -> {
             writeSkipped(t, in);
             t.update("DELETE FROM knowledge_extraction WHERE book_id = ? AND status <> 'SKIPPED' AND NOT"
@@ -258,7 +263,7 @@ class ExtractKnowledgeStage implements Stage {
                         ps.setArray(2, ps.getConnection().createArrayOf("text", keep.toArray()));
                     });
             t.update("UPDATE knowledge_extraction SET attempts = 0 WHERE book_id = ?", in.bookId().value());
-            return StageOutcome.done(text);
+            return degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded);
         });
     }
 
@@ -271,7 +276,7 @@ class ExtractKnowledgeStage implements Stage {
             return true;
         }
         if (closed(rows, work)) {
-            countGap(run, work);
+            countGap(run, work, rows);
             return false;
         }
         if (context.mode() == IndexingMode.BATCH) {
@@ -296,19 +301,24 @@ class ExtractKnowledgeStage implements Stage {
                     throw e;
                 }
                 run.calls++;
-                reason = "The model call failed (" + e.code() + ")"; // the code only: vendor text is not stored
+                // the code only: vendor text is not stored. An answer that broke the schema is an answer the model gave
+                // (a final gap); anything else is a call that failed (the stage is run again)
+                reason = "MODEL_OUTPUT_INVALID".equals(e.code()) ? "The model's answer did not satisfy the output schema"
+                        : VENDOR_FAILURE + " (" + e.code() + ")";
             }
             recordFailure(context, in, work, rows, reason);
             if (closed(rows, work)) {
-                countGap(run, work);
+                countGap(run, work, rows);
                 return false;
             }
         }
     }
 
-    private static void countGap(Run run, Work work) {
+    private static void countGap(Run run, Work work, Map<String, Row> rows) {
         run.gapTitles.add(work.part().title());
-        run.gapHashes.add(work.hash());
+        if (run.gapHashes.add(work.hash()) && vendorFailure(rows.get(work.hash()))) {
+            run.vendorGaps++;
+        }
     }
 
     private static boolean done(Map<String, Row> rows, Work work) {
@@ -320,6 +330,15 @@ class ExtractKnowledgeStage implements Stage {
     private static boolean closed(Map<String, Row> rows, Work work) {
         Row row = rows.get(work.hash());
         return row != null && "GAP".equals(row.status()) && row.attempts() >= KnowledgeRules.MAX_ATTEMPTS;
+    }
+
+    /** Why the part has no answer: the model call failed, as against an answer that could not be used. */
+    private static final String VENDOR_FAILURE = "The model call failed";
+    private static final String VENDOR_ERROR = "The vendor reported an error";
+
+    private static boolean vendorFailure(Row row) {
+        return row != null && row.reason() != null
+                && (row.reason().startsWith(VENDOR_FAILURE) || row.reason().startsWith(VENDOR_ERROR));
     }
 
     private static String gapNames(List<String> titles, int total) {
@@ -345,7 +364,7 @@ class ExtractKnowledgeStage implements Stage {
                     result = NULL, updated_at = now()""", id, in.bookId().value(), p.ordinal(), reason, p.title(),
                 p.headingPath(), p.firstChunkOrdinal(), p.lastChunkOrdinal(), p.chunks().size(), p.chars(),
                 in.generation(), work.hash(), attempts));
-        rows.put(work.hash(), new Row(id, "GAP", attempts, work.hash(), null));
+        rows.put(work.hash(), new Row(id, "GAP", attempts, work.hash(), null, reason));
     }
 
     private void store(StageContext context, Inputs in, Work work, String result, UUID callId, String model) {
@@ -403,10 +422,10 @@ class ExtractKnowledgeStage implements Stage {
 
     private Map<String, Row> rows(BookId bookId) {
         Map<String, Row> rows = new LinkedHashMap<>();
-        jdbc.sql("SELECT id, status, attempts, input_hash, result::text FROM knowledge_extraction WHERE book_id = :id"
+        jdbc.sql("SELECT id, status, attempts, input_hash, result::text, reason FROM knowledge_extraction WHERE book_id = :id"
                 + " AND status <> 'SKIPPED'").param("id", bookId.value())
                 .query((rs, n) -> new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getString(4),
-                        rs.getString(5))).list().forEach(r -> rows.put(r.hash(), r));
+                        rs.getString(5), rs.getString(6))).list().forEach(r -> rows.put(r.hash(), r));
         return rows;
     }
 

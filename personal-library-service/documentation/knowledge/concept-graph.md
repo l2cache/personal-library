@@ -13,7 +13,7 @@ only enrich the book (`enrichment()`): they take no part in its indexing status 
   `Concepts` (name normalisation), `KnowledgeLocks`, `StageVendor`, `KnowledgeStubs` (offline answers and test switches).
 - `knowledge/KnowledgeGraph` (public read port: `concept`, `concepts`, `book`, `discoveryReady`, `readiness`) and
   `knowledge/Concepts`; controller `knowledge/web/KnowledgeController`.
-- Migration `V119_1__knowledge_graph.sql`.
+- Migrations `V119_1__knowledge_graph.sql` and `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted).
 - Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
   the decision `prompts/knowledge/merge-concepts`.
 - Tests: `ExtractionPlanTest`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
@@ -32,7 +32,12 @@ matter) part by part with `BookIndex.contentChunks`.
   that is not in the request, a concept without a place and a relation between names that are no concepts of the answer are
   dropped). Every place is kept as a chunk id with a position inside the chunk's own text.
 - **Gaps**: a part whose calls give no usable answer in `MAX_ATTEMPTS` (2) attempts is a gap with the reason; the stage still
-  finishes ("N parts could not be read") and the next run asks only for the gaps.
+  finishes ("N parts could not be read"). Two kinds are told apart. An answer the model gave that is not usable (it breaks the
+  output schema, or has none of the three lists) is a final gap: only a retry of the stage asks for it again. A call that
+  failed (the vendor rejected the request, an error in a batch result) makes the stage end *degraded*
+  (`StageOutcome.degraded`): the engine runs it again with its backoff and attempt budget, and each run asks only for the
+  parts that have no answer. The book is usable for discovery whatever its gaps; the gaps are counted in its readiness (see
+  [overlap.md](overlap.md)).
 - **Reuse**: the answer is stored in `knowledge_extraction` (status `DONE`, `GAP`, `SKIPPED`) with the hash of everything the
   call was given, so a run that repeats, and a run after the chunks were made again without a change of text, asks no model
   ("no model call"). Raising `KnowledgeRules.EXTRACT_VERSION` reads every book again.
@@ -56,8 +61,10 @@ with the most mentions):
    `knowledge/merge-concepts`, with `NEW` as the option for none of them. A name without a near concept is `NEW` without a
    question.
 3. A choice of a concept at or above the threshold merges the name into it (`MERGED`) and the name becomes its alias. A
-   choice below the threshold, a refusal or an invalid answer leaves a new concept (`NEW_UNSURE`; the result line counts "not
-   sure enough to merge").
+   choice below the threshold leaves a new concept (`NEW_UNSURE`; the result line counts "not sure enough to merge"); that
+   is an answer and is remembered. A refusal or an invalid answer is not an answer: nothing is remembered, no concept is made
+   for the name (a concept made now would be found by its name and never asked about), and the stage ends degraded so that
+   the engine asks again.
 4. Names are decided in groups of `MERGE_GROUP` = 10; the concepts a group creates are among the options of the next, so two
    names of one book that mean the same are found out.
 
@@ -85,3 +92,8 @@ nothing. The decision runs online in both indexing modes.
   overlapping books and sections), what the extraction read, could not read (gaps) and skipped on purpose with the reason,
   the model calls the knowledge stages made by purpose, and the concepts with an example mention each and the other books
   that have the concept.
+
+`/api/books/{id}/knowledge`, `/references`, `/cited-by` and `/overlaps` answer 404 `BOOK_NOT_FOUND` for a book that does not
+exist. The cost of `/knowledge` counts the calls made about the book; the questions about the references of *other* books
+that its arrival triggers are logged under those books (purpose `RESOLVE_REFERENCES`), and the result line of the book's
+`LINK_KNOWLEDGE` says how many of its calls they were.

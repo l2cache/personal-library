@@ -70,6 +70,7 @@ export function BookPage() {
               catalogReadyAt={book.catalogReadyAt}
               questions={book.questions}
               discoveryReadyAt={book.discoveryReadyAt}
+              discoveryGaps={book.discoveryGaps}
               detail
               indexingStatus={book.indexingStatus}
               identificationState={book.identificationState}

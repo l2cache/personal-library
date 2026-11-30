@@ -57,6 +57,24 @@ describe('ReadinessBadge', () => {
     expect(screen.getByTestId('readiness-detail')).toHaveTextContent('discovery ready')
   })
 
+  it('says a book is ready for discovery in part when some of its parts could not be read', () => {
+    show({
+      questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' },
+      discoveryReadyAt: '2026-01-02T11:00:00Z',
+      discoveryGaps: 2,
+      detail: true,
+    })
+    expect(screen.getByTestId('discovery-badge')).toHaveTextContent('Ready for discovery · partly read')
+    expect(screen.getByTestId('discovery-badge')).toHaveAttribute('data-partial', 'true')
+    expect(screen.getByTestId('readiness-detail')).toHaveTextContent('2 parts of the book could not be read')
+  })
+
+  it('says discovery is pending for a book that is ready for questions and not yet ready for discovery', () => {
+    show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' }, discoveryReadyAt: null })
+    expect(screen.getByTestId('discovery-pending')).toHaveTextContent('Discovery pending')
+    expect(screen.queryByTestId('discovery-badge')).toBeNull()
+  })
+
   it('shows no discovery badge while the discovery computation is missing or the book is not ready', () => {
     show({ questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' }, discoveryReadyAt: null })
     expect(screen.queryByTestId('discovery-badge')).toBeNull()

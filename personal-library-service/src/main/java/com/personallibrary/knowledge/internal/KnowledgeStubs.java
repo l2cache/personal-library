@@ -50,6 +50,10 @@ class KnowledgeStubs {
         final AtomicInteger overlapQuestions = new AtomicInteger();
         /** The extraction vendor is down (the stage waits). */
         volatile boolean fail;
+        /** The extraction vendor rejects every request (a call that fails and is not worth waiting for). */
+        volatile boolean reject;
+        /** Every decision of the knowledge files is refused (a model that gives no answer at all). */
+        volatile boolean refuse;
         /** A part whose title contains this gets an answer that violates the schema (a model that gives nothing usable). */
         volatile String invalidFor;
         /** Folded name of a concept of a book to the name of the library concept the merge decision says it is. */
@@ -69,6 +73,8 @@ class KnowledgeStubs {
             referenceQuestions.set(0);
             overlapQuestions.set(0);
             fail = false;
+            reject = false;
+            refuse = false;
             invalidFor = null;
             sameAs.clear();
             unsure.clear();
@@ -104,6 +110,10 @@ class KnowledgeStubs {
                 controls.extractRequests.incrementAndGet();
                 if (controls.fail) {
                     throw ModelException.unavailable("The stub vendor is switched off");
+                }
+                if (controls.reject) {
+                    throw new ModelException(org.springframework.http.HttpStatus.BAD_GATEWAY, "MODEL_REQUEST_REJECTED",
+                            "The stub vendor rejects the request");
                 }
                 Map<String, Object> v = request.variables();
                 String part = String.valueOf(v.get("partTitle"));
@@ -221,6 +231,10 @@ class KnowledgeStubs {
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
                     controls.mergeQuestions.incrementAndGet();
+                    if (controls.refuse) {
+                        verdicts.put(question.key(), new StubDecider.RefusalVerdict("the stub refuses"));
+                        continue;
+                    }
                     String item = question.key().substring(question.key().indexOf('#') + 1);
                     String target = controls.sameAs.get(item);
                     String option = target == null ? null : optionNamed(question.text(), target);
@@ -247,6 +261,10 @@ class KnowledgeStubs {
                 Pattern given = Pattern.compile("Title given: <[^>]+>(.*?)</[^>]+>");
                 for (Question question : request.questions()) {
                     controls.referenceQuestions.incrementAndGet();
+                    if (controls.refuse) {
+                        verdicts.put(question.key(), new StubDecider.RefusalVerdict("the stub refuses"));
+                        continue;
+                    }
                     Matcher m = given.matcher(question.text());
                     String title = m.find() ? Concepts.normalize(m.group(1)) : "";
                     String option = null;
@@ -283,6 +301,10 @@ class KnowledgeStubs {
                 Map<String, Verdict> verdicts = new LinkedHashMap<>();
                 for (Question question : request.questions()) {
                     controls.overlapQuestions.incrementAndGet();
+                    if (controls.refuse) {
+                        verdicts.put(question.key(), new StubDecider.RefusalVerdict("the stub refuses"));
+                        continue;
+                    }
                     if ("score".equals(question.type())) {
                         List<String> blocks = new ArrayList<>();
                         Matcher m = BLOCK.matcher(question.text());

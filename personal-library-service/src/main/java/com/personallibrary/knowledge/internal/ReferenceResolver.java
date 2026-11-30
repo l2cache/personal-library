@@ -51,6 +51,9 @@ class ReferenceResolver {
         int none;
         int undecided;
         int unchanged;
+        /** References the model gave no usable answer for: they keep what they had and are asked again next run. */
+        int failed;
+        String problem;
     }
 
     private final JdbcClient jdbc;
@@ -99,6 +102,10 @@ class ReferenceResolver {
             total.none += part.none;
             total.undecided += part.undecided;
             total.unchanged += part.unchanged;
+            total.failed += part.failed;
+            if (part.problem != null) {
+                total.problem = part.problem;
+            }
         }
         return total;
     }
@@ -156,6 +163,12 @@ class ReferenceResolver {
                 List<Candidate> candidates = candidatesOf.get(r.id());
                 String hash = hash(promptVersion, r, candidates);
                 DecisionAnswer answer = outcome.answer("which-book", r.id().toString());
+                if (!(answer instanceof DecisionAnswer.Choice)) {
+                    // the model failed or refused: not remembered (the hash stays), so the next run asks again
+                    result.failed++;
+                    result.problem = answer == null ? "no answer" : answer.problem();
+                    continue;
+                }
                 UUID book = null;
                 String resolution = "UNDECIDED";
                 Double confidence = null;
