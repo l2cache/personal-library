@@ -8,7 +8,7 @@ final class KnowledgeRules {
     /** Raise when what LINK_KNOWLEDGE writes changes. */
     static final int LINK_VERSION = 1;
     /** Raise when what OVERLAP writes changes. */
-    static final int OVERLAP_VERSION = 1;
+    static final int OVERLAP_VERSION = 2;
 
     // ----------------------------------------------------------------------------------------------- extraction
 
@@ -20,6 +20,9 @@ final class KnowledgeRules {
     static final int MIN_PART_CHARS = 600;
     /** Parts of a book that are read at most; the others are spread evenly over the book and recorded as skipped. */
     static final int MAX_PARTS = 40;
+    /** The reason recorded for a part left unread because the book has more parts than {@link #MAX_PARTS}. */
+    static final String OVER_LIMIT_REASON = "Over the limit of " + MAX_PARTS + " parts a book; the parts that are read are"
+            + " spread evenly over the book";
     /** Calls one part gets when the model gives no usable answer; after them the part is a gap. */
     static final int MAX_ATTEMPTS = 2;
     /** Titles of gaps the result line names. */

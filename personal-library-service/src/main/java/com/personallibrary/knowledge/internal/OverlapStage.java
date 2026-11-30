@@ -158,7 +158,7 @@ class OverlapStage implements Stage {
         if (mine.isEmpty()) {
             return context.complete(t -> {
                 clear(t, self);
-                progress.setDiscoveryReadiness(bookId, null, 0, null, 0);
+                progress.setDiscoveryReadiness(bookId, null, 0, null, 0, 0, 0);
                 return StageOutcome.skipped("The book has no text of its own to compare");
             });
         }
@@ -307,7 +307,9 @@ class OverlapStage implements Stage {
                                 : ratioTheirs), Math.min(1, selfFirst ? ratioTheirs : ratioMine),
                         entry.getValue().size(), selfFirst ? gen : otherGeneration, selfFirst ? otherGeneration : gen);
             }
-            progress.setDiscoveryReadiness(bookId, space.key(), gen, Instant.now(), extractionGaps(t, self));
+            int[] reading = extractionReading(t, self);
+            progress.setDiscoveryReadiness(bookId, space.key(), gen, Instant.now(), reading[0], reading[1],
+                    reading[2]);
             return degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded);
         });
     }
@@ -319,11 +321,18 @@ class OverlapStage implements Stage {
         return found.isEmpty() ? null : found.get(0);
     }
 
-    /** Parts of the book's reading that are gaps: the book is ready, with that much of it unread. */
-    private static int extractionGaps(org.springframework.jdbc.core.JdbcTemplate t, UUID book) {
-        Integer gaps = t.queryForObject("SELECT count(*)::int FROM knowledge_extraction WHERE book_id = ? AND status ="
-                + " 'GAP'", Integer.class, book);
-        return gaps == null ? 0 : gaps;
+    /**
+     * What the book is ready with: the parts of its reading that are gaps, the parts left unread because the book has more
+     * than the extraction reads, and all the parts it was cut into (not counting the small ones that are not read on their
+     * own).
+     */
+    private static int[] extractionReading(org.springframework.jdbc.core.JdbcTemplate t, UUID book) {
+        return t.queryForObject("""
+                SELECT count(*) FILTER (WHERE status = 'GAP')::int,
+                       count(*) FILTER (WHERE status = 'SKIPPED' AND reason = ?)::int,
+                       count(*) FILTER (WHERE status <> 'SKIPPED' OR reason = ?)::int
+                FROM knowledge_extraction WHERE book_id = ?""", (rs, n) -> new int[] {rs.getInt(1), rs.getInt(2),
+                        rs.getInt(3)}, KnowledgeRules.OVER_LIMIT_REASON, KnowledgeRules.OVER_LIMIT_REASON, book);
     }
 
     /** Characters of the book text the chunk covers (its own part, without the overlap with the one before). */

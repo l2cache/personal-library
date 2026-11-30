@@ -71,6 +71,8 @@ export function BookPage() {
               questions={book.questions}
               discoveryReadyAt={book.discoveryReadyAt}
               discoveryGaps={book.discoveryGaps}
+              discoverySkipped={book.discoverySkipped}
+              discoveryParts={book.discoveryParts}
               detail
               indexingStatus={book.indexingStatus}
               identificationState={book.identificationState}

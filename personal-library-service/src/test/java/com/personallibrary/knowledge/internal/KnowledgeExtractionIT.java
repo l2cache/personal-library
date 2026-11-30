@@ -108,6 +108,17 @@ class KnowledgeExtractionIT extends AbstractKnowledgeIT {
                 .getContentAsString());
         assertThat(view.at("/extraction/skipped").asInt()).isEqualTo(5);
         assertThat(view.at("/extraction/unread/0/reason").asString()).contains("spread evenly");
+        // the book is ready for discovery on the parts that were read, and says that the others were not
+        assertThat(view.at("/readiness/ready").asBoolean()).isTrue();
+        assertThat(view.at("/readiness/partial").asBoolean()).isTrue();
+        assertThat(view.at("/readiness/skipped").asInt()).isEqualTo(5);
+        assertThat(view.at("/readiness/parts").asInt()).isEqualTo(chunks.length);
+        assertThat(view.at("/readiness/gaps").asInt()).isZero();
+        JsonNode detail = json.readTree(mvc.perform(get("/api/books/" + book)).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(detail.at("/discoverySkipped").asInt()).isEqualTo(5);
+        assertThat(detail.at("/discoveryParts").asInt()).isEqualTo(chunks.length);
+        assertThat(detail.at("/discoveryGaps").asInt()).isZero();
     }
 
     @Test

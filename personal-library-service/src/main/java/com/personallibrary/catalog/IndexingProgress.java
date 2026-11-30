@@ -85,7 +85,7 @@ public class IndexingProgress {
         if (spaceKey == null) {
             // a book that cannot be asked questions any more (its text or its vectors are being made again) is not
             // ready for discovery either: discovery is computed from the same chunks
-            setDiscoveryReadiness(id, null, 0, null, 0);
+            setDiscoveryReadiness(id, null, 0, null, 0, 0, 0);
             int removed = jdbc.sql("DELETE FROM book_question_readiness WHERE book_id = :id")
                     .param("id", id.value()).update();
             if (removed > 0) {
@@ -115,12 +115,13 @@ public class IndexingProgress {
     /**
      * Records that the book is ready for discovery: its concepts, references and overlaps are computed on the text of
      * {@code textGeneration}, in the embedding space {@code spaceKey}; a null key records that it is not (yet, or any
-     * more). {@code gaps} is the number of parts of the book that could not be read (the book is ready with that much of
-     * it missing). The grid card follows in the same transaction.
+     * more). {@code gaps} is the number of parts of the book that could not be read and {@code skipped} the number left
+     * unread because the book has more than the extraction reads, of {@code parts} (the book is ready with that much of it
+     * missing). The grid card follows in the same transaction.
      */
     @Transactional
     public void setDiscoveryReadiness(BookId id, String spaceKey, long textGeneration, java.time.Instant readyAt,
-            int gaps) {
+            int gaps, int skipped, int parts) {
         if (spaceKey == null) {
             int removed = jdbc.sql("DELETE FROM book_discovery_readiness WHERE book_id = :id")
                     .param("id", id.value()).update();
@@ -131,12 +132,14 @@ public class IndexingProgress {
             return;
         }
         jdbc.sql("""
-                INSERT INTO book_discovery_readiness (book_id, space_key, text_generation, ready_at, gaps)
-                VALUES (:id, :space, :generation, :at, :gaps)
+                INSERT INTO book_discovery_readiness (book_id, space_key, text_generation, ready_at, gaps, skipped,
+                    parts)
+                VALUES (:id, :space, :generation, :at, :gaps, :skipped, :parts)
                 ON CONFLICT (book_id) DO UPDATE SET space_key = EXCLUDED.space_key,
-                    text_generation = EXCLUDED.text_generation, ready_at = EXCLUDED.ready_at, gaps = EXCLUDED.gaps""")
+                    text_generation = EXCLUDED.text_generation, ready_at = EXCLUDED.ready_at, gaps = EXCLUDED.gaps,
+                    skipped = EXCLUDED.skipped, parts = EXCLUDED.parts""")
                 .param("id", id.value()).param("space", spaceKey).param("generation", textGeneration)
-                .param("gaps", gaps)
+                .param("gaps", gaps).param("skipped", skipped).param("parts", parts)
                 .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();
         jdbc.sql("UPDATE book_card SET discovery_ready_at = :at WHERE book_id = :id").param("id", id.value())
                 .param("at", java.sql.Timestamp.from(readyAt), java.sql.Types.TIMESTAMP).update();

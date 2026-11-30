@@ -66,7 +66,23 @@ describe('ReadinessBadge', () => {
     })
     expect(screen.getByTestId('discovery-badge')).toHaveTextContent('Ready for discovery · partly read')
     expect(screen.getByTestId('discovery-badge')).toHaveAttribute('data-partial', 'true')
-    expect(screen.getByTestId('readiness-detail')).toHaveTextContent('2 parts of the book could not be read')
+    expect(screen.getByTestId('readiness-detail')).toHaveTextContent('2 parts could not be read')
+  })
+
+  it('says partly read for parts left unread over the limit, apart from parts that failed', () => {
+    show({
+      questions: { space: 'voyage/voyage-4', readyAt: '2026-01-02T10:00:00Z' },
+      discoveryReadyAt: '2026-01-02T11:00:00Z',
+      discoveryGaps: 0,
+      discoverySkipped: 10,
+      discoveryParts: 50,
+      detail: true,
+    })
+    expect(screen.getByTestId('discovery-badge')).toHaveTextContent('Ready for discovery · partly read')
+    expect(screen.getByTestId('readiness-detail')).toHaveTextContent(
+      'partly read: 10 of 50 parts not read (limit of 40 parts)',
+    )
+    expect(screen.getByTestId('readiness-detail')).not.toHaveTextContent('could not be read')
   })
 
   it('says discovery is pending for a book that is ready for questions and not yet ready for discovery', () => {

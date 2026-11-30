@@ -14,6 +14,9 @@ interface ReadinessBadgeProps {
   discoveryReadyAt?: string | null
   /** Parts of the book that could not be read when it became ready for discovery; above zero it is ready in part. */
   discoveryGaps?: number | null
+  /** Parts left unread because the book has more parts than the extraction reads, of `discoveryParts` in all. */
+  discoverySkipped?: number | null
+  discoveryParts?: number | null
   /** What the card says while a vendor batch is awaited: when it was submitted and how many requests are answered. */
   batch?: { submittedAt?: string | null; done: number; requests: number } | null
   /** Also say, below the badge, in which embedding space and since when the book is ready for questions. */
@@ -38,6 +41,8 @@ export function ReadinessBadge({
   questions,
   discoveryReadyAt,
   discoveryGaps,
+  discoverySkipped,
+  discoveryParts,
   batch,
   detail,
 }: ReadinessBadgeProps) {
@@ -51,7 +56,15 @@ export function ReadinessBadge({
   const finished = indexingStatus === 'READY' && questions != null
   const nothing = finished && questions.empty === true
   const ready = finished && !nothing
-  const partial = (discoveryGaps ?? 0) > 0
+  const gaps = discoveryGaps ?? 0
+  const skipped = discoverySkipped ?? 0
+  const partial = gaps > 0 || skipped > 0
+  const coverage = [
+    skipped > 0
+      ? `partly read: ${skipped} of ${discoveryParts ?? skipped} parts not read (limit of ${(discoveryParts ?? skipped) - skipped} parts)`
+      : '',
+    gaps > 0 ? `${gaps} part${gaps === 1 ? '' : 's'} could not be read` : '',
+  ].filter(Boolean)
   const { color, text } = nothing
     ? { color: 'gray', text: 'Catalogued · nothing to index' }
     : ready
@@ -94,9 +107,7 @@ export function ReadinessBadge({
         <Text size="xs" c="dimmed" data-testid="readiness-detail">
           Embedded in {questions.space} · {formatInstant(questions.readyAt)}
           {discoveryReadyAt ? ` · discovery ready ${formatInstant(discoveryReadyAt)}` : ''}
-          {discoveryReadyAt && partial
-            ? ` · ${discoveryGaps} part${discoveryGaps === 1 ? '' : 's'} of the book could not be read`
-            : ''}
+          {discoveryReadyAt && partial ? ` · ${coverage.join('; ')}` : ''}
         </Text>
       )}
     </Stack>

@@ -39,7 +39,8 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
         IdentificationState identificationState, @Schema(nullable = true) String identificationFailure,
         @Schema(nullable = true) UUID identificationCallId, @Schema(nullable = true) QuestionReadiness questions,
         @Schema(nullable = true) Instant discoveryReadyAt,
-        @Schema(nullable = true) Integer discoveryGaps) {
+        @Schema(nullable = true) Integer discoveryGaps,
+        @Schema(nullable = true) Integer discoverySkipped, @Schema(nullable = true) Integer discoveryParts) {
 
     public record AuthorRef(UUID id, String name) {
     }
@@ -65,7 +66,7 @@ public record BookDetail(UUID id, String originalFilename, int pageCount, long s
                 PageRange.parse(book.tocPages()), view.hasCover(), book.version(),
                 book.identificationStatus().state(), book.identificationStatus().failure(),
                 book.identificationStatus().callId(), view.questions(), view.discoveryReadyAt(),
-                view.discoveryGaps());
+                view.discoveryGaps(), view.discoverySkipped(), view.discoveryParts());
     }
 
     private static String key(IdentField field) {

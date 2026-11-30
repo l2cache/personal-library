@@ -63,11 +63,12 @@ public class KnowledgeGraph {
 
     /**
      * @param ready the book is ready for discovery on its current text
-     * @param gaps  parts of the book the extraction could not read when it became ready; above zero the book is ready on
-     *              part of its content ({@code partial})
+     * @param gaps  parts of the book the extraction could not read when it became ready
+     * @param skipped parts left unread because the book has more parts than the extraction reads ({@code parts}: all the
+     *              parts it was cut into); the book is {@code partial} when either is above zero
      */
     public record DiscoveryReadiness(boolean ready, @Schema(nullable = true) Instant readyAt, @Schema(nullable = true) String space,
-            @Schema(nullable = true) Long textGeneration, int gaps, boolean partial) {
+            @Schema(nullable = true) Long textGeneration, int gaps, int skipped, int parts, boolean partial) {
     }
 
     public record KnowledgeCounts(int concepts, int conceptsInOtherBooks, int mentions, int relations, int references,
@@ -106,12 +107,12 @@ public class KnowledgeGraph {
 
     public DiscoveryReadiness readiness(BookId bookId) {
         Optional<Long> generation = index.chunkGeneration(bookId);
-        return jdbc.sql("SELECT ready_at, space_key, text_generation, gaps FROM book_discovery_readiness WHERE book_id"
-                + " = :id").param("id", bookId.value()).query((rs, n) -> new DiscoveryReadiness(
+        return jdbc.sql("SELECT ready_at, space_key, text_generation, gaps, skipped, parts FROM"
+                + " book_discovery_readiness WHERE book_id = :id").param("id", bookId.value()).query((rs, n) -> new DiscoveryReadiness(
                         generation.isPresent() && generation.get() == rs.getLong(3),
                         rs.getObject(1, java.time.OffsetDateTime.class).toInstant(), rs.getString(2), rs.getLong(3),
-                        rs.getInt(4), rs.getInt(4) > 0))
-                .optional().orElse(new DiscoveryReadiness(false, null, null, null, 0, false));
+                        rs.getInt(4), rs.getInt(5), rs.getInt(6), rs.getInt(4) > 0 || rs.getInt(5) > 0))
+                .optional().orElse(new DiscoveryReadiness(false, null, null, null, 0, 0, 0, false));
     }
 
     /** The books that are ready for discovery on their current text, in the order they became ready. */

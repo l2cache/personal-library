@@ -50,7 +50,9 @@ class ConceptLinker {
     static final class Result {
         final Map<String, UUID> concepts = new LinkedHashMap<>();
         int exact;
-        int merged;
+        /** Names merged into a concept that another book has (the library's), and into one only this book has. */
+        int mergedWithOthers;
+        int mergedWithThisBook;
         int created;
         int unsure;
         int reused;
@@ -206,7 +208,13 @@ class ConceptLinker {
             saveLinkAndAlias(context, bookId, p, concept, how, confidence, shortlist, callId);
             result.concepts.put(p.draft().norm(), concept);
             switch (how) {
-                case "MERGED" -> result.merged++;
+                case "MERGED" -> {
+                    if (ofOtherBooks(bookId, concept)) {
+                        result.mergedWithOthers++;
+                    } else {
+                        result.mergedWithThisBook++;
+                    }
+                }
                 case "NEW_UNSURE" -> {
                     result.unsure++;
                     result.created++;
@@ -214,6 +222,12 @@ class ConceptLinker {
                 default -> result.created++;
             }
         }
+    }
+
+    /** Whether a book other than this one has the concept (it is linked to one of its names). */
+    private boolean ofOtherBooks(BookId bookId, UUID concept) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM book_concept_link WHERE concept_id = :c AND book_id <> :b)")
+                .param("c", concept).param("b", bookId.value()).query(Boolean.class).single();
     }
 
     /** The concepts nearest to the vector in the space, closest first, at most the shortlist, keyed C1, C2, ... */

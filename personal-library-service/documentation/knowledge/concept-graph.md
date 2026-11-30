@@ -13,7 +13,7 @@ only enrich the book (`enrichment()`): they take no part in its indexing status 
   `Concepts` (name normalisation), `KnowledgeLocks`, `StageVendor`, `KnowledgeStubs` (offline answers and test switches).
 - `knowledge/KnowledgeGraph` (public read port: `concept`, `concepts`, `book`, `discoveryReady`, `readiness`) and
   `knowledge/Concepts`; controller `knowledge/web/KnowledgeController`.
-- Migrations `V119_1__knowledge_graph.sql` and `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted).
+- Migrations `V119_1__knowledge_graph.sql`, `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted) and `V119_3__discovery_skipped.sql` (the skipped and total parts of the readiness).
 - Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
   the decision `prompts/knowledge/merge-concepts`.
 - Tests: `ExtractionPlanTest`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
@@ -64,7 +64,9 @@ with the most mentions):
    choice below the threshold leaves a new concept (`NEW_UNSURE`; the result line counts "not sure enough to merge"); that
    is an answer and is remembered. A refusal or an invalid answer is not an answer: nothing is remembered, no concept is made
    for the name (a concept made now would be found by its name and never asked about), and the stage ends degraded so that
-   the engine asks again.
+   the engine asks again. The result line separates the names merged into a concept that
+   another book has ("merged with concepts of other books") from those merged into a concept only this book has ("merged with
+   concepts of this book": the shortlist includes the concepts earlier groups of the same book created).
 4. Names are decided in groups of `MERGE_GROUP` = 10; the concepts a group creates are among the options of the next, so two
    names of one book that mean the same are found out.
 

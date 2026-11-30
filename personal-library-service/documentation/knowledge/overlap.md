@@ -52,10 +52,13 @@ readiness is cleared and `ready` is true only for the generation the book has no
 not ready until the stages ran on the new text. The discovery features read it through `KnowledgeGraph.discoveryReadyBooks()` and
 `readiness(bookId)`.
 
-A book is ready whatever gaps its extraction has; `gaps` (and `partial`, true when `gaps` > 0) say how many parts of the book
-could not be read when it became ready, so that readiness is not read as full coverage. The book page shows "Ready for
-discovery · partly read" for such a book, and "Discovery pending" while it is ready for questions and not yet ready for
-discovery.
+A book is ready whatever its extraction left unread, and the readiness says how much: `gaps` (parts whose model call failed
+or whose answer was unusable), `skipped` (parts left unread because the book has more parts than the extraction reads, see
+[concept-graph.md](concept-graph.md)) and `parts` (all the parts it was cut into). `partial` is true when `gaps` or `skipped`
+is above zero, so that readiness is not read as full coverage. The book page shows "Ready for discovery · partly read" for such
+a book with the detail "partly read: 10 of 50 parts not read (limit of 40 parts)" and/or "N parts could not be read", and
+"Discovery pending" while it is ready for questions and not yet ready for discovery. The numbers are written when OVERLAP
+finishes, so a change to `OVERLAP_VERSION` refreshes them for the books already processed.
 
 ## API
 
@@ -63,5 +66,5 @@ discovery.
   score, similarity, topic, topicConceptId}]}]}`, seen from the book asked about; each side has the section, its heading path,
   PDF page and a `readerPath`; a side whose book has been cut into text again since the pair was computed has a path to the page
   without a highlight.
-- `discoveryReadyAt` on `GET /api/books/{id}` and on every card of `GET /api/books` (and `discoveryGaps` on the detail); `readiness` in
+- `discoveryReadyAt` on `GET /api/books/{id}` and on every card of `GET /api/books` (and `discoveryGaps`, `discoverySkipped` and `discoveryParts` on the detail); `readiness` in
   `GET /api/books/{id}/knowledge`.

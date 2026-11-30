@@ -2059,6 +2059,10 @@ export interface components {
             discoveryReadyAt?: string | null;
             /** Format: int32 */
             discoveryGaps?: number | null;
+            /** Format: int32 */
+            discoverySkipped?: number | null;
+            /** Format: int32 */
+            discoveryParts?: number | null;
         };
         PageRange: {
             /** Format: int32 */
@@ -2934,6 +2938,10 @@ export interface components {
             textGeneration?: number | null;
             /** Format: int32 */
             gaps: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
+            parts: number;
             partial: boolean;
         };
         KnowledgeCost: {

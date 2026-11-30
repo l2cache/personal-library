@@ -407,8 +407,7 @@ class ExtractKnowledgeStage implements Stage {
             }
             String reason = p.skip() == ExtractionPlan.Skip.TOO_SMALL
                     ? "Too little text to read on its own (" + p.chars() + " characters)"
-                    : "Over the limit of " + KnowledgeRules.MAX_PARTS + " parts a book; the parts that are read are"
-                            + " spread evenly over the book";
+                    : KnowledgeRules.OVER_LIMIT_REASON;
             t.update("""
                     INSERT INTO knowledge_extraction (id, book_id, ordinal, status, reason, title, heading_path,
                         first_chunk_ordinal, last_chunk_ordinal, chunk_count, chars, text_generation, input_hash)

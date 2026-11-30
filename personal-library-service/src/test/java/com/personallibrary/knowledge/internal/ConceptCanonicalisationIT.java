@@ -41,6 +41,8 @@ class ConceptCanonicalisationIT extends AbstractKnowledgeIT {
         assertThat(count("SELECT count(*) FROM concept WHERE normalized_name = 'constructors'")).isZero();
         assertThat(count("SELECT count(DISTINCT book_id) FROM concept_mention WHERE concept_id = ?", builders))
                 .as("both books speak of the one concept").isEqualTo(2);
+        assertThat(stageSummary(second, "LINK_KNOWLEDGE")).contains("1 merged with concepts of other books, 0 merged"
+                + " with concepts of this book");
         // the same name in both books is the same concept without a question
         assertThat(jdbc.queryForObject("SELECT how FROM book_concept_link WHERE book_id = ? AND normalized_name ="
                 + " 'factories'", String.class, second)).isEqualTo("EXACT");

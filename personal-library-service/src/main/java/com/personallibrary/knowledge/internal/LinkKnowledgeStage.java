@@ -193,8 +193,9 @@ class LinkKnowledgeStage implements Stage {
         long resolved = jdbc.sql("SELECT count(*) FROM work_reference WHERE citing_book_id = :id AND resolved_book_id"
                 + " IS NOT NULL").param("id", bookId.value()).query(Long.class).single();
         int modelCalls = linked.calls + linked.embedCalls + resolution.calls + others.calls;
-        String text = kept.size() + " concepts (" + linked.exact + " known by name, " + linked.merged
-                + " merged into concepts of the library, " + linked.created + " new"
+        String text = kept.size() + " concepts (" + linked.exact + " known by name, "
+                + linked.mergedWithOthers + " merged with concepts of other books, " + linked.mergedWithThisBook
+                + " merged with concepts of this book, " + linked.created + " new"
                 + (linked.unsure == 0 ? "" : ", " + linked.unsure + " not sure enough to merge")
                 + (linked.reused == 0 ? "" : ", " + linked.reused + " reused") + "), " + mentionCount + " mentions, "
                 + keptRelations.size() + " relations, " + referenceCount + " referenced works (" + resolved
