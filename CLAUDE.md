@@ -78,5 +78,9 @@ restarts it after each reviewed step. Developers and reviewers never touch it; t
 (own ports and data directory) and tear down only what they started. Flyway files are `V<code>_<seq>__name.sql`; a
 step's code is the highest applied code + 1 (111.1 is followed by `V112_1__...`).
 
+**Live checks** (the lead, against the real stack after deploy) ask with Haiku, not Sonnet or Opus: each conversation
+a live check creates carries `settings.model: {vendor: "anthropic", model: "claude-haiku-5-5"}`. Calls whose model is
+fixed in their prompt file (claim check, routing, titles, pipeline stages) are not changed by this setting.
+
 Details: `personal-library-service/documentation/index.md`, `personal-library-ui/documentation/index.md`,
 `personal-library-application/documentation/index.md`.
