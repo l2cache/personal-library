@@ -34,7 +34,7 @@ service: `personal-library-service/documentation/discovery/starting-points.md`, 
   - What should I read next: each book with its reason and chips, the basis, the cautions (overlap with a finished book, and
     so on), a book listed without a reason says why (`data-testid="next-read-no-reason"`: no passage bears on the question, no reason its
     passages support, or the model could not be asked), a folded list of the unfinished books that bear on nothing
-    (`next-without-evidence`) and one of the finished books that are not suggested. When a topic has a single prerequisite the view
+    (`next-without-evidence`, "and N more" beyond the 50 listed) and one of the finished books that are not suggested. When a topic has a single prerequisite the view
     says there is no order to describe (`overview-not-needed`).
 - **Notes** (`RunNotes`, `data-testid="run-note"`, `data-code`) come first in every result: they say why a result is empty,
   limited or partial.

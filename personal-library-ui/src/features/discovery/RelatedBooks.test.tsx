@@ -22,7 +22,7 @@ function renderWith(node: React.ReactNode) {
 describe('RelatedBooks', () => {
   it('lists related books, each with its reasons', async () => {
     server.use(http.get('/api/books/:id/related', () => HttpResponse.json(relatedBooks)))
-    renderWith(<RelatedBooks bookId={BOOK_A} />)
+    renderWith(<RelatedBooks bookId={BOOK_A} ready />)
 
     const related = await screen.findByTestId('related-book')
     expect(within(related).getByTestId('related-book-link')).toHaveAttribute('href', `/books/${BOOK_B}`)
@@ -46,7 +46,7 @@ describe('RelatedBooks', () => {
         }),
       ),
     )
-    renderWith(<RelatedBooks bookId={BOOK_A} />)
+    renderWith(<RelatedBooks bookId={BOOK_A} ready={false} />)
 
     const notes = await screen.findAllByTestId('run-note')
     expect(notes[0]).toHaveAttribute('data-code', 'BOOK_NOT_READY')

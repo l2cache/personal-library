@@ -220,7 +220,7 @@ function NextReadsView({ run }: { run: DiscoveryRun }) {
         <details data-testid="next-without-evidence">
           <summary>
             <Text component="span" size="sm" c="dimmed">
-              Unfinished books that bear on nothing in your question ({result.withoutEvidence.length})
+              Unfinished books that bear on nothing in your question ({result.withoutEvidenceTotal || result.withoutEvidence.length})
             </Text>
           </summary>
           <List size="sm">
@@ -228,6 +228,11 @@ function NextReadsView({ run }: { run: DiscoveryRun }) {
               <List.Item key={book.id}>{book.title}</List.Item>
             ))}
           </List>
+          {result.withoutEvidenceTotal > result.withoutEvidence.length && (
+            <Text size="sm" c="dimmed" data-testid="next-without-evidence-more">
+              and {result.withoutEvidenceTotal - result.withoutEvidence.length} more
+            </Text>
+          )}
         </details>
       )}
       {result.excluded.length > 0 && (

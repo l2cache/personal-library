@@ -169,6 +169,72 @@ class ConflictsIT extends AbstractApproachesIT {
     }
 
     @Test
+    void aSelectedModelIsTheOneTheSynthesisIsAskedWith() throws Exception {
+        duel("Replaying events is honest.", "Keeping a table is simpler.");
+
+        JsonNode run = postJson("/api/discovery/conflicts", "{\"topic\": \"" + TOPIC + "\", \"model\":"
+                + " {\"vendor\": \"anthropic\", \"model\": \"claude-haiku-5-5\"}}");
+
+        assertThat(run.at("/approaches/items")).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT model_requested FROM llm_call WHERE trace_id = ?::uuid AND prompt_id = ?",
+                String.class, run.path("traceId").asString(), "discovery/approaches")).isEqualTo("claude-haiku-5-5");
+        // without a selection the prompt file's model is used
+        JsonNode plain = conflicts(TOPIC);
+        assertThat(jdbc.queryForObject("SELECT model_requested FROM llm_call WHERE trace_id = ?::uuid AND prompt_id = ?",
+                String.class, plain.path("traceId").asString(), "discovery/approaches")).isEqualTo("claude-sonnet-5-5");
+    }
+
+    @Test
+    void moreStatementPairsThanTheDecisionTakesAreLimitedAndEveryAuthorIsStillCompared() throws Exception {
+        java.util.List<String> names = java.util.List.of("Alice Author", "Bob Writer", "Carl Thinker", "Dora Scholar");
+        java.util.UUID concept = concept("event sourcing");
+        for (String name : names) {
+            Book book = readyBook("Book of " + name.substring(0, 4), name, "Event sourcing as " + name + " sees it, first.",
+                    "Event sourcing as " + name + " sees it, second.");
+            mention(concept, book, 0, "EXPLAINS", name + " explains it.");
+            mention(concept, book, 1, "APPLIES", name + " applies it.");
+        }
+
+        JsonNode run = conflicts(TOPIC);
+
+        JsonNode result = run.path("approaches");
+        assertThat(result.path("pairsFound").asInt()).isEqualTo(24); // 6 pairs of authors x 2 x 2 statements
+        assertThat(result.path("pairsJudged").asInt()).isEqualTo(20);
+        assertThat(codes(run)).contains("PAIRS_LIMITED");
+        assertThat(result.path("items")).hasSize(20);
+        java.util.Set<String> compared = new java.util.TreeSet<>();
+        result.path("items").forEach(item -> item.path("sides").forEach(side -> compared.add(side.at("/voice/name").asString())));
+        assertThat(compared).containsExactlyInAnyOrderElementsOf(names);
+    }
+
+    @Test
+    void aCoAuthoredBookIsAVoiceOfItsOwnAndOneAuthorsBooksAreOneVoice() throws Exception {
+        java.util.UUID concept = concept("event sourcing");
+        Book solo = readyBook("Solo one", "Alice Author", "Event sourcing, first view of Alice.");
+        Book soloToo = readyBook("Solo two", "Alice Author", "Event sourcing, second view of Alice.");
+        Book together = readyBookBy("Together", java.util.List.of("Alice Author", "Bob Writer"),
+                "Event sourcing, the view of Alice and Bob together.");
+        mention(concept, solo, 0, "EXPLAINS", "Alice explains it in her first book.");
+        mention(concept, soloToo, 0, "EXPLAINS", "Alice explains it in her second book.");
+        mention(concept, together, 0, "CRITIQUES", "Alice and Bob criticise it together.");
+
+        JsonNode run = conflicts(TOPIC);
+
+        JsonNode voices = run.at("/approaches/voices");
+        assertThat(voices).hasSize(2);
+        assertThat(voices.get(0).path("name").asString()).isEqualTo("Alice Author");
+        assertThat(voices.get(0).path("books")).hasSize(2);
+        assertThat(voices.get(1).path("name").asString()).isEqualTo("Alice Author, Bob Writer");
+        assertThat(voices.get(1).path("books")).hasSize(1);
+        // the two books of one author are never set against each other: every pair has the co-authored voice on one side
+        JsonNode items = run.at("/approaches/items");
+        assertThat(items).isNotEmpty();
+        for (JsonNode item : items) {
+            assertThat(item.at("/sides/0/voice/name").asString()).isNotEqualTo(item.at("/sides/1/voice/name").asString());
+        }
+    }
+
+    @Test
     void theInputIsChecked() throws Exception {
         assertThat(postStatus("/api/discovery/conflicts", "{\"topic\": \"  \"}")).isEqualTo(400);
         assertThat(postStatus("/api/discovery/conflicts", "{\"topic\": \"" + TOPIC + "\", \"model\":"

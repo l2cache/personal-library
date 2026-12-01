@@ -110,6 +110,7 @@ describe('DiscoveryStartingPoint', () => {
           { ...nextReadsRun.nextReads!.reads[0]!, book: { ...nextReadsRun.nextReads!.reads[0]!.book, id: BOOK_B }, rank: 2, reason: null, support: 'NONE', reasonStatus: 'NO_PASSAGE' },
         ],
         withoutEvidence: [{ ...nextReadsRun.nextReads!.reads[0]!.book, id: 'x1', title: 'Silent book' }],
+        withoutEvidenceTotal: 53,
       },
     }
     server.use(http.post('/api/discovery/next-reads', () => HttpResponse.json(run, { status: 201 })))
@@ -119,6 +120,8 @@ describe('DiscoveryStartingPoint', () => {
     expect(within(reads[0]!).getByTestId('reason-unsupported-unchecked')).toHaveTextContent('not checked')
     expect(reads[1]).toHaveTextContent('No passage of this book bears on your question')
     expect(screen.getByTestId('next-without-evidence')).toHaveTextContent('Silent book')
+    expect(screen.getByTestId('next-without-evidence')).toHaveTextContent('(53)')
+    expect(screen.getByTestId('next-without-evidence-more')).toHaveTextContent('and 52 more')
   })
 
   it('opens with the question of a conversation asked at once, showing reasons, cautions and finished books', async () => {

@@ -69,8 +69,9 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
    explained (`targetPlaces`); no generation call is made and `synthesis` is `NONE`. When no concept matches the topic,
    `NO_CONCEPT_MATCH` points to the passage search.
 4. The explanation (`discovery/prerequisites`, structured output `schemas/prerequisites.json`; the overview is asked for only
-   when there are two or more prerequisites, a single one has no order to describe, `overviewStatus` is then `NOT_NEEDED`;
-   `NOT_SUPPORTED` when the passages did not support an order; `WRITTEN`; `NONE` without a synthesis): the passages given are the
+   when two or more prerequisites have passages to explain them; with a single prerequisite shown there is no order to
+   describe, `overviewStatus` is then `NOT_NEEDED`; `NOT_SUPPORTED` when several are shown and the passages did not support an
+   order; `WRITTEN`; `NONE` without a synthesis): the passages given are the
    chunks the relations rest on (`evidence_chunk_id`) and a chunk where a ready book defines or explains the concept, read
    through `PassageRetriever.readChunks`. Two tries (the second asks for a shorter answer). A label that is not a passage of
    that prerequisite is dropped; a step left without a label has no explanation (`support: NONE`).
@@ -91,7 +92,7 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
   `book_overlap.score` with a finished book. `basis` lists what the ranking rests on, `cautions` what to keep in mind (overlap of
   at least 20% with a finished book, an abandoned book, a book read only in part).
 - Candidates that are not in the ranking are not dropped silently: those with no passage judged relevant and no concept
-  mention are listed in `withoutEvidence` (up to 50; note `BOOKS_WITHOUT_EVIDENCE`), those that rank below `limit` are counted
+  mention are listed in `withoutEvidence` (the first 50, `withoutEvidenceTotal` counts all; note `BOOKS_WITHOUT_EVIDENCE`), those that rank below `limit` are counted
   in `notShown` (`MORE_BOOKS_THAN_SHOWN`). A listed read carries `reasonStatus`: `WRITTEN`, `NO_PASSAGE` (listed for the concepts it
   speaks of while no passage bears on the question, so no reason can be written; note `READS_WITHOUT_PASSAGE`), `NOT_WRITTEN`
   (the model wrote none its passages support) or `SYNTHESIS_UNAVAILABLE`.

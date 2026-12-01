@@ -151,6 +151,7 @@ export const nextReadsRun: DiscoveryRun = {
     ],
     excluded: [book(BOOK_B, 'Finished')],
     withoutEvidence: [],
+    withoutEvidenceTotal: 0,
     notShown: 0,
   },
   citations: [citation(1, BOOK_A, 'Roots')],

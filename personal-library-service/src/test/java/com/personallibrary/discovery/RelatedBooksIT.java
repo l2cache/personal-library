@@ -110,6 +110,25 @@ class RelatedBooksIT extends AbstractDiscoveryIT {
     }
 
     @Test
+    void referencesOfABookThatIsNotReadyAreNotUsed() throws Exception {
+        Book self = readyBook("Self", "Alice Author", "Event sourcing stores changes as events.");
+        Book pending = book("Pending", "Bob Writer", "A book still being worked out.");
+        Book cited = book("Cited", "Carl Writer", "Another book still being worked out.");
+        jdbc.update("""
+                INSERT INTO work_reference (id, citing_book_id, normalized_key, title, raw_text, resolution, resolved_book_id)
+                VALUES (gen_random_uuid(), ?, 'self', 'Self', 'Self', 'RESOLVED', ?)""", pending.id(), self.id());
+        jdbc.update("""
+                INSERT INTO work_reference (id, citing_book_id, normalized_key, title, raw_text, resolution, resolved_book_id)
+                VALUES (gen_random_uuid(), ?, 'cited', 'Cited', 'Cited', 'RESOLVED', ?)""", self.id(), cited.id());
+
+        JsonNode result = related(self);
+
+        assertThat(of(result, pending)).isNull();
+        assertThat(of(result, cited)).isNull();
+        assertThat(codes(result)).contains("NOTHING_RELATED");
+    }
+
+    @Test
     void theListIsLimitedAndTheInputChecked() throws Exception {
         Book self = readyBook("Self", "Alice Author", "Event sourcing stores changes as events.");
         readyBook("One", "Alice Author", "One.");

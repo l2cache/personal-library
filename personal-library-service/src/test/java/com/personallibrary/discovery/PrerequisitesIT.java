@@ -100,6 +100,28 @@ class PrerequisitesIT extends AbstractDiscoveryIT {
     }
 
     @Test
+    void anOrderIsNotAskedForWhenOnlyOneStepHasPassagesToExplainIt() throws Exception {
+        Book roots = readyBook("Roots", "Dave Developer", "The aggregate root rests on domain events that are recorded first.");
+        UUID root = concept("aggregate root");
+        UUID event = concept("domain events");
+        UUID ledger = concept("append only ledger");
+        mention(root, roots, 0, "DEFINES", "The root guards its boundary");
+        mention(event, roots, 0, "EXPLAINS", "Events are recorded first");
+        prerequisite(event, root, roots, 0);
+        // the second prerequisite rests on a chunk that is not in the book any more and nothing defines it
+        jdbc.update("""
+                INSERT INTO concept_relation (id, from_concept_id, to_concept_id, type, book_id, evidence_chunk_id)
+                VALUES (?, ?, ?, 'PREREQUISITE_OF', ?, ?)""", UUID.randomUUID(), ledger, root, roots.id(), UUID.randomUUID());
+
+        JsonNode result = ask("aggregate root").path("prerequisites");
+
+        assertThat(result.path("steps")).hasSize(2);
+        assertThat(result.path("synthesis").asString()).isEqualTo("DONE");
+        assertThat(result.path("overview").isNull()).isTrue();
+        assertThat(result.path("overviewStatus").asString()).isEqualTo("NOT_SUPPORTED");
+    }
+
+    @Test
     void anExplanationThePassagesDoNotSupportStaysVisibleAndMarked() throws Exception {
         chain();
 

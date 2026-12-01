@@ -7,12 +7,12 @@ import { RunNotes } from './RunNotes'
 
 /**
  * "Related books" of the book page: books that overlap this one, speak of the same concepts, refer to it or are referred to
- * by it, share its author or category, each with the reasons. Before the book is ready for discovery only author and
+ * by it, share its author or category, each with the reasons (read again when the book becomes ready). Before the book is ready for discovery only author and
  * category relate books, and the section says so.
  */
-export function RelatedBooks({ bookId }: { bookId: string }) {
+export function RelatedBooks({ bookId, ready }: { bookId: string; ready: boolean }) {
   const related = useQuery({
-    queryKey: queryKeys.bookRelated(bookId),
+    queryKey: queryKeys.bookRelated(bookId, ready),
     queryFn: () => api.relatedBooks(bookId),
     staleTime: 30_000,
   })

@@ -96,11 +96,11 @@ class ApproachesFinder {
     }
 
     /** What an author is recorded as stating about a concept, with the place. */
-    private record Statement(UUID chunkId, UUID bookId, int voice, UUID conceptId, String kind, String text, int pdfPage,
+    record Statement(UUID chunkId, UUID bookId, int voice, UUID conceptId, String kind, String text, int pdfPage,
             long charStart, long charEnd, long generation, boolean found) {
     }
 
-    private record Candidate(int concept, int rank, int left, int right, Statement l, Statement r) {
+    record Candidate(int concept, int rank, int left, int right, Statement l, Statement r) {
     }
 
     private record Pair(String key, Candidate candidate, MatchedConcept concept, FoundPassage leftPassage,
@@ -161,9 +161,24 @@ class ApproachesFinder {
                     List.of(), "NONE", null), List.of(), List.of(), Map.of(), context);
         }
         if (candidates.size() > PositionStances.MAX_PAIRS) {
-            notes.add(new DiscoveryNote("PAIRS_LIMITED", "Of " + candidates.size() + " pairs of statements the "
-                    + PositionStances.MAX_PAIRS + " on the concepts nearest the topic were judged."));
-            candidates = candidates.subList(0, PositionStances.MAX_PAIRS);
+            List<Candidate> chosen = diverse(candidates, PositionStances.MAX_PAIRS);
+            Set<Integer> inCandidates = new LinkedHashSet<>();
+            candidates.forEach(c -> {
+                inCandidates.add(c.left());
+                inCandidates.add(c.right());
+            });
+            Set<Integer> judged = new LinkedHashSet<>();
+            chosen.forEach(c -> {
+                judged.add(c.left());
+                judged.add(c.right());
+            });
+            List<String> leftOut = inCandidates.stream().filter(v -> !judged.contains(v)).map(v -> voices.get(v).name()).toList();
+            notes.add(new DiscoveryNote("PAIRS_LIMITED", "Of " + candidates.size() + " pairs of statements " + chosen.size()
+                    + " were judged, chosen so that every author appears before any repeats, then by the concepts nearest the"
+                    + " topic." + (leftOut.isEmpty() ? "" : " Not compared for lack of room: "
+                            + String.join("; ", leftOut.stream().limit(10).toList()) + (leftOut.size() > 10 ? "; ..." : "")
+                            + ".")));
+            candidates = chosen;
         }
 
         // the passages of the statements
@@ -414,6 +429,29 @@ class ApproachesFinder {
 
     private static FoundPassage passageOf(List<FoundPassage> read, UUID chunk) {
         return read.stream().filter(p -> p.chunkIds().contains(chunk)).findFirst().orElse(null);
+    }
+
+    /**
+     * At most {@code max} of the pairs (already in order of preference): first those of two voices not in the choice yet, then
+     * those that bring one, then the rest, so that every voice is compared before any is compared again.
+     */
+    static List<Candidate> diverse(List<Candidate> sorted, int max) {
+        List<Candidate> chosen = new ArrayList<>();
+        Set<Integer> covered = new LinkedHashSet<>();
+        // first the pairs of two voices not compared yet, then the pairs that bring one, then the rest
+        for (int newVoices = 2; newVoices >= 0; newVoices--) {
+            for (Candidate c : sorted) {
+                int fresh = (covered.contains(c.left()) ? 0 : 1) + (covered.contains(c.right()) ? 0 : 1);
+                if (chosen.size() < max && !chosen.contains(c) && (newVoices == 0 || fresh == newVoices)) {
+                    chosen.add(c);
+                    covered.add(c.left());
+                    covered.add(c.right());
+                }
+            }
+        }
+        chosen.sort(Comparator.comparingInt(Candidate::concept).thenComparingInt(Candidate::rank)
+                .thenComparingInt(Candidate::left).thenComparingInt(Candidate::right));
+        return chosen;
     }
 
     /**

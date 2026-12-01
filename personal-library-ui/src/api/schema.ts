@@ -2520,6 +2520,8 @@ export interface components {
             candidates: number;
             withoutEvidence: components["schemas"]["DiscoveryBook"][];
             /** Format: int32 */
+            withoutEvidenceTotal: number;
+            /** Format: int32 */
             notShown: number;
         };
         PrerequisiteStep: {

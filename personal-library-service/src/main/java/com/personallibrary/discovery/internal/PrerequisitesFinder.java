@@ -201,17 +201,19 @@ class PrerequisitesFinder {
         String problem = null;
         String state = "NONE";
         boolean anyPassage = stepLabels.values().stream().anyMatch(l -> !l.isEmpty());
+        // an order of learning exists between two or more steps, and the model is given only the steps that have passages
+        boolean askOrder = stepLabels.values().stream().filter(l -> !l.isEmpty()).count() > 1;
         if (anyPassage) {
             versions.put(PROMPT, prompts.get(PROMPT).version());
             versions.put("answer/claim-support", prompts.get("answer/claim-support").version());
-            Map<String, Object> variables = variables(topic, targets, edges, stepLabels, passages, snapshot);
+            Map<String, Object> variables = variables(topic, targets, edges, stepLabels, passages, snapshot, askOrder);
             Synthesis.Generated generated = synthesis.generate(PROMPT, variables, grounding.override(model, PROMPT),
                     context);
             if (generated.ok()) {
                 state = "DONE";
                 JsonNode root = generated.json();
                 Set<String> allLabels = new LinkedHashSet<>(labelOf.values());
-                if (orderNeeded(edges) && root.path("overview").isString() && !root.path("overview").asString().isBlank()) {
+                if (askOrder && root.path("overview").isString() && !root.path("overview").asString().isBlank()) {
                     overview = clean(root.path("overview").asString());
                     overviewLabels = validLabels(root.path("overviewLabels"), allLabels);
                     if (overviewLabels.isEmpty()) {
@@ -309,7 +311,7 @@ class PrerequisitesFinder {
                         + " prerequisites than shown.")).toList();
     }
 
-    /** An order of learning exists only between two or more prerequisites. */
+    /** An order of learning exists only between two or more prerequisites shown. */
     private static boolean orderNeeded(List<Edge> edges) {
         return edges.size() > 1;
     }
@@ -344,7 +346,7 @@ class PrerequisitesFinder {
 
     private Map<String, Object> variables(String topic, List<MatchedConcept> targets, List<Edge> edges,
             Map<Edge, List<String>> stepLabels, List<GroundedEvidence.Passage> passages,
-            DiscoveryLibrary.Snapshot snapshot) {
+            DiscoveryLibrary.Snapshot snapshot, boolean askOrder) {
         List<Map<String, Object>> steps = new ArrayList<>();
         int n = 0;
         for (Edge e : edges) {
@@ -366,7 +368,7 @@ class PrerequisitesFinder {
         variables.put("boundary", "b" + com.personallibrary.shared.UuidV7.generate().toString().replace("-", "")
                 .substring(20));
         variables.put("topic", topic);
-        variables.put("orderNeeded", orderNeeded(edges));
+        variables.put("orderNeeded", askOrder);
         variables.put("targets", targets.stream().map(t -> Map.of("name", t.name())).toList());
         variables.put("steps", steps);
         variables.put("passages", grounding.promptPassages(passages));

@@ -41,6 +41,7 @@ class NextReadsIT extends AbstractDiscoveryIT {
         assertThat(read.path("reasonStatus").asString()).isEqualTo("WRITTEN");
         // the book that bears on nothing is not dropped silently
         assertThat(run.at("/nextReads/withoutEvidence")).hasSize(1);
+        assertThat(run.at("/nextReads/withoutEvidenceTotal").asInt()).isEqualTo(1);
         assertThat(run.at("/nextReads/withoutEvidence/0/title").asString()).startsWith("Gardens");
         assertThat(codes(run)).contains("BOOKS_WITHOUT_EVIDENCE");
         assertThat(run.path("promptVersions").has("discovery/next-reads")).isTrue();

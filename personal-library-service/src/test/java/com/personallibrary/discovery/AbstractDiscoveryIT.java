@@ -62,7 +62,12 @@ abstract class AbstractDiscoveryIT extends AbstractIntegrationTest {
 
     /** Uploads and seeds a book (ready for questions) with its sections of one chunk each, not yet ready for discovery. */
     Book book(String title, String author, String... chapters) throws Exception {
-        UUID id = library.upload(title + " " + System.nanoTime(), List.of(author), List.of());
+        return bookBy(title, List.of(author), chapters);
+    }
+
+    /** As {@link #book} for a book of several authors. */
+    Book bookBy(String title, List<String> authors, String... chapters) throws Exception {
+        UUID id = library.upload(title + " " + System.nanoTime(), authors, List.of());
         List<Sec> secs = new java.util.ArrayList<>();
         for (int i = 0; i < chapters.length; i++) {
             secs.add(sec("Chapter " + (i + 1) + " " + title, Kind.CHAPTER, -1, chapters[i]));
@@ -73,6 +78,13 @@ abstract class AbstractDiscoveryIT extends AbstractIntegrationTest {
     /** A seeded book that is ready for discovery, read completely. */
     Book readyBook(String title, String author, String... chapters) throws Exception {
         Book book = book(title, author, chapters);
+        ready(book, 0, 0, 10);
+        return book;
+    }
+
+    /** A seeded book of several authors that is ready for discovery. */
+    Book readyBookBy(String title, List<String> authors, String... chapters) throws Exception {
+        Book book = bookBy(title, authors, chapters);
         ready(book, 0, 0, 10);
         return book;
     }

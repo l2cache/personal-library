@@ -84,7 +84,7 @@ class NextReadsFinder {
                 notes.add(new DiscoveryNote("ALL_FINISHED", "All " + finished.size() + " books ready for discovery are"
                         + " marked as finished, so there is nothing left to suggest."));
             }
-            return store(id, input, snapshot, notes, new NextReadsResult(question, List.of(), excluded, 0, List.of(), 0), List.of(),
+            return store(id, input, snapshot, notes, new NextReadsResult(question, List.of(), excluded, 0, List.of(), 0, 0), List.of(),
                     List.of(), Map.of(), context);
         }
         if (!finished.isEmpty()) {
@@ -147,11 +147,11 @@ class NextReadsFinder {
         List<Ranked> top = ranked.stream().limit(limit).toList();
         Set<UUID> withEvidence = new LinkedHashSet<>();
         found.byBook().forEach(e -> withEvidence.add(e.bookId()));
-        List<DiscoveryBook> withoutEvidence = candidates.stream().filter(b -> !withEvidence.contains(b.id()))
-                .limit(LISTED_EXCLUDED).toList();
+        List<DiscoveryBook> allWithoutEvidence = candidates.stream().filter(b -> !withEvidence.contains(b.id())).toList();
+        List<DiscoveryBook> withoutEvidence = allWithoutEvidence.stream().limit(LISTED_EXCLUDED).toList();
         int notShown = ranked.size() - top.size();
         if (!withoutEvidence.isEmpty() && !top.isEmpty()) {
-            long total = candidates.stream().filter(b -> !withEvidence.contains(b.id())).count();
+            int total = allWithoutEvidence.size();
             notes.add(new DiscoveryNote("BOOKS_WITHOUT_EVIDENCE", total + " unfinished books are not listed because no"
                     + " passage of them bears on the question and none speaks of a concept it is about: "
                     + String.join("; ", withoutEvidence.stream().limit(5).map(DiscoveryBook::title).toList())
@@ -247,7 +247,7 @@ class NextReadsFinder {
             notes.add(new DiscoveryNote("READS_WITHOUT_PASSAGE", noPassage + " of the books listed have no reason: no passage"
                     + " of them bears on the question, they are listed because they speak of a concept it is about."));
         }
-        return store(id, input, snapshot, notes, new NextReadsResult(question, reads, excluded, candidates.size(), withoutEvidence, notShown), cited,
+        return store(id, input, snapshot, notes, new NextReadsResult(question, reads, excluded, candidates.size(), withoutEvidence, allWithoutEvidence.size(), notShown), cited,
                 passages, versions, context);
     }
 

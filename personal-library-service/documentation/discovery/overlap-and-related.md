@@ -32,7 +32,7 @@ category 0.4). `limit` 1 to 50, default 20 (`RELATED_LIMITED`).
 |---|---|---|
 | `OVERLAP` | both ready | shares of each book in the overlapping sections |
 | `SHARED_CONCEPTS` | both ready | number of concepts both speak of and up to three names |
-| `REFERS_TO`, `REFERRED_BY` | this book ready | a resolved reference of this book to it, or of it to this book |
+| `REFERS_TO`, `REFERRED_BY` | both ready | a resolved reference of this book to it, or of it to this book |
 | `SAME_AUTHOR` | catalog | at least one author in common (`book_card.author_ids`) |
 | `SAME_CATEGORY` | catalog | at least one category in common (`book_card.category_ids`), named |
 

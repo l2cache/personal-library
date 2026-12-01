@@ -6,7 +6,7 @@ import { RelatedBooks } from './RelatedBooks'
 export const relatedBooksBookPageSection: BookPageSection = {
   id: 'related-books',
   area: 'body',
-  component: ({ book }) => <RelatedBooks bookId={book.id} />,
+  component: ({ book }) => <RelatedBooks bookId={book.id} ready={Boolean(book.discoveryReadyAt)} />,
 }
 
 /** The "Overlap" section of the book page. */

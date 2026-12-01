@@ -149,14 +149,14 @@ class RelatedBooksFinder {
                             CONCEPT_WEIGHT * Math.min(count, FULL_CONCEPTS) / FULL_CONCEPTS);
                     return null;
                 }).list();
-        jdbc.sql("SELECT DISTINCT resolved_book_id FROM work_reference WHERE citing_book_id = :id AND resolved_book_id IS NOT"
-                + " NULL").param("id", id).query((rs, n) -> {
+        jdbc.sql("SELECT DISTINCT resolved_book_id FROM work_reference WHERE citing_book_id = :id AND resolved_book_id = ANY"
+                + " (:ready)").param("id", id).param("ready", ready).query((rs, n) -> {
                     related.computeIfAbsent(rs.getObject(1, UUID.class), k -> new Related()).add("REFERS_TO",
                             "This book refers to it", REFERENCE_WEIGHT);
                     return null;
                 }).list();
-        jdbc.sql("SELECT DISTINCT citing_book_id FROM work_reference WHERE resolved_book_id = :id AND citing_book_id <> :id")
-                .param("id", id).query((rs, n) -> {
+        jdbc.sql("SELECT DISTINCT citing_book_id FROM work_reference WHERE resolved_book_id = :id AND citing_book_id <> :id"
+                + " AND citing_book_id = ANY (:ready)").param("id", id).param("ready", ready).query((rs, n) -> {
                     related.computeIfAbsent(rs.getObject(1, UUID.class), k -> new Related()).add("REFERRED_BY",
                             "It refers to this book", REFERENCE_WEIGHT);
                     return null;

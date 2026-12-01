@@ -22,7 +22,10 @@ Tests: `ConflictsIT`, `AlternativesIT` (base `AbstractApproachesIT`).
    a passage the search found for the topic first, then `DEFINES`, `EXPLAINS`, `APPLIES`, `CRITIQUES`, then reading order; the best
    2 per voice are kept. Statements of two voices on the same concept are a pair. No pair: `NO_COMPARABLE_STATEMENTS` (a concept
    one author speaks of, or that books only mention, cannot be compared). The pairs are ordered by the concept's rank in the
-   match, then by statement rank; at most 20 are judged (`PAIRS_LIMITED`, `pairsFound` says how many there were). A pair
+   match, then by statement rank; at most 20 are judged. When there are more, `ApproachesFinder.diverse` chooses them so that
+   every author is compared before any is compared again (pairs of two authors not compared yet first, then pairs that bring
+   one, then the rest in order); the note `PAIRS_LIMITED` says how many were found and names the authors left out for lack of
+   room, `pairsFound` counts all of them. A pair
    whose passage is not in the current text of a book ready for questions is left out (`PASSAGES_NOT_READABLE`).
 4. **Stance.** One call of `PositionStances.judge` (choice `conflicting | alternative | agreeing | unrelated`, accepted at 0.6)
    with the topic and the two statements with their passages (`answer.stance` in the call log, purpose `DISCOVERY_CONFLICTS` or

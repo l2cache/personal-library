@@ -205,10 +205,11 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
      * @param candidates ready books that are not finished
      * @param withoutEvidence candidates considered and left out because no passage of them bears on the question and none
      *                   speaks of a concept it is about, at most 50
+     * @param withoutEvidenceTotal how many candidates have none ({@code withoutEvidence} lists the first 50)
      * @param notShown   candidates with evidence that ranked below the limit
      */
     public record NextReadsResult(String question, List<NextRead> reads, List<DiscoveryBook> excluded, int candidates,
-            List<DiscoveryBook> withoutEvidence, int notShown) {
+            List<DiscoveryBook> withoutEvidence, int withoutEvidenceTotal, int notShown) {
         public NextReadsResult {
             reads = List.copyOf(reads);
             excluded = List.copyOf(excluded);
