@@ -12,3 +12,4 @@ commands are in the repository `CLAUDE.md`.
 | [testing/parallel-e2e.md](testing/parallel-e2e.md) | Running e2e from a worktree or in parallel; `-Instance`, ports and data directories; why `up.ps1` refuses off master |
 | [testing/end-to-end-check.md](testing/end-to-end-check.md) | Running the requirements end-to-end check (stub or `-Live`), the sample books, the recreation between its phases, the documentation link check |
 | [testing/requirements-traceability.md](testing/requirements-traceability.md) | Which test proves which requirement; what is partly met and why (the gaps) |
+| [operations/folder-import.md](operations/folder-import.md) | Importing a folder tree of PDFs into the library (`import-folder.ps1`): usage, `-DryRun`, the manifest, reruns after an interrupt, collections per directory, cost |
