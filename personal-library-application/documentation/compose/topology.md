@@ -35,6 +35,10 @@ local network, where everyone can then read, change and delete the library and r
 | `POSTGRES_PASSWORD` | `personal_library` | Database password (shared by `postgres` and `service`) |
 | `PL_MODEL_PROFILE` | `default` | Passed to the service as `SPRING_PROFILES_ACTIVE`; `stub` runs offline |
 | `PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_VOYAGE_API_KEY`, `PL_TYPESAFE_API_KEY` | empty | Passed to the service under the same names, see [configuration.md](configuration.md) |
+| `PL_SERVICE_MEMORY` | `1g` | Memory limit of the service container; the JVM heap is half of it |
+| `PL_SERVICE_CPUS` | `0` (no limit) | CPU limit of the service container |
+| `PL_WORKERS` | `2` | Processing worker threads (`personal-library.processing.workers`): stages of different books that run at once. More workers need more memory (a stage can hold a large book) and a larger pool, and send more model calls at once (vendor rate limits) |
+| `PL_DB_POOL_SIZE` | `10` | Database connection pool of the service; keep it well above `PL_WORKERS`, requests need connections too |
 | `PL_PROMPTS_DIR` | `/app/prompts` | Set by compose; the prompts directory mounted read-only from the service sources |
 | `PL_E2E_DATA_DIR`, `PL_E2E_HTTP_PORT`, `PL_E2E_POSTGRES_PORT` | `../../personal-library-data/e2e`, `18080`, `55433` | Data directory and ports of the e2e stack |
 

@@ -34,6 +34,8 @@ services:
     # The JVM sizes its heap from this limit (-XX:MaxRAMPercentage in the image), so a runaway extraction fails inside
     # the container instead of exhausting the host.
     mem_limit: ${PL_SERVICE_MEMORY:-1g}
+    # 0: no CPU limit.
+    cpus: ${PL_SERVICE_CPUS:-0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,6 +49,9 @@ services:
       PL_VOYAGE_API_KEY: ${PL_VOYAGE_API_KEY:-}
       PL_TYPESAFE_API_KEY: ${PL_TYPESAFE_API_KEY:-}
       PL_PROMPTS_DIR: /app/prompts
+      # Each worker runs one processing stage and holds a database connection while it does: keep the pool above workers.
+      PERSONAL_LIBRARY_PROCESSING_WORKERS: ${PL_WORKERS:-2}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${PL_DB_POOL_SIZE:-10}
     volumes:
       - pl-cache:/var/cache/personal-library
       # Prompt files are read from the host on every model call, so edits need no rebuild.
