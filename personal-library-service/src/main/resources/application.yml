@@ -20,10 +20,6 @@ spring:
       # The Docker network silently drops idle connections (SQLSTATE 08006 on first use): probe them, retire them early.
       keepalive-time: 30000
       max-lifetime: 1500000
-    hikari:
-      # The Docker network silently drops idle connections (SQLSTATE 08006 on first use): probe them, retire them early.
-      keepalive-time: 30000
-      max-lifetime: 1500000
   flyway:
     locations: classpath:db/migration
   servlet:
