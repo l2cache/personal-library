@@ -4,7 +4,16 @@
 -- one). BACKFILLING: the owner asked to switch to it; every book is embedded there too, retrieval stays on the ACTIVE
 -- space until the last book is ready, then the two swap (at most one). INACTIVE: keeps its vectors, can be activated again
 -- at no cost for what it already holds.
-ALTER TABLE embedding_space DROP CONSTRAINT embedding_space_status_check;
+-- the status check was created unnamed: find it by what it checks instead of assuming its generated name
+DO $$
+DECLARE name text;
+BEGIN
+    FOR name IN SELECT conname FROM pg_constraint
+                WHERE conrelid = 'embedding_space'::regclass AND contype = 'c'
+                  AND pg_get_constraintdef(oid) LIKE '%INACTIVE%' LOOP
+        EXECUTE format('ALTER TABLE embedding_space DROP CONSTRAINT %I', name);
+    END LOOP;
+END $$;
 ALTER TABLE embedding_space ADD CONSTRAINT embedding_space_status_check
     CHECK (status IN ('ACTIVE', 'BACKFILLING', 'INACTIVE'));
 CREATE UNIQUE INDEX embedding_space_one_backfilling_idx ON embedding_space (status) WHERE status = 'BACKFILLING';
@@ -14,7 +23,8 @@ CREATE UNIQUE INDEX embedding_space_one_backfilling_idx ON embedding_space (stat
 ALTER TABLE embedding_space
     ADD COLUMN backfill_started_at timestamptz,
     ADD COLUMN activated_at        timestamptz,
-    ADD COLUMN backfill_problem    text;
+    ADD COLUMN backfill_problem    text,
+    ADD COLUMN fell_back_from      text;  -- on the ACTIVE space that replaced one whose model could not be called
 
 -- The owner's runtime switch of a role's vendor and model; null: the configuration decides
 -- (personal-library.models.roles.<role>, else the vendor each prompt or decision file requests).

@@ -34,6 +34,7 @@ above the table. Tests: `RoleSwitch.test.tsx`.
 the catalog with its status (active, backfilling, inactive: keeps its vectors, available: never used), how many books are
 ready for questions in it, and a button "Switch to this space" / "Switch back to this space" (disabled with the reason
 when the model cannot be called as itself, for example no API key). A switch under way shows the progress of the books and of
-the concepts, the tokens sent so far and still to embed (the cost), books whose embedding failed and the reason the switch
-does not advance; the list is read again every three seconds while one runs. "Cancel the switch" ends it. The cost note
+the concepts, the tokens sent so far and still to embed (the cost), books whose embedding failed (with links to their pages) and the reason the switch
+does not advance; the list is read again every three seconds while one runs. "Cancel the switch" ends it. When the active space replaced another because that one's API key is missing, an alert says so and names the space to switch
+back to once the key is restored; when no embedding model can be called at all, an alert gives the reason. The cost note
 comes from the service. Tests: `EmbeddingSpaces.test.tsx`; `e2e/switching.spec.ts`.

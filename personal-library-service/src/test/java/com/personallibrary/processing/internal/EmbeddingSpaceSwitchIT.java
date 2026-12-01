@@ -194,7 +194,8 @@ class EmbeddingSpaceSwitchIT extends AbstractSectionIT {
                 .andExpect(jsonPath("$.code").value("EMBEDDING_SPACE_UNAVAILABLE"));
         mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.spaces[?(@.key=='voyage/voyage-4')].callable").value(false))
-                .andExpect(jsonPath("$.spaces[?(@.key=='voyage/voyage-4')].status").value("AVAILABLE"));
+                .andExpect(jsonPath("$.spaces[?(@.key=='voyage/voyage-4')].status")
+                        .value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.not("ACTIVE"))));
         assertThat(spaces.backfilling()).isEmpty();
     }
 }

@@ -108,7 +108,7 @@ class ChunkStage implements Stage {
             Chunks.SetInfo before = Chunks.find(t, bookId);
             Chunks.Replacement replacement = Chunks.replace(t, bookId, generation, builtAt, fingerprint,
                     plan.chunks());
-            states.refresh(t, bookId, space);
+            states.refresh(t, bookId);
             return StageOutcome.done(summary(plan, replacement, before));
         });
     }

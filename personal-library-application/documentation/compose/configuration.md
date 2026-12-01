@@ -33,9 +33,13 @@ are available per role.
 `personal-library.models.embeddings` (default `voyage` / `voyage-4`, so `PL_VOYAGE_API_KEY` decides between Voyage and the
 OpenAI substitute) names the space of a new installation only. Once a space is active the owner's switch in Settings
 ("Embedding spaces") decides, it is stored in the database and survives `recreate.ps1`; changing the configuration does
-not switch an installation that already has an active space whose vendor key is present. When the active space's key is
-removed, the configured model (after substitution) becomes active at once and the books are embedded there. A deploy
-never starts a switch or re-embeds. `personal-library.models.roles.<role>` is the configured default of a role switch;
+not switch an installation that already has an active space whose vendor key is present. A deploy, a restart or an
+upload never starts a switch. There is one exception that needs no owner action: while the key of the active space
+(`PL_VOYAGE_API_KEY` for `voyage/voyage-4`) is missing, the configured model after substitution (`openai/text-embedding-3-small`)
+becomes the active space and every book is embedded there at the next job run with the OpenAI key (this spends on that
+vendor). The service logs a WARN "EMBEDDING SPACE FALLBACK", and Settings, "Embedding spaces" shows that the space fell back and
+from which one; once the key is back the owner switches back there (the old space still holds its vectors, so only what was
+added meanwhile is embedded). The space does not return by itself. `personal-library.models.roles.<role>` is the configured default of a role switch;
 the owner's switch in Settings overrides it. The e2e stack has a second stub space (`stub/stub-wide`, 1,536 dimensions).
 
 ## Prompts mount

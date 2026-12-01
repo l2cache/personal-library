@@ -33,10 +33,11 @@ class EmbeddingStates {
     /**
      * Counts the embeddings of the book's current chunks in every space, stores the counts and sets or clears
      * {@code ready_at} accordingly (a ready space stays ready at its old time while it stays complete), and tells the
-     * catalog whether the book is ready in the active space. Call it inside the transaction that changed the chunks or
-     * their embeddings.
+     * catalog whether the book is ready in the active space. The active space is read here, in the caller's
+     * transaction: storing vectors of the space a switch is filling only changes that space's counts, and a swap that
+     * happened meanwhile is followed. Call it inside the transaction that changed the chunks or their embeddings.
      */
-    void refresh(JdbcTemplate t, BookId bookId, EmbeddingSpace active) {
+    void refresh(JdbcTemplate t, BookId bookId) {
         t.update("""
                 INSERT INTO book_embedding_state (book_id, space_id, embedded_chunks, total_chunks, ready_at,
                                                   updated_at)
@@ -52,7 +53,13 @@ class EmbeddingStates {
                     ready_at = CASE WHEN EXCLUDED.ready_at IS NULL THEN NULL
                                     ELSE coalesce(book_embedding_state.ready_at, EXCLUDED.ready_at) END,
                     updated_at = now()""", bookId.value(), bookId.value(), bookId.value());
-        publish(t, bookId, active);
+        activeSpace(t).ifPresent(active -> publish(t, bookId, active));
+    }
+
+    private Optional<EmbeddingSpace> activeSpace(JdbcTemplate t) {
+        return t.query("SELECT id, key, vendor, model, dimensions FROM embedding_space WHERE status = 'ACTIVE'",
+                (rs, n) -> new EmbeddingSpace(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getInt(5), true)).stream().findFirst();
     }
 
     /** Sets the catalog's readiness of the book from its state in the active space. */

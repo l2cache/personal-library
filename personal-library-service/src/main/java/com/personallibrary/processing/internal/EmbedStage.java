@@ -185,7 +185,7 @@ class EmbedStage implements Stage {
         long finalTokens = tokens;
         int finalEmbedded = embedded;
         return context.complete(t -> {
-            states.refresh(t, bookId, active);
+            states.refresh(t, bookId);
             for (EmbeddingSpace space : targets) {
                 long lacking = missing(t, bookId, space);
                 if (lacking > 0) {
@@ -293,7 +293,7 @@ class EmbedStage implements Stage {
                 return items.size();
             }
         });
-        states.refresh(t, bookId, space);
+        states.refresh(t, bookId);
         int stored = 0;
         for (int c : counts) {
             stored += Math.max(c, 0) > 0 || c == java.sql.Statement.SUCCESS_NO_INFO ? 1 : 0;

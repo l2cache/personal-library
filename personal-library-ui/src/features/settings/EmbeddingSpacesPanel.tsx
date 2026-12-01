@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Center, Group, Loader, Progress, Stack, Table, Text, Title } from '@mantine/core'
+import { Alert, Anchor, Badge, Button, Center, Group, Loader, Progress, Stack, Table, Text, Title } from '@mantine/core'
+import { Link } from 'react-router'
 import { ApiProblem, type EmbeddingBackfill, type EmbeddingSpace } from '../../api/client'
 import { useActivateSpace, useCancelSwitch, useEmbeddingSpaces } from './useEmbeddingSpaces'
 
@@ -28,8 +29,16 @@ function Backfill({ backfill }: { backfill: EmbeddingBackfill }) {
       </Text>
       {backfill.booksFailed > 0 && (
         <Alert color="orange" data-testid="backfill-failed">
-          {backfill.booksFailed} book{backfill.booksFailed === 1 ? '' : 's'} failed to embed; the switch waits for them
-          (retry them from their processing page).
+          {backfill.booksFailed} book{backfill.booksFailed === 1 ? '' : 's'} failed to embed; the switch waits for them.
+          Retry them from their book page:{' '}
+          {backfill.failedBookIds.map((id, index) => (
+            <span key={id}>
+              {index > 0 && ', '}
+              <Anchor component={Link} to={`/books/${id}`}>
+                {id.slice(0, 8)}
+              </Anchor>
+            </span>
+          ))}
         </Alert>
       )}
       {backfill.problem != null && (
@@ -128,6 +137,18 @@ export function EmbeddingSpacesPanel() {
       <Text size="sm" c="dimmed" data-testid="spaces-cost-note">
         {data.costNote}
       </Text>
+      {data.fellBackFrom != null && (
+        <Alert color="orange" title="The embedding space fell back" data-testid="spaces-fallback">
+          {data.fellBackFrom} cannot be called (its API key is missing), so {data.activeKey} was made the active space
+          and the books are embedded there with that vendor's key. Restore the key, then switch back to{' '}
+          {data.fellBackFrom} below.
+        </Alert>
+      )}
+      {data.problem != null && (
+        <Alert color="red" data-testid="spaces-problem">
+          No embedding model can be called: {data.problem}
+        </Alert>
+      )}
       {failure && (
         <Alert color="red" data-testid="spaces-error">
           {failure instanceof ApiProblem ? failure.message : 'The change could not be made.'}
@@ -148,7 +169,7 @@ export function EmbeddingSpacesPanel() {
         </Table.Tbody>
       </Table>
       <Group>
-        <Text size="sm">Active space: {data.activeKey}</Text>
+        <Text size="sm">Active space: {data.activeKey ?? 'none'}</Text>
       </Group>
     </Stack>
   )

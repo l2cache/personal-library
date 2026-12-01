@@ -71,22 +71,31 @@ public class EmbeddingSwitch {
     /**
      * Where a switch stands.
      *
-     * @param booksFailed    books whose {@code EMBED} stage is failed (they hold the switch until retried)
+     * @param booksFailed    books whose {@code EMBED} stage is failed (they hold the switch until retried);
+     *                       {@code failedBookIds} names the first of them
      * @param tokensToEmbed  estimated tokens of the chunks that still lack a vector in the space
      * @param tokensSpent    input tokens the vendor was sent for this space since the switch began
      * @param problem        why the switch does not advance, null while it does
      */
-    public record EmbeddingBackfillView(Instant startedAt, int booksTotal, int booksReady, int booksFailed, long chunksTotal,
-            long chunksEmbedded, long tokensToEmbed, long tokensSpent, List<EmbeddingBackfillPart> parts,
-            @Schema(nullable = true) String problem) {
+    public record EmbeddingBackfillView(Instant startedAt, int booksTotal, int booksReady, int booksFailed,
+            List<UUID> failedBookIds, long chunksTotal, long chunksEmbedded, long tokensToEmbed, long tokensSpent,
+            List<EmbeddingBackfillPart> parts, @Schema(nullable = true) String problem) {
     }
 
     public record EmbeddingBackfillPart(String name, long done, long total) {
     }
 
-    /** The active space first, then the others; {@code costNote} says what a switch costs. */
-    public record EmbeddingSpacesOverview(String activeKey, @Schema(nullable = true) String backfillingKey, List<EmbeddingSpaceView> spaces,
-            String costNote) {
+    /**
+     * The active space first, then the others; {@code costNote} says what a switch costs.
+     *
+     * @param activeKey    null only when there is no active space and no embedding model can be resolved
+     * @param fellBackFrom the space the active one replaced because that one's model could not be called (its API key
+     *                     is missing); null when the owner chose the active space
+     * @param problem      why the configured or active embedding model cannot be used, null when it can
+     */
+    public record EmbeddingSpacesOverview(@Schema(nullable = true) String activeKey,
+            @Schema(nullable = true) String backfillingKey, List<EmbeddingSpaceView> spaces, String costNote,
+            @Schema(nullable = true) String fellBackFrom, @Schema(nullable = true) String problem) {
     }
 
     private static final String COST_NOTE = "A switch embeds every chunk of every book and every concept once in the new "
@@ -124,8 +133,8 @@ public class EmbeddingSwitch {
 
     @PostConstruct
     void listen() {
-        engine.onEmbedJob(() -> advance(false));
-        engine.onIdle(() -> advance(System.currentTimeMillis() - lastSweep > SWEEP_EVERY_MS));
+        engine.onEmbedJob(() -> advance(false, true));
+        engine.onIdle(() -> advance(System.currentTimeMillis() - lastSweep > SWEEP_EVERY_MS, true));
     }
 
     // ------------------------------------------------------------------------------------------------ the switch
@@ -155,7 +164,7 @@ public class EmbeddingSwitch {
             }
             Optional<EmbeddingSpace> filling = spaces.backfilling();
             if (filling.isPresent() && filling.get().key().equals(key)) {
-                advance(true);
+                advance(true, false);
                 return overview();
             }
             EmbeddingGateway.ModelInfo info = callable(vendor, model);
@@ -163,7 +172,7 @@ public class EmbeddingSwitch {
             EmbeddingSpace target = spaces.register(info);
             spaces.startBackfill(target);
             log.info("Switching the embedding space from {} to {}: every book is embedded there", active.key(), key);
-            advance(true);
+            advance(true, false); // queues the books and swaps at once when all is there; embeds nothing in this request
             return overview();
         } finally {
             lock.unlock();
@@ -199,10 +208,12 @@ public class EmbeddingSwitch {
 
     /**
      * Moves a switch along: with {@code sweep}, queues {@code EMBED} again for the books that lack vectors in the filling
-     * space; then, when every book is ready there, lets the {@link SpaceBackfill} parts embed what they lack and swaps
-     * the spaces when all are complete. Does nothing without a switch; one thread at a time (others return at once).
+     * space; then, when every book is ready there, lets each {@link SpaceBackfill} part embed one batch of what it lacks
+     * ({@code embed}; a request thread passes false) and swaps the spaces as soon as all parts are complete. One batch
+     * per call keeps a call short and the progress visible; the next call (after an {@code EMBED} job, or an idle
+     * worker) takes the next. Does nothing without a switch; one thread at a time (others return at once).
      */
-    public void advance(boolean sweep) {
+    public void advance(boolean sweep, boolean embed) {
         if (!lock.tryLock()) {
             return;
         }
@@ -219,17 +230,20 @@ public class EmbeddingSwitch {
             if (booksNotReady(target) > 0) {
                 return;
             }
+            boolean complete = true;
             try {
                 for (SpaceBackfill part : parts.orderedStream().toList()) {
                     SpaceBackfill.Progress progress = part.progress(target);
-                    while (!progress.complete()) {
+                    if (!progress.complete() && embed) {
                         SpaceBackfill.Progress next = part.advance(target);
                         if (next.done() <= progress.done()) {
                             throw new IllegalStateException(part.name() + " made no progress (" + next.done() + " of "
                                     + next.total() + ")");
                         }
                         progress = next;
+                        spaces.backfillProblem(target, null);
                     }
+                    complete &= progress.complete();
                 }
             } catch (RuntimeException e) {
                 spaces.backfillProblem(target, "Embedding the concepts in " + target.key() + " failed: "
@@ -237,7 +251,9 @@ public class EmbeddingSwitch {
                 log.warn("The switch to {} cannot embed its concepts yet: {}", target.key(), e.toString());
                 return;
             }
-            swap(target);
+            if (complete) {
+                swap(target);
+            }
         } catch (RuntimeException e) {
             log.warn("The embedding switch could not advance: {}", e.toString());
         } finally {
@@ -271,40 +287,53 @@ public class EmbeddingSwitch {
 
     private void swap(EmbeddingSpace target) {
         List<UUID> chunked = jdbc.queryForList("SELECT book_id FROM chunk_set", UUID.class);
-        transaction.executeWithoutResult(status -> {
-            spaces.promote(target);
-            for (UUID book : chunked) {
-                states.publish(jdbc, new BookId(book), target);
-            }
-        });
+        try {
+            transaction.executeWithoutResult(status -> {
+                spaces.promote(target);
+                for (UUID book : chunked) {
+                    states.publish(jdbc, new BookId(book), target);
+                }
+            });
+        } catch (IllegalStateException e) {
+            log.info("The switch to {} ended before it could swap: {}", target.key(), e.getMessage());
+            return;
+        }
         log.info("Embedding space {} is the active one now", target.key());
     }
 
     /** Called at startup: a switch that was complete when the application stopped is finished. */
     void resume() {
-        advance(true);
+        advance(true, true);
     }
 
     // ------------------------------------------------------------------------------------------------ the view
 
     /** Every embedding model of the catalog as a space, with its state and, for the filling one, the progress. */
     public EmbeddingSpacesOverview overview() {
-        EmbeddingSpace active = spaces.active();
+        Optional<EmbeddingSpace> active;
+        String problem = null;
+        try {
+            active = Optional.of(spaces.active());
+        } catch (RuntimeException e) {
+            // no embedding model can be resolved: show what is stored, and why it cannot be used
+            active = spaces.current();
+            problem = e.getMessage();
+        }
+        int activeId = active.map(EmbeddingSpace::id).orElse(-1);
         Optional<EmbeddingSpace> filling = spaces.backfilling();
         int total = jdbc.queryForObject("SELECT count(*)::int FROM chunk_set WHERE chunk_count > 0", Integer.class);
         List<EmbeddingSpaceView> views = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        List<EmbeddingSpace> registered = spaces.all();
-        for (EmbeddingSpace space : registered) {
+        for (EmbeddingSpace space : spaces.all()) {
             seen.add(space.key());
-            views.add(view(space, status(space, active, filling), total, filling));
+            views.add(view(space, status(space, activeId, filling), total));
         }
         for (ModelCapabilities caps : catalog.all()) {
             String key = EmbeddingSpace.keyOf(caps.vendor(), caps.model());
             if (caps.roles().contains(ModelRole.EMBEDDINGS) && caps.dimensions() != null
                     && ("stub".equals(caps.vendor()) ? stubProfile : true) && seen.add(key)) {
                 views.add(view(new EmbeddingSpace(0, key, caps.vendor(), caps.model(), caps.dimensions(), false),
-                        "AVAILABLE", total, filling));
+                        "AVAILABLE", total));
             }
         }
         views.sort(java.util.Comparator.comparingInt((EmbeddingSpaceView v) -> switch (v.status()) {
@@ -313,17 +342,19 @@ public class EmbeddingSwitch {
             case "INACTIVE" -> 2;
             default -> 3;
         }).thenComparing(EmbeddingSpaceView::key));
-        return new EmbeddingSpacesOverview(active.key(), filling.map(EmbeddingSpace::key).orElse(null), views, COST_NOTE);
+        return new EmbeddingSpacesOverview(active.map(EmbeddingSpace::key).orElse(null),
+                filling.map(EmbeddingSpace::key).orElse(null), views, COST_NOTE, spaces.fellBackFrom().orElse(null),
+                problem);
     }
 
-    private static String status(EmbeddingSpace space, EmbeddingSpace active, Optional<EmbeddingSpace> filling) {
-        if (space.id() == active.id()) {
+    private static String status(EmbeddingSpace space, int activeId, Optional<EmbeddingSpace> filling) {
+        if (space.id() == activeId) {
             return "ACTIVE";
         }
         return filling.isPresent() && filling.get().id() == space.id() ? "BACKFILLING" : "INACTIVE";
     }
 
-    private EmbeddingSpaceView view(EmbeddingSpace space, String status, int totalBooks, Optional<EmbeddingSpace> filling) {
+    private EmbeddingSpaceView view(EmbeddingSpace space, String status, int totalBooks) {
         String reason = null;
         boolean callable = true;
         try {
@@ -358,18 +389,24 @@ public class EmbeddingSwitch {
                 space.id());
         Timestamp started = (Timestamp) row.get("backfill_started_at");
         Instant startedAt = started == null ? null : started.toInstant();
-        int failed = jdbc.queryForObject("""
-                SELECT count(*)::int FROM processing_job j JOIN chunk_set cs ON cs.book_id = j.book_id
+        String notReadyFailed = """
+                FROM processing_job j JOIN chunk_set cs ON cs.book_id = j.book_id
                 WHERE j.stage = 'EMBED' AND j.status IN ('FAILED', 'BLOCKED') AND cs.chunk_count > 0
                   AND NOT EXISTS (SELECT 1 FROM book_embedding_state b WHERE b.book_id = j.book_id
-                                  AND b.space_id = ? AND b.ready_at IS NOT NULL)""", Integer.class, space.id());
-        long chunksTotal = jdbc.queryForObject("SELECT count(*) FROM chunk", Long.class);
-        long chunksEmbedded = jdbc.queryForObject("SELECT count(*) FROM chunk_embedding WHERE space_id = ?",
-                Long.class, space.id());
-        long toEmbed = jdbc.queryForObject("""
-                SELECT coalesce(sum(c.token_count), 0) FROM chunk c WHERE NOT EXISTS (
-                    SELECT 1 FROM chunk_embedding e WHERE e.chunk_id = c.id AND e.space_id = ?)""", Long.class,
+                                  AND b.space_id = ? AND b.ready_at IS NOT NULL)""";
+        int failed = jdbc.queryForObject("SELECT count(*)::int " + notReadyFailed, Integer.class, space.id());
+        List<UUID> failedIds = jdbc.queryForList("SELECT j.book_id " + notReadyFailed + " ORDER BY j.updated_at LIMIT 20",
+                UUID.class, space.id());
+        // counters come from the per-book state and the chunk sets, not from the chunk tables
+        long chunksTotal = jdbc.queryForObject("SELECT coalesce(sum(chunk_count), 0) FROM chunk_set", Long.class);
+        long chunksEmbedded = jdbc.queryForObject(
+                "SELECT coalesce(sum(embedded_chunks), 0) FROM book_embedding_state WHERE space_id = ?", Long.class,
                 space.id());
+        long toEmbed = jdbc.queryForObject("""
+                SELECT coalesce(sum(cs.token_count * (1 - least(coalesce(b.embedded_chunks, 0)::float8
+                                                                 / cs.chunk_count, 1))), 0)::bigint
+                FROM chunk_set cs LEFT JOIN book_embedding_state b ON b.book_id = cs.book_id AND b.space_id = ?
+                WHERE cs.chunk_count > 0""", Long.class, space.id());
         long spent = jdbc.queryForObject("""
                 SELECT coalesce(sum(input_tokens), 0) FROM llm_call WHERE role = 'embeddings' AND vendor = ?
                   AND model = ? AND status = 'SUCCEEDED' AND (?::timestamptz IS NULL OR started_at >= ?::timestamptz)""",
@@ -379,7 +416,7 @@ public class EmbeddingSwitch {
             SpaceBackfill.Progress progress = part.progress(space);
             partViews.add(new EmbeddingBackfillPart(part.name(), progress.done(), progress.total()));
         }
-        return new EmbeddingBackfillView(startedAt, totalBooks, ready, failed, chunksTotal, chunksEmbedded, toEmbed, spent,
-                partViews, (String) row.get("backfill_problem"));
+        return new EmbeddingBackfillView(startedAt, totalBooks, ready, failed, failedIds, chunksTotal, chunksEmbedded,
+                toEmbed, spent, partViews, (String) row.get("backfill_problem"));
     }
 }

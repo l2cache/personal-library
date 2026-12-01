@@ -31,7 +31,11 @@ A space is **vendor + model + dimensions** (`EmbeddingSpace.key` is `vendor/mode
   a space whose model can no longer be called as itself (its vendor lost its key: the call would be answered by a
   substitute of another size): `EmbeddingSpaces.active()` then registers the configured model after substitution
   (`voyage/voyage-4` becomes `openai/text-embedding-3-small`; the stub profile files its hashed vectors under the stub's own
-  space) and makes it active at once, so the vectors are filed under the model that made them. A space keeps its vectors
+  space) and makes it active at once, so the vectors are filed under the model that made them. That takeover needs no
+  owner action and re-embeds the library with the substitute's vendor: it is logged at WARN, stored as
+  `embedding_space.fell_back_from` on the new active space (cleared by the next owner switch) and shown by
+  `GET /api/embedding-spaces` (`fellBackFrom`). When no model can be resolved at all (no key of the configured model or of its
+  substitute) the stored active space stays active and the overview shows it as not callable with `problem`. A space keeps its vectors
   when another becomes active; switching back costs nothing for what it holds. A space cannot change its size: the same
   key with another `dimensions` is an error, give the model another catalog name.
 - **Spaces coexist.** A book can be embedded in several spaces; `EMBED` embeds into the active space (and the one being filled while a switch runs) and is
@@ -131,18 +135,24 @@ of the catalog that have no space yet as `AVAILABLE`. The recipe, `EmbeddingSwit
 2. **Backfill**: `EMBED` embeds a book into the active and the filling space, in the book's own indexing mode (online or a
    vendor batch), so a book uploaded meanwhile is complete in both. Retrieval, the readiness cards show, query embedding
    and all new questions stay on the active space (`EmbeddingSpaces.active()`); the filling space is searched by nobody.
-3. **Concepts**: when every book with chunks is ready in the filling space, each `SpaceBackfill` part embeds what it lacks
-   there, 64 at a time (`ConceptBackfill`: the vector of "name - description" of every concept, the vectors concept linking
-   compares). A failure is recorded as `backfill_problem` and retried (see below); tag vectors are made on use as before.
-4. **Swap**: when all parts are complete, one transaction makes the filling space `ACTIVE` and the old one `INACTIVE` and
-   tells the catalog the readiness in the new active space (`book_question_readiness`, cards, `questions` of a book).
+   Storing vectors of the filling space only updates that space's counts: `EmbeddingStates.refresh` publishes the catalog
+   readiness (question and discovery readiness) for the ACTIVE space, read inside the same transaction, so a book half
+   embedded in the filling space, or a job that waits for the vendor, never loses its readiness.
+3. **Concepts**: when every book with chunks is ready in the filling space, each `SpaceBackfill` part embeds one batch of
+   what it lacks there per call of `EmbeddingSwitch.advance` (`ConceptBackfill`: 64 concepts whose vector of "name -
+   description" is missing or was made from another text; the vectors concept linking compares). A request thread (`activate`)
+   never embeds: it registers the space, queues the books and returns; the batches run in the worker threads. A failure is
+   recorded as `backfill_problem` and retried on the next call; tag vectors are made on use as before.
+4. **Swap**: when all parts are complete (checked in the same call as the last batch), one transaction under the
+   registration lock makes the filling space `ACTIVE` and the old one `INACTIVE` (it refuses when the space is no longer
+   BACKFILLING, for example because the switch was ended meanwhile) and tells the catalog the readiness in the new active space (`book_question_readiness`, cards, `questions` of a book).
    Nothing is deleted: the old space keeps vectors and index, so switching back needs only what was added since, and a space
    that holds every vector swaps at once.
 
 The switch advances after every `EMBED` job (`JobEngine.onEmbedJob`), when a worker is idle (every 30 s it also queues the
 books that still lack vectors, `onIdle`) and at startup. It is only ever started by the owner's `activate`; a deploy, a
 restart or an upload never starts one and a restart with nothing changed makes no embedding request. A book whose `EMBED` fails
-holds the switch (`booksFailed`; retry the book); a book not yet chunked when the swap happens is embedded in the new
+holds the switch (`booksFailed`, `failedBookIds`: a failed `EMBED` job is not queued again by the switch, retry the book from its page); a book not yet chunked when the swap happens is embedded in the new
 active space only (the old one gets it at a switch back). A concept created while the switch runs has its vector in the active
 space only; the linking stage tops up the space it then finds missing.
 

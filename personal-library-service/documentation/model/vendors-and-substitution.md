@@ -106,6 +106,10 @@ their `source`. After a classification switch the thresholds of decisions follow
 (`accept-at-by-vendor`) with no further step, because acceptance reads the vendor of the answer. The call log of a call made
 under a switch records the requested pair (switch) and the answering pair, source `role-switch`.
 
+A generation call destined for a vendor batch resolves its vendor and model through the same `ModelResolver` when the batch
+is prepared (`BatchService.prepare` calls `DefaultGenerationGateway.prepare`): a switch applies to work submitted after it,
+and a batch already at the vendor stays with the vendor it was sent to.
+
 ## Capabilities and parameters
 
 The catalog lists per model: roles, effort levels, whether temperature is accepted, context window, structured output,

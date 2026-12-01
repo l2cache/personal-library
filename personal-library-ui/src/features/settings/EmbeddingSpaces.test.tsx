@@ -36,6 +36,7 @@ const filling: EmbeddingSpaces = {
         booksTotal: 3,
         booksReady: 1,
         booksFailed: 0,
+        failedBookIds: [],
         chunksTotal: 900,
         chunksEmbedded: 300,
         tokensToEmbed: 120_000,
@@ -112,6 +113,23 @@ describe('Embedding spaces', () => {
     expect(screen.getByTestId('activate-openai/text-embedding-3-small')).toBeDisabled()
   })
 
+  it('says that the active space fell back because a key is missing', async () => {
+    const fellBack: EmbeddingSpaces = {
+      ...sampleSpaces,
+      activeKey: 'openai/text-embedding-3-small',
+      fellBackFrom: 'voyage/voyage-4',
+      spaces: [
+        { ...sampleSpaces.spaces[1]!, status: 'ACTIVE', booksReady: 3 },
+        { ...sampleSpaces.spaces[0]!, status: 'INACTIVE', callable: false, unavailableReason: 'No API key for voyage' },
+      ],
+    }
+    server.use(modelsHandler(), promptsHandler(), ...userSettingsHandlers(null), embeddingSpacesHandler(fellBack))
+    renderSettings()
+
+    expect(await screen.findByTestId('spaces-fallback')).toHaveTextContent('voyage/voyage-4 cannot be called')
+    expect(screen.getByTestId('activate-voyage/voyage-4')).toBeDisabled()
+  })
+
   it('shows why a switch does not advance', async () => {
     const stuck: EmbeddingSpaces = {
       ...filling,
@@ -119,7 +137,7 @@ describe('Embedding spaces', () => {
         filling.spaces[0]!,
         {
           ...filling.spaces[1]!,
-          backfill: { ...filling.spaces[1]!.backfill!, booksFailed: 2, problem: 'Embedding the concepts failed: 429' },
+          backfill: { ...filling.spaces[1]!.backfill!, booksFailed: 2, failedBookIds: ['0196a000-0000-7000-8000-000000000001'], problem: 'Embedding the concepts failed: 429' },
         },
       ],
     }

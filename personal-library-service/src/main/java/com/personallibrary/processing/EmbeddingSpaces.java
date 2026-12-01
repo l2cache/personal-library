@@ -49,15 +49,28 @@ public class EmbeddingSpaces {
      */
     @Transactional
     public EmbeddingSpace active() {
-        Optional<EmbeddingSpace> current = jdbc.sql(SELECT + " WHERE status = 'ACTIVE'")
-                .query((rs, n) -> row(rs)).optional();
+        Optional<EmbeddingSpace> current = current();
         if (current.isPresent() && servable(current.get())) {
             return current.get();
         }
-        EmbeddingGateway.ModelInfo model = embeddings.defaultModel();
+        EmbeddingGateway.ModelInfo model;
+        try {
+            model = embeddings.defaultModel();
+        } catch (com.personallibrary.model.ModelException e) {
+            if (current.isPresent()) {
+                log.warn("The active embedding space {} cannot be called and no other embedding model can be resolved"
+                        + " ({}); it stays the active space", current.get().key(), e.getMessage());
+                return current.get();
+            }
+            throw e;
+        }
         String key = EmbeddingSpace.keyOf(model.vendor(), model.model());
-        // serialise registrations of concurrent workers
-        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('embedding_space'))").query((rs, n) -> 0).single();
+        // serialise registrations and swaps; look again under the lock, a switch may have finished meanwhile
+        lock();
+        current = current();
+        if (current.isPresent() && servable(current.get())) {
+            return current.get();
+        }
         Optional<EmbeddingSpace> target = find(key);
         if (target.isPresent() && target.get().dimensions() != model.dimensions()) {
             throw new IllegalStateException("The embedding space " + key + " has " + target.get().dimensions()
@@ -67,21 +80,45 @@ public class EmbeddingSpaces {
         if (target.isPresent() && target.get().active()) {
             return target.get();
         }
+        String fellBackFrom = current.map(EmbeddingSpace::key).orElse(null);
         jdbc.sql("UPDATE embedding_space SET status = 'INACTIVE' WHERE status = 'ACTIVE'").update();
         if (target.isEmpty()) {
             int id = jdbc.sql("""
-                    INSERT INTO embedding_space (key, vendor, model, dimensions, status, activated_at)
-                    VALUES (:key, :vendor, :model, :dimensions, 'ACTIVE', now()) RETURNING id""")
+                    INSERT INTO embedding_space (key, vendor, model, dimensions, status, activated_at, fell_back_from)
+                    VALUES (:key, :vendor, :model, :dimensions, 'ACTIVE', now(), :from) RETURNING id""")
                     .param("key", key).param("vendor", model.vendor()).param("model", model.model())
-                    .param("dimensions", model.dimensions()).query(Integer.class).single();
+                    .param("dimensions", model.dimensions()).param("from", fellBackFrom).query(Integer.class).single();
             createIndex(id, model.dimensions());
             log.info("Registered embedding space {} ({} dimensions) and made it active", key, model.dimensions());
         } else {
             jdbc.sql("UPDATE embedding_space SET status = 'ACTIVE', activated_at = now(), backfill_started_at = NULL,"
-                    + " backfill_problem = NULL WHERE key = :key").param("key", key).update();
-            log.info("Embedding space {} is active", key);
+                    + " backfill_problem = NULL, fell_back_from = :from WHERE key = :key").param("key", key)
+                    .param("from", fellBackFrom).update();
+        }
+        if (fellBackFrom != null) {
+            log.warn("EMBEDDING SPACE FALLBACK: {} cannot be called as itself (its API key is missing), so {} is now "
+                    + "the active space and the books are embedded there with that vendor's key. Restore the key and "
+                    + "switch back in Settings, Embedding spaces.", fellBackFrom, key);
         }
         return find(key).orElseThrow();
+    }
+
+    /** The persisted active space, without registering or changing anything; empty on a new installation. */
+    public Optional<EmbeddingSpace> current() {
+        return jdbc.sql(SELECT + " WHERE status = 'ACTIVE'").query((rs, n) -> row(rs)).optional();
+    }
+
+    /**
+     * The space the active one replaced because its model could not be called; empty when the active space was chosen
+     * by the owner (or is the first one).
+     */
+    public Optional<String> fellBackFrom() {
+        return jdbc.sql("SELECT fell_back_from FROM embedding_space WHERE status = 'ACTIVE' AND fell_back_from IS NOT"
+                + " NULL").query(String.class).optional();
+    }
+
+    private void lock() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('embedding_space'))").query((rs, n) -> 0).single();
     }
 
     /** Whether the space's model is called as itself now: no substitute of another model answers for it. */
@@ -106,7 +143,7 @@ public class EmbeddingSpaces {
     @Transactional
     public EmbeddingSpace register(EmbeddingGateway.ModelInfo model) {
         String key = EmbeddingSpace.keyOf(model.vendor(), model.model());
-        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('embedding_space'))").query((rs, n) -> 0).single();
+        lock();
         Optional<EmbeddingSpace> existing = find(key);
         if (existing.isPresent()) {
             if (existing.get().dimensions() != model.dimensions()) {
@@ -126,23 +163,43 @@ public class EmbeddingSpaces {
     }
 
     /** Marks an inactive space as the one being filled. Used by the switch. */
+    @Transactional
     public void startBackfill(EmbeddingSpace space) {
-        jdbc.sql("UPDATE embedding_space SET status = 'BACKFILLING', backfill_started_at = now(),"
+        lock();
+        int n = jdbc.sql("UPDATE embedding_space SET status = 'BACKFILLING', backfill_started_at = now(),"
                 + " backfill_problem = NULL WHERE id = :id AND status = 'INACTIVE'").param("id", space.id()).update();
+        if (n != 1) {
+            throw new IllegalStateException("The embedding space " + space.key() + " is not inactive");
+        }
     }
 
     /** Ends a backfill without a swap: the space keeps what it holds. Used by the switch. */
+    @Transactional
     public void cancelBackfill() {
+        lock();
         jdbc.sql("UPDATE embedding_space SET status = 'INACTIVE', backfill_problem = NULL"
                 + " WHERE status = 'BACKFILLING'").update();
     }
 
-    /** The BACKFILLING space becomes the active one, the active one inactive. Used by the switch. */
+    /**
+     * The BACKFILLING space becomes the active one, the active one inactive. Used by the switch.
+     *
+     * @throws IllegalStateException when the space is not BACKFILLING any more (the switch was ended or replaced)
+     */
     @Transactional
     public void promote(EmbeddingSpace space) {
+        lock();
+        boolean filling = jdbc.sql("SELECT EXISTS (SELECT 1 FROM embedding_space WHERE id = :id AND status ="
+                + " 'BACKFILLING')").param("id", space.id()).query(Boolean.class).single();
+        if (!filling) {
+            throw new IllegalStateException("The embedding space " + space.key() + " is not being filled any more");
+        }
         jdbc.sql("UPDATE embedding_space SET status = 'INACTIVE' WHERE status = 'ACTIVE'").update();
-        jdbc.sql("UPDATE embedding_space SET status = 'ACTIVE', activated_at = now(), backfill_problem = NULL"
-                + " WHERE id = :id").param("id", space.id()).update();
+        int n = jdbc.sql("UPDATE embedding_space SET status = 'ACTIVE', activated_at = now(), backfill_problem = NULL,"
+                + " fell_back_from = NULL WHERE id = :id AND status = 'BACKFILLING'").param("id", space.id()).update();
+        if (n != 1) {
+            throw new IllegalStateException("The embedding space " + space.key() + " could not be made active");
+        }
     }
 
     /** Records why the backfill does not advance (null: it does). Used by the switch. */

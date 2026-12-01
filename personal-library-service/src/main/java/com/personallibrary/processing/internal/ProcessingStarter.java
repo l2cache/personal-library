@@ -54,7 +54,8 @@ class ProcessingStarter {
             boolean chunked = Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS (SELECT 1 FROM chunk_set WHERE book_id = ?)", Boolean.class, bookId.value()));
             if (chunked) {
-                states.refresh(jdbc, bookId, spaces.active());
+                spaces.active(); // registers the active space before the counts are made
+                states.refresh(jdbc, bookId);
             }
         });
     }
@@ -89,7 +90,7 @@ class ProcessingStarter {
         } catch (RuntimeException e) {
             log.warn("Processing of the existing books could not be queued: {}", e.toString());
         }
-        embeddingSwitch.advance(true); // a switch the owner started before the restart goes on (or is finished)
+        embeddingSwitch.advance(true, true); // a switch the owner started before the restart goes on (or is finished)
         return visited;
     }
 }
