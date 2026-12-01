@@ -235,6 +235,110 @@ class BatchVendorWireTest {
         assertThat(batch.path("metadata").path("pl_batch").asString()).isEqualTo(marker.toString());
     }
 
+    /** The documented paths, exactly: no trailing slash, no doubled prefix, no query except the list's. */
+    @Test
+    void theVoyageBatchLifecycleUsesExactlyTheDocumentedPaths() {
+        UUID marker = UUID.randomUUID();
+        server.respondWith(r -> switch (r.path()) {
+            case "/v1/files" -> Reply.json("{\"id\":\"file_in\"}");
+            case "/v1/batches" -> r.method().equals("POST")
+                    ? Reply.json("{\"id\":\"batch_v1\",\"created_at\":1796000000,\"expires_at\":1796043200}")
+                    : Reply.json("{\"data\":[{\"id\":\"batch_v1\",\"created_at\":1796000100,\"metadata\":{\"pl_batch\":\""
+                            + marker + "\"}}],\"has_more\":false}");
+            case "/v1/batches/batch_v1" -> Reply.json("{\"id\":\"batch_v1\",\"status\":\"completed\","
+                    + "\"output_file_id\":\"file_out\",\"request_counts\":{\"total\":1,\"completed\":1,\"failed\":0},"
+                    + "\"expires_at\":1796043200}");
+            case "/v1/batches/batch_v1/cancel" -> Reply.json("{\"id\":\"batch_v1\",\"status\":\"cancelling\"}");
+            case "/v1/files/file_out/content" -> Reply.json("{\"custom_id\":\"" + marker + "_0\",\"response\":"
+                    + "{\"status_code\":200,\"body\":{\"data\":[{\"index\":0,\"embedding\":[0.5,0.25]}],"
+                    + "\"model\":\"voyage-4\",\"usage\":{\"total_tokens\":3}}}}\n");
+            default -> Reply.status(404, "{}");
+        });
+        FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.VOYAGE, "pa-test", server.baseUrl(),
+                Duration.ofSeconds(5));
+
+        BatchVendor.Created created = vendor.submit(marker, true, "voyage-4", List.of(BatchVendor.Spec.of(marker + "_0",
+                new BatchVendor.Embedding("voyage-4", null, List.of("a"), EmbeddingGateway.Purpose.DOCUMENT))));
+        BatchVendor.Status status = vendor.status(created.vendorBatchId());
+        List<BatchVendor.Result> results = vendor.results(created.vendorBatchId(), true);
+        List<BatchVendor.Candidate> found = vendor.find(marker, Instant.ofEpochSecond(1796000000));
+        vendor.cancel(created.vendorBatchId());
+
+        assertThat(status.state()).isEqualTo(BatchVendor.State.ENDED);
+        assertThat(results).singleElement().satisfies(r -> {
+            assertThat(r.outcome()).isEqualTo(BatchVendor.Outcome.SUCCEEDED);
+            assertThat(r.vectors().get(0)).containsExactly(0.5f, 0.25f);
+        });
+        assertThat(found).extracting(BatchVendor.Candidate::vendorBatchId).containsExactly("batch_v1");
+        assertThat(server.requests()).extracting(r -> r.method() + " " + r.path()).containsExactly(
+                "POST /v1/files", "POST /v1/batches", "GET /v1/batches/batch_v1", "GET /v1/batches/batch_v1",
+                "GET /v1/files/file_out/content", "GET /v1/batches", "POST /v1/batches/batch_v1/cancel");
+        assertThat(server.requests()).allSatisfy(r -> assertThat(r.header("Authorization")).isEqualTo("Bearer pa-test"));
+        // a request without a body states no content type
+        assertThat(server.requests().stream().filter(r -> r.method().equals("GET")))
+                .allSatisfy(r -> assertThat(r.header("Content-Type")).isNull());
+    }
+
+    @Test
+    void aBaseUrlWithTrailingSlashesDoesNotDoubleThem() {
+        server.respondWith(r -> Reply.json("{\"id\":\"b\",\"status\":\"in_progress\"}"));
+        FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.VOYAGE, "k", server.baseUrl() + "//",
+                Duration.ofSeconds(5));
+
+        vendor.status("b");
+
+        assertThat(server.requests().get(0).path()).isEqualTo("/v1/batches/b");
+    }
+
+    @Test
+    void aRedirectIsReportedWithItsStatusAndTargetHostAndNeverFollowed() {
+        MockVendorServer target = new MockVendorServer();
+        try {
+            target.respondWith(r -> Reply.json("{\"id\":\"b\",\"status\":\"completed\"}"));
+            server.respondWith(r -> Reply.status(307, "", Map.of("Location", target.baseUrl() + "/v1/batches/b")));
+            FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.VOYAGE, "pa-secret", server.baseUrl(),
+                    Duration.ofSeconds(5));
+
+            assertThatThrownBy(() -> vendor.status("b")).isInstanceOf(ModelException.class).satisfies(e -> {
+                ModelException m = (ModelException) e;
+                assertThat(m.code()).isEqualTo("VENDOR_REDIRECT_REFUSED");
+                assertThat(m.getMessage()).contains("HTTP 307").contains("redirecting to http://127.0.0.1")
+                        .contains("not followed").doesNotContain("pa-secret").doesNotContain("/v1/batches/b");
+            });
+            assertThatThrownBy(() -> vendor.cancel("b")).isInstanceOf(ModelException.class);
+            assertThat(target.requests()).isEmpty(); // nothing, least of all the key, was sent there
+        } finally {
+            target.close();
+        }
+    }
+
+    @Test
+    void aDownloadRedirectGoesOnlyToHttpsOrTheSameOriginAndTheKeyStaysWithTheVendor() {
+        server.respondWith(r -> switch (r.path()) {
+            case "/v1/batches/b" -> Reply.json("{\"status\":\"completed\",\"output_file_id\":\"o\"}");
+            case "/v1/files/o/content" -> Reply.status(307, "", Map.of("Location", "/download/o"));
+            case "/download/o" -> Reply.json("{\"custom_id\":\"c\",\"response\":{\"status_code\":400,\"body\":{}}}\n");
+            default -> Reply.status(404, "{}");
+        });
+        FileBatchVendor vendor = new FileBatchVendor(FileBatchVendor.VOYAGE, "k", server.baseUrl(), Duration.ofSeconds(5));
+
+        assertThat(vendor.results("b", true)).singleElement().extracting(BatchVendor.Result::customId).isEqualTo("c");
+        assertThat(server.requests().get(2).header("Authorization")).isEqualTo("Bearer k"); // same origin
+
+        // a plain-http target on another origin (what Voyage answered for a wrong path) is refused
+        MockVendorServer other = new MockVendorServer();
+        try {
+            server.respondWith(r -> r.path().equals("/v1/batches/b")
+                    ? Reply.json("{\"status\":\"completed\",\"output_file_id\":\"o\"}")
+                    : Reply.status(307, "", Map.of("Location", other.baseUrl() + "/x")));
+            assertThatThrownBy(() -> vendor.results("b", true)).isInstanceOf(ModelException.class)
+                    .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo("VENDOR_REDIRECT_REFUSED"));
+            assertThat(other.requests()).isEmpty();
+        } finally {
+            other.close();
+        }
+    }
+
     @Test
     void aLostSubmitIsFoundThroughTheMetadataOfTheVendorsBatches() {
         UUID marker = UUID.randomUUID();

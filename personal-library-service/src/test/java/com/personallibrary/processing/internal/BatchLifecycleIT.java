@@ -469,6 +469,48 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
+    void aBatchWhoseStatusChecksKeepFailingIsAskedAgainWithBackoffShownToTheOwnerAndExpiresInTheEnd() throws Exception {
+        UUID book = com.personallibrary.retrieval.SeededPassages.book(jdbc);
+        UUID batch = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO model_batch (id, vendor, kind, model, book_id, stage, status, vendor_batch_id, request_count,
+                    submitted_at, expires_at)
+                VALUES (?, 'stub', 'GENERATION', 'x', ?, 'TOC_PARSE', 'SUBMITTED', 'vb_poll', 1, now(),
+                        now() + interval '1 hour')""", batch, book);
+        jdbc.update("INSERT INTO model_batch_item (batch_id, custom_id, seq, work_key) VALUES (?, 'x_0', 0, 'k')", batch);
+        stub.failNextPolls(100);
+
+        // 25 failing polls (more than the 20 of the live run): the batch stays unsettled, is asked again every time and
+        // the error is on the progress the processing card shows
+        long lastGap = 0;
+        for (int i = 1; i <= 25; i++) {
+            jdbc.update("UPDATE model_batch SET next_poll_at = now() WHERE id = ?", batch);
+            batches.pollDue();
+            assertThat(jdbc.queryForObject("SELECT poll_count FROM model_batch WHERE id = ?", Integer.class, batch))
+                    .isEqualTo(i);
+            long gap = jdbc.queryForObject(
+                    "SELECT extract(epoch FROM next_poll_at - last_polled_at)::bigint FROM model_batch WHERE id = ?",
+                    Long.class, batch);
+            assertThat(gap).isGreaterThanOrEqualTo(lastGap).isLessThanOrEqualTo(600); // never shrinks, bounded
+            lastGap = gap;
+        }
+        assertThat(batches.hasUnsettled(book, "TOC_PARSE")).isTrue();
+        assertThat(batches.progress(book, "TOC_PARSE")).get().extracting(BatchGateway.Progress::detail).asString()
+                .isEqualTo("The last status check failed: MODEL_REQUEST_REJECTED: stub answered HTTP 307");
+
+        // past the vendor's expiry and the grace it is not asked for ever: the requests count as expired
+        jdbc.update("UPDATE model_batch SET expires_at = now() - interval '3 hours', next_poll_at = now() WHERE id = ?",
+                batch);
+        batches.pollDue();
+
+        assertThat(batches.hasUnsettled(book, "TOC_PARSE")).isFalse();
+        assertThat(jdbc.queryForMap("SELECT status, error FROM model_batch WHERE id = ?", batch))
+                .containsEntry("status", "COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT error FROM model_batch_item WHERE batch_id = ?", String.class, batch))
+                .contains("could not be followed before it expired").contains("HTTP 307");
+    }
+
+    @Test
     void theModeChangeIsVisibleToClientsHoldingAnETag() throws Exception {
         UUID id = outlineBook(false);
         String before = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");

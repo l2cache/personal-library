@@ -21,6 +21,7 @@ public class StubBatchControl {
     private final AtomicInteger lostSubmits = new AtomicInteger();
     private final AtomicInteger refusedSubmits = new AtomicInteger();
     private final AtomicInteger failedCancels = new AtomicInteger();
+    private final AtomicInteger failedPolls = new AtomicInteger();
     private final java.util.concurrent.ConcurrentLinkedQueue<Integer> foreign = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final AtomicReference<Runnable> onSubmit = new AtomicReference<>();
     private final java.util.concurrent.CopyOnWriteArrayList<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -63,6 +64,16 @@ public class StubBatchControl {
     public StubBatchControl failNextCancels(int n) {
         failedCancels.set(n);
         return this;
+    }
+
+    /** The next {@code n} status checks fail like a vendor that answers a request it does not accept. */
+    public StubBatchControl failNextPolls(int n) {
+        failedPolls.set(n);
+        return this;
+    }
+
+    public boolean takeFailedPoll() {
+        return take(failedPolls);
     }
 
     /** Listings show batches without telling whose they are, like Anthropic (no batch metadata). */
@@ -141,6 +152,7 @@ public class StubBatchControl {
     public StubBatchControl reset() {
         failRequests.set(0);
         failedCancels.set(0);
+        failedPolls.set(0);
         anonymous.set(false);
         onSubmit.set(null);
         cancelled.clear();

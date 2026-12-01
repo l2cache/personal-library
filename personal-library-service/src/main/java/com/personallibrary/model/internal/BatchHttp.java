@@ -65,10 +65,13 @@ final class BatchHttp {
 
     JsonNode json(String method, String path, Object body) {
         byte[] payload = body == null ? null : JSON.writeValueAsBytes(body);
-        HttpRequest.Builder request = builder(path).header("Content-Type", "application/json");
+        HttpRequest.Builder request = builder(path);
+        if (payload != null) { // a request without a body states no content type
+            request.header("Content-Type", "application/json");
+        }
         request.method(method, payload == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofByteArray(payload));
-        byte[] reply = send(request.build());
+        byte[] reply = send(request.build(), false);
         try {
             return JSON.readTree(reply);
         } catch (RuntimeException e) {
@@ -77,8 +80,9 @@ final class BatchHttp {
         }
     }
 
+    /** A file download: a redirect is followed under {@link #send(HttpRequest, boolean)}'s rules. */
     byte[] bytes(String path) {
-        return send(builder(path).GET().build());
+        return send(builder(path).GET().build(), true);
     }
 
     /**
@@ -98,6 +102,9 @@ final class BatchHttp {
                     "The " + vendor + " batch request was interrupted");
         }
         try (java.io.InputStream in = response.body()) {
+            if (response.statusCode() / 100 == 3) {
+                throw redirected(response);
+            }
             if (response.statusCode() / 100 != 2) {
                 throw error(response.statusCode(), in.readNBytes(8192));
             }
@@ -132,7 +139,7 @@ final class BatchHttp {
         HttpRequest request = builder(path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray())).build();
         try {
-            return JSON.readTree(send(request));
+            return JSON.readTree(send(request, false));
         } catch (RuntimeException e) {
             if (e instanceof ModelException) {
                 throw e;
@@ -149,23 +156,71 @@ final class BatchHttp {
         return builder;
     }
 
-    private byte[] send(HttpRequest request) {
-        HttpResponse<byte[]> response;
+    /**
+     * Sends the request. The client never follows a redirect by itself (the API key must go only to the vendor's own
+     * https host). A redirect is an error naming the status and the target's scheme and host, except for a file download
+     * ({@code download}), where up to {@link #MAX_REDIRECTS} are followed, and only to an https address or to the same
+     * origin; the headers (the key) go along only when the target has the same origin as the request.
+     */
+    private byte[] send(HttpRequest request, boolean download) {
+        for (int hop = 0;; hop++) {
+            HttpResponse<byte[]> response;
+            try {
+                response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            } catch (IOException e) {
+                throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED", "The " + vendor
+                        + " batch request failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
+                        "The " + vendor + " batch request was interrupted");
+            }
+            int status = response.statusCode();
+            if (status / 100 == 2) {
+                return response.body();
+            }
+            if (status / 100 != 3) {
+                throw error(status, response.body());
+            }
+            URI target = target(request.uri(), response);
+            if (!download || target == null || hop >= MAX_REDIRECTS || !followable(request.uri(), target)) {
+                throw redirected(response);
+            }
+            HttpRequest.Builder next = HttpRequest.newBuilder(target).timeout(timeout).GET();
+            if (sameOrigin(request.uri(), target)) {
+                headers.forEach(next::header);
+            }
+            request = next.build();
+        }
+    }
+
+    private static final int MAX_REDIRECTS = 3;
+
+    private static URI target(URI from, HttpResponse<?> response) {
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        } catch (IOException e) {
-            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
-                    "The " + vendor + " batch request failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
-                    "The " + vendor + " batch request was interrupted");
+            return response.headers().firstValue("location").map(from::resolve).orElse(null);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
-        int status = response.statusCode();
-        if (status / 100 == 2) {
-            return response.body();
-        }
-        throw error(status, response.body());
+    }
+
+    private static boolean sameOrigin(URI a, URI b) {
+        return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost())
+                && a.getPort() == b.getPort();
+    }
+
+    private static boolean followable(URI from, URI target) {
+        return target.getHost() != null && ("https".equalsIgnoreCase(target.getScheme()) || sameOrigin(from, target));
+    }
+
+    /** A redirect that was not followed: the status and where it pointed (scheme and host only, no path or query). */
+    private ModelException redirected(HttpResponse<?> response) {
+        URI target = target(response.request().uri(), response);
+        String where = target == null || target.getHost() == null ? "no usable location"
+                : "to " + target.getScheme() + "://" + target.getHost();
+        return new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_REDIRECT_REFUSED", vendor + " answered HTTP "
+                + response.statusCode() + " redirecting " + where + "; not followed (the API key goes only to the "
+                + "vendor's own https host)");
     }
 
     private ModelException error(int status, byte[] body) {

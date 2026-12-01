@@ -460,7 +460,19 @@ class BatchService implements BatchGateway {
         } catch (RuntimeException e) {
             log.warn("Polling batch {} ({}) failed: {}", batch.id(), batch.vendor(), e.toString());
             String message = e instanceof ModelException m ? m.code() + ": " + m.getMessage() : e.toString();
-            store.recordPollError(batch.id(), message, delay(batch.pollCount() + 1));
+            if (batch.status().equals("SUBMITTED") && batch.expiresAt() != null
+                    && Instant.now().isAfter(batch.expiresAt().plus(settings.expiryGrace()))) {
+                // A batch that cannot be followed is not asked for ever: past its expiry and the grace its requests
+                // count as expired (the stage then goes on or asks the owner), and the last error is kept as the reason.
+                log.warn("Batch {} could not be followed until {} after its expiry; treating it as expired", batch.id(),
+                        settings.expiryGrace());
+                settleWholly(batch, "COMPLETED", "EXPIRED", "expired",
+                        "The batch could not be followed before it expired. Last error: " + message, "expired");
+            } else {
+                // Otherwise the poll is repeated with the usual backoff (from min-poll up to max-poll); the error is
+                // stored on the batch row and shown on the book's processing card until a poll succeeds.
+                store.recordPollError(batch.id(), message, delay(batch.pollCount() + 1));
+            }
         }
         events.publishEvent(new BatchProgressed(batch.bookId()));
     }

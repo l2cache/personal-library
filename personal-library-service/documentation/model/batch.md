@@ -83,8 +83,13 @@ kept with its finish reason so the stage can decide, for example split a content
    at once and is thrown. Any other failure (a timeout, a 5xx, a lost answer) leaves it `PREPARED`: the vendor may hold it.
    On success the batch is `SUBMITTED` with the vendor's id and expiry.
 5. **Poll.** The poller asks every batch whose `next_poll_at` has passed. The pause grows by half each time from `min-poll` to
-   `max-poll`; a failed check records `poll_error` (visible to the owner) and backs off the same way. `FOR UPDATE SKIP LOCKED`
-   reserves a batch, so two processes never poll the same one.
+   `max-poll`; a failed check records `poll_error` (shown on the book's processing card as "The last status check failed:
+   <code>: <message>", cleared by the next successful check) and backs off the same way, with no cap on the number of
+   failures while the vendor batch has not expired. Once a `SUBMITTED` batch is past its expiry plus `expiry-grace` and its
+   checks still fail, it is settled as expired (the last error is in the item errors) so the stage goes on or asks the owner.
+   `BatchStore.claimDue` reserves a batch for five minutes before it is asked, so `next_poll_at` shortly after the last poll with no
+   later poll means the process stopped, not that the poller gave up. `FOR UPDATE SKIP LOCKED` reserves a batch, so two
+   processes never poll the same one.
 6. **Settle.** When the vendor says the batch ended, its results are read, matched to the items **by custom id, never by
    position**, stored, and the call rows are closed (`SUCCEEDED`, `ERROR` with the vendor's reason, `CANCELLED`) with the
    token usage of the batch result. The call rows are closed before the batch row commits, so a crash in between repeats the
@@ -143,6 +148,14 @@ not reconcile a batch whose submit is in flight in this JVM.
 A 403 or 404 on the upload of an input file or on batch creation is a vendor refusal (`BATCH_NOT_AVAILABLE`): "Voyage did not
 accept a batch request (HTTP 403|404). Batch embeddings may not be enabled for this account, or the key is wrong." (Voyage's
 batch API is a public preview.) It is not retried; the stage goes to `BATCH_INCOMPLETE` at once. 401 stays `VENDOR_AUTH_FAILED`.
+
+**Paths and redirects.** `BatchHttp` builds every URL as the base URL (trailing slashes removed) plus the vendor's documented
+path, with no trailing slash: `POST /v1/files`, `POST /v1/batches`, `GET /v1/batches/{id}`, `GET /v1/batches?limit=..`,
+`POST /v1/batches/{id}/cancel`, `GET /v1/files/{id}/content` (OpenAI and Voyage alike); `BatchVendorWireTest` asserts them for
+Voyage. A request without a body sends no `Content-Type`. The HTTP client never follows a redirect by itself, because the key
+must go only to the vendor's own https host. A redirect answer is the error `VENDOR_REDIRECT_REFUSED` ("<vendor> answered HTTP 307
+redirecting to <scheme>://<host>; not followed"; never the path, query or key). Only a file download follows a redirect (at most
+three), and only to an https address or the same origin; the key is sent only to the same origin.
 
 A batch whose vendor has no client any more (the key was removed) is not polled in silence: its poll error says "The key for
 <vendor> is missing - batch <id> cannot be collected", and the normal expiry check (expiry plus grace) still ends it.

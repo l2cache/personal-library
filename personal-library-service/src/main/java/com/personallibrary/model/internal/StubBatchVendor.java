@@ -156,6 +156,9 @@ class StubBatchVendor implements BatchVendor {
 
     @Override
     public Status status(String id) {
+        if (control.takeFailedPoll()) {
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_REQUEST_REJECTED", "stub answered HTTP 307");
+        }
         Held held = held(id);
         synchronized (held) {
             held.polls++;
