@@ -27,10 +27,11 @@ class ProcessingStarter {
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
     private final com.personallibrary.processing.EmbeddingSpaces spaces;
     private final EmbeddingStates states;
+    private final EmbeddingSwitch embeddingSwitch;
     private final org.springframework.transaction.support.TransactionTemplate transaction;
 
     ProcessingStarter(JobEngine engine, IndexingProgress catalog, org.springframework.jdbc.core.JdbcTemplate jdbc,
-            com.personallibrary.processing.EmbeddingSpaces spaces, EmbeddingStates states,
+            com.personallibrary.processing.EmbeddingSpaces spaces, EmbeddingStates states, EmbeddingSwitch embeddingSwitch,
             org.springframework.transaction.PlatformTransactionManager transactionManager,
             ProcessingProperties properties) {
         this.properties = properties;
@@ -39,6 +40,7 @@ class ProcessingStarter {
         this.jdbc = jdbc;
         this.spaces = spaces;
         this.states = states;
+        this.embeddingSwitch = embeddingSwitch;
         this.transaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
@@ -87,6 +89,7 @@ class ProcessingStarter {
         } catch (RuntimeException e) {
             log.warn("Processing of the existing books could not be queued: {}", e.toString());
         }
+        embeddingSwitch.advance(true); // a switch the owner started before the restart goes on (or is finished)
         return visited;
     }
 }

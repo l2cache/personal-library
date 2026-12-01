@@ -50,8 +50,11 @@ class ModelsController {
     private final ModelStatus status;
     private final GenerationGateway generation;
     private final ClassificationGateway classification;
+    private final com.personallibrary.system.UserSettingsService settings;
 
-    ModelsController(ModelStatus status, GenerationGateway generation, ClassificationGateway classification) {
+    ModelsController(ModelStatus status, GenerationGateway generation, ClassificationGateway classification,
+            com.personallibrary.system.UserSettingsService settings) {
+        this.settings = settings;
         this.status = status;
         this.generation = generation;
         this.classification = classification;
@@ -60,6 +63,39 @@ class ModelsController {
     @GetMapping
     ModelsOverview overview() {
         return status.overview();
+    }
+
+    /** @param model null: the vendor's first catalog model of the role */
+    record RoleSwitchRequest(String vendor, @Schema(nullable = true) String model) {
+    }
+
+    @io.swagger.v3.oas.annotations.Operation(summary = "Switches the vendor of a role at runtime",
+            description = "Role generation or classification. Stored in the owner's settings, it overrides the "
+                    + "configuration and the vendor each prompt file requests until it is cleared. 400 "
+                    + "ROLE_SWITCH_INVALID. Returns the models overview with the effect per role.")
+    @org.springframework.web.bind.annotation.PutMapping(path = "/roles/{role}",
+            consumes = MediaType.APPLICATION_JSON_VALUE)
+    ModelsOverview switchRole(@org.springframework.web.bind.annotation.PathVariable String role,
+            @RequestBody RoleSwitchRequest request) {
+        ModelRole r = roleOf(role);
+        settings.setRoleSwitch(r, status.checkRoleSwitch(r, request.vendor(), request.model()));
+        return status.overview();
+    }
+
+    @io.swagger.v3.oas.annotations.Operation(summary = "Clears the runtime switch of a role",
+            description = "The configuration (or the vendor each file requests) decides again.")
+    @org.springframework.web.bind.annotation.DeleteMapping("/roles/{role}")
+    ModelsOverview clearRole(@org.springframework.web.bind.annotation.PathVariable String role) {
+        settings.setRoleSwitch(roleOf(role), null);
+        return status.overview();
+    }
+
+    private static ModelRole roleOf(String key) {
+        if (!ModelRole.GENERATION.key().equals(key) && !ModelRole.CLASSIFICATION.key().equals(key)) {
+            throw new ModelException(HttpStatus.BAD_REQUEST, "ROLE_SWITCH_INVALID",
+                    "Only the generation and classification roles can be switched");
+        }
+        return ModelRole.fromKey(key);
     }
 
     @PostMapping(path = "/test", consumes = MediaType.APPLICATION_JSON_VALUE)

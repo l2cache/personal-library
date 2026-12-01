@@ -13,7 +13,10 @@ readiness of a book for questions, and how embedding is structured so that anoth
   `EmbedStage.store` (step 3), `EmbeddingStates` (readiness counters).
 - `processing/web/IndexingController` - `GET /api/books/{id}/indexing` (chunks, tokens, each space with its counts and
   readiness).
-- Tables `embedding_space`, `chunk_embedding`, `book_embedding_state`, `book_question_readiness` (`V112_1`).
+- `processing/internal/EmbeddingSwitch` (the switch and its view), `processing/web/EmbeddingSpacesController`,
+  `processing.SpaceBackfill` (the port parts such as the concepts implement; `knowledge/internal/ConceptBackfill`).
+- Tables `embedding_space`, `chunk_embedding`, `book_embedding_state`, `book_question_readiness` (`V112_1`; `V121_1` adds
+  the status BACKFILLING and `backfill_started_at`, `activated_at`, `backfill_problem`).
 - Tests: `SyncIndexingIT`, `EmbeddingPlannerTest`, `PassageSearchIT`, `PassageSearchTimingIT`.
 
 ## Embedding space
@@ -22,14 +25,16 @@ A space is **vendor + model + dimensions** (`EmbeddingSpace.key` is `vendor/mode
 
 - Vectors of different spaces never mix: every vector row carries its `space_id`, every query names one space, every
   index is restricted to one space.
-- The **active** space is the one the configured default embedding model resolves to **after substitution**
-  (`EmbeddingGateway.defaultModel()`): while `PL_VOYAGE_API_KEY` is missing the default `voyage/voyage-4` is replaced by
-  `openai/text-embedding-3-small`, so the vectors are filed under the model that made them, and the stub profile files
-  its hashed vectors under the stub's own space. `EmbeddingSpaces.active()` registers the space on first use and
-  marks it `ACTIVE` (exactly one is; a unique partial index enforces it). A space keeps its vectors when another becomes
-  active; switching back costs nothing. A space cannot change its size: the same key with another `dimensions` is an
-  error, give the model another catalog name.
-- **Spaces coexist.** A book can be embedded in several spaces; `EMBED` embeds into the active space only and is
+- The **active** space is the one questions are answered from and new text is embedded in; exactly one is (a unique
+  partial index enforces it). It is what the owner chose last ([Switching](#switching-the-space)); the configured embedding
+  model (`personal-library.models.embeddings`) only fills the first registration of a new installation. The exception is
+  a space whose model can no longer be called as itself (its vendor lost its key: the call would be answered by a
+  substitute of another size): `EmbeddingSpaces.active()` then registers the configured model after substitution
+  (`voyage/voyage-4` becomes `openai/text-embedding-3-small`; the stub profile files its hashed vectors under the stub's own
+  space) and makes it active at once, so the vectors are filed under the model that made them. A space keeps its vectors
+  when another becomes active; switching back costs nothing for what it holds. A space cannot change its size: the same
+  key with another `dimensions` is an error, give the model another catalog name.
+- **Spaces coexist.** A book can be embedded in several spaces; `EMBED` embeds into the active space (and the one being filled while a switch runs) and is
   `outdated` (queued again at the next `JobEngine.enqueue`, that is at the next start or upload) when the book lacks
   vectors there. That is the "additional indexing" of the library for a second vendor.
 
@@ -103,13 +108,49 @@ readiness when new chunks lack vectors and gets it back when they are embedded; 
 ### Readiness and the active space
 
 The readiness a card shows is the one in the **active** space. At startup (`ProcessingStarter.reconcileReadiness`) every
-chunked book's counts are recalculated before its jobs are queued: a book with no vectors in the new active space (a key
-was added, the model changed) loses its "ready" mark at once and `EMBED` (outdated) is queued for it, so the card says
+chunked book's counts are recalculated before its jobs are queued: a book with no vectors in the active space (it fell back to
+another model because its key is gone) loses its "ready" mark at once and `EMBED` (outdated) is queued for it, so the card says
 pending until the additional indexing is done. A book that has a chunk set with no chunk (only contents and index
 sections, or blank text) is `book_question_readiness.empty = true`: the API says `questions.empty` (`indexing`:
 `nothingToIndex`), and the badge shows "Catalogued - nothing to index" instead of waiting forever. No embedding request is made for a chunk
 that has a vector in the space, which is the **content-hash memo**: unchanged text keeps its chunk id (see
 [chunking.md](chunking.md)) and so its vector.
+
+## Switching the space
+
+The owner switches in Settings (`GET /api/embedding-spaces`, `POST /api/embedding-spaces/{vendor}/{model}/activate`,
+`POST /api/embedding-spaces/backfill/cancel`; the key `vendor/model` is two path segments). A space has the status
+`ACTIVE` (one), `BACKFILLING` (at most one), `INACTIVE` (keeps its vectors); the overview also lists the embedding models
+of the catalog that have no space yet as `AVAILABLE`. The recipe, `EmbeddingSwitch`:
+
+1. **Activate** a callable space (`EMBEDDING_SPACE_UNAVAILABLE` 409 when its key is missing: a substitute would file other
+   vectors under its name; `EMBEDDING_SPACE_UNKNOWN` 404 when it is not an embedding model of the catalog, the stub models
+   only under the stub profile): the space is registered (its partial HNSW index is created), set `BACKFILLING`, and every
+   book that is not ready there gets its stages queued again (`JobEngine.enqueue`: `EMBED` is outdated). Activating the
+   active space ends a switch under way; activating another space while one fills replaces it (the first keeps its vectors).
+2. **Backfill**: `EMBED` embeds a book into the active and the filling space, in the book's own indexing mode (online or a
+   vendor batch), so a book uploaded meanwhile is complete in both. Retrieval, the readiness cards show, query embedding
+   and all new questions stay on the active space (`EmbeddingSpaces.active()`); the filling space is searched by nobody.
+3. **Concepts**: when every book with chunks is ready in the filling space, each `SpaceBackfill` part embeds what it lacks
+   there, 64 at a time (`ConceptBackfill`: the vector of "name - description" of every concept, the vectors concept linking
+   compares). A failure is recorded as `backfill_problem` and retried (see below); tag vectors are made on use as before.
+4. **Swap**: when all parts are complete, one transaction makes the filling space `ACTIVE` and the old one `INACTIVE` and
+   tells the catalog the readiness in the new active space (`book_question_readiness`, cards, `questions` of a book).
+   Nothing is deleted: the old space keeps vectors and index, so switching back needs only what was added since, and a space
+   that holds every vector swaps at once.
+
+The switch advances after every `EMBED` job (`JobEngine.onEmbedJob`), when a worker is idle (every 30 s it also queues the
+books that still lack vectors, `onIdle`) and at startup. It is only ever started by the owner's `activate`; a deploy, a
+restart or an upload never starts one and a restart with nothing changed makes no embedding request. A book whose `EMBED` fails
+holds the switch (`booksFailed`; retry the book); a book not yet chunked when the swap happens is embedded in the new
+active space only (the old one gets it at a switch back). A concept created while the switch runs has its vector in the active
+space only; the linking stage tops up the space it then finds missing.
+
+`GET /api/embedding-spaces` shows per space the status, whether it `callable`, `booksReady` / `booksTotal` and, for the filling
+space, `backfill`: books ready and failed, chunk vectors embedded of all chunks, `tokensToEmbed` (estimated tokens of the chunks
+still lacking a vector), `tokensSpent` (input tokens of the embedding calls to that model since the switch began), the progress
+of each part (`concepts`) and `problem`; `costNote` says what a switch costs. The per-book view is
+`GET /api/books/{id}/indexing` (each space with its counts and readiness).
 
 ## Calls and vendors
 
@@ -120,7 +161,7 @@ OpenAI `text-embedding-3-small` (1,536 dimensions) is the alternative and the su
 
 ## Deploy
 
-Existing books get `CHUNK` and `EMBED` jobs at the next start (`ensureJobs`); nothing re-runs afterwards: both stages are
+Existing books get `CHUNK` and `EMBED` jobs at the next start (`ensureJobs`); nothing re-runs afterwards, and a deploy never switches the space: both stages are
 `DONE`, `outdated` is false while the settings and the active space are unchanged. A restart with nothing changed makes
 no embedding request (`SyncIndexingIT.enqueueingAFullyIndexedBookAgainQueuesNothing`).
 

@@ -47,8 +47,12 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
             throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_NOT_IN_CATALOG",
                     "No embedding model is configured");
         }
-        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, defaultModel.vendor(), defaultModel.model(),
-                ModelOverride.NONE);
+        return resolve(defaultModel.vendor(), defaultModel.model());
+    }
+
+    @Override
+    public ModelInfo resolve(String vendor, String model) {
+        ResolvedModel resolved = resolver.resolve(ModelRole.EMBEDDINGS, vendor, model, ModelOverride.NONE);
         Integer dimensions = dimensions(resolved);
         if (dimensions == null) {
             throw new ModelException(HttpStatus.INTERNAL_SERVER_ERROR, "MODEL_NOT_IN_CATALOG",

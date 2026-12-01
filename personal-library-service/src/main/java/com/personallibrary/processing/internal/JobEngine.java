@@ -274,6 +274,34 @@ public class JobEngine {
         stopping = false;
     }
 
+    private final java.util.List<Runnable> embedListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final java.util.List<Runnable> idleListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Runs {@code listener} after every {@code EMBED} job this engine ran (finished, failed or waiting). */
+    void onEmbedJob(Runnable listener) {
+        embedListeners.add(listener);
+    }
+
+    /** Runs {@code listener} whenever a worker finds no job due (about once per poll interval per worker). */
+    void onIdle(Runnable listener) {
+        idleListeners.add(listener);
+    }
+
+    /** Called by a worker that found nothing to do. */
+    void idle() {
+        notifyAll(idleListeners);
+    }
+
+    private static void notifyAll(java.util.List<Runnable> listeners) {
+        for (Runnable listener : listeners) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                log.warn("A listener of the job engine failed: {}", e.toString());
+            }
+        }
+    }
+
     /** Claims and runs one job as the default owner. Returns false when no job was due. */
     public boolean runOne() {
         return runOne(defaultOwner);
@@ -302,6 +330,9 @@ public class JobEngine {
         refresh(job.bookId());
         execute(job);
         refresh(job.bookId());
+        if (StageKey.EMBED.equals(job.stage())) {
+            notifyAll(embedListeners);
+        }
         return true;
     }
 

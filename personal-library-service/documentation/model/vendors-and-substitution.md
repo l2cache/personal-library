@@ -67,7 +67,7 @@ vendor (`accept-at-by-vendor`, [decision-files.md](decision-files.md)).
 `ModelResolver` decides in this order; the first that applies wins:
 
 1. an explicit `ModelOverride` on the call;
-2. the role switch in configuration (a role pinned to a vendor and model);
+2. the role switch: the owner's runtime switch (below) if set, else the one in configuration (a role pinned to a vendor and model);
 3. the vendor and model in the prompt frontmatter;
 4. substitution, only when the requested vendor has **no key**: `personal-library.models.substitutions.<vendor>` names
    the replacement vendor and model.
@@ -84,6 +84,27 @@ Rules:
 
 `ResolvedModel` carries requested and effective vendor and model, the decision source and a substitution reason; the
 call log stores both pairs ([llm-call-log.md](llm-call-log.md)).
+
+## Runtime role switch
+
+The owner can switch the `generation` and `classification` roles from Settings, "Models", without a restart:
+`PUT /api/models/roles/{role}` with `{vendor, model?}` (the vendor's first catalog model of the role when `model` is
+left out) and `DELETE /api/models/roles/{role}` to clear it; both answer the models overview. It is stored in
+`user_settings` (`generation_vendor/_model`, `classification_vendor/_model`; null = not switched, check constraint:
+vendor and model are both set or both null) and read on every resolution through `RoleSwitches`
+(implemented by `UserSettingsService`; `ModelResolver` takes it as an optional dependency, so `model` does not depend on
+`system`). The runtime switch replaces a configured switch of the same role; clearing it returns to the configuration (or,
+without one, to the vendor each file requests). `ROLE_SWITCH_INVALID` (400): unknown vendor, a vendor that does not
+serve the role, a model that is not a catalog model of the role, a role other than generation and classification.
+Embeddings are not switched this way: they follow the embedding space ([../processing/embedding-spaces.md](../processing/embedding-spaces.md)).
+
+`GET /api/models` has `roleEffects`, one entry per switchable role, resolved for the shipped reference file of the role
+(`system/ping`, `system/ping-decision`): `file*` is what the file itself asks for, `switch*` the switch in force and
+its source (`runtime` or `configuration`), `requested*` what is requested after the switch, `vendor`/`model` who
+answers and `substituted` / `substitutionReason` (a key is missing). `roleSwitches` lists the switches in force with
+their `source`. After a classification switch the thresholds of decisions follow the answering vendor
+(`accept-at-by-vendor`) with no further step, because acceptance reads the vendor of the answer. The call log of a call made
+under a switch records the requested pair (switch) and the answering pair, source `role-switch`.
 
 ## Capabilities and parameters
 

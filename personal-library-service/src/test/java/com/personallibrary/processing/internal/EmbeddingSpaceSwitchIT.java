@@ -1,0 +1,200 @@
+package com.personallibrary.processing.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import com.personallibrary.processing.EmbeddingSpaces;
+import com.personallibrary.retrieval.PassageScope;
+import com.personallibrary.retrieval.PassageSearch;
+import com.personallibrary.retrieval.SearchOptions;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+/**
+ * Switching the embedding space: stub space A (1,024 dimensions) to stub space B (1,536): retrieval stays on A until
+ * every book and every concept is embedded in B, then B answers; both indexes exist and A keeps its vectors.
+ */
+class EmbeddingSpaceSwitchIT extends AbstractSectionIT {
+
+    private static final String A = "stub/stub";
+    private static final String B = "stub/stub-wide";
+
+    @Autowired
+    PassageSearch search;
+    @Autowired
+    EmbeddingSpaces spaces;
+
+    @AfterEach
+    void backToA() {
+        jdbc.update("UPDATE embedding_space SET status = 'INACTIVE' WHERE status <> 'INACTIVE'");
+        jdbc.update("UPDATE embedding_space SET status = 'ACTIVE' WHERE key = ?", A);
+    }
+
+    private UUID book(String marker) throws Exception {
+        List<List<TocBooks.Line>> pages = new ArrayList<>();
+        List<TocBooks.Bookmark> outline = new ArrayList<>();
+        for (int p = 1; p <= 12; p++) {
+            pages.add(TocBooks.prose(p));
+            if (p % 4 == 1) {
+                outline.add(new TocBooks.Bookmark("Part " + p, 1, p));
+            }
+        }
+        return upload(TocBooks.build(marker, pages, outline, List.of()));
+    }
+
+    private void concept(String name) {
+        jdbc.update("INSERT INTO concept (id, name, normalized_name, description) VALUES (?, ?, ?, 'about it')",
+                UUID.randomUUID(), name, name.toLowerCase());
+        int a = jdbc.queryForObject("SELECT id FROM embedding_space WHERE key = ?", Integer.class, A);
+        jdbc.update("""
+                INSERT INTO concept_embedding (concept_id, space_id, text_hash, embedding)
+                SELECT id, ?, 'h', array_fill(0.5::real, ARRAY[1024])::vector FROM concept WHERE normalized_name = ?""",
+                a, name.toLowerCase());
+    }
+
+    private String lastQueryModel() {
+        return jdbc.queryForObject("SELECT model_requested FROM llm_call WHERE role = 'embeddings' ORDER BY started_at DESC "
+                + "LIMIT 1", String.class);
+    }
+
+    private int embedCalls() {
+        return jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE purpose = 'EMBED_CHUNKS'", Integer.class);
+    }
+
+    @Test
+    void retrievalUsesTheOldSpaceUntilTheBackfillIsCompleteThenTheNewOne() throws Exception {
+        UUID one = book("switch-one-" + System.nanoTime());
+        UUID two = book("switch-two-" + System.nanoTime());
+        engine.runUntilIdle();
+        concept("Alpha concept");
+        concept("Beta concept");
+        assertThat(spaces.active().key()).isEqualTo(A);
+
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKey").value(A)).andExpect(jsonPath("$.backfillingKey").value(B))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].status").value("BACKFILLING"))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].backfill.booksReady").value(0))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].backfill.booksTotal").value(2))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].backfill.parts[0].name").value("concepts"))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].backfill.parts[0].done").value(0))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].backfill.parts[0].total")
+                        .value(jdbc.queryForObject("SELECT count(*) FROM concept", Integer.class)));
+        assertThat(((Number) jdbc.queryForObject("""
+                SELECT (SELECT sum(token_count) FROM chunk) """, Number.class)).longValue()).isPositive();
+
+        // while B fills: questions are still answered from A, and the card still says ready in A
+        assertThat(spaces.active().key()).isEqualTo(A);
+        search.vector(PassageScope.library(), "service boundaries", SearchOptions.of(3));
+        assertThat(lastQueryModel()).isEqualTo("stub");
+        assertThat(jdbc.queryForObject("SELECT questions_space FROM book_card WHERE book_id = ?", String.class, one))
+                .isEqualTo(A);
+
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(B);
+        assertThat(spaces.backfilling()).isEmpty();
+        search.vector(PassageScope.library(), "service boundaries", SearchOptions.of(3));
+        assertThat(lastQueryModel()).isEqualTo("stub-wide");
+        for (UUID book : List.of(one, two)) {
+            assertThat(jdbc.queryForObject("SELECT questions_space FROM book_card WHERE book_id = ?", String.class,
+                    book)).isEqualTo(B);
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM book_embedding_state b JOIN embedding_space s ON s.id = b.space_id
+                    WHERE b.book_id = ? AND b.ready_at IS NOT NULL""", Integer.class, book)).isEqualTo(2);
+        }
+        // both indexes exist; A keeps every vector
+        for (String key : List.of(A, B)) {
+            int id = jdbc.queryForObject("SELECT id FROM embedding_space WHERE key = ?", Integer.class, key);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_indexes WHERE indexname = ?", Integer.class,
+                    "chunk_embedding_hnsw_" + id)).isEqualTo(1);
+        }
+        int chunks = jdbc.queryForObject("SELECT count(*) FROM chunk", Integer.class);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM chunk_embedding e JOIN embedding_space s ON s.id = e.space_id
+                WHERE s.key = ?""", Integer.class, A)).isEqualTo(chunks);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM concept_embedding e JOIN embedding_space s ON s.id = e.space_id
+                WHERE s.key = ?""", Integer.class, B)).isEqualTo(jdbc.queryForObject("SELECT count(*) FROM concept", Integer.class));
+        mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKey").value(B))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].status").value("INACTIVE"))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].booksReady").value(2));
+    }
+
+    @Test
+    void switchingBackToASpaceThatHoldsEverythingCostsNoRequest() throws Exception {
+        book("back-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+        engine.runUntilIdle();
+        assertThat(spaces.active().key()).isEqualTo(B);
+        int calls = embedCalls();
+
+        mvc.perform(post("/api/embedding-spaces/stub/stub/activate")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKey").value(A)).andExpect(jsonPath("$.backfillingKey").doesNotExist());
+
+        assertThat(embedCalls()).isEqualTo(calls);
+        assertThat(spaces.active().key()).isEqualTo(A);
+    }
+
+    @Test
+    void aBookUploadedWhileTheSwitchRunsIsEmbeddedInBothSpaces() throws Exception {
+        book("before-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+        UUID late = book("late-" + System.nanoTime());
+
+        // the new book is processed first: it is embedded in both spaces, and the switch is not complete yet
+        engine.runUntilIdle(bookId(late));
+        assertThat(spaces.active().key()).isEqualTo(A);
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(B);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM book_embedding_state WHERE book_id = ? AND ready_at IS NOT NULL""",
+                Integer.class, late)).isEqualTo(2);
+    }
+
+    @Test
+    void aSwitchCanBeEndedAndKeepsWhatItHolds() throws Exception {
+        book("cancel-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+
+        mvc.perform(post("/api/embedding-spaces/backfill/cancel")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKey").value(A)).andExpect(jsonPath("$.backfillingKey").doesNotExist())
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].status").value("INACTIVE"));
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(A);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM chunk_embedding e JOIN embedding_space s ON s.id = e.space_id WHERE s.key = ?""",
+                Integer.class, B)).isZero();
+    }
+
+    @Test
+    void nothingStartsASwitchWithoutTheOwnerAndUnknownOrUncallableSpacesAreRefused() throws Exception {
+        book("none-" + System.nanoTime());
+        engine.runUntilIdle();
+        assertThat(spaces.backfilling()).isEmpty();
+
+        mvc.perform(post("/api/embedding-spaces/nobody/none/activate")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("EMBEDDING_SPACE_UNKNOWN"));
+        // the stub profile answers every real vendor with the stub: those spaces cannot be called as themselves
+        mvc.perform(post("/api/embedding-spaces/voyage/voyage-4/activate")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMBEDDING_SPACE_UNAVAILABLE"));
+        mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.spaces[?(@.key=='voyage/voyage-4')].callable").value(false))
+                .andExpect(jsonPath("$.spaces[?(@.key=='voyage/voyage-4')].status").value("AVAILABLE"));
+        assertThat(spaces.backfilling()).isEmpty();
+    }
+}

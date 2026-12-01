@@ -28,6 +28,16 @@ substitutes or fails per call, see the service documentation on vendors); it nev
 stub vendor and ignores the keys; the e2e stack always uses it. The Settings page shows the profile and which vendors
 are available per role.
 
+## Embedding space and role switches
+
+`personal-library.models.embeddings` (default `voyage` / `voyage-4`, so `PL_VOYAGE_API_KEY` decides between Voyage and the
+OpenAI substitute) names the space of a new installation only. Once a space is active the owner's switch in Settings
+("Embedding spaces") decides, it is stored in the database and survives `recreate.ps1`; changing the configuration does
+not switch an installation that already has an active space whose vendor key is present. When the active space's key is
+removed, the configured model (after substitution) becomes active at once and the books are embedded there. A deploy
+never starts a switch or re-embeds. `personal-library.models.roles.<role>` is the configured default of a role switch;
+the owner's switch in Settings overrides it. The e2e stack has a second stub space (`stub/stub-wide`, 1,536 dimensions).
+
 ## Prompts mount
 
 `personal-library-service/src/main/resources/prompts` on the host is mounted read-only at `/app/prompts` and

@@ -74,6 +74,14 @@ public interface EmbeddingGateway {
      */
     ModelInfo defaultModel();
 
+    /**
+     * What a call for this vendor and model would use after substitution, and its vector size; the requested pair is
+     * kept in {@code requestedVendor}/{@code requestedModel}. Unlike {@link #defaultModel()} the pair is the caller's.
+     *
+     * @throws ModelException the vendor errors of the resolver, {@code MODEL_NOT_IN_CATALOG} without a vector size
+     */
+    ModelInfo resolve(String vendor, String model);
+
     /** The request limits of the vendor's embedding model. */
     Limits limits(String vendor, String model);
 

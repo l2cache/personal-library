@@ -5,8 +5,8 @@ import java.util.Optional;
 import org.springframework.http.HttpStatus;
 
 /**
- * Decides which vendor and model answer a call. Order: per-request override, role switch
- * ({@code personal-library.models.roles.<role>}), the prompt file's own request. Only then, if the requested vendor
+ * Decides which vendor and model answer a call. Order: per-request override, role switch (the owner's runtime switch,
+ * else {@code personal-library.models.roles.<role>}), the prompt file's own request. Only then, if the requested vendor
  * has no credentials, the configured substitution applies (or the call fails in strict mode). A vendor whose key is
  * present but rejected is never substituted: the call fails when it is made.
  */
@@ -25,13 +25,42 @@ public class ModelResolver {
     private final VendorAvailability vendors;
     private final ModelCatalog catalog;
     private final boolean stubProfile;
+    private final RoleSwitches runtimeSwitches;
 
     public ModelResolver(ModelProperties properties, VendorAvailability vendors, ModelCatalog catalog,
             boolean stubProfile) {
+        this(properties, vendors, catalog, stubProfile, RoleSwitches.NONE);
+    }
+
+    public ModelResolver(ModelProperties properties, VendorAvailability vendors, ModelCatalog catalog,
+            boolean stubProfile, RoleSwitches runtimeSwitches) {
         this.properties = properties;
         this.vendors = vendors;
         this.catalog = catalog;
         this.stubProfile = stubProfile;
+        this.runtimeSwitches = runtimeSwitches;
+    }
+
+    /**
+     * The switch that applies to a role now: the owner's runtime switch, else the configured one
+     * ({@code personal-library.models.roles.<role>}), else empty (the prompt or decision file's own request).
+     */
+    public Optional<RoleSwitch> roleSwitch(ModelRole role) {
+        Optional<ModelProperties.Choice> runtime = runtimeSwitches.runtime(role);
+        if (runtime.isPresent()) {
+            return Optional.of(new RoleSwitch(runtime.get().vendor(), runtime.get().model(), RoleSwitch.RUNTIME));
+        }
+        ModelProperties.Choice configured = properties.roles().get(role.key());
+        if (configured != null && configured.vendor() != null) {
+            return Optional.of(new RoleSwitch(configured.vendor(), configured.model(), RoleSwitch.CONFIGURATION));
+        }
+        return Optional.empty();
+    }
+
+    /** A role switch and where it comes from ({@link #RUNTIME}: the owner set it in Settings). */
+    public record RoleSwitch(String vendor, String model, String source) {
+        public static final String RUNTIME = "runtime";
+        public static final String CONFIGURATION = "configuration";
     }
 
     /**
@@ -44,10 +73,10 @@ public class ModelResolver {
         String model = requestedModel;
         String source = "prompt";
 
-        ModelProperties.Choice roleSwitch = properties.roles().get(role.key());
-        if (roleSwitch != null && roleSwitch.vendor() != null) {
-            vendor = roleSwitch.vendor();
-            model = roleSwitch.model();
+        Optional<RoleSwitch> roleSwitch = roleSwitch(role);
+        if (roleSwitch.isPresent()) {
+            vendor = roleSwitch.get().vendor();
+            model = roleSwitch.get().model();
             source = "role-switch";
         }
         ModelOverride ov = override == null ? ModelOverride.NONE : override;

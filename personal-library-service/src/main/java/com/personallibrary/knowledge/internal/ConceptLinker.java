@@ -142,7 +142,7 @@ class ConceptLinker {
     private void decide(StageContext context, EmbeddingSpace space, BookId bookId, String bookTitle, String authors,
             List<Pending> group, Result result) {
         EmbeddingGateway.Result vectors = StageVendor.call("linking the concepts of the book",
-                () -> embeddings.embed(EmbeddingGateway.Call.of(group.stream()
+                () -> embeddings.embed(new EmbeddingGateway.Call(space.vendor(), space.model(), group.stream()
                         .map(p -> Concepts.vectorText(p.draft().name(), p.draft().description())).toList(),
                         EmbeddingGateway.Purpose.DOCUMENT,
                         CallContext.of("LINK_CONCEPT_VECTORS").forBook(bookId.value()))));
@@ -308,7 +308,8 @@ class ConceptLinker {
             List<Missing> part = missing.subList(from, Math.min(missing.size(), from + VECTOR_BATCH));
             List<String> texts = part.stream().map(m -> Concepts.vectorText(m.name(), m.description())).toList();
             EmbeddingGateway.Result vectors = StageVendor.call("linking the concepts of the book",
-                    () -> embeddings.embed(EmbeddingGateway.Call.of(texts, EmbeddingGateway.Purpose.DOCUMENT,
+                    () -> embeddings.embed(new EmbeddingGateway.Call(space.vendor(), space.model(), texts,
+                            EmbeddingGateway.Purpose.DOCUMENT,
                             CallContext.of("LINK_CONCEPT_VECTORS").forBook(bookId.value()))));
             result.embedCalls++;
             if (vectors.dimensions() != space.dimensions() || vectors.vectors().size() != part.size()) {

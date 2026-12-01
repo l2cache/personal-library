@@ -85,8 +85,18 @@ class EmbedStage implements Stage {
 
     @Override
     public boolean outdated(BookId bookId) {
-        EmbeddingSpace space = spaces.active();
-        return missing(jdbc, bookId, space) > 0;
+        return targets().stream().anyMatch(space -> missing(jdbc, bookId, space) > 0);
+    }
+
+    /**
+     * The spaces a book is embedded in: the active one first (the book can be asked about as soon as it is there) and,
+     * while the owner switches, the one being filled.
+     */
+    private List<EmbeddingSpace> targets() {
+        List<EmbeddingSpace> targets = new ArrayList<>();
+        targets.add(spaces.active());
+        spaces.backfilling().ifPresent(targets::add);
+        return targets;
     }
 
     /** Step 1: the chunks without a vector in the space, grouped into requests. */
@@ -110,17 +120,19 @@ class EmbedStage implements Stage {
     @Override
     public List<BatchGateway.Work> toBatchRequests(StageContext context) {
         BookId bookId = context.bookId();
-        EmbeddingSpace space = spaces.active();
         List<BatchGateway.Work> work = new ArrayList<>();
-        for (List<EmbeddingPlanner.ChunkRef> batch : plan(bookId, space)) {
-            List<VectorProvider.Item> items = load(batch);
-            if (items.isEmpty()) {
-                continue;
+        for (EmbeddingSpace space : targets()) {
+            for (List<EmbeddingPlanner.ChunkRef> batch : plan(bookId, space)) {
+                List<VectorProvider.Item> items = load(batch);
+                if (items.isEmpty()) {
+                    continue;
+                }
+                // the key names the space too: the same chunk is asked for in two spaces during a switch
+                work.add(new BatchGateway.EmbeddingWork("embed:" + space.id() + ":" + items.get(0).chunkId(),
+                        space.vendor(), space.model(), items.stream().map(i -> i.text().strip()).toList(),
+                        items.stream().map(i -> "chunk:" + i.chunkId()).toList(),
+                        CallContext.of(SyncVectorProvider.PURPOSE).forBook(bookId.value())));
             }
-            work.add(new BatchGateway.EmbeddingWork("embed:" + items.get(0).chunkId(), space.vendor(), space.model(),
-                    items.stream().map(i -> i.text().strip()).toList(),
-                    items.stream().map(i -> "chunk:" + i.chunkId()).toList(),
-                    CallContext.of(SyncVectorProvider.PURPOSE).forBook(bookId.value())));
         }
         return work;
     }
@@ -149,21 +161,23 @@ class EmbedStage implements Stage {
     @Override
     public StageOutcome runOnline(StageContext context) {
         BookId bookId = context.bookId();
-        EmbeddingSpace space = spaces.active();
-        List<List<EmbeddingPlanner.ChunkRef>> batches = plan(bookId, space);
+        List<EmbeddingSpace> targets = targets();
+        EmbeddingSpace active = targets.get(0);
 
         int requests = 0;
         long tokens = 0;
         int embedded = 0;
-        for (List<EmbeddingPlanner.ChunkRef> batch : batches) {
-            context.checkActive();
-            List<VectorProvider.Item> items = load(batch);
-            VectorProvider.Vectors vectors = obtain(context, space, items);
-            context.checkActive();
-            int stored = context.fenced(t -> store(t, bookId, space, items, vectors.vectors()));
-            requests++;
-            tokens += vectors.tokens();
-            embedded += stored;
+        for (EmbeddingSpace space : targets) {
+            for (List<EmbeddingPlanner.ChunkRef> batch : plan(bookId, space)) {
+                context.checkActive();
+                List<VectorProvider.Item> items = load(batch);
+                VectorProvider.Vectors vectors = obtain(context, space, items);
+                context.checkActive();
+                int stored = context.fenced(t -> store(t, bookId, space, items, vectors.vectors()));
+                requests++;
+                tokens += vectors.tokens();
+                embedded += stored;
+            }
         }
         int total = jdbc.queryForObject("SELECT count(*)::int FROM chunk WHERE book_id = ?", Integer.class,
                 bookId.value());
@@ -171,13 +185,16 @@ class EmbedStage implements Stage {
         long finalTokens = tokens;
         int finalEmbedded = embedded;
         return context.complete(t -> {
-            states.refresh(t, bookId, space);
-            long lacking = missing(t, bookId, space);
-            if (lacking > 0) {
-                throw new IllegalStateException(lacking + " of " + total + " chunks still have no vector in "
-                        + space.key());
+            states.refresh(t, bookId, active);
+            for (EmbeddingSpace space : targets) {
+                long lacking = missing(t, bookId, space);
+                if (lacking > 0) {
+                    throw new IllegalStateException(lacking + " of " + total + " chunks still have no vector in "
+                            + space.key());
+                }
             }
-            String where = space.key() + " (" + space.dimensions() + " dimensions)";
+            String where = targets.stream().map(sp -> sp.key() + " (" + sp.dimensions() + " dimensions)")
+                    .collect(java.util.stream.Collectors.joining(" and "));
             if (total == 0) {
                 return StageOutcome.done("No chunks to embed");
             }
@@ -195,9 +212,9 @@ class EmbedStage implements Stage {
                 return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks are already embedded in %s; "
                         + "no embedding request", total, where));
             }
-            return StageOutcome.done(String.format(Locale.ROOT, "%,d of %,d chunks embedded in %s: %d request%s, "
-                    + "%,d tokens", finalEmbedded, total, where, finalRequests, finalRequests == 1 ? "" : "s",
-                    finalTokens));
+            return StageOutcome.done(String.format(Locale.ROOT, "%,d chunk vectors embedded in %s: %d request%s, "
+                    + "%,d tokens (%,d chunks)", finalEmbedded, where, finalRequests, finalRequests == 1 ? "" : "s",
+                    finalTokens, total));
         });
     }
 

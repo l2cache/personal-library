@@ -201,7 +201,7 @@ class TagRelevance {
         for (int from = 0; from < missing.size(); from += ClassifyRules.TAG_VECTOR_BATCH) {
             List<VocabularyTag> part = missing.subList(from,
                     Math.min(missing.size(), from + ClassifyRules.TAG_VECTOR_BATCH));
-            EmbeddingGateway.Result result = embeddings.embed(EmbeddingGateway.Call.of(
+            EmbeddingGateway.Result result = embeddings.embed(new EmbeddingGateway.Call(space.vendor(), space.model(),
                     part.stream().map(t -> texts.get(t.id())).toList(), EmbeddingGateway.Purpose.DOCUMENT,
                     CallContext.of("CLASSIFY_TAG_VECTORS")));
             if (result.dimensions() != space.dimensions() || result.vectors().size() != part.size()) {

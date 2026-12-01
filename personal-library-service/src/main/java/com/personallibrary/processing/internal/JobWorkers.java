@@ -45,6 +45,7 @@ class JobWorkers implements SmartLifecycle {
         while (running) {
             try {
                 if (!engine.runOne(owner)) {
+                    engine.idle();
                     Thread.sleep(properties.pollInterval());
                 }
             } catch (InterruptedException e) {

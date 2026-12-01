@@ -37,7 +37,9 @@ class ModelConfiguration {
 
     @Bean
     ModelResolver modelResolver(ModelProperties properties, VendorRegistry vendors, ModelCatalog catalog,
-            @Value("${personal-library.model-profile:default}") String profile) {
-        return new ModelResolver(properties, vendors, catalog, "stub".equals(profile));
+            @Value("${personal-library.model-profile:default}") String profile,
+            org.springframework.beans.factory.ObjectProvider<com.personallibrary.model.RoleSwitches> switches) {
+        return new ModelResolver(properties, vendors, catalog, "stub".equals(profile),
+                switches.getIfAvailable(() -> com.personallibrary.model.RoleSwitches.NONE));
     }
 }

@@ -147,6 +147,7 @@ personal-library:
       - { vendor: voyage, model: voyage-4, roles: [embeddings], dimensions: 1024 }
       - { vendor: openai, model: text-embedding-3-small, roles: [embeddings], dimensions: 1536 }
       - { vendor: openai, model: text-embedding-3-large, roles: [embeddings], dimensions: 3072 }
+      - { vendor: stub, model: stub-wide, roles: [embeddings], dimensions: 1536 }   # a second stub space, to switch to
       - { vendor: stub, model: stub, roles: [generation, classification, embeddings],
           supports-effort: true, effort-levels: [low, medium, high, xhigh, max], supports-temperature: true, structured-output: true,
           tools: true, dimensions: 1024, vision: true }
