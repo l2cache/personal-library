@@ -38,6 +38,15 @@ async function tagBook(page: Page, bookId: string, name: string): Promise<string
   return body.tags.find((t) => t.name === name)!.id
 }
 
+/** Opens a collection from the list of the collections page (reached through the "Collections" item of the menu). */
+async function openCollection(page: Page, name: string) {
+  const list = page.getByTestId('collections-list')
+  if (!(await list.isVisible())) await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Collections' }).click()
+  await list.getByLabel('Filter collections').fill(name)
+  await list.getByRole('link', { name }).click()
+  await expect(page.getByTestId('collection-title')).toHaveText(name)
+}
+
 test('the same book goes into several collections from its cover and its page', async ({ page }) => {
   const title = unique('Collected Book')
   const names = [unique('Java'), unique('Architecture'), unique('DDD'), unique('Reading')]
@@ -68,15 +77,15 @@ test('the same book goes into several collections from its cover and its page', 
     await expect(page.getByTestId('book-collections').getByRole('link', { name, exact: true })).toBeVisible()
   }
 
-  // Every collection lists the book; the sidebar links them.
+  // Every collection lists the book; the collections page lists them.
   for (const name of names) {
-    await page.getByTestId('collections-sidebar').getByRole('link', { name }).click()
+    await openCollection(page, name)
     await expect(page.getByTestId('collection-title')).toHaveText(name)
     await expect(cardOf(page, title)).toHaveCount(1)
   }
 
   // Taking it out of one leaves the other three.
-  await page.getByTestId('collections-sidebar').getByRole('link', { name: names[0]! }).click()
+  await openCollection(page, names[0]!)
   await page.getByRole('button', { name: `Remove ${title} from ${names[0]!}` }).click()
   await expect(page.getByRole('heading', { name: 'No books in this collection' })).toBeVisible()
   await page.goto(`/books/${bookId}`)
@@ -109,7 +118,7 @@ test('a smart collection saved from a search follows the books that match it', a
   // A new matching book appears without touching the collection.
   const secondId = await addBook(page, second, unique('Writer'))
   await tagBook(page, secondId, tag)
-  await page.getByTestId('collections-sidebar').getByRole('link', { name }).click()
+  await openCollection(page, name)
   await expect(cardOf(page, second)).toHaveCount(1)
   await expect(cardOf(page, first)).toHaveCount(1)
   await expect(page.getByTestId('collection-count')).toHaveText('2 books')
@@ -130,7 +139,7 @@ test('a smart collection saved from a search follows the books that match it', a
   await expect(page.getByTestId('collection-dangling')).toContainText('needs attention')
   await expect(page.getByTestId('collection-count')).toHaveText('0 books')
   await expect(page.getByTestId('book-card')).toHaveCount(0)
-  await expect(page.getByTestId('collections-sidebar').getByRole('link', { name })).toContainText('0')
+  await expect(page.getByTestId('collections-list').getByRole('link', { name })).toContainText('0')
 
   // The only criterion cannot simply be removed: the page says so and offers other ways out.
   await page.getByRole('button', { name: 'Remove this criterion' }).click()
@@ -147,4 +156,39 @@ test('a smart collection saved from a search follows the books that match it', a
   await expect(page.getByTestId('collection-dangling')).toHaveCount(0)
   await expect(page.getByTestId('collection-count')).toHaveText('1 book')
   await expect(cardOf(page, second)).toHaveCount(1)
+})
+
+test('a long list of collections scrolls on its own and its last collection opens', async ({ page }) => {
+  const prefix = unique('Long')
+  const names = Array.from({ length: 35 }, (_, i) => `${prefix}-${String(i).padStart(2, '0')}`)
+  for (const name of names) {
+    const response = await page.request.post('/api/collections', { data: { name, kind: 'MANUAL' } })
+    expect(response.ok()).toBe(true)
+  }
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Collections' }).click()
+  await expect(page.getByTestId('collections-list')).toBeVisible()
+  // the navbar itself lists no collection
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByText(prefix)).toHaveCount(0)
+
+  // the list scrolls inside its own viewport; the page does not grow with it
+  const viewport = page.getByTestId('collections-scroll').locator('[data-scrollarea-viewport], .mantine-ScrollArea-viewport').first()
+  const metrics = await viewport.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }))
+  expect(metrics.scroll).toBeGreaterThan(metrics.client)
+  const documentFits = await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)
+  expect(documentFits).toBe(true)
+
+  // the last collection is reachable by scrolling and opens; it is then highlighted
+  const last = names[names.length - 1]!
+  const link = page.getByTestId('collections-list').getByRole('link', { name: last })
+  await link.scrollIntoViewIfNeeded()
+  await expect(link).toBeInViewport()
+  await link.click()
+  await expect(page.getByTestId('collection-title')).toHaveText(last)
+  await expect(link).toHaveAttribute('aria-current', 'page')
+
+  // a deep link scrolls the selected collection into view
+  await page.reload()
+  await expect(page.getByTestId('collection-title')).toHaveText(last)
+  await expect(page.getByTestId('collections-list').getByRole('link', { name: last })).toBeInViewport()
 })

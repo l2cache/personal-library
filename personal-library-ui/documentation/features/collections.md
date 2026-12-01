@@ -4,20 +4,29 @@ Manual collections (a book in many) and smart collections (a saved search). Code
 
 ## Code locations
 
-- `CollectionsSidebar.tsx` - the sidebar section rendered by `app/Shell.tsx`: a link per collection with its book
-  count, "Smart" under smart ones, an orange `!` before the count when a smart collection needs attention or is unreadable, and
-  a "New collection" (+) button that creates a manual collection.
+- `CollectionsLayout.tsx` - the layout route of `/collections` and `/collections/:collectionId`: the list column
+  (280 px, sticky, as high as the viewport) beside an `Outlet`; `CollectionsHint` is the index route ("Select a
+  collection to see its books."). Below the `sm` breakpoint only one column shows: the list on `/collections`, the
+  collection with "Back to the collections" on `/collections/:collectionId`.
+- `CollectionList.tsx` - the list (`data-testid="collections-list"`): a "Filter collections" input (contains, case- and
+  accent-insensitive, on the name), "+ New collection" (creates a manual collection and opens it; a refusal is shown
+  under the name field), and a `nav` landmark labelled "Collections" with a link per collection (name, "Smart" under
+  smart ones, the book count, an orange `!` before it when the collection needs attention or is unreadable;
+  `aria-current="page"` on the selected one, scrolled into view when it appears). It scrolls on its own
+  (`data-testid="collections-scroll"`). Empty states: "No collections yet." and "No collection matches the filter.".
 - `AddToCollectionMenu.tsx` - the "Collections" button (`aria-label` `Add <title> to collections`) on every cover
   (`LibraryGrid`) and on the book page: a popover with a checkbox per manual collection and "New collection" +
   "Create and add".
 - `SaveSmartCollection.tsx` - "Save as smart collection" next to the library search (shown only while some criterion is
   set).
-- `CollectionPage.tsx` - `/collections/:collectionId`; `routes.tsx` registers it.
+- `CollectionPage.tsx` - the collection shown in the right column; `routes.tsx` registers the layout with the hint and
+  `:collectionId` as children and contributes the single "Collections" item of the left menu (active on both paths).
+  The menu no longer lists collections.
 - `bookPageSection.tsx` - the book page section "Collections" (links to the collections that hold the book plus the
   menu), registered in `features/book/bookPageSections.ts`.
 - `useCollections.ts` - queries and mutations (keys in `shared/queryKeys.ts`); `shared/collectionRefresh.ts` -
   `refreshSmartCollections`, the refresh rule below; `criteriaBody.ts` - conversion between the editor's `Criteria` and the API body.
-- Tests: `AddToCollectionMenu.test.tsx`, `SaveSmartCollection.test.tsx`, `CollectionPage.test.tsx`; Playwright
+- Tests: `AddToCollectionMenu.test.tsx`, `SaveSmartCollection.test.tsx`, `CollectionPage.test.tsx`, `CollectionsLayout.test.tsx` (list, filter, create, selection, menu item, delete); Playwright
   `e2e/collections.spec.ts`.
 
 ## Behaviour
@@ -42,7 +51,7 @@ Manual collections (a book in many) and smart collections (a saved search). Code
 - A smart collection whose stored criteria cannot be read (state `UNREADABLE`) shows the reason and the stored text
   (`data-testid="collection-raw-criteria"`); it can be renamed, deleted, or given new criteria ("Replace criteria").
 - Changes carry the collection's version (`If-Match`); a stale page gets a refusal shown in the form, not an overwrite.
-- Deleting a collection removes its cached queries before navigating, so its page does not briefly report "Collection
+- Deleting a collection removes its cached queries before navigating back to `/collections`, so its page does not briefly report "Collection
   not found".
 - Refresh rule: a membership change refetches the lists (counts), that collection and the collections of that book;
   a change of the library content that a saved search can see (tags, categories, reading status, favourites, book

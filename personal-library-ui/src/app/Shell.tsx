@@ -1,6 +1,5 @@
 import { Anchor, AppShell, Group, NavLink, Stack, Text, Title } from '@mantine/core'
 import { Link, NavLink as RouterNavLink, Outlet } from 'react-router'
-import { CollectionsSidebar } from '../features/collections/CollectionsSidebar'
 import { SystemFooter } from '../features/system/SystemFooter'
 import { navItems } from './routes'
 
@@ -18,7 +17,6 @@ export function Shell() {
             <NavLink key={item.to} component={RouterNavLink} to={item.to} label={item.label} end={item.end} />
           ))}
         </Stack>
-        <CollectionsSidebar />
       </AppShell.Navbar>
       <AppShell.Main>
         <Outlet />

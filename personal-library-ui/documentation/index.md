@@ -10,7 +10,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/library-grid.md](features/library-grid.md) | Changing the library page: the cover grid, cards, `BookCover`, `ReadinessBadge` |
 | [features/search.md](features/search.md) | Changing the library search bar, the filter drawer or the criteria in the address bar; the author browser |
 | [features/organization.md](features/organization.md) | Changing favourites, reading status, the tag editor, book categories or the category tree editor and browse page |
-| [features/collections.md](features/collections.md) | Changing the sidebar collections, the add-to-collection menu, saving a search as a smart collection or the collection page |
+| [features/collections.md](features/collections.md) | Changing the collections page (list, filter, routes), the add-to-collection menu, saving a search as a smart collection or the collection page |
 | [features/book-page.md](features/book-page.md) | Changing the book page (`/books/:bookId`), the metadata form, or adding a section to the page from another feature |
 | [features/reader.md](features/reader.md) | Changing the reader (`/books/:bookId/read`), pdf.js loading and Range streaming, the page indicator, outline, or the highlight overlay |
 | [features/passage-search.md](features/passage-search.md) | Changing the search page (`/search`), the reusable `ScopePicker`, the scope resolution summary or the passage results |

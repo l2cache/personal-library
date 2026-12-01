@@ -375,7 +375,7 @@ function CollectionHeader({
             <Button
               color="red"
               loading={remove.isPending}
-              onClick={() => remove.mutate(collection.id, { onSuccess: () => void navigate('/') })}
+              onClick={() => remove.mutate(collection.id, { onSuccess: () => void navigate('/collections') })}
             >
               Delete collection
             </Button>
