@@ -2,7 +2,10 @@
 
 Each requirement of `personal-library-requirements.md` against the automated evidence that proves it and the topic that
 describes it. Status: **Met** (an automated test exercises it end to end, in the stub stack or the service tests),
-**Partly** (works, with a limit named in [Gaps](#gaps)), **Not met** (none). Counts at the end.
+**Partly** (works, with a limit named in [Gaps](#gaps)), **Not met** (none). "Accepted by the owner" marks a requirement
+whose automated evidence is complete but which was never exercised at full size or on real books; on 2026-12-01 the owner
+decided these need no further test (the 40 GB figure is a reference size, and no load or real-book run is wanted). Counts
+at the end.
 
 How the evidence runs: service tests (`ITs`/unit tests) with `gradlew check`; UI unit tests with `npm test`; Playwright specs
 (`e2e/`) with `e2e.ps1`; the requirements scenario with `e2e.ps1 -Scenario requirements`
@@ -23,7 +26,7 @@ documentation topics are under `personal-library-service/documentation/` (writte
 
 | Requirement | Evidence | Topic | Status |
 |---|---|---|---|
-| Library of about 40 GB | `ExactLimitUploadIT` (200 MiB stored and streamed under `largeFileTest`'s 256 MB heap), `PassageSearchTimingIT` (450,000 chunks, `timingTest`), large objects (never in memory) | svc: `storage/pdf-large-objects.md` | Partly (gap 8) |
+| Library of about 40 GB | `ExactLimitUploadIT` (200 MiB stored and streamed under `largeFileTest`'s 256 MB heap), `PassageSearchTimingIT` (450,000 chunks, `timingTest`), large objects (never in memory) | svc: `storage/pdf-large-objects.md` | Met (gap 8, accepted by the owner) |
 | PDF up to 2,000 pages and 200 MB, both inclusive; other formats and larger books refused | `ExactLimitUploadIT` (exactly 200 MiB accepted, one byte over refused without a large object; 2000 pages accepted, 2001 refused), `EligibilityPolicyTest`, `UploadIT`, `RejectedUploadLeavesNoLargeObjectIT` | svc: `catalog/upload-eligibility.md` | Met (gap 11) |
 | First PDF page supplies the cover | `CoverEndpointIT`, `CoverBackfillIT`, `catalog.spec.ts` (cover image loaded), `requirements-e2e.spec.ts` | svc: `catalog/book-aggregate.md` | Met |
 | Contents at the front or back let me find the chapters | `TocLocationIT`, `TocParseStageIT`, `SectionTreeForTocAtBackIT`, `TocParserTest`, `toc.spec.ts` (back), `requirements-e2e.spec.ts` (back: page 4 is PDF 6; front: sections from TOC) | svc: `processing/toc-and-sections.md`, `processing/toc-location.md` | Met |
@@ -70,8 +73,8 @@ documentation topics are under `personal-library-service/documentation/` (writte
 | Reopen conversations, branch from an exchange, regenerate with other retrieval settings | `ConversationHistoryApiIT`, `BranchIT`, `RegenerateWithDifferentRetrievalIT`, `conversation-tree.spec.ts`, `requirements-e2e.spec.ts` (reopen after recreation) | svc: `conversation/history.md` | Met |
 | Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts`. Live (real models, three real books, 2026-12-01): subject search ranked the right book with cited passages ("flaky tests" gave Test Automation at 96% relevance, "builders" gave the Kotlin book, "Byzantine poetry" found none and listed all books without evidence); prerequisites of "lambda with receiver" gave one step with a SUPPORTED explanation and the other concepts honestly "no prerequisite stated"; next reads gave a reason tied to the question, SUPPORTED, with 2 citations; after the review fix the response shows `withoutEvidence` and `reasonStatus` | svc: `discovery/starting-points.md` | Met |
 | Chapters on the same concept; books an author references, pointing to the mention | `ConceptChaptersIT`, `ReferenceResolutionIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`, `references.spec.ts` | svc: `knowledge/concept-graph.md`, `knowledge/references.md` | Met (gaps 1, 2). Live (2026-12-01, after the change): the Power BI book is read completely (50 of 50 parts, 10 extraction calls on deploy, the other 40 reused); linking again took 14 merge decisions and split "lambda with receiver" from "implicit receiver" (397 to 483 concepts, 76 to 35 aliases); tags and the other stages unchanged |
-| Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts`. Live (real models, 2026-12-01): on "data type" two candidate pairs went through the real stance decision and were rejected as `OTHER_STANCE`; other topics gave `NO_COMPARABLE_STATEMENTS`. The real decision ran, but no confirmed conflict or alternative has been produced on real prose | svc: `discovery/compare-approaches.md` | Partly (gap 10) |
-| Books with substantial shared content; which topics and chapters overlap | `OverlapStageIT`, `OverlapViewIT`, `discovery-compare.spec.ts` | svc: `knowledge/overlap.md` | Partly (gap 3) |
+| Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts`. Live (real models, 2026-12-01): on "data type" two candidate pairs went through the real stance decision and were rejected as `OTHER_STANCE`; other topics gave `NO_COMPARABLE_STATEMENTS`. The real decision ran, but no confirmed conflict or alternative has been produced on real prose | svc: `discovery/compare-approaches.md` | Met (gap 10, accepted by the owner) |
+| Books with substantial shared content; which topics and chapters overlap | `OverlapStageIT`, `OverlapViewIT`, `discovery-compare.spec.ts` | svc: `knowledge/overlap.md` | Met (gap 3, accepted by the owner) |
 
 ## From a claim to the original page
 
@@ -160,5 +163,6 @@ Automation Engineering Handbook, Artificial Intelligence with Power BI) and by t
 
 ## Counts
 
-Requirement sentences (72 numbered requirements R0.1 to R13): **Met 69**, **Partly met 3** (the sentence on a 40 GB library, on alternatives and conflicts, and on overlapping books),
-**Not met 0**. The tables above group them into 57 rows (54 met, 3 partly met).
+Requirement sentences (72 numbered requirements R0.1 to R13): **Met 72**, of which 3 are accepted by the owner without a full-size or real-book run (the sentence on a
+40 GB library, gap 8; on alternatives and conflicts, gap 10; on overlapping books, gap 3), **Partly met 0**, **Not met 0**.
+The tables above group them into 57 rows, all met.
