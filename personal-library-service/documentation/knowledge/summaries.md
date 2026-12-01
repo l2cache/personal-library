@@ -14,7 +14,7 @@ stage contract is in [../processing/pipeline-and-jobs.md](../processing/pipeline
 - `processing/BookIndex.chunksOfSections` and `chunkGeneration` (the text of the chunks without their overlap).
 - Prompts `prompts/knowledge/summarize-section` (generation, anthropic `claude-haiku-5-5`, effort low) and
   `summarize-book` (anthropic `claude-sonnet-5-5`, effort low); schema `prompts/schemas/summarize.json`
-  (`{summary, supports[]}`).
+  (`{summary, supports[]}`). A summary does not open with a remark about the passages or summaries it was made from: the prompts forbid it (version 2) and `shared/SummaryPreamble.strip` drops such a clause from what the stage stores and from what `SectionSummaries` reads (see [../conversation/intents.md](../conversation/intents.md), SUMMARIZE).
 - Tests: `SummaryPlanTest`, `SummarizeStageIT` (sync and batch mode, reuse, a changed section, failure, a book without
   enough text).
 

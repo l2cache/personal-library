@@ -694,7 +694,9 @@ public class AnswerService {
                 Map<String, Object> variables, GroundingMode mode) {
             generationCallId = first.callId();
             Map<String, FoundPassage> byLabel = composer.byLabel(passages);
-            ParsedAnswer answer = composer.parse(first.text(), byLabel.keySet(), mode, intent == Intent.APPLY);
+            // a summary does not talk about its own inputs: an opening that does is dropped, so the final text may differ from the stream
+            String generated = intent == Intent.SUMMARIZE ? com.personallibrary.shared.SummaryPreamble.strip(first.text()) : first.text();
+            ParsedAnswer answer = composer.parse(generated, byLabel.keySet(), mode, intent == Intent.APPLY);
             List<UnsupportedClaim> unsupported = List.of();
             AnswerReport.Support support = null;
             if (mode == GroundingMode.STRICT_LIBRARY) {

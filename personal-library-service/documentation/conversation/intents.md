@@ -37,6 +37,16 @@ on the text with the passages that were labelled, exactly as for `ANSWER`.
 
 ### SUMMARIZE
 
+A summary never talks about its own inputs. The prompts (`answer/summarize` version 6, `knowledge/summarize-section` and
+`knowledge/summarize-book` version 2) forbid an opening such as "Using only the passages available", and
+`shared/SummaryPreamble.strip` is the check behind them: a leading clause that opens with using, based on, drawing on,
+working from, relying on, according to or from and names the passages, summaries, excerpts, sources, context, material,
+information or evidence (with qualifiers such as "available" or "provided", ended by a comma, colon, semicolon or dash) is
+dropped and the rest starts with a capital letter. It is applied to the final text of a `SUMMARIZE` answer (the `done` event
+carries the stripped text; the streamed deltas may still show the clause), to every summary the stage stores and to every
+stored summary when it is read (`SectionSummaries`), so summaries stored before the check carry no such opening either.
+Tests: `SummaryPreambleTest`, `SummaryIntentIT` (the stub opens with the clause when the question holds `PREAMBLE`).
+
 `SummaryReader` takes the stored summaries of the scope (`SectionSummaries.select`, see
 [../knowledge/summaries.md](../knowledge/summaries.md)), at most 24 supporting chunks (one from each summary in turn, the
 book's own first) and reads them through `PassageRetriever.readChunks`, which returns only chunks inside the resolved scope:

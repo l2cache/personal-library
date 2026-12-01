@@ -62,10 +62,22 @@ class AnswerStubs {
         return responder("answer/explain", true);
     }
 
-    /** "Summary of <target>: according to ..." for the first two passages. */
+    /** "In summary, according to ..." for the first two passages; {@code PREAMBLE} in the question opens with "Using only the passages available,". */
     @Bean
     StubResponder summarizeStubResponder() {
-        return responder(Intent.SUMMARIZE.promptId(), v -> "In summary, according to ");
+        return new StubResponder() {
+            @Override
+            public String promptId() {
+                return Intent.SUMMARIZE.promptId();
+            }
+
+            @Override
+            public String respond(Request request) {
+                String text = answer(request.variables(), "In summary, according to ");
+                return text(request.variables().get("question")).contains("PREAMBLE")
+                        ? "Using only the passages available, " + text : text;
+            }
+        };
     }
 
     /** The explanation names the language it is written in, so that a test sees what the prompt was given. */

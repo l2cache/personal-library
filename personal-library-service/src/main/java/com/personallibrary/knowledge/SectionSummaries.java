@@ -196,7 +196,9 @@ public class SectionSummaries {
         }
         return statement.query((rs, n) -> new SectionSummary(Level.valueOf(rs.getString(1)), rs.getBoolean(2),
                 rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5), (Long) rs.getObject(6),
-                (Long) rs.getObject(7), rs.getString(8), uuids(rs.getString(9)), rs.getInt(10), rs.getInt(11))).list();
+                (Long) rs.getObject(7),
+                // summaries stored before the check existed may open with a remark about the passages
+                com.personallibrary.shared.SummaryPreamble.strip(rs.getString(8)), uuids(rs.getString(9)), rs.getInt(10), rs.getInt(11))).list();
     }
 
     private static List<UUID> uuids(String array) {

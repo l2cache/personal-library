@@ -655,7 +655,8 @@ class SummarizeStage implements Stage {
     /** The summary and the chunks it names; null when the model gave no summary. Labels it invented are dropped. */
     private Parsed parse(String structuredJson, Work work) {
         JsonNode node = json.readTree(structuredJson);
-        String summary = node.path("summary").asString("").strip();
+        // the summary states what the part says, not what the model was given (see SummaryPreamble)
+        String summary = com.personallibrary.shared.SummaryPreamble.strip(node.path("summary").asString("").strip()).strip();
         if (summary.isEmpty()) {
             return null;
         }

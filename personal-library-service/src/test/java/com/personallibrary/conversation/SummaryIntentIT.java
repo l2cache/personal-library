@@ -69,6 +69,21 @@ class SummaryIntentIT extends AbstractIntentIT {
     }
 
     @Test
+    void aSummaryThatOpensWithARemarkAboutItsPassagesIsStoredWithoutIt() {
+        summarise(0, "Roots.", chunksOf(0));
+
+        Asked plain = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book", Intent.SUMMARIZE,
+                null, false);
+        Asked remark = ask(conversation(new SourceScope.OneBook(builders)).id(), "Summarise the book PREAMBLE",
+                Intent.SUMMARIZE, null, false);
+
+        // the stub opens the second answer with "Using only the passages available,"; the check drops it
+        assertThat(remark.done().content()).doesNotContain("Using only the passages").startsWith("In summary");
+        assertThat(remark.done().content()).isEqualTo(plain.done().content());
+        assertThat(remark.answer().content()).doesNotContain("passages available");
+    }
+
+    @Test
     void aWholeBookIsSummarisedFromItsSummaries() {
         summarise(0, "Roots.", chunksOf(0));
         summarise(1, "Repositories.", chunksOf(1));
