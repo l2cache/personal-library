@@ -188,6 +188,38 @@ export const sampleOverview: ModelsOverview = {
     },
   ],
   roleSwitches: [],
+  roleEffects: [
+    {
+      role: 'generation',
+      fileVendor: 'anthropic',
+      fileModel: 'claude-haiku-5-5',
+      switchVendor: null,
+      switchModel: null,
+      switchSource: null,
+      requestedVendor: 'anthropic',
+      requestedModel: 'claude-haiku-5-5',
+      vendor: 'anthropic',
+      model: 'claude-haiku-5-5',
+      substituted: false,
+      substitutionReason: null,
+      problem: null,
+    },
+    {
+      role: 'classification',
+      fileVendor: 'typesafe',
+      fileModel: 'jev-1.14.0',
+      switchVendor: null,
+      switchModel: null,
+      switchSource: null,
+      requestedVendor: 'typesafe',
+      requestedModel: 'jev-1.14.0',
+      vendor: 'typesafe',
+      model: 'jev-1.14.0',
+      substituted: false,
+      substitutionReason: null,
+      problem: null,
+    },
+  ],
   classification: {
     vendorRequested: 'typesafe',
     modelRequested: 'jev-1.14.0',
@@ -252,6 +284,44 @@ export function llmCallsHandler(
 
 export function llmCallHandler(detail: LlmCallDetail = sampleDetail) {
   return http.get('/api/llm-calls/:id', () => HttpResponse.json(detail))
+}
+
+export type EmbeddingSpaces = components['schemas']['EmbeddingSpacesOverview']
+
+export const sampleSpaces: EmbeddingSpaces = {
+  activeKey: 'voyage/voyage-4',
+  backfillingKey: null,
+  costNote: 'A switch embeds every chunk of every book once in the new space; the vendor bills these tokens.',
+  spaces: [
+    {
+      key: 'voyage/voyage-4',
+      vendor: 'voyage',
+      model: 'voyage-4',
+      dimensions: 1024,
+      status: 'ACTIVE',
+      callable: true,
+      unavailableReason: null,
+      booksReady: 3,
+      booksTotal: 3,
+      activatedAt: '2026-11-28T10:00:00Z',
+    },
+    {
+      key: 'openai/text-embedding-3-small',
+      vendor: 'openai',
+      model: 'text-embedding-3-small',
+      dimensions: 1536,
+      status: 'AVAILABLE',
+      callable: true,
+      unavailableReason: null,
+      booksReady: 0,
+      booksTotal: 3,
+      activatedAt: null,
+    },
+  ],
+}
+
+export function embeddingSpacesHandler(spaces: EmbeddingSpaces = sampleSpaces) {
+  return http.get('/api/embedding-spaces', () => HttpResponse.json(spaces))
 }
 
 export function modelsHandler(overview: ModelsOverview = sampleOverview) {

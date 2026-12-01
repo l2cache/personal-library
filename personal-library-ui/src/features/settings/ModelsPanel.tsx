@@ -2,6 +2,7 @@ import { Alert, Anchor, Badge, Button, Center, Group, Loader, Stack, Table, Text
 import { Link } from 'react-router'
 import type { ModelTestResult } from '../../api/client'
 import { formatDuration } from '../../shared/format'
+import { RoleSwitchPanel } from './RoleSwitchPanel'
 import { useModelsOverview, useTestModel } from './useModels'
 
 function TestOutcome({ result }: { result: ModelTestResult }) {
@@ -133,6 +134,8 @@ export function ModelsPanel() {
       {test.isError && <Alert color="red">The test call could not be made.</Alert>}
       {test.isSuccess && <TestOutcome result={test.data} />}
 
+      <RoleSwitchPanel overview={o} />
+
       <Title order={4}>Classification decisions</Title>
       {o.classification.problem != null ? (
         <Alert color="red" data-testid="classification-status">
@@ -192,7 +195,7 @@ export function ModelsPanel() {
       {o.roleSwitches.length > 0 && (
         <Text size="sm">
           Role switches:{' '}
-          {o.roleSwitches.map((r) => `${r.role} uses ${r.vendor} / ${r.model}`).join('; ')}
+          {o.roleSwitches.map((r) => `${r.role} uses ${r.vendor} / ${r.model} (${r.source})`).join('; ')}
         </Text>
       )}
 

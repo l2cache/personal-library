@@ -58,6 +58,10 @@ export type ConceptChapters = components['schemas']['ConceptChapters']
 export type ConceptLine = components['schemas']['ConceptLine']
 export type SectionItem = components['schemas']['SectionResponse']
 export type ModelsOverview = components['schemas']['ModelsOverview']
+export type RoleEffect = components['schemas']['RoleEffect']
+export type EmbeddingSpaces = components['schemas']['EmbeddingSpacesOverview']
+export type EmbeddingSpace = components['schemas']['EmbeddingSpaceView']
+export type EmbeddingBackfill = components['schemas']['EmbeddingBackfillView']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
 export type ModelTestResult = components['schemas']['ModelTestResult']
 export type PromptInfo = components['schemas']['PromptInfo']
@@ -524,6 +528,14 @@ export const api = {
   setExcerptPolicy: (bookId: string, policy: ExcerptPolicy) =>
     sendJson<{ policy: ExcerptPolicy }>('PUT', `/api/books/${bookId}/excerpt-policy`, { policy }),
   modelsOverview: () => getJson<ModelsOverview>('/api/models'),
+  /** Switches the vendor of the generation or classification role; the answer is the overview with the effect. */
+  switchRole: (role: string, vendor: string, model?: string) =>
+    sendJson<ModelsOverview>('PUT', `/api/models/roles/${role}`, { vendor, model: model ?? null }),
+  clearRoleSwitch: (role: string) => sendEmpty<ModelsOverview>('DELETE', `/api/models/roles/${role}`),
+  embeddingSpaces: () => getJson<EmbeddingSpaces>('/api/embedding-spaces'),
+  activateEmbeddingSpace: (vendor: string, model: string) =>
+    sendEmpty<EmbeddingSpaces>('POST', `/api/embedding-spaces/${encodeURIComponent(vendor)}/${encodeURIComponent(model)}/activate`),
+  cancelEmbeddingSwitch: () => sendEmpty<EmbeddingSpaces>('POST', '/api/embedding-spaces/backfill/cancel'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),
   promptRevisions: (promptId: string) =>

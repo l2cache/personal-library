@@ -27,6 +27,7 @@ function common() {
         strictVendors: false,
         vendors: [],
         roleSwitches: [],
+    roleEffects: [],
         substitutions: [],
         models: [],
         classification: { substituted: false },

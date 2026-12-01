@@ -1,0 +1,132 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { MemoryRouter } from 'react-router'
+import { describe, expect, it } from 'vitest'
+import { App } from '../../app/App'
+import {
+  embeddingSpacesHandler,
+  modelsHandler,
+  promptsHandler,
+  sampleSpaces,
+  userSettingsHandlers,
+  type EmbeddingSpaces,
+} from '../../test/handlers'
+import { server } from '../../test/server'
+
+function renderSettings() {
+  return render(
+    <MemoryRouter initialEntries={['/settings']}>
+      <App />
+    </MemoryRouter>,
+  )
+}
+
+const filling: EmbeddingSpaces = {
+  ...sampleSpaces,
+  backfillingKey: 'openai/text-embedding-3-small',
+  spaces: [
+    sampleSpaces.spaces[0]!,
+    {
+      ...sampleSpaces.spaces[1]!,
+      status: 'BACKFILLING',
+      booksReady: 1,
+      backfill: {
+        startedAt: '2026-12-01T10:00:00Z',
+        booksTotal: 3,
+        booksReady: 1,
+        booksFailed: 0,
+        chunksTotal: 900,
+        chunksEmbedded: 300,
+        tokensToEmbed: 120_000,
+        tokensSpent: 60_000,
+        parts: [{ name: 'concepts', done: 4, total: 10 }],
+        problem: null,
+      },
+    },
+  ],
+}
+
+describe('Embedding spaces', () => {
+  it('shows the active space and the cost note, and starts a switch', async () => {
+    const activated: string[] = []
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      ...userSettingsHandlers(null),
+      embeddingSpacesHandler(),
+      http.post('/api/embedding-spaces/:vendor/:model/activate', ({ params }) => {
+        activated.push(`${String(params.vendor)}/${String(params.model)}`)
+        return HttpResponse.json(filling)
+      }),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    expect(await screen.findByTestId('space-voyage/voyage-4')).toHaveTextContent('active')
+    expect(screen.getByTestId('spaces-cost-note')).toHaveTextContent('vendor bills')
+    await user.click(screen.getByTestId('activate-openai/text-embedding-3-small'))
+
+    await waitFor(() => expect(activated).toEqual(['openai/text-embedding-3-small']))
+    const progress = await screen.findByTestId('backfill-progress')
+    expect(progress).toHaveTextContent('1 of 3 books ready')
+    expect(progress).toHaveTextContent('concepts: 4 of 10 embedded')
+    expect(screen.getByTestId('backfill-cost')).toHaveTextContent('60,000 tokens')
+    expect(screen.getByTestId('backfill-cost')).toHaveTextContent('120,000 tokens still to embed')
+  })
+
+  it('cancels a switch under way and keeps the active space', async () => {
+    let cancelled = 0
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      ...userSettingsHandlers(null),
+      embeddingSpacesHandler(filling),
+      http.post('/api/embedding-spaces/backfill/cancel', () => {
+        cancelled++
+        return HttpResponse.json({ ...sampleSpaces, spaces: [sampleSpaces.spaces[0]!, { ...sampleSpaces.spaces[1]!, status: 'INACTIVE' }] })
+      }),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByTestId('cancel-switch'))
+
+    await waitFor(() => expect(cancelled).toBe(1))
+    expect(await screen.findByTestId('activate-openai/text-embedding-3-small')).toHaveTextContent('Switch back')
+    expect(screen.queryByTestId('backfill-progress')).not.toBeInTheDocument()
+  })
+
+  it('explains a space that cannot be called and shows a refusal', async () => {
+    const unavailable: EmbeddingSpaces = {
+      ...sampleSpaces,
+      spaces: [
+        sampleSpaces.spaces[0]!,
+        { ...sampleSpaces.spaces[1]!, callable: false, unavailableReason: 'No API key for openai' },
+      ],
+    }
+    server.use(modelsHandler(), promptsHandler(), ...userSettingsHandlers(null), embeddingSpacesHandler(unavailable))
+    renderSettings()
+
+    expect(await screen.findByTestId('unavailable-openai/text-embedding-3-small')).toHaveTextContent('No API key')
+    expect(screen.getByTestId('activate-openai/text-embedding-3-small')).toBeDisabled()
+  })
+
+  it('shows why a switch does not advance', async () => {
+    const stuck: EmbeddingSpaces = {
+      ...filling,
+      spaces: [
+        filling.spaces[0]!,
+        {
+          ...filling.spaces[1]!,
+          backfill: { ...filling.spaces[1]!.backfill!, booksFailed: 2, problem: 'Embedding the concepts failed: 429' },
+        },
+      ],
+    }
+    server.use(modelsHandler(), promptsHandler(), ...userSettingsHandlers(null), embeddingSpacesHandler(stuck))
+    renderSettings()
+
+    expect(await screen.findByTestId('backfill-failed')).toHaveTextContent('2 books failed')
+    expect(screen.getByTestId('backfill-problem')).toHaveTextContent('429')
+  })
+})

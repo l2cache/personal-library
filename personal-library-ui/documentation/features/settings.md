@@ -1,6 +1,6 @@
 # Owner settings
 
-The part of the Settings page that holds the owner's own settings. The model and prompt panels of the same page are in
+The part of the Settings page that holds the owner's own settings, the vendor switch per role and the embedding spaces. The model and prompt panels of the same page are in
 [system-llm-calls.md](system-llm-calls.md).
 
 ## Code locations
@@ -18,3 +18,22 @@ nothing differs from the saved value; an empty field clears the setting. The ser
 tag of at most 40 characters: letters, digits, spaces, hyphens, apostrophes, underscores); a refusal
 (`LANGUAGE_INVALID`) is shown under the field. The composer shows the saved language as the placeholder of its language field
 ([conversations.md](conversations.md#settings-and-what-is-sent)).
+
+## Vendor per role
+
+`RoleSwitchPanel.tsx` (inside `ModelsPanel`, above "Classification decisions"): one row per role of `roleEffects`
+(generation, classification) with what the files request, a select "Use instead" (default, or any catalog model of the
+role; `useSwitchRole` sends `PUT`/`DELETE /api/models/roles/{role}` and puts the answered overview into the `models` query),
+what is requested after the switch and who answers, with a "substituted" badge (the reason as its title) or the problem
+when no vendor can answer. A switch that comes from the configuration says so. A refusal (`ROLE_SWITCH_INVALID`) is shown
+above the table. Tests: `RoleSwitch.test.tsx`.
+
+## Embedding spaces
+
+`EmbeddingSpacesPanel.tsx` (`useEmbeddingSpaces.ts`, `GET /api/embedding-spaces`) below the models: a row per embedding model of
+the catalog with its status (active, backfilling, inactive: keeps its vectors, available: never used), how many books are
+ready for questions in it, and a button "Switch to this space" / "Switch back to this space" (disabled with the reason
+when the model cannot be called as itself, for example no API key). A switch under way shows the progress of the books and of
+the concepts, the tokens sent so far and still to embed (the cost), books whose embedding failed and the reason the switch
+does not advance; the list is read again every three seconds while one runs. "Cancel the switch" ends it. The cost note
+comes from the service. Tests: `EmbeddingSpaces.test.tsx`; `e2e/switching.spec.ts`.

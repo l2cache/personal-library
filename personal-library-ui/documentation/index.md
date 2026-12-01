@@ -23,5 +23,5 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [testing/unit-tests.md](testing/unit-tests.md) | Writing or running a Vitest test; the worker pool, fake time for polling, why a test timed out under load |
 | [testing/e2e.md](testing/e2e.md) | Writing or running a Playwright spec; the e2e data conventions (unique data, specs that need an empty library) |
 | [structure.md](structure.md) | Adding a screen, route, API call or test; deciding where a file belongs |
-| [features/settings.md](features/settings.md) | Changing the owner's settings on the Settings page (the explanation language) |
+| [features/settings.md](features/settings.md) | Changing the owner's settings on the Settings page (the explanation language), the vendor switch per role or the embedding spaces panel |
 | [features/system-llm-calls.md](features/system-llm-calls.md) | Changing the model call log screens, the models and prompt registry of the Settings page, or their filters |

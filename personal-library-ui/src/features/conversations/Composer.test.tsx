@@ -37,6 +37,7 @@ function overview(): ModelsOverview {
     strictVendors: false,
     vendors: [],
     roleSwitches: [],
+    roleEffects: [],
     substitutions: [],
     models: catalog,
     classification: { substituted: false },

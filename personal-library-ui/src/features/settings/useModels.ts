@@ -26,3 +26,13 @@ export function useGenerationModels() {
     select: (overview) => overview.models.filter((m) => m.roles.includes('generation')),
   })
 }
+
+/** Sets (or, without a model choice, clears) the runtime switch of a role; the answer is the new overview. */
+export function useSwitchRole() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ role, choice }: { role: string; choice: { vendor: string; model: string } | null }) =>
+      choice ? api.switchRole(role, choice.vendor, choice.model) : api.clearRoleSwitch(role),
+    onSuccess: (overview) => queryClient.setQueryData(['models'], overview),
+  })
+}

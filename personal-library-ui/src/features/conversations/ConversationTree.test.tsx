@@ -75,6 +75,7 @@ function renderTree(activeLeafId: string) {
         strictVendors: false,
         vendors: [],
         roleSwitches: [],
+    roleEffects: [],
         substitutions: [],
         models: [],
         classification: { substituted: false },
