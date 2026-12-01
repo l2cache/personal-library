@@ -2,19 +2,22 @@ import { Alert, Stack, Tabs, Text, Title } from '@mantine/core'
 import { useSearchParams } from 'react-router'
 import type { DiscoveryOverview } from '../../api/client'
 import { DiscoveryStartingPoint } from './DiscoveryStartingPoint'
+import { AssessOverlap } from './AssessOverlap'
+import { CompareApproaches } from './CompareApproaches'
 import { TraceConnections } from './ConceptChapters'
 import { RunNotes } from './RunNotes'
 import { type DiscoveryMode, useDiscoveryOverview } from './useDiscovery'
 
 const MODES: DiscoveryMode[] = ['subject', 'prerequisites', 'next']
+const TABS = ['start', 'trace', 'compare', 'overlap'] as const
 
 /**
- * `/discovery`: what discovery can use (the books ready for it), the tab "Find a starting point" and the tab "Trace
- * connections". `?mode=next&question=...` opens the first tab with that question asked (the link of a conversation).
+ * `/discovery`: what discovery can use (the books ready for it) and the tabs "Find a starting point", "Trace connections",
+ * "Compare approaches" and "Assess overlap" (`?tab=trace|compare|overlap`). `?mode=next&question=...` opens the first tab with that question asked (the link of a conversation).
  */
 export function DiscoveryPage() {
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'trace' ? 'trace' : 'start'
+  const tab = TABS.find((t) => t === params.get('tab')) ?? 'start'
   const mode = MODES.find((m) => m === params.get('mode'))
   const question = params.get('question')
   const overview = useDiscoveryOverview()
@@ -26,7 +29,7 @@ export function DiscoveryPage() {
       <Coverage overview={overview.data} failed={overview.isError} />
       <Tabs
         value={tab}
-        onChange={(value) => setParams(value === 'trace' ? { tab: 'trace' } : {}, { replace: true })}
+        onChange={(value) => setParams(value && value !== 'start' ? { tab: value } : {}, { replace: true })}
         keepMounted={false}
       >
         <Tabs.List>
@@ -36,12 +39,24 @@ export function DiscoveryPage() {
           <Tabs.Tab value="trace" data-testid="tab-trace">
             Trace connections
           </Tabs.Tab>
+          <Tabs.Tab value="compare" data-testid="tab-compare">
+            Compare approaches
+          </Tabs.Tab>
+          <Tabs.Tab value="overlap" data-testid="tab-overlap">
+            Assess overlap
+          </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="start" pt="md">
           <DiscoveryStartingPoint key={initial ? `${initial.mode}:${initial.text}` : 'plain'} initial={initial} />
         </Tabs.Panel>
         <Tabs.Panel value="trace" pt="md">
           <TraceConnections />
+        </Tabs.Panel>
+        <Tabs.Panel value="compare" pt="md">
+          <CompareApproaches />
+        </Tabs.Panel>
+        <Tabs.Panel value="overlap" pt="md">
+          <AssessOverlap />
         </Tabs.Panel>
       </Tabs>
     </Stack>

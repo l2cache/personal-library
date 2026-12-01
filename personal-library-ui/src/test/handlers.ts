@@ -509,10 +509,17 @@ export function excerptPolicyHandler(policy: 'FULL' | 'SHORT' | 'NONE' = 'SHORT'
   return http.get('/api/books/:id/excerpt-policy', () => HttpResponse.json({ policy }))
 }
 
-/** No references and nobody cites the book: the "References" tab of the book page is empty. */
+/**
+ * No references, nobody cites the book, nothing overlaps or is related to it: the "References", "Related books" and "Overlap"
+ * sections of the book page are empty.
+ */
 export function knowledgeHandlers() {
   return [
     http.get('/api/books/:id/references', () => HttpResponse.json({ references: [] })),
     http.get('/api/books/:id/cited-by', () => HttpResponse.json({ citedBy: [] })),
+    http.get('/api/books/:id/overlaps', () => HttpResponse.json({ overlaps: [] })),
+    http.get('/api/books/:id/related', ({ params }) =>
+      HttpResponse.json({ bookId: params.id, discoveryReady: false, related: [], notes: [] }),
+    ),
   ]
 }

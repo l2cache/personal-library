@@ -1,4 +1,4 @@
-import type { Citation, ConceptChapters, DiscoveryBook, DiscoveryOverview, DiscoveryRun } from '../../api/client'
+import type { BookPairOverlap, Citation, ConceptChapters, DiscoveryBook, DiscoveryOverview, DiscoveryRun, RelatedBooks } from '../../api/client'
 
 export const BOOK_A = '0196a000-0000-7000-8000-00000000000a'
 export const BOOK_B = '0196a000-0000-7000-8000-00000000000b'
@@ -189,4 +189,117 @@ export const chapters: ConceptChapters = {
   ],
   notReady: [{ id: 'p', title: 'Pending', authors: [], reason: 'Still being indexed' }],
   notes: [{ code: 'ONE_BOOK_ONLY', message: 'Only "Roots" speaks of this concept.' }],
+}
+
+function side(bookId: string, title: string, voice: string, ordinal: number, unsupported = false) {
+  return {
+    voice: { name: voice, books: [book(bookId, title)] },
+    book: book(bookId, title),
+    kind: 'EXPLAINS',
+    statement: `${voice} states that replay is honest.`,
+    position: `${voice} holds a position on event sourcing.`,
+    assumptions: [{ text: `${voice} assumes an audit trail is needed.`, citations: [ordinal], support: 'SUPPORTED' }],
+    citations: [ordinal],
+    support: unsupported ? 'UNSUPPORTED' : 'SUPPORTED',
+    readerPath: `/books/${bookId}/read?page=1&hl=0-20&gen=1`,
+  }
+}
+
+export const conflictsRun: DiscoveryRun = {
+  ...emptyRun,
+  kind: 'CONFLICTS',
+  question: 'event sourcing',
+  approaches: {
+    topic: 'event sourcing',
+    relation: 'CONFLICTING',
+    concepts: [{ id: 'c1', name: 'event sourcing', how: 'NAME', similarity: 1, books: 2, mentions: 4 }],
+    voices: [
+      { name: 'Alice Author', books: [book(BOOK_A, 'Ledgers')] },
+      { name: 'Bob Writer', books: [book(BOOK_B, 'Snapshots')] },
+    ],
+    pairsFound: 2,
+    pairsJudged: 2,
+    items: [
+      {
+        conceptId: 'c1',
+        concept: 'event sourcing',
+        title: 'Replay or table',
+        confidence: 0.9,
+        sides: [side(BOOK_A, 'Ledgers', 'Alice Author', 1), side(BOOK_B, 'Snapshots', 'Bob Writer', 2, true)],
+      },
+    ],
+    rejected: [
+      {
+        concept: 'event sourcing',
+        leftVoice: 'Alice Author',
+        leftStatement: 'Events are facts.',
+        rightVoice: 'Bob Writer',
+        rightStatement: 'Events are facts too.',
+        stance: 'agreeing',
+        confidence: 0.9,
+        reason: 'OTHER_STANCE',
+      },
+    ],
+    synthesis: 'DONE',
+    synthesisProblem: null,
+  },
+  citations: [citation(1, BOOK_A, 'Ledgers'), citation(2, BOOK_B, 'Snapshots')],
+}
+
+export const alternativesRun: DiscoveryRun = {
+  ...conflictsRun,
+  kind: 'ALTERNATIVES',
+  approaches: { ...conflictsRun.approaches!, relation: 'ALTERNATIVE', rejected: [] },
+}
+
+function overlapSide(bookId: string, title: string) {
+  return { sectionId: `s-${title}`, title, headingPath: `Part > ${title}`, pdfPage: 3, readerPath: `/books/${bookId}/read?page=3` }
+}
+
+export const overlapResult: BookPairOverlap = {
+  a: { id: BOOK_A, title: 'Ledgers', authors: ['Alice Author'], ready: true },
+  b: { id: BOOK_B, title: 'Snapshots', authors: ['Bob Writer'], ready: true },
+  compared: true,
+  score: 0.4,
+  sharedA: 0.4,
+  sharedB: 0.2,
+  topics: [{ topic: 'event sourcing', conceptId: 'c1', sectionPairs: 1, level: 'overlapping' }],
+  sections: [
+    {
+      a: overlapSide(BOOK_A, 'Replay'),
+      b: overlapSide(BOOK_B, 'Rebuild'),
+      level: 'overlapping',
+      score: 0.8,
+      similarity: 0.91,
+      topic: 'event sourcing',
+      topicConceptId: 'c1',
+      samples: [
+        {
+          a: { text: 'Events are replayed.', headingPath: 'Replay', pdfPage: 3, printedPage: '11', readerPath: `/books/${BOOK_A}/read?page=3&hl=1-5&gen=1` },
+          b: { text: null, headingPath: 'Rebuild', pdfPage: 3, printedPage: null, readerPath: `/books/${BOOK_B}/read?page=3` },
+          similarity: 0.91,
+        },
+      ],
+    },
+  ],
+  notes: [],
+}
+
+export const relatedBooks: RelatedBooks = {
+  bookId: BOOK_A,
+  discoveryReady: true,
+  related: [
+    {
+      id: BOOK_B,
+      title: 'Snapshots',
+      authors: ['Bob Writer'],
+      ready: true,
+      score: 1.2,
+      reasons: [
+        { kind: 'OVERLAP', text: '40% of this book and 20% of the other overlap' },
+        { kind: 'SAME_AUTHOR', text: 'Also by Bob Writer' },
+      ],
+    },
+  ],
+  notes: [],
 }

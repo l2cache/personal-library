@@ -54,6 +54,14 @@ export type DiscoveryOverview = components['schemas']['DiscoveryOverview']
 export type DiscoveryBook = components['schemas']['DiscoveryBook']
 export type DiscoveryNote = components['schemas']['DiscoveryNote']
 export type DiscoveryCoverage = components['schemas']['DiscoveryCoverage']
+export type ApproachesResult = components['schemas']['ApproachesResult']
+export type ApproachItem = components['schemas']['ApproachItem']
+export type ApproachSide = components['schemas']['ApproachSide']
+export type BookPairOverlap = components['schemas']['BookPairOverlap']
+export type OverlapSection = components['schemas']['OverlapSection']
+export type RelatedBooks = components['schemas']['RelatedBooks']
+export type RelatedBook = components['schemas']['RelatedBook']
+export type BookOverlaps = components['schemas']['OverlapsResponse']
 export type ConceptChapters = components['schemas']['ConceptChapters']
 export type ConceptLine = components['schemas']['ConceptLine']
 export type SectionItem = components['schemas']['SectionResponse']
@@ -355,6 +363,15 @@ export const api = {
   subjectBooks: (subject: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/subject-books', { subject }),
   prerequisites: (topic: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/prerequisites', { topic }),
   nextReads: (question: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/next-reads', { question }),
+  /** Alternative solutions (`alternatives`) or conflicting opinions (`conflicts`) of different authors on a topic. */
+  approaches: (kind: 'alternatives' | 'conflicts', topic: string) =>
+    sendJson<DiscoveryRun>('POST', `/api/discovery/${kind}`, { topic }),
+  /** What two books share, with a sample passage from each side. */
+  overlap: (bookA: string, bookB: string) =>
+    getJson<BookPairOverlap>(`/api/discovery/overlap?bookA=${encodeURIComponent(bookA)}&bookB=${encodeURIComponent(bookB)}`),
+  /** The books that overlap a book (the pairs of sections each with the shared topic). */
+  bookOverlaps: (id: string) => getJson<BookOverlaps>(`/api/books/${id}/overlaps`),
+  relatedBooks: (id: string) => getJson<RelatedBooks>(`/api/books/${id}/related`),
   /** The concepts of the library, those spoken of in most books first; `shared` keeps those of at least two books. */
   concepts: (query = '', shared = false) => {
     const params = new URLSearchParams({ limit: '50' })

@@ -31,6 +31,10 @@ export const queryKeys = {
   /** The works a book refers to, and the books that refer to it. */
   bookReferences: (bookId: string) => ['books', bookId, 'references'] as const,
   bookCitedBy: (bookId: string) => ['books', bookId, 'cited-by'] as const,
+  /** The books related to a book, the books that overlap it and the overlap of two books. */
+  bookRelated: (bookId: string) => ['books', bookId, 'related'] as const,
+  bookOverlaps: (bookId: string) => ['books', bookId, 'overlaps'] as const,
+  bookPairOverlap: (a: string, b: string) => ['discovery', 'overlap', a, b] as const,
   /** The works a book refers to, and the books that refer to it. */
   /** One citation (the reader reads it for the rectangles and the card). */
   citation: (id: string) => ['citations', id] as const,
