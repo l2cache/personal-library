@@ -114,4 +114,23 @@ class OverlapStageIT extends AbstractKnowledgeIT {
         assertThat((String) row.get("topic_label")).contains("Shared Ground").contains("Common Core");
         assertThat(b).isNotNull();
     }
+
+    @Test
+    void sectionsWithIdenticalTextAreAskedOnceAndEveryPairGetsTheVerdict() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        String boilerplate = lore(900, "cc"); // no concept: the two pairs differ in nothing the question is made of
+        UUID a = book("Twin A " + suffix, null, chapter("Foreword", boilerplate), chapter("Preface", boilerplate),
+                chapter("Only A", lore(900, "aa")));
+        engine.runUntilIdle();
+        UUID b = book("Twin B " + suffix, null, chapter("Foreword", boilerplate), chapter("Only B", lore(900, "bb")));
+
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(b, "OVERLAP")).as("two identical questions are not a failure").isEqualTo("DONE");
+        assertThat(count("SELECT count(*) FROM section_overlap")).as("both pairs are stored").isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM overlap_check")).as("one verdict for the one question").isEqualTo(1);
+        assertThat(knowledge.overlapQuestions.get()).as("asked once").isEqualTo(1);
+        assertThat(stageSummary(b, "OVERLAP")).contains("2 overlapping section pairs");
+        assertThat(a).isNotNull();
+    }
 }

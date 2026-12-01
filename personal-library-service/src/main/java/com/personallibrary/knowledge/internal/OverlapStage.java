@@ -459,7 +459,9 @@ class OverlapStage implements Stage {
         boolean selfFirst = bookId.value().compareTo(other) < 0;
         Map<SectionPair, String> hashes = new LinkedHashMap<>();
         Map<SectionPair, List<Object[]>> concepts = new HashMap<>();
-        List<SectionPair> toAsk = new ArrayList<>();
+        // pairs with the same input hash have the same question and the same answer (the hash is the memo key): they are
+        // asked once, through the first of them, and every one of them gets the verdict
+        Map<String, List<SectionPair>> toAsk = new LinkedHashMap<>();
         for (SectionPair pair : pairs) {
             List<Object[]> shared = sharedConcepts(pair);
             concepts.put(pair, shared);
@@ -476,12 +478,15 @@ class OverlapStage implements Stage {
                 result.byPair.put(pair, memo.get());
                 result.remembered++;
             } else {
-                toAsk.add(pair);
+                toAsk.computeIfAbsent(hash, h -> new ArrayList<>()).add(pair);
             }
         }
-        for (int from = 0; from < toAsk.size(); from += KnowledgeRules.OVERLAP_GROUP) {
+        List<List<SectionPair>> distinct = List.copyOf(toAsk.values());
+        for (int from = 0; from < distinct.size(); from += KnowledgeRules.OVERLAP_GROUP) {
             context.checkActive();
-            List<SectionPair> group = toAsk.subList(from, Math.min(toAsk.size(), from + KnowledgeRules.OVERLAP_GROUP));
+            List<List<SectionPair>> sameQuestions = distinct.subList(from,
+                    Math.min(distinct.size(), from + KnowledgeRules.OVERLAP_GROUP));
+            List<SectionPair> group = sameQuestions.stream().map(l -> l.get(0)).toList();
             Map<UUID, String> texts = textsOf(bookId, other, group);
             List<Map<String, Object>> items = new ArrayList<>();
             for (SectionPair pair : group) {
@@ -503,14 +508,15 @@ class OverlapStage implements Stage {
                     classification.decide(DecisionCall.of(DECISION, variables,
                             CallContext.of("OVERLAP_CONFIRM").forBook(bookId.value()))));
             result.calls += Math.max(1, outcome.callIds().size());
-            for (SectionPair pair : group) {
+            for (List<SectionPair> same : sameQuestions) {
+                SectionPair pair = same.get(0);
                 String key = hashes.get(pair);
                 DecisionAnswer overlap = outcome.answer("overlap", key);
                 DecisionAnswer topic = outcome.answer("topic", key);
                 if (overlap == null || !overlap.isUsable() || topic != null && !topic.isUsable()) {
                     // the model failed or refused: that is not an answer, so it is not remembered and the pair is
                     // asked again on the next run
-                    result.failed++;
+                    result.failed += same.size();
                     result.problem = overlap == null ? "no answer" : overlap.isUsable() ? topic.problem()
                             : overlap.problem();
                     continue;
@@ -528,8 +534,10 @@ class OverlapStage implements Stage {
                     }
                 }
                 Verdict verdict = new Verdict(accepted, level, score, concept);
-                result.byPair.put(pair, verdict);
-                result.asked++;
+                for (SectionPair each : same) {
+                    result.byPair.put(each, verdict);
+                }
+                result.asked += same.size();
                 UUID callId = outcome.callId();
                 context.fenced(t -> t.update("""
                         INSERT INTO overlap_check (input_hash, book_a, book_b, level, score, accepted, topic,

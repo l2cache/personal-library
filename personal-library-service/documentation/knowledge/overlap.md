@@ -26,7 +26,9 @@ discovery*. Module `knowledge` (`knowledge/internal/OverlapStage`); the concepts
    much the two representative passages say the same (`min-level: overlapping`; the levels are `same-topic`,
    `overlapping` and `near-duplicate`) and, among the concepts both sections mention, the one they are about (or OTHER). A
    pair below the level is not stored but remembered in `overlap_check` with a hash of both passages, so it is not asked again
-   while neither changes. No generation call.
+   while neither changes. The hash is also the item key of the decision, so section pairs whose representative passages
+   and shared concepts are identical (a foreword or copyright page repeated in a book, or in two editions) make one item:
+   it is asked once and every one of those pairs gets the verdict. No generation call.
 3. **Result.** `section_overlap` for each confirmed pair (level, mean similarity of the sampled chunk pairs, topic concept and
    label; when the decision names no concept the label is made of the two headings), `book_overlap` for each pair of books
    with at least one pair of sections (score and the shares of each book that are shared). A pair of books is stored once
