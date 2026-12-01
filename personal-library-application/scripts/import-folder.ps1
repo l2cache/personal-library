@@ -70,7 +70,8 @@ if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
     Write-Error "Root '$Root' is not a directory" -ErrorAction Continue
     exit 2
 }
-$rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+$rootFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root).TrimEnd('\', '/')
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }   # non-ASCII file names print correctly
 $manifestPath = Join-Path $rootFull 'manifest.jsonl'
 $script:Base = $BaseUrl.TrimEnd('/')
 
@@ -186,7 +187,10 @@ $script:BrokenLines = 0
 function Read-Manifest {
     if (-not (Test-Path -LiteralPath $manifestPath)) { return }
     $members = [ordered]@{}
-    foreach ($line in [IO.File]::ReadAllLines($manifestPath, [Text.Encoding]::UTF8)) {
+    # Shared read: a concurrent reader (editor, antivirus, a dry run) must not block, nor be blocked by, our appends.
+    $reader = [IO.StreamReader]::new([IO.FileStream]::new($manifestPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite), [Text.Encoding]::UTF8)
+    try { $lines = @(while ($null -ne ($l = $reader.ReadLine())) { $l }) } finally { $reader.Dispose() }
+    foreach ($line in $lines) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $rec = $line | ConvertFrom-Json -ErrorAction Stop }
         catch { $script:BrokenLines++; continue }       # a truncated line (an interrupted write) is ignored
@@ -215,7 +219,17 @@ function Add-ManifestRecord([System.Collections.IDictionary]$Record) {
     # One line, appended and flushed to disk before returning; an interrupt can only truncate the line being written.
     $json = ($Record | ConvertTo-Json -Compress -Depth 4)
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json + "`n")
-    $stream = [IO.FileStream]::new($manifestPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+    # Another process may hold the file open for a moment (a reader that does not share writes): a short bounded retry.
+    $stream = $null
+    for ($try = 1; $try -le 50; $try++) {
+        try { $stream = [IO.FileStream]::new($manifestPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite); break }
+        catch {
+            $io = $_.Exception
+            while ($io.InnerException -and $io -isnot [IO.IOException]) { $io = $io.InnerException }   # the constructor call wraps it
+            if ($io -isnot [IO.IOException] -or $try -eq 50) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
     try {
         [void]$stream.Seek(0, [IO.SeekOrigin]::End)
         if ($stream.Length -eq 0) {
@@ -360,6 +374,23 @@ function Show-DuplicateNames([object[]]$Items) {
 
 # ---------------------------------------------------------------- main
 
+# One real run at a time per root: the lock is taken before the manifest is read. A dry run reads with sharing and takes no lock.
+$lock = $null
+if (-not $DryRun) {
+    try {
+        $lock = [IO.FileStream]::new((Join-Path $rootFull 'manifest.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+    }
+    catch {
+        $io = $_.Exception
+        while ($io.InnerException -and $io -isnot [IO.IOException]) { $io = $io.InnerException }   # the constructor call wraps it
+        $sharing = ($io -is [IO.IOException]) -and (($io.HResult -band 0xFFFF) -in 32, 33)
+        $why = if ($sharing) { "Another import of '$rootFull' is running (manifest.lock is held)." } else { "Cannot take '$rootFull\manifest.lock': $($_.Exception.Message)" }
+        Write-Error $why -ErrorAction Continue
+        exit 2
+    }
+}
+else { $RetryDelayList = @() }   # a dry run fails fast when the stack is down instead of waiting through the retries
+
 Read-Manifest
 $plan = Get-Plan
 $allItems = @($plan | ForEach-Object { $_.Files })
@@ -405,14 +436,6 @@ if ($DryRun) {
     exit 0
 }
 
-# One run at a time per root.
-try {
-    $lock = [IO.FileStream]::new((Join-Path $rootFull 'manifest.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
-}
-catch {
-    Write-Error "Another import of '$rootFull' is running (manifest.lock is held)." -ErrorAction Continue
-    exit 2
-}
 
 $counts = [ordered]@{ UPLOADED = 0; DUPLICATE = 0 }
 $skipped = [Collections.Generic.List[string]]::new()

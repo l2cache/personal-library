@@ -54,7 +54,7 @@ edition under the same name, and the same book may sit under different names.
 - A file whose hash is already in the manifest (uploaded from another path) is not sent again. Its book is added to the
   directory's collection and the path is recorded as `DUPLICATE` with the existing `bookId`; the log says
   `-> DUPLICATE <id> (same content as <other path>)`. If the owner deleted that book from the library meanwhile, the file is
-  uploaded again.
+  uploaded again, which starts indexing and costs money again.
 - The service remains the fallback authority: `UPLOAD_DUPLICATE` (409, `existingBookId`) is recorded as `DUPLICATE` too
   (`(already in the library)`), which covers an interrupt between the upload and its record and books that were uploaded
   outside the script.
@@ -66,7 +66,12 @@ edition under the same name, and the same book may sit under different names.
 
 `<Root>\manifest.jsonl`, append-only JSON Lines, UTF-8 without BOM. Every record is one line, written and flushed to disk
 before the script goes on, so an interrupt can only damage the line being written. A line that does not parse (a truncated
-last line) is ignored and reported; the next record starts on a new line.
+last line) is ignored and reported; the next record starts on a new line. The file is read with shared access and appended
+with a short bounded retry (up to about 10 seconds), so an editor, antivirus scanner or a dry run that has it open does not abort
+a running import. A real run takes `manifest.lock` before it reads the manifest; a dry run takes no lock.
+
+**Deleting the manifest** forgets everything: the next run sends every byte again. The service answers `UPLOAD_DUPLICATE` (409) for
+each file, so no second book and no model call results, but the transfer and the pauses are paid again.
 
 ```json
 {"type":"header","version":1,"at":"2026-12-01T20:00:00.000Z"}
@@ -91,14 +96,18 @@ last line) is ignored and reported; the next record starts on a new line.
 - **Failures**: a transient failure (no answer, timeout, 5xx, 429, 408, 401/403) is retried three times after 10, 30 and 60 seconds.
   A book that still fails is skipped for this run, not recorded, and retried by the next run. When three different books fail in a
   row (after their retries) the run stops with an error and exit code 1; a success resets the count, skipped files do not count.
-  A 400 on the upload itself (the service refuses the request, for example an unusable `-IndexingMode`) stops the run at once.
+  A failed membership (after a successful upload or for a known hash) counts as a failure of that book toward the three in a
+  row, although the book itself is recorded. A 400 on the upload itself (the service refuses the request, for example an unusable `-IndexingMode`) stops the run at once.
 - **Added books or directories**: only they are uploaded. **Deleted files** are never looked at again; nothing tracks deletions
   and nothing is removed from the library or a collection.
 - **Interrupt after the upload and before the record**: the rerun gets `UPLOAD_DUPLICATE`, records `DUPLICATE` with the existing id
   and adds the membership, so no second book appears.
 - **Pause**: only after an `UPLOADED` book and only when more files follow.
 - **Ctrl+C** is honoured within a quarter of a second, also during an upload (the request is cancelled) and during the pause.
-- Only one run per root at a time (`manifest.lock`).
+- Only one run per root at a time (`manifest.lock`; exit code 2 with "Another import ... is running", or the real error when the
+  lock cannot be taken for another reason).
+- `-DryRun` does not retry: with the stack down it prints that the collections cannot be listed and assumes none exist.
+- `-Root` may be relative (resolved against the current directory). File names print as UTF-8.
 
 ## Collections
 

@@ -76,7 +76,9 @@ function Invoke-Import {
 function Get-Records([string]$Root) {
     $p = Join-Path $Root 'manifest.jsonl'
     if (-not (Test-Path $p)) { return @() }
-    @([IO.File]::ReadAllLines($p) | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+    $fs = [IO.FileStream]::new($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)   # shared: the import may be appending
+    $reader = [IO.StreamReader]::new($fs); $all = $reader.ReadToEnd(); $reader.Dispose()
+    @($all.Split("`n") | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
 }
 function Get-BookRecords([string]$Root) { @(Get-Records $Root | Where-Object type -eq 'book') }
 
@@ -506,6 +508,46 @@ try {
             Assert-Equal 0 $r.Exit "after restart`n$($r.Out)"
             Assert-Equal 5 @(Get-BookRecords $root | Where-Object outcome -eq 'UPLOADED').Count 'all uploaded'
         }
+    }
+
+    Test 'a reader holding the manifest open (not sharing writes) does not abort a running import: the append retries' {
+        $root = New-Root; $u = Uid
+        New-TestPdf "$root\A-$u\one.pdf"; New-TestPdf "$root\A-$u\two.pdf"
+        $p = Start-Process pwsh -ArgumentList @('-NoProfile', '-File', $import, '-Root', $root, '-BaseUrl', $BaseUrl, '-DelaySeconds', '2') -PassThru -WindowStyle Hidden
+        try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(120)
+            while (@(Get-BookRecords $root).Count -lt 1 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            $holder = [IO.FileStream]::new("$root\manifest.jsonl", [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            Start-Sleep -Seconds 5      # the second upload and its append fall into this window
+            $holder.Dispose()
+            Assert ($p.WaitForExit(120000)) 'the run finished'
+            Assert-Equal 0 $p.ExitCode 'exit code'
+            Assert-Equal 2 @(Get-BookRecords $root).Count 'both books recorded'
+        }
+        finally { if (-not $p.HasExited) { $p.Kill($true) } }
+        $dry = Invoke-Import $root -Extra @{ DryRun = $true }
+        Assert-Equal 0 $dry.Exit "dry run while nothing runs`n$($dry.Out)"
+    }
+
+    Test 'a relative -Root works; a dry run does not take the lock; a lock error is reported as it is' {
+        $root = New-Root; $u = Uid
+        New-TestPdf "$root\A-$u\one.pdf"
+        Push-Location (Split-Path -Parent $root)
+        try {
+            $out = & pwsh -NoProfile -File $import -Root (Split-Path -Leaf $root) -BaseUrl $BaseUrl -DryRun 2>&1 | ForEach-Object { "$_" }
+            Assert ($LASTEXITCODE -eq 0 -and ($out -join "`n") -match [regex]::Escape($root)) "relative root resolved against the current directory`n$($out -join "`n")"
+        }
+        finally { Pop-Location }
+        $holder = [IO.FileStream]::new("$root\manifest.lock", [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $dry = Invoke-Import $root -Extra @{ DryRun = $true }
+            Assert-Equal 0 $dry.Exit "dry run ignores the lock`n$($dry.Out)"
+            $r = Invoke-Import $root
+            Assert-Equal 2 $r.Exit 'exit'
+            Assert ($r.Out -match 'Another import') "sharing violation named as such`n$($r.Out)"
+        }
+        finally { $holder.Dispose() }
+        Remove-Item "$root\manifest.lock" -ErrorAction SilentlyContinue
     }
 
     Test 'a second concurrent run on the same root is refused' {
