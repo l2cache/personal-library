@@ -23,6 +23,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                           are not marked as general knowledge: the answer does not say where they come from
  * @param weakEvidence       the relevance filter ran and judged none of the passages the model was given to bear on the
  *                           question (they were kept only to keep a minimum); the answer is told so
+ * @param rerank             whether the reranker ordered the passages; {@code applied: false} with a {@code reason} when it was
+ *                           asked for and could not run (the passages are then in the fused order); null when no search was made
  * @param summaryScope       a summary of a whole book that was read from a selection of the stored summaries because there
  *                           are more of them than one answer is given; null otherwise
  */
@@ -30,7 +32,8 @@ public record AnswerReport(@Schema(nullable = true) RetrievalResult.Outcome outc
         List<RetrievalResult.MissingBook> booksWithoutEvidence, int droppedPassages,
         @Schema(nullable = true) RetrievalResult.RelevanceReport relevance, int passageCount, List<String> unknownLabels,
         @Schema(nullable = true) Support support, @Schema(nullable = true) UUID searchTraceId,
-        List<UnsourcedSentence> unsourced, boolean weakEvidence, @Schema(nullable = true) SummaryScope summaryScope) {
+        List<UnsourcedSentence> unsourced, boolean weakEvidence, @Schema(nullable = true) SummaryScope summaryScope,
+        @Schema(nullable = true) RetrievalResult.RerankReport rerank) {
 
     public AnswerReport {
         notes = List.copyOf(notes);
@@ -41,32 +44,32 @@ public record AnswerReport(@Schema(nullable = true) RetrievalResult.Outcome outc
 
     /** The report of a question that has not searched yet. */
     public static AnswerReport started(UUID traceId) {
-        return new AnswerReport(null, List.of(), List.of(), 0, null, 0, List.of(), null, traceId, List.of(), false, null);
+        return new AnswerReport(null, List.of(), List.of(), 0, null, 0, List.of(), null, traceId, List.of(), false, null, null);
     }
 
     /** The report with what the search found. */
     public AnswerReport searched(RetrievalResult result, int passageCount, boolean weakEvidence) {
         return new AnswerReport(result.outcome(), result.notes(), result.booksWithoutEvidence(), result.dropped().size(),
                 result.relevance(), passageCount, unknownLabels, support, result.stats().traceId(), unsourced,
-                weakEvidence, summaryScope);
+                weakEvidence, summaryScope, result.rerank());
     }
 
     /** The report of a search that could not be made because the scope cannot be used. */
     public AnswerReport scopeUnusable() {
         return new AnswerReport(RetrievalResult.Outcome.SCOPE_UNUSABLE, List.of(), List.of(), 0, null, 0, List.of(), null,
-                searchTraceId, List.of(), false, summaryScope);
+                searchTraceId, List.of(), false, summaryScope, null);
     }
 
     /** The report with what reading and checking the finished answer found. */
     public AnswerReport answered(List<String> unknownLabels, Support support, List<UnsourcedSentence> unsourced) {
         return new AnswerReport(outcome, notes, booksWithoutEvidence, droppedPassages, relevance, passageCount,
-                unknownLabels, support, searchTraceId, unsourced, weakEvidence, summaryScope);
+                unknownLabels, support, searchTraceId, unsourced, weakEvidence, summaryScope, rerank);
     }
 
     /** The report of a summary that was read from {@code shown} of {@code total} section summaries. */
     public AnswerReport summarised(SummaryScope scope) {
         return new AnswerReport(outcome, notes, booksWithoutEvidence, droppedPassages, relevance, passageCount,
-                unknownLabels, support, searchTraceId, unsourced, weakEvidence, scope);
+                unknownLabels, support, searchTraceId, unsourced, weakEvidence, scope, rerank);
     }
 
     /**

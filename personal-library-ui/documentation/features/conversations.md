@@ -49,7 +49,7 @@ checked and why), "Support check UNAVAILABLE" with its reason (also when the rep
 made and the answer is kept as first written with its flags). "How this was answered" unfolds the rest: grounding, the
 model that was chosen, the model that answered (`snapshot.answer.answeringModel`, else `model.willAnswer`), parameters
 the model ignored (a temperature it does not support), the books consulted and those left out with the reason (same
-words as the scope summary), books without evidence, passages used and dropped, "Relevance unavailable", the claim check
+words as the scope summary), books without evidence, passages used and dropped, "Relevance unavailable", "Reranker unavailable" (with the reason, when the reranker was asked for and could not run), the claim check
 summary (a strict answer without a check says there was nothing to check; the other modes say the check is not run
 there), the number of sentences that name no source, the search query, unknown markers that were removed, and the notes
 of the report in words.

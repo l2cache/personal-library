@@ -122,6 +122,32 @@ describe('PassageResults', () => {
     expect(screen.getByTestId('relevance-unavailable')).toHaveTextContent('VENDOR_AUTH_FAILED')
   })
 
+  it('says the reranker did not run when it was asked for and could not', () => {
+    renderResults(
+      searchResult({
+        rerank: {
+          requested: true,
+          applied: false,
+          reason: 'MODEL_CALL_TIMEOUT: Voyage did not answer within the time allowed',
+          candidates: 60,
+          truncated: 0,
+          model: 'rerank-2.5',
+          callId: null,
+          millis: 10000,
+        },
+        notes: ['RERANKER_UNAVAILABLE'],
+      }),
+    )
+
+    expect(screen.getByTestId('rerank-unavailable')).toHaveTextContent('MODEL_CALL_TIMEOUT')
+  })
+
+  it('shows no reranker message when it ran or was not asked for', () => {
+    renderResults(searchResult({}))
+
+    expect(screen.queryByTestId('rerank-unavailable')).not.toBeInTheDocument()
+  })
+
   it('names the books that have no relevant passage instead of padding the list', () => {
     renderResults(
       searchResult({

@@ -36,6 +36,9 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code rewriteQuery} true: a conversation turns a follow-up question into a standalone search query before it
  *       searches; false searches the question as typed. The retriever itself searches the query it is given and ignores
  *       this flag.</li>
+ *   <li>{@code rerank} null: the reranker follows the configuration ({@code personal-library.retrieval.rerank.enabled},
+ *       by default on while its vendor can be called); false: this search is not reranked; true: it is, and a reranker
+ *       that cannot be called is reported.</li>
  * </ul>
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -56,7 +59,8 @@ public record RetrievalSettings(
         @Schema(nullable = true) Boolean includePublisherMatter,
         @Schema(nullable = true) Double perBookFloor,
         @Schema(nullable = true) Relevance relevance,
-        @Schema(nullable = true) Boolean rewriteQuery) {
+        @Schema(nullable = true) Boolean rewriteQuery,
+        @Schema(nullable = true) Boolean rerank) {
 
     public static final int CURRENT_VERSION = 1;
     public static final int MAX_LIMIT = 50;
@@ -163,7 +167,7 @@ public record RetrievalSettings(
 
     public static RetrievalSettings defaults() {
         return new RetrievalSettings(null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, null);
     }
 
     /** Section kinds a search may return passages from: never contents or index; bibliography only on request. */
@@ -190,7 +194,7 @@ public record RetrievalSettings(
         return new RetrievalSettings(version, mode, limit, candidates, vectorWeight, textWeight, rrfK, diversify,
                 perBookMin, effectivePerBookMax(), neighbours, maxMergedChunks, includeBibliography,
                 includePublisherMatter, perBookFloor, new Relevance(r.enabled(), r.threshold(), r.vendor(),
-                        r.candidates(limit), Math.min(r.minKept(), r.candidates(limit))), rewriteQuery);
+                        r.candidates(limit), Math.min(r.minKept(), r.candidates(limit))), rewriteQuery, rerank);
     }
 
     /** The cap per book in a multi-book scope. */

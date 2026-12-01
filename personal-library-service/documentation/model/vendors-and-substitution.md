@@ -5,10 +5,10 @@ How a model call picks the vendor and model that answer it, and how the three ga
 ## Code locations
 
 - `model/` (public API) - `GenerationGateway`, `ClassificationGateway` ([classification.md](classification.md)),
-  `EmbeddingGateway`, `BatchGateway` ([batch.md](batch.md)), `PromptCall`, `GenerationResult`,
+  `EmbeddingGateway`, `RerankGateway`, `BatchGateway` ([batch.md](batch.md)), `PromptCall`, `GenerationResult`,
   `ModelOverride`, `ResolvedModel`, `ModelResolver`, `ModelCatalog`, `ModelCapabilities`, `ParameterMapper`.
 - `model/internal/` - `DefaultGenerationGateway`, `DefaultEmbeddingGateway`, `BatchService`, `VendorRegistry`,
-  `SpringAiGenerationVendor` with `AnthropicGenerationVendor` / `OpenAiGenerationVendor`, `OpenAiEmbeddingVendor`,
+  `SpringAiGenerationVendor` with `AnthropicGenerationVendor` / `OpenAiGenerationVendor`, `OpenAiEmbeddingVendor`, `DefaultRerankGateway` with `VoyageRerankVendor`,
   `DefaultClassificationGateway` with `TypeSafeDecisionVendor` / `OpenAiDecisionVendor` / `StubDecisionVendor`,
   `StubVendor`, `VendorErrors`, `DecisionErrors`.
 - `model/ModelStatus` (public read port, `ModelsOverview`) - what `system/web/ModelsController` shows at `GET /api/models`; `POST /api/models/test` runs the `system/ping` prompt through `GenerationGateway`.
@@ -34,11 +34,29 @@ should add one. A first indexing of 300K tokens is far below them; `personal-lib
 handled by the `EMBED` waiting mode, not by failing the book. Every attempt is recorded in the call log
 (`RawExchange`), the vectors are not. Tests: `VoyageEmbeddingVendorTest` (local HTTP server), live `EmbeddingLiveTest`.
 
+## Voyage reranking
+
+`VoyageRerankVendor` (key `voyage`, model `rerank-2.5`, role `reranking`) calls only `POST https://api.voyageai.com/v1/rerank`
+with `Authorization: Bearer <key>` (`personal-library.vendors.voyage.base-url` is for tests). The body is `query`,
+`documents`, `model` and `truncation: false` (the caller cuts documents to length); the answer's `data[].relevance_score` is
+read by `index`, an answer that misses or repeats a document is refused, and the tokens are `usage.total_tokens`. The
+caller's timeout bounds the whole call (`RerankGateway.Call.timeout`): a 429, a 5xx or an I/O error is repeated once when time
+is left, a timeout is `MODEL_CALL_TIMEOUT` (504) at once, 401/403 is `VENDOR_AUTH_FAILED`, another 4xx is
+`MODEL_REQUEST_REJECTED`, a 3xx is `VENDOR_REDIRECT_REFUSED` (never followed). `DefaultRerankGateway.limits` (the vendor's
+reranker API reference): 1,000 documents and 600K tokens per request for `rerank-2.5` and its lite model (the query counts once per
+document), 300K for an unknown model; a larger request is `MODEL_REQUEST_TOO_LARGE` before the vendor is reached. Each call is one
+`llm_call` row (role `reranking`, mode `RERANK`, the purpose of the caller, `SEARCH_RERANK` for passage search) with the query, the
+documents (as lengths, hashes and chunk ids, like embedding inputs), the scores in `result` and the tokens Voyage reported. The application keeps no price table: the tokens are in the row
+and the cost is read from them (Voyage lists `rerank-2.5` at $0.05 per million tokens). No other vendor serves the role, so the Voyage
+substitution (`openai`) does not apply: without a key the call is `MODEL_VENDOR_UNAVAILABLE`, which the retriever reports
+([../retrieval/passage-retrieval.md](../retrieval/passage-retrieval.md)). The reranker is chosen by
+`personal-library.retrieval.rerank.vendor` and `.model`; it has no runtime switch.
+
 ## Roles and vendors
 
-A role is what a call needs: `generation`, `classification` (typed decisions) or `embeddings`. A vendor serves one or
+A role is what a call needs: `generation`, `classification` (typed decisions), `embeddings` or `reranking`. A vendor serves one or
 more roles and is available for a role when its API key is present. Registered vendors: `anthropic` (generation),
-`openai` (generation, classification, embeddings), `voyage` (embeddings), `typesafe` (classification) and `stub` (everything, offline). Spring
+`openai` (generation, classification, embeddings), `voyage` (embeddings, reranking), `typesafe` (classification) and `stub` (everything, offline). Spring
 AI auto-configuration is switched off (`spring.ai.model.*: none`); the adapters build the Spring AI chat, embedding and
 decision models themselves from `PL_ANTHROPIC_API_KEY` / `PL_OPENAI_API_KEY` / `PL_VOYAGE_API_KEY` / `PL_TYPESAFE_API_KEY`, so a missing key
 never fails startup and nothing calls a vendor at startup.
@@ -133,6 +151,7 @@ Callers therefore never need to know vendor quirks.
   `defaultModel()` returns the model after substitution (vendor, model, dimensions: the embedding space) and `limits(vendor, model)`
   what one request may hold. `Call.purpose` is `DOCUMENT` (chunks) or `QUERY` (questions). The stub vendor produces deterministic hashed vectors of the size of the model that was
   **requested** (the catalog `dimensions`), so a test can vary the embedding space by naming another model.
+- `RerankGateway` - scores documents against a query (`rerank(Call)`, `resolve`, `limits`), logs one row and throws a `ModelException` on failure; used by the passage retriever.
 - `BatchGateway` - durable vendor batches for generation prompts and embeddings: Anthropic Message Batches, the OpenAI Batch
   API and Voyage batch inference, and the stub. Never for decisions. See [batch.md](batch.md).
 

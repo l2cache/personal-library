@@ -21,6 +21,7 @@ An offline vendor that serves every role (generation, classification, embeddings
 - Embeddings: deterministic hashed bag-of-words vectors, so texts that share words are closer. The size is that of the
   model that was requested (for example 1536 for `text-embedding-3-small`, 3072 for `-large`); 1024 only when the stub
   itself is requested.
+- Reranking: the scores are the order given (the first document highest); a `StubReranker` bean (at most one; `model/StubReranker`) scripts them and may return null to keep the order. Tokens are estimated from the lengths.
 - Decisions: `StubDecisionModel` is a real Spring AI `DecisionModel`, so the gateway's mapping, thresholds, splitting and
   logging run unchanged. Without a script it answers lexically: the share of an option's (a level's, a criterion's)
   words that occur in the state, turned into probabilities by a fixed softmax; the answering model is `stub`. A

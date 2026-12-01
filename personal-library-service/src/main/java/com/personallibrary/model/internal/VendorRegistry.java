@@ -34,6 +34,7 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
     private final Map<String, GenerationVendor> generation = new LinkedHashMap<>();
     private final Map<String, EmbeddingVendor> embeddings = new LinkedHashMap<>();
     private final Map<String, DecisionVendor> decisions = new LinkedHashMap<>();
+    private final Map<String, RerankVendor> rerankers = new LinkedHashMap<>();
     private final Map<String, Boolean> keyPresent = new LinkedHashMap<>();
 
     VendorRegistry(VendorProperties properties, DecisionProperties decision, StubVendor stub,
@@ -71,6 +72,11 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
                     voyage.timeout(), voyage.maxRetries(), java.time.Duration.ofSeconds(2),
                     voyage.tokensPerMinute()));
         }
+        if (voyage.hasKey()) {
+            rerankers.put(VoyageRerankVendor.KEY, new VoyageRerankVendor(voyage.apiKey(), voyage.baseUrl(),
+                    voyage.timeout()));
+        }
+        rerankers.put(StubVendor.KEY, stub);
         decisions.put(StubVendor.KEY, stubDecisions);
         generation.put(StubVendor.KEY, stub);
         embeddings.put(StubVendor.KEY, stub);
@@ -83,8 +89,9 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
                 OpenAiGenerationVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION,
                         ModelRole.EMBEDDINGS),
                 TypeSafeDecisionVendor.KEY, Set.of(ModelRole.CLASSIFICATION),
-                VoyageEmbeddingVendor.KEY, Set.of(ModelRole.EMBEDDINGS),
-                StubVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS));
+                VoyageEmbeddingVendor.KEY, Set.of(ModelRole.EMBEDDINGS, ModelRole.RERANKING),
+                StubVendor.KEY, Set.of(ModelRole.GENERATION, ModelRole.CLASSIFICATION, ModelRole.EMBEDDINGS,
+                        ModelRole.RERANKING));
     }
 
     @Override
@@ -139,6 +146,15 @@ class VendorRegistry implements ModelResolver.VendorAvailability {
         if (v == null) {
             throw new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_VENDOR_UNAVAILABLE",
                     "No embedding client for vendor " + vendor);
+        }
+        return v;
+    }
+
+    RerankVendor rerank(String vendor) {
+        RerankVendor v = rerankers.get(vendor);
+        if (v == null) {
+            throw new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "MODEL_VENDOR_UNAVAILABLE",
+                    "No rerank client for vendor " + vendor);
         }
         return v;
     }

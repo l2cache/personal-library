@@ -137,7 +137,7 @@ public class CompareService {
         RetrievalSettings ran = new RetrievalSettings(base.version(), base.mode(), FETCH_LIMIT,
                 Math.max(base.candidates(), FETCH_CANDIDATES), base.vectorWeight(), base.textWeight(), base.rrfK(), true, 1,
                 PASSAGES_PER_AUTHOR, base.neighbours(), base.maxMergedChunks(), base.includeBibliography(),
-                base.includePublisherMatter(), base.perBookFloor(), base.relevance(), base.rewriteQuery()).effective();
+                base.includePublisherMatter(), base.perBookFloor(), base.relevance(), base.rewriteQuery(), base.rerank()).effective();
         RetrievalResult result = retriever.retrieve(query, resolution, ran, context);
 
         // the relevance filter keeps a minimum of passages that it did not judge relevant: a comparison does not rest on them

@@ -1728,6 +1728,7 @@ export interface components {
             perBookFloor?: number | null;
             relevance?: components["schemas"]["Relevance"];
             rewriteQuery?: boolean | null;
+            rerank?: boolean | null;
         };
         ScopeDocument: {
             /** Format: int32 */
@@ -1962,8 +1963,9 @@ export interface components {
             dropped: components["schemas"]["Dropped"][];
             booksWithoutEvidence: components["schemas"]["MissingBook"][];
             relevance: components["schemas"]["RelevanceReport"];
+            rerank: components["schemas"]["RerankReport"];
             stats: components["schemas"]["Stats"];
-            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
+            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED" | "RERANKER_UNAVAILABLE")[];
         };
         Place: {
             /** Format: uuid */
@@ -1995,6 +1997,20 @@ export interface components {
             /** @enum {string} */
             status: "RELEVANT" | "KEPT_ANYWAY" | "NOT_JUDGED";
             reason?: string | null;
+        };
+        RerankReport: {
+            requested: boolean;
+            applied: boolean;
+            reason?: string | null;
+            /** Format: int32 */
+            candidates: number;
+            /** Format: int32 */
+            truncated: number;
+            model?: string | null;
+            /** Format: uuid */
+            callId?: string | null;
+            /** Format: int64 */
+            millis: number;
         };
         ScopeResolutionResponse: {
             scope?: components["schemas"]["ScopeDocument"];
@@ -2161,11 +2177,12 @@ export interface components {
             perBookFloor?: number | null;
             relevance?: components["schemas"]["RelevancePatch"];
             rewriteQuery?: boolean | null;
+            rerank?: boolean | null;
         };
         AnswerReport: {
             /** @enum {string|null} */
             outcome?: "FOUND" | "NO_MATCHES" | "SCOPE_UNUSABLE" | null;
-            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED")[];
+            notes: ("QUERY_TRUNCATED" | "FULL_TEXT_TERMS_LIMITED" | "BIBLIOGRAPHY_INCLUDED_BY_SCOPE" | "PUBLISHER_MATTER_INCLUDED_BY_SCOPE" | "NO_RELEVANT_PASSAGE_IN_BOOKS" | "RELEVANCE_PARTLY_UNJUDGED" | "RELEVANCE_UNAVAILABLE" | "BOOKS_EXCLUDED" | "RELEVANCE_CANDIDATES_BOUNDED" | "RERANKER_UNAVAILABLE")[];
             booksWithoutEvidence: components["schemas"]["MissingBook"][];
             /** Format: int32 */
             droppedPassages: number;
@@ -2179,6 +2196,7 @@ export interface components {
             unsourced: components["schemas"]["UnsourcedSentence"][];
             weakEvidence: boolean;
             summaryScope?: components["schemas"]["SummaryScope"];
+            rerank?: components["schemas"]["RerankReport"];
         };
         AnswerStream: {
             message: components["schemas"]["Started"];

@@ -16,6 +16,10 @@ spring:
     url: ${PL_DB_URL:jdbc:postgresql://localhost:55432/personal_library}
     username: ${PL_DB_USER:personal_library}
     password: ${PL_DB_PASSWORD:personal_library}
+    hikari:
+      # The Docker network silently drops idle connections (SQLSTATE 08006 on first use): probe them, retire them early.
+      keepalive-time: 30000
+      max-lifetime: 1500000
   flyway:
     locations: classpath:db/migration
   servlet:
@@ -92,6 +96,15 @@ personal-library:
     # Parts of a book that EXTRACT_KNOWLEDGE reads at most; a part is about 14,000 characters and costs one Haiku-class
     # call. 500 reads the whole text of any book up to the page limit. A longer book is read at parts spread evenly over it.
     max-parts: 500
+  retrieval:
+    rerank:                       # the passage reranker, see documentation/retrieval/passage-retrieval.md
+      # enabled: true             # unset: on while the reranker's vendor can be called (a Voyage key, or the stub profile);
+                                  # true: on, and a reranker that cannot be called is reported on every search; false: off
+      vendor: voyage
+      model: rerank-2.5
+      candidates: 60              # the best passages of the fused pool that are reranked
+      max-document-chars: 4000    # a passage is cut to this many characters (about 1,000 tokens) before it is sent
+      timeout: 10s                # the whole call, retries included; a search goes on with the fused order after it
   decision:                       # classification decisions, see documentation/model/classification.md
     interactive-slots: 2          # requests per vendor that interactive calls may have in flight at once
     background:
@@ -155,11 +168,12 @@ personal-library:
       - { vendor: typesafe, model: jev-1.14.0, roles: [classification] }
       - { vendor: typesafe, model: jev-latest, roles: [classification] }
       - { vendor: voyage, model: voyage-4, roles: [embeddings], dimensions: 1024 }
+      - { vendor: voyage, model: rerank-2.5, roles: [reranking] }
       - { vendor: openai, model: text-embedding-3-small, roles: [embeddings], dimensions: 1536 }
       - { vendor: openai, model: text-embedding-3-large, roles: [embeddings], dimensions: 3072 }
       - { vendor: stub, model: stub-wide, roles: [embeddings], dimensions: 1536 }   # a second stub space, to switch to
       - { vendor: stub, model: stub-huge, roles: [embeddings], dimensions: 3072 }   # above 2000: halfvec index
       - { vendor: stub, model: stub-colossal, roles: [embeddings], dimensions: 5000 }   # beyond any index: refused
-      - { vendor: stub, model: stub, roles: [generation, classification, embeddings],
+      - { vendor: stub, model: stub, roles: [generation, classification, embeddings, reranking],
           supports-effort: true, effort-levels: [low, medium, high, xhigh, max], supports-temperature: true, structured-output: true,
           tools: true, dimensions: 1024, vision: true }

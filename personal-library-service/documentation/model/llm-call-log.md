@@ -13,7 +13,7 @@ Every model call writes one row to `llm_call`; the UI shows them at `/system/llm
 
 ## What a row holds
 
-Purpose, role, mode (`ONLINE`, `STREAM`, `BATCH`, `DECISION`, `EMBEDDING`), prompt id, prompt version and revision id, requested and effective vendor and model,
+Purpose, role, mode (`ONLINE`, `STREAM`, `BATCH`, `DECISION`, `EMBEDDING`, `RERANK`), prompt id, prompt version and revision id, requested and effective vendor and model,
 `substituted`, status and error text, token counts (input, output, cache read, cache write, reasoning; null when the
 vendor does not report them), latency, trace id, parent call id, book / conversation / message ids, batch id and
 custom id, and JSON for `parameters`, `request`, `response`, `result` plus the answer text.
@@ -58,6 +58,7 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   `originalBytes` and `storedBytes`. A stream is copied only up to the limit while it is read, so a very long stream
   does not grow the memory used; the call itself still receives all of it. Request bodies and the logical request are
   not capped.
+- **Reranking.** A `RERANK` row (role `reranking`, purpose `SEARCH_RERANK` for passage search) keeps the query verbatim and each document as `{chars, sha256, ref}` (the chunk id; verbatim with `store-embedding-payloads`) in `request.documents` and `request.vendorRequests[].documents`, the scores in `result.scores` and the tokens the vendor reported in `input_tokens`; a failed call has its row with status `ERROR`.
 - **Embeddings.** A library embeds every chunk, so storing each text and each vector verbatim would copy the chunk and
   embedding tables into the call log many times over. An embedding row therefore keeps the exchange but not the
   payload: each input the caller gave a reference for (`EmbeddingGateway.Call.references`, for example a chunk id) is

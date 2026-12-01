@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatus;
 
 import com.personallibrary.model.EmbeddingGateway;
 import com.personallibrary.model.ModelException;
+import com.personallibrary.model.StubReranker;
 import com.personallibrary.model.StubResponder;
 import com.personallibrary.model.TokenUsage;
 
@@ -19,7 +20,7 @@ import com.personallibrary.model.TokenUsage;
  * The offline vendor: answers come from {@link StubResponder} beans, embeddings are hashed bags of words. Deterministic,
  * needs no key, used by every automated test and the end-to-end stack.
  */
-final class StubVendor implements GenerationVendor, EmbeddingVendor {
+final class StubVendor implements GenerationVendor, EmbeddingVendor, RerankVendor {
 
     static final String KEY = "stub";
     static final String MODEL = "stub";
@@ -28,7 +29,17 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
 
     private final Map<String, StubResponder> responders = new HashMap<>();
 
+    private final StubReranker reranker;
+
     StubVendor(List<StubResponder> beans) {
+        this(beans, List.of());
+    }
+
+    StubVendor(List<StubResponder> beans, List<StubReranker> rerankers) {
+        if (rerankers.size() > 1) {
+            throw new IllegalStateException("More than one StubReranker bean");
+        }
+        this.reranker = rerankers.isEmpty() ? null : rerankers.get(0);
         for (StubResponder responder : beans) {
             StubResponder previous = responders.put(responder.promptId(), responder);
             if (previous != null) {
@@ -95,6 +106,29 @@ final class StubVendor implements GenerationVendor, EmbeddingVendor {
         Map<String, Object> raw = Map.of("model", MODEL, "count", vectors.size(), "dimensions", dims);
         return new EmbeddingVendor.Response(vectors, dims, new TokenUsage(tokens, null, null, null, null), MODEL,
                 RawExchange.synthetic(Map.of("stub", true, "model", model, "input", texts), raw, raw));
+    }
+
+    /** The scripted scores, or the order given: the first document scores highest. */
+    @Override
+    public RerankVendor.Response rerank(String model, String query, List<String> documents,
+            java.time.Duration timeout) {
+        double[] scores = reranker == null ? null : reranker.score(query, documents);
+        if (scores != null) {
+            if (scores.length != documents.size()) {
+                throw new IllegalStateException("The StubReranker gave " + scores.length + " scores for "
+                        + documents.size() + " documents");
+            }
+        } else {
+            scores = new double[documents.size()];
+            for (int i = 0; i < scores.length; i++) {
+                scores[i] = 1.0 - i / (double) Math.max(1, scores.length);
+            }
+        }
+        int tokens = estimateTokens(query) * documents.size() + documents.stream().mapToInt(StubVendor::estimateTokens).sum();
+        Map<String, Object> raw = Map.of("model", MODEL, "count", scores.length);
+        return new RerankVendor.Response(scores, new TokenUsage(tokens, null, null, null, null), MODEL,
+                RawExchange.synthetic(Map.of("stub", true, "model", model, "query", query, "documents", documents),
+                        raw, raw));
     }
 
     /** Words and word pairs hashed into a unit vector: texts that share words are close in cosine distance. */

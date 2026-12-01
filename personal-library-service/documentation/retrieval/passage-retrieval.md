@@ -12,11 +12,11 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
   book in reading order; characters 0-based, end exclusive). Both enforce the resolved scope (a chunk of another book or outside
   a section span is not returned, whatever the ids say), return every chunk as its own passage with citation data, and give
   `SCOPE_UNUSABLE` for a scope that cannot be used. They serve the summary and research intents ([../conversation/intents.md](../conversation/intents.md)).
-- `retrieval/internal`: `DefaultPassageRetriever`, `Diversifier`, `NeighbourExpander`, `PassageText`, `RelevanceFilter`,
-  `PassageRelevanceStubDecider`. Decision file `prompts/answer/passage-relevance.md`.
+- `retrieval/internal`: `DefaultPassageRetriever`, `Diversifier`, `NeighbourExpander`, `PassageReranker`, `RerankProperties`,
+  `PassageText`, `RelevanceFilter`, `PassageRelevanceStubDecider`. Decision file `prompts/answer/passage-relevance.md`.
 - `retrieval/web/SearchController`: `POST /api/search/passages`, `GET /api/search/defaults`.
 - Tests: `PassageRetrieverIT`, `PassageEvidenceIT` (ranking, floor, publisher matter, containment, generation change),
-  `RelevanceHonestyIT`, `LargeScopeIT` (3,000 books), `SearchApiIT`, `DiversifierTest`, `PassageTextTest`, `RrfFusionTest`;
+  `RerankIT` (the real retriever with a scripted stub reranker), `PassageRerankerTest`, `RelevanceHonestyIT`, `LargeScopeIT` (3,000 books), `SearchApiIT`, `DiversifierTest`, `PassageTextTest`, `RrfFusionTest`;
   `ScopedSearchTimingIT` (tag `timing`), `PassageSearchLiveTest` (tag `live`).
 
 ## Pipeline
@@ -27,6 +27,32 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
    query syntax.
 3. Hybrid retrieval in the active space (`PassageSearch` legs, weighted reciprocal rank fusion) into a pool of
    `candidates`.
+3a. **Reranking.** The best `rerank.candidates` (default 60) passages of the pool, which holds only passages of the scope
+   and of the allowed section kinds, are scored against the query by a reranking model (Voyage `rerank-2.5`, role
+   `reranking`, see [../model/vendors-and-substitution.md](../model/vendors-and-substitution.md)). The model's relevance
+   score replaces the fused score of those passages (`FoundPassage.score`; `vectorRank`/`textRank` and the per-leg scores
+   stay), and the pool is ordered by it, ties by the fused order. Passages beyond the candidates (only when
+   `rerank.candidates` is below the pool) follow in the fused order. Everything after it (diversification; the relevance
+   filter; neighbour expansion) works on that order. Which passages are *evidence* for the per-book places (step 4) is still decided on
+   the fused scores, so the reranker changes the order, not whether a book has something to say.
+   A pool of one passage is not sent. One stage serves every caller of the retriever (answers, comparison, research tools,
+   explain, discovery, the search page), so they all rerank unless their settings say otherwise.
+   - **Bounded input.** A passage is cut to `rerank.max-document-chars` (4,000, never inside a surrogate pair) before it is
+     sent (stored text and citations are unchanged; `rerank.truncated` counts the cut ones); at most the vendor's documents
+     per request (1,000) and tokens per request (600K for `rerank-2.5`, the query counted once per document) are sent, fewer
+     candidates when the tokens do not fit; the whole call, retries included, is bound by `rerank.timeout` (10 s).
+   - **When it is on.** `RetrievalSettings.rerank` (null: follow the configuration; false: this search is not reranked;
+     true: it is) over `personal-library.retrieval.rerank.enabled` (unset: on while the reranker's vendor can be called,
+     that is with `PL_VOYAGE_API_KEY` or under the stub profile, and silently off without one; true: on, and a missing key is
+     reported; false: off). Off means no call and no `llm_call` row. `vendor`, `model`, `candidates`, `max-document-chars`
+     and `timeout` are in the same property group; they are application properties, not Settings-page values.
+   - **Failure.** A call that fails (vendor error, rejected key, timeout, an answer that does not hold one number per
+     passage) or a reranker that is asked for and cannot be called (no key) never fails the search: the passages stay in the
+     fused order, the result carries `rerank: {requested: true, applied: false, reason}` and the note
+     `RERANKER_UNAVAILABLE`, an answer's `report.rerank` repeats it, and the UI says so. The failed call has its `llm_call`
+     row (status `ERROR`).
+   - `rerank` in the result: `requested`, `applied`, `reason`, `candidates` (sent), `truncated`, `model`, `callId` (the
+     `llm_call` row, purpose `SEARCH_RERANK`) and `millis`. Cost: about 0.5 s and $0.0017 per question at 60 passages.
 4. Selection in multi-book scopes (`Diversifier`). **The final list is in score order and its rank is the position**;
    diversification decides only WHICH passages are in. Round r (r below `perBookMin`) guarantees the r-th best
    *evidence* passage of every book a place; the remaining places go to the best passages of the pool, at most
@@ -63,7 +89,7 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
 
 ## RetrievalSettings (version 1)
 
-`rewriteQuery` (default true) is read by conversations, not by the retriever: with false a follow-up is searched as typed
+`rerank` (default null, see step 3a) switches the reranker for one search. `rewriteQuery` (default true) is read by conversations, not by the retriever: with false a follow-up is searched as typed
 instead of being condensed into a standalone query ([../conversation/answering-and-grounding.md](../conversation/answering-and-grounding.md)).
 
 Defaults: mode HYBRID, limit 10 (max 50), candidates 60 (max 200), vectorWeight 1, textWeight 1, rrfK 60, diversify
@@ -75,6 +101,9 @@ maxMergedChunks 5, includeBibliography false, includePublisherMatter false (cont
 the effective settings it ran with.
 
 ## Stub vendor
+
+The stub reranker keeps the order it is given (the first passage scores highest), so the stub profile and the e2e stack rank as the
+fused search does; a test scripts other scores with a `StubReranker` bean ([../model/stub-vendor.md](../model/stub-vendor.md)).
 
 `PassageRelevanceStubDecider`: probability = 0.10 + 0.85 x the share of the question's words of 4 or more letters found
 in the passage. Deterministic, used by tests and e2e.

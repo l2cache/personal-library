@@ -38,7 +38,7 @@ repository `CLAUDE.md`.
 | [processing/embedding-spaces.md](processing/embedding-spaces.md) | Changing embeddings, the embedding space (vendor + model + dimensions), its HNSW index, the readiness of a book for questions, or the plan/obtain/store structure of `EMBED` |
 | [retrieval/passage-search.md](retrieval/passage-search.md) | Searching passages: vector, full-text and hybrid search, scopes (books, collection predicate, section range), the result shape |
 | [retrieval/scopes.md](retrieval/scopes.md) | Source scopes (five kinds), their JSON, question-time resolution, exclusion reasons, `POST /api/scopes/resolve` |
-| [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
+| [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, reranker, relevance filter, citation data, `/api/search/passages` |
 | [retrieval/retrieval-evaluation.md](retrieval/retrieval-evaluation.md) | Measuring retrieval variants (contextual embedding, reranker, doc2query) against the production search: the manual `retrievalEval` and `retrievalEvalTest` tasks, how to run on a database copy, outputs |
 | [conversation/question-flow-overview.md](conversation/question-flow-overview.md) | Getting the whole picture of answering a question: every step from the composer to the cited page, which model each step calls, what is stored, measured cost and time |
 | [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
@@ -47,7 +47,7 @@ repository `CLAUDE.md`.
 | [conversation/intents.md](conversation/intents.md) | Intents (answer, explain, summarize, translate and explain, apply, research), Auto routing, how an intent is stored per message, asking again with another intent, adding an intent |
 | [conversation/comparison.md](conversation/comparison.md) | Comparing authors (intent COMPARE): per-author retrieval, the structured result and its rule checks, the disagreement check (stance decision), storage, stub keywords |
 | [conversation/citations.md](conversation/citations.md) | Marker contract, citation fields and gaps, supporting span, excerpt policy, reader link, highlight rectangles and their backfill, relocation through the anchor, durability |
-| [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; effort and temperature handling; the gateways |
+| [model/vendors-and-substitution.md](model/vendors-and-substitution.md) | Calling a model; choosing or adding a vendor; vendor and role resolution, substitution and auth errors; Voyage reranking; effort and temperature handling; the gateways |
 | [model/classification.md](model/classification.md) | Making a typed classification decision (yes-no, choice, score); thresholds and `accepted`; request splitting, error codes, how a decision is logged |
 | [model/decision-files.md](model/decision-files.md) | Writing or editing a decision file; `for-each` / `options-from`; adding a decision |
 | [model/prompts.md](model/prompts.md) | Writing or editing a prompt file; hot reload, revisions, validation; adding a prompt validator |

@@ -10,8 +10,9 @@ import com.personallibrary.processing.SectionTree.Kind;
  * the end of the previous chunk); highlights and citations use the core. Offsets are code points of the text
  * generation the chunks were cut from.
  *
- * @param score       what the ranking gave: cosine similarity (vector), {@code ts_rank_cd} (full text) or the fused
- *                    reciprocal-rank score (hybrid); only comparable within one result list
+ * @param score       what the ranking gave: cosine similarity (vector), {@code ts_rank_cd} (full text), the fused
+ *                    reciprocal-rank score (hybrid) or, for a passage the reranker scored, its relevance score; only
+ *                    comparable within one result list
  * @param textGeneration the generation of the book text the offsets refer to, read in the same statement as the chunk
  * @param vectorRank  1-based rank in the vector leg, null when the passage was not in it
  * @param textRank    1-based rank in the full-text leg, null when the passage was not in it
@@ -20,4 +21,11 @@ public record Passage(UUID chunkId, UUID bookId, UUID sectionId, Kind sectionKin
         String headingPath, String text, long charStart, long coreStart, long charEnd, int pageStart, int pageEnd,
         String labelStart, String labelEnd, int ordinal, double score, Integer vectorRank, Integer textRank,
         long textGeneration) {
+
+    /** The same passage with another score (the reranker's, which replaces the fused one). */
+    public Passage withScore(double newScore) {
+        return new Passage(chunkId, bookId, sectionId, sectionKind, sectionTitle, headingPath, text, charStart, coreStart,
+                charEnd, pageStart, pageEnd, labelStart, labelEnd, ordinal, newScore, vectorRank, textRank,
+                textGeneration);
+    }
 }

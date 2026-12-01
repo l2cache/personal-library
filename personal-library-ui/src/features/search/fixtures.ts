@@ -71,6 +71,7 @@ export function searchResult(overrides: Partial<PassageSearchResult> = {}): Pass
     dropped: [],
     booksWithoutEvidence: [],
     relevance: { requested: false, applied: false, reason: null, unjudged: 0 },
+    rerank: { requested: false, applied: false, reason: null, candidates: 0, truncated: 0, model: null, callId: null, millis: 0 },
     stats: {
       traceId: 't1',
       vectorCandidates: 10,

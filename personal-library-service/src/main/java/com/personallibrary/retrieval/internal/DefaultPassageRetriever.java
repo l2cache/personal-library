@@ -36,6 +36,7 @@ import com.personallibrary.retrieval.RetrievalResult.MissingBook;
 import com.personallibrary.retrieval.RetrievalResult.Note;
 import com.personallibrary.retrieval.RetrievalResult.Outcome;
 import com.personallibrary.retrieval.RetrievalResult.RelevanceReport;
+import com.personallibrary.retrieval.RetrievalResult.RerankReport;
 import com.personallibrary.retrieval.RetrievalResult.Stats;
 import com.personallibrary.retrieval.RetrievalSettings;
 import com.personallibrary.retrieval.RetrievalSettings.SearchMode;
@@ -66,10 +67,11 @@ class DefaultPassageRetriever implements PassageRetriever {
     private final RelevanceFilter relevance;
     private final CatalogSearch catalog;
     private final SectionService sections;
+    private final PassageReranker reranker;
 
     DefaultPassageRetriever(ScopeResolver resolver, PassageSearch search, EmbeddingSpaces spaces,
             EmbeddingGateway embeddings, NeighbourExpander expander, RelevanceFilter relevance, CatalogSearch catalog,
-            SectionService sections) {
+            SectionService sections, PassageReranker reranker) {
         this.resolver = resolver;
         this.search = search;
         this.spaces = spaces;
@@ -78,6 +80,7 @@ class DefaultPassageRetriever implements PassageRetriever {
         this.relevance = relevance;
         this.catalog = catalog;
         this.sections = sections;
+        this.reranker = reranker;
     }
 
     @jakarta.annotation.PreDestroy
@@ -160,7 +163,7 @@ class DefaultPassageRetriever implements PassageRetriever {
                     List.of(), List.of(), settings.relevance().enabled()
                             ? new RelevanceReport(true, false, "the scope cannot be used", 0)
                             : RelevanceReport.off(),
-                    new Stats(trace, 0, 0, 0, 0, 0, 0, null, null, List.of(), null, resolveMs, 0, 0, 0, 0,
+                    RerankReport.off(), new Stats(trace, 0, 0, 0, 0, 0, 0, null, null, List.of(), null, resolveMs, 0, 0, 0, 0,
                             ms(started)), notes);
         }
         if (resolution.excludedCount() > 0) {
@@ -197,14 +200,24 @@ class DefaultPassageRetriever implements PassageRetriever {
         // the legs and the pool: the best passages of the whole scope, by fused score
         t = System.nanoTime();
         Legs legs = legs(scope, query, vector, options, settings, mode, settings.candidates());
-        List<Passage> pool = legs.pool();
+        // the reranker orders the best candidates of the pool by relevance; its scores replace the fused ones
+        PassageReranker.Outcome reranked = reranker.rerank(query, legs.pool(), settings, base);
+        List<Passage> pool = reranked.pool();
+        // what counts as evidence is decided on the fused scores, which say how both legs rank a passage; the reranker
+        // changes the order, not which passages of a book are evidence
+        Set<UUID> evidenceIds = new HashSet<>();
+        legs.pool().stream().filter(evidence(legs.pool(), mode, settings.perBookFloor()))
+                .forEach(p -> evidenceIds.add(p.chunkId()));
+        if (reranked.report().requested() && !reranked.report().applied()) {
+            notes.add(Note.RERANKER_UNAVAILABLE);
+        }
         int judgedMax = settings.relevance().candidates(settings.limit());
         int selectionSize = settings.relevance().enabled() ? judgedMax : settings.limit();
         List<Passage> selected;
         if (resolution.bookCount() > 1 && settings.diversify() && !pool.isEmpty()) {
             int max = (int) Math.ceil(settings.effectivePerBookMax() * selectionSize / (double) settings.limit());
             selected = Diversifier.select(pool, selectionSize, settings.perBookMin(),
-                    Math.max(max, settings.perBookMin()), evidence(pool, mode, settings.perBookFloor()));
+                    Math.max(max, settings.perBookMin()), p -> evidenceIds.contains(p.chunkId()));
         } else {
             selected = pool.size() > selectionSize ? pool.subList(0, selectionSize) : pool;
         }
@@ -337,7 +350,7 @@ class DefaultPassageRetriever implements PassageRetriever {
                 missingCount, embeddingCall, embeddingTokens, decisionCalls, relevanceModel, resolveMs, embedMs,
                 searchMs, filterMs, expandMs, ms(started));
         return new RetrievalResult(found.isEmpty() ? Outcome.NO_MATCHES : Outcome.FOUND, query, resolution,
-                settings.effective(), found, namedDrops, missing, report, stats, notes);
+                settings.effective(), found, namedDrops, missing, report, reranked.report(), stats, notes);
     }
 
     /**

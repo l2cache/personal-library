@@ -30,7 +30,8 @@ public record RetrievalPatch(
         @Schema(nullable = true) Boolean includePublisherMatter,
         @Schema(nullable = true) Double perBookFloor,
         @Schema(nullable = true) RelevancePatch relevance,
-        @Schema(nullable = true) Boolean rewriteQuery) {
+        @Schema(nullable = true) Boolean rewriteQuery,
+        @Schema(nullable = true) Boolean rerank) {
 
     /** The relevance filter's settings, field by field like the rest. */
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -58,7 +59,7 @@ public record RetrievalPatch(
                 or(neighbours, base.neighbours()), or(maxMergedChunks, base.maxMergedChunks()),
                 or(includeBibliography, base.includeBibliography()),
                 or(includePublisherMatter, base.includePublisherMatter()), or(perBookFloor, base.perBookFloor()),
-                relevanceNow, or(rewriteQuery, base.rewriteQuery()));
+                relevanceNow, or(rewriteQuery, base.rewriteQuery()), or(rerank, base.rerank()));
     }
 
     private static <T> T or(T given, T kept) {

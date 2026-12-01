@@ -84,7 +84,7 @@ public final class ResearchTools {
         return new RetrievalSettings(s.version(), s.mode(), PASSAGES_PER_CALL, s.candidates(), s.vectorWeight(),
                 s.textWeight(), s.rrfK(), s.diversify(), s.perBookMin(), s.perBookMax(), s.neighbours(),
                 s.maxMergedChunks(), s.includeBibliography(), s.includePublisherMatter(), s.perBookFloor(),
-                RetrievalSettings.Relevance.off(), false);
+                RetrievalSettings.Relevance.off(), false, s.rerank());
     }
 
     public List<GenerationTool> tools() {

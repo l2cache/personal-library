@@ -109,7 +109,7 @@ wired per conversation: `ConversationSettings.relevanceFilter` null means on in 
 `AnswerComposer.retrieval` builds the `RetrievalSettings.Relevance` with `enabled` from that, the conversation's
 threshold, vendor and bounds, and `minKept` of at least 3, so the filter never leaves fewer than three passages (the most
 probable ones are kept and marked `KEPT_ANYWAY`). When the decision cannot run the search is not failed: the result is
-unfiltered and `report.relevance.applied` is false. Passages the filter dropped are counted in `report.droppedPassages`.
+unfiltered and `report.relevance.applied` is false. `report.rerank` says whether the reranker ordered the passages (`applied`), and, when it was asked for and could not run, why (`reason`, with the note `RERANKER_UNAVAILABLE`): the answer then rests on the plain fused order ([../retrieval/passage-retrieval.md](../retrieval/passage-retrieval.md)). Passages the filter dropped are counted in `report.droppedPassages`.
 
 When the filter ran and every passage that was kept is `KEPT_ANYWAY`, the evidence is weak: `report.weakEvidence` is true
 and the prompts get the variable `weakEvidence`, which renders an evidence warning in `answer.md`, `explain.md` and

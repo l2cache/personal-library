@@ -22,6 +22,7 @@ const NOTE_TEXT: Record<PassageSearchResult['notes'][number], string> = {
   RELEVANCE_UNAVAILABLE: 'The relevance filter could not run, so the passages are not filtered.',
   BOOKS_EXCLUDED: 'Some books of the scope were not searched (see above).',
   RELEVANCE_CANDIDATES_BOUNDED: 'Only the best-ranked passages were judged for relevance.',
+  RERANKER_UNAVAILABLE: 'The reranker could not run, so the passages are in the order of the plain search.',
 }
 
 /** "p. 23 · PDF 41" or, over a page break, "pp. 23–24 · PDF 41–42"; the printed number is left out when the book has none. */
@@ -66,6 +67,12 @@ export function PassageResults({ result }: { result: PassageSearchResult }) {
         <Alert color="yellow" data-testid="relevance-unavailable" title="Not filtered by relevance">
           The relevance filter could not run{result.relevance.reason ? `: ${result.relevance.reason}` : '.'} The passages
           below are the search result without it.
+        </Alert>
+      )}
+      {result.rerank.requested && !result.rerank.applied && (
+        <Alert color="yellow" data-testid="rerank-unavailable" title="Reranker unavailable">
+          The reranker could not run{result.rerank.reason ? `: ${result.rerank.reason}` : '.'} The passages below are in
+          the order of the plain search.
         </Alert>
       )}
       {result.passages.length === 0 && (

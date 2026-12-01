@@ -103,7 +103,8 @@ class Evidence {
                 false,                // includePublisherMatter
                 null,                 // perBookFloor: default
                 new RetrievalSettings.Relevance(true, null, null, PASSAGE_LIMIT, 0), // judge all returned passages
-                false);               // rewriteQuery: the text is searched as written
+                false,                // rewriteQuery: the text is searched as written
+                null);                // rerank: as configured
     }
 
     /**

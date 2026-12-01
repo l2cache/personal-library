@@ -42,6 +42,11 @@ from which one; once the key is back the owner switches back there (the old spac
 added meanwhile is embedded). The space does not return by itself. `personal-library.models.roles.<role>` is the configured default of a role switch;
 the owner's switch in Settings overrides it. The e2e stack has a second stub space (`stub/stub-wide`, 1,536 dimensions), a 3,072-dimension one (`stub/stub-huge`, halfvec index) and one beyond any index (`stub/stub-colossal`, 5,000, refused).
 
+## Passage reranker
+
+`personal-library.retrieval.rerank.*` (service `application.yml`, no compose variable): `enabled` (unset: on while the Voyage key is present or the profile is `stub`; `false` turns the reranker off), `vendor`/`model` (`voyage`/`rerank-2.5`), `candidates` (60), `max-document-chars` (4000), `timeout` (10s). It uses `PL_VOYAGE_API_KEY`; without the key
+searches run in the fused order without a reranker call. Details: service `retrieval/passage-retrieval.md`.
+
 ## Prompts mount
 
 `personal-library-service/src/main/resources/prompts` on the host is mounted read-only at `/app/prompts` and

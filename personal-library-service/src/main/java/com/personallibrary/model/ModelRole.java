@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /** What a model is used for. A vendor serves the roles it has an adapter for. */
 public enum ModelRole {
-    GENERATION, CLASSIFICATION, EMBEDDINGS;
+    GENERATION, CLASSIFICATION, EMBEDDINGS, RERANKING;
 
     /** Lower-case name used in files and configuration. */
     public String key() {

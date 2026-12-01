@@ -86,7 +86,7 @@ public class AnswerComposer {
         return new RetrievalSettings(base.version(), base.mode(), base.limit(), base.candidates(), base.vectorWeight(),
                 base.textWeight(), base.rrfK(), base.diversify(), base.perBookMin(), base.perBookMax(),
                 base.neighbours(), base.maxMergedChunks(), base.includeBibliography(), base.includePublisherMatter(),
-                base.perBookFloor(), relevance, base.rewriteQuery());
+                base.perBookFloor(), relevance, base.rewriteQuery(), base.rerank());
     }
 
     /** The conversation's title when it has none: the first question, cut at a word. */

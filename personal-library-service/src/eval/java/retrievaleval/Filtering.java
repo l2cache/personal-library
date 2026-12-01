@@ -110,7 +110,7 @@ final class Filtering {
 
     private RetrievalSettings settings() {
         return new RetrievalSettings(null, null, config.limit, config.candidates, null, null, null, null, null, null, 0,
-                null, null, null, null, new RetrievalSettings.Relevance(true, null, null, null, null), null);
+                null, null, null, null, new RetrievalSettings.Relevance(true, null, null, null, null), null, Boolean.FALSE);
     }
 
     private String decisionSha() {

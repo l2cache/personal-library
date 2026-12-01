@@ -26,8 +26,8 @@ import com.personallibrary.model.VendorProperties;
 class ModelConfiguration {
 
     @Bean
-    StubVendor stubVendor(List<StubResponder> responders) {
-        return new StubVendor(responders);
+    StubVendor stubVendor(List<StubResponder> responders, org.springframework.beans.factory.ObjectProvider<com.personallibrary.model.StubReranker> rerankers) {
+        return new StubVendor(responders, rerankers.orderedStream().toList());
     }
 
     @Bean

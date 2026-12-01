@@ -53,11 +53,11 @@ class SearchController {
     public record PassageSearchResponse(RetrievalResult.Outcome outcome, String query, ScopeResolutionResponse scope,
             RetrievalSettings settings, List<FoundPassage> passages, List<RetrievalResult.Dropped> dropped,
             List<RetrievalResult.MissingBook> booksWithoutEvidence, RetrievalResult.RelevanceReport relevance,
-            RetrievalResult.Stats stats, List<RetrievalResult.Note> notes) {
+            RetrievalResult.RerankReport rerank, RetrievalResult.Stats stats, List<RetrievalResult.Note> notes) {
 
         static PassageSearchResponse of(RetrievalResult r) {
             return new PassageSearchResponse(r.outcome(), r.query(), ScopeResolutionResponse.of(r.scope()),
-                    r.settings(), r.passages(), r.dropped(), r.booksWithoutEvidence(), r.relevance(), r.stats(),
+                    r.settings(), r.passages(), r.dropped(), r.booksWithoutEvidence(), r.relevance(), r.rerank(), r.stats(),
                     r.notes());
         }
     }

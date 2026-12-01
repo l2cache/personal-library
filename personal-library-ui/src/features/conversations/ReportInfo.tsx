@@ -16,6 +16,7 @@ export const NOTE_TEXT: Record<Note, string> = {
   RELEVANCE_UNAVAILABLE: 'The relevance check was not available; all passages found were used.',
   BOOKS_EXCLUDED: 'Some books of the scope could not be searched (see below).',
   RELEVANCE_CANDIDATES_BOUNDED: 'Only the best candidates were judged for relevance.',
+  RERANKER_UNAVAILABLE: 'The reranker was not available; the passages are in the order of the plain search.',
 }
 
 const GROUNDING_TEXT = {
@@ -171,6 +172,12 @@ export function ReportDetails({
             <Text size="sm" c="orange.8" data-testid="report-relevance-unavailable">
               Relevance unavailable
               {report.relevance.reason ? `: ${report.relevance.reason}` : ''}.
+            </Text>
+          )}
+          {report?.rerank && report.rerank.requested && !report.rerank.applied && (
+            <Text size="sm" c="orange.8" data-testid="report-rerank-unavailable">
+              Reranker unavailable
+              {report.rerank.reason ? `: ${report.rerank.reason}` : ''}.
             </Text>
           )}
           {report?.support && report.support.status !== 'UNAVAILABLE' && (

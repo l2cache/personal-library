@@ -24,6 +24,7 @@ public record RetrievalResult(
         List<Dropped> dropped,
         List<MissingBook> booksWithoutEvidence,
         RelevanceReport relevance,
+        RerankReport rerank,
         Stats stats,
         List<Note> notes) {
 
@@ -60,6 +61,28 @@ public record RetrievalResult(
         }
     }
 
+    /**
+     * Whether the reranker ordered the candidates.
+     *
+     * @param requested  the search asked for it (the setting, or the configuration's default); false: nothing was
+     *                   attempted, either because it is off or because its vendor cannot be called and nobody asked for it
+     * @param applied    the candidates were ordered by the reranker's scores; false when it could not run (the result
+     *                   is then in the fused order) or was not requested
+     * @param reason     why it could not run; null otherwise
+     * @param candidates passages sent to the reranker
+     * @param truncated  of those, passages cut to the length limit before they were sent
+     * @param model      the model that scored, null when nothing was asked
+     * @param callId     the {@code llm_call} row of the reranker call (purpose {@code SEARCH_RERANK}), null when no call was made
+     * @param millis     time the reranker call took
+     */
+    public record RerankReport(boolean requested, boolean applied, @Schema(nullable = true) String reason,
+            int candidates, int truncated, @Schema(nullable = true) String model, @Schema(nullable = true) UUID callId,
+            long millis) {
+        public static RerankReport off() {
+            return new RerankReport(false, false, null, 0, 0, null, null, 0);
+        }
+    }
+
     public enum Outcome { FOUND, NO_MATCHES, SCOPE_UNUSABLE }
 
     public enum Note {
@@ -80,7 +103,9 @@ public record RetrievalResult(
         /** Some books of the scope are not consulted; see {@code scope.excluded}. */
         BOOKS_EXCLUDED,
         /** The relevance filter judged fewer passages than the search returned (its candidate bound). */
-        RELEVANCE_CANDIDATES_BOUNDED
+        RELEVANCE_CANDIDATES_BOUNDED,
+        /** The reranker could not run: the passages are in the fused order; see {@code rerank.reason}. */
+        RERANKER_UNAVAILABLE
     }
 
     /** A passage the relevance filter dropped. {@code probability} is null when the decision gave no usable answer. */

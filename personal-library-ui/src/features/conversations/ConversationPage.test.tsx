@@ -108,6 +108,7 @@ describe('ConversationPage: a stored conversation', () => {
         notes: ['RELEVANCE_UNAVAILABLE'],
         booksWithoutEvidence: [{ bookId: 'b9', title: 'Silent Book' }],
         relevance: { requested: true, applied: false, reason: 'judge failed', unjudged: 3 },
+        rerank: { requested: true, applied: false, reason: 'MODEL_CALL_TIMEOUT: no answer', candidates: 60, truncated: 0, model: 'rerank-2.5', callId: null, millis: 10000 },
         support: { status: 'UNAVAILABLE', checkedSentences: 0, flaggedFirst: 0, repaired: false, unchecked: 3, reason: 'model down', applied: 0 },
         unknownLabels: ['P99'],
       }),
@@ -153,6 +154,7 @@ describe('ConversationPage: a stored conversation', () => {
     expect(screen.getByTestId('report-excluded')).toHaveTextContent('Unready Book — still being processed')
     expect(screen.getByTestId('report-without-evidence')).toHaveTextContent('Silent Book')
     expect(screen.getByTestId('report-relevance-unavailable')).toHaveTextContent('Relevance unavailable: judge failed')
+    expect(screen.getByTestId('report-rerank-unavailable')).toHaveTextContent('Reranker unavailable: MODEL_CALL_TIMEOUT')
     expect(screen.getByTestId('report-unknown-labels')).toHaveTextContent('P99')
     expect(screen.getByTestId('report-note')).toHaveTextContent('relevance check was not available')
   })
