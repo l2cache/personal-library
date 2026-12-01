@@ -60,6 +60,49 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// The retrieval evaluation harness (src/eval): a source set of its own on top of the production classes, so nothing of
+// production changes and nothing of the harness ships in the application. It is run by hand: `retrievalEval` is the
+// evaluation (real keys, costs money), `retrievalEvalTest` the harness's own unit and integration tests (src/evalTest,
+// stub vendors, Testcontainers). Neither task is part of `check`, `build` or `test`; `check` only compiles both source
+// sets, so the harness cannot silently break against a change of production (documentation/retrieval/retrieval-evaluation.md).
+val eval: SourceSet = sourceSets.create("eval") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[eval.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+configurations[eval.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
+
+val evalTest: SourceSet = sourceSets.create("evalTest") {
+    compileClasspath += eval.output + sourceSets.main.get().output + sourceSets.test.get().output
+    runtimeClasspath += eval.output + sourceSets.main.get().output + sourceSets.test.get().output
+}
+configurations[evalTest.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+configurations[evalTest.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get())
+
+tasks.register<JavaExec>("retrievalEval") {
+    description = "Retrieval-quality evaluation against an isolated copy of the database (manual; real keys, costs money)."
+    group = "verification"
+    classpath = eval.runtimeClasspath
+    mainClass = "retrievaleval.EvalMain"
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<Test>("retrievalEvalTest") {
+    description = "Unit and integration tests of the evaluation harness (manual; stub vendors, needs Docker)."
+    group = "verification"
+    testClassesDirs = evalTest.output.classesDirs
+    classpath = evalTest.runtimeClasspath
+    useJUnitPlatform()
+    maxParallelForks = 1
+    outputs.cacheIf { false }
+    outputs.upToDateWhen { false }
+}
+
+// Compiled with every check, never run.
+tasks.check {
+    dependsOn(tasks.named("compileEvalJava"), tasks.named("compileEvalTestJava"))
+}
+
 // Tests tagged "large" stream 200 MiB files and run in their own JVM with a small heap, proving that PDFs are never
 // held in memory. The regular test task excludes them.
 tasks.test {

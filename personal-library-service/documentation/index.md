@@ -39,6 +39,7 @@ repository `CLAUDE.md`.
 | [retrieval/passage-search.md](retrieval/passage-search.md) | Searching passages: vector, full-text and hybrid search, scopes (books, collection predicate, section range), the result shape |
 | [retrieval/scopes.md](retrieval/scopes.md) | Source scopes (five kinds), their JSON, question-time resolution, exclusion reasons, `POST /api/scopes/resolve` |
 | [retrieval/passage-retrieval.md](retrieval/passage-retrieval.md) | The passage retriever: pipeline, `RetrievalSettings` defaults, relevance filter, citation data, `/api/search/passages` |
+| [retrieval/retrieval-evaluation.md](retrieval/retrieval-evaluation.md) | Measuring retrieval variants (contextual embedding, reranker, doc2query) against the production search: the manual `retrievalEval` and `retrievalEvalTest` tasks, how to run on a database copy, outputs |
 | [conversation/question-flow-overview.md](conversation/question-flow-overview.md) | Getting the whole picture of answering a question: every step from the composer to the cited page, which model each step calls, what is stored, measured cost and time |
 | [conversation/model.md](conversation/model.md) | Conversations, the message tree, settings and the per-message snapshot, the conversation endpoints |
 | [conversation/history.md](conversation/history.md) | Reopening a conversation, the active path, branches, regenerating an answer, the one-answer-at-a-time rule, the conversation list (search, order), titles |

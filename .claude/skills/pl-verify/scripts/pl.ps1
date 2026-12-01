@@ -7,7 +7,7 @@
 .DESCRIPTION
   Commands (call the tool with a 600000 ms timeout; a full check takes about 3 minutes, e2e 3-5 minutes):
     check   [-Forks n]                    gradlew check --rerun-tasks (test in n forks, default 2, then largeFileTest)
-    tests   -Tests p[,p2] [-Repeat n] [-Task test|largeFileTest] [-Forks n]
+    tests   -Tests p[,p2] [-Repeat n] [-Task test|largeFileTest|retrievalEvalTest] [-Forks n]
                                           really re-run the named classes: clean<Task> <task> --tests ... --no-build-cache
     ui      [-NoInstall]                  Node 26: npm ci, npm run check, npm test
     api                                   OpenAPI export, npm run api:generate, diff stat of src/api/schema.ts
@@ -23,7 +23,7 @@ param(
     [Parameter(Mandatory, Position = 0)][ValidateSet('check', 'tests', 'ui', 'api', 'e2e', 'cleanup', 'summary')][string]$Command,
     [string[]]$Tests,
     [ValidateRange(1, 10)][int]$Repeat = 1,
-    [ValidateSet('test', 'largeFileTest')][string]$Task = 'test',
+    [ValidateSet('test', 'largeFileTest', 'retrievalEvalTest')][string]$Task = 'test',
     [ValidateRange(1, 8)][int]$Forks = 0,
     [string]$Instance,
     [switch]$Keep,

@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answerable", "selfContained", "leak", "reason"],
+  "properties": {
+    "answerable": { "type": "boolean" },
+    "selfContained": { "type": "boolean" },
+    "leak": { "type": "boolean" },
+    "reason": { "type": "string" }
+  }
+}

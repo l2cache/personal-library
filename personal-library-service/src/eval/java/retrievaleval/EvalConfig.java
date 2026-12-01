@@ -1,0 +1,148 @@
+package retrievaleval;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Everything the owner may tune, with defaults. A JSON file ({@code --config}) overrides single fields; the prices are
+ * the table the dry run and the spend cap use (USD per million tokens) and must be checked against the vendors' price
+ * pages before a run.
+ */
+public class EvalConfig {
+
+    /** Target and hard minimum of delivered questions of one type. */
+    public static class Quota {
+        public int target;
+        public int minimum;
+
+        public Quota() {
+        }
+
+        Quota(int target, int minimum) {
+            this.target = target;
+            this.minimum = minimum;
+        }
+    }
+
+    /** USD per million tokens; {@code output} is 0 for embeddings and rerankers. */
+    public static class Price {
+        public double input;
+        public double output;
+
+        public Price() {
+        }
+
+        Price(double input, double output) {
+            this.input = input;
+            this.output = output;
+        }
+    }
+
+    public long seed = 20260601L;
+    public int concurrency = 6;
+
+    /** Quotas by type letter: 400 answerable questions in all (a-g), at least 40 per type a-e and 30 per f, g, h. */
+    public Map<String, Quota> quotas = defaultQuotas();
+    /** Candidates generated per delivered question, because validation and the judge drop some. */
+    public double overgenerate = 1.6;
+    /** Unanswerable candidates are dropped more often (the pooled judgments find an answer in some). */
+    public double overgenerateUnanswerable = 2.2;
+    /** Largest IDF-weighted lexical overlap with the source a paraphrased question may have. */
+    public double paraphraseOverlapMax = 0.25;
+    public int regenerateAttempts = 2;
+
+    // models: test questions from OpenAI, generated index text from Haiku, validation and judging from Sonnet
+    public String questionVendor = "openai";
+    public String questionModel = "gpt-5.5";
+    public String indexVendor = "anthropic";
+    public String indexModel = "claude-haiku-5-5";
+    public String validatorVendor = "anthropic";
+    public String validatorModel = "claude-sonnet-5-5";
+    public String judgeVendor = "anthropic";
+    public String judgeModel = "claude-sonnet-5-5";
+    public String judge2Vendor = "openai";
+    public String judge2Model = "gpt-5.5";
+    public String rerankModel = "rerank-2.5";
+
+    public int candidates = 60;
+    public int rerankCandidates = 60;
+    public int poolDepth = 10;
+    public int judgeBatch = 10;
+    public double judge2Fraction = 0.15;
+    public int spotCheckSize = 50;
+    public int doc2queryMin = 3;
+    public int doc2queryMax = 5;
+    /** Characters of each neighbouring passage given to the contextualiser when the section has no summary. */
+    public int neighbourChars = 600;
+    public int maxPassageChars = 4000;
+    /** Passages the relevance filter judges and results it returns (production defaults). */
+    public int filterCandidates = 20;
+    public int limit = 10;
+    /** Questions timed one at a time at the end of a run (latency is not measured under concurrency). */
+    public int latencyQuestions = 50;
+
+    public int bootstrapResamples = 10_000;
+    public int permutations = 10_000;
+    public double confidence = 0.95;
+    /** Extrapolation target of the index-time cost. */
+    public long extrapolatePassages = 400_000;
+
+    // dry-run assumptions for what depends on earlier results
+    public int expectedPoolSize = 30;
+    public int questionOutputTokens = 80;
+    public int validateOutputTokens = 90;
+    public int contextOutputTokens = 90;
+    public int doc2queryOutputTokens = 160;
+    public int judgeOutputTokensPerPassage = 40;
+    public double regenerationRate = 0.5;
+    /** Price assumed for one relevance decision question (tokens in, tokens out) of the production filter. */
+    public int decisionInputTokens = 900;
+
+    public Map<String, Price> prices = defaultPrices();
+    /** Used for a model that is not in the table (and listed as a warning). */
+    public Price fallbackPrice = new Price(15, 75);
+
+    static Map<String, Quota> defaultQuotas() {
+        Map<String, Quota> q = new LinkedHashMap<>();
+        for (String letter : new String[] {"a", "b", "c", "d", "e"}) {
+            q.put(letter, new Quota(60, 40));
+        }
+        q.put("f", new Quota(50, 30));
+        q.put("g", new Quota(50, 30));
+        q.put("h", new Quota(40, 30));
+        return q;
+    }
+
+    static Map<String, Price> defaultPrices() {
+        Map<String, Price> p = new LinkedHashMap<>();
+        p.put("claude-haiku-5-5", new Price(1, 5));
+        p.put("claude-sonnet-5-5", new Price(3, 15));
+        p.put("gpt-5.5", new Price(2.5, 15));
+        p.put("gpt-6-luna", new Price(0.5, 2));
+        p.put("voyage-4", new Price(0.06, 0));
+        p.put("rerank-2.5", new Price(0.05, 0));
+        p.put("rerank-3", new Price(0.05, 0));
+        p.put("rerank-3-lite", new Price(0.02, 0));
+        return p;
+    }
+
+    Quota quota(QuestionType type) {
+        return quotas.getOrDefault(type.letter, new Quota(0, 0));
+    }
+
+    Price price(String model) {
+        return prices.getOrDefault(model, fallbackPrice);
+    }
+
+    boolean priced(String model) {
+        return prices.containsKey(model);
+    }
+
+    static EvalConfig load(java.nio.file.Path file) throws java.io.IOException {
+        EvalConfig config = new EvalConfig();
+        if (file != null) {
+            Json.MAPPER.readerForUpdating(config).readValue(java.nio.file.Files.readString(file));
+        }
+        return config;
+    }
+}

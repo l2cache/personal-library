@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["judgments"],
+  "properties": {
+    "judgments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "grade", "rationale"],
+        "properties": {
+          "label": { "type": "string" },
+          "grade": { "type": "integer" },
+          "rationale": { "type": "string" }
+        }
+      }
+    }
+  }
+}
