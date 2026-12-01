@@ -26,6 +26,7 @@ import com.personallibrary.knowledge.KnowledgeGraph;
 import com.personallibrary.knowledge.PositionStances;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.ModelException;
+import com.personallibrary.model.ModelOverride;
 import com.personallibrary.model.PromptRepository;
 import com.personallibrary.retrieval.FoundPassage;
 import com.personallibrary.retrieval.PassageRetriever;
@@ -110,6 +111,7 @@ class ApproachesFinder {
         boolean conflicts = CONFLICTING.equals(relation);
         String kind = conflicts ? DiscoveryRun.CONFLICTS : DiscoveryRun.ALTERNATIVES;
         CallContext context = CallContext.of(conflicts ? "DISCOVERY_CONFLICTS" : "DISCOVERY_ALTERNATIVES");
+        ModelOverride override = grounding.override(model, PROMPT); // a wrong selection is refused whatever the library holds
         DiscoveryLibrary.Snapshot snapshot = library.snapshot();
         List<DiscoveryNote> notes = new ArrayList<>(snapshot.notes());
         UUID id = runs.newId();
@@ -261,7 +263,7 @@ class ApproachesFinder {
         versions.put(PROMPT, prompts.get(PROMPT).version());
         versions.put("answer/claim-support", prompts.get("answer/claim-support").version());
         Synthesis.Generated generated = synthesis.generate(PROMPT, variables(topic, conflicts, chosen, pairs, voices,
-                passages, sideLabels), grounding.override(model, PROMPT), context);
+                passages, sideLabels), override, context);
         String state = "DONE";
         String problem = null;
         Map<String, JsonNode> written = new LinkedHashMap<>();

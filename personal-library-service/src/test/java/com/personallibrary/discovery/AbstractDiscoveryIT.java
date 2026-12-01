@@ -131,6 +131,60 @@ abstract class AbstractDiscoveryIT extends AbstractIntegrationTest {
                 ordered ? b.id() : a.id(), spaces.active().id(), score, score, score);
     }
 
+    /**
+     * Two books overlap by the score in one pair of sections: chunk {@code chunkA} of book a with chunk {@code chunkB} of
+     * book b (one chunk per chapter), the pair confirmed as {@code overlapping} under the topic label; the chunks are the
+     * sample of the pair. The rows are stored as the OVERLAP stage stores them (the smaller id first, the books' real
+     * text generations).
+     */
+    void sectionOverlap(Book a, Book b, double score, int chunkA, int chunkB, String topic, UUID topicConcept) {
+        boolean ordered = a.id().compareTo(b.id()) < 0;
+        Book low = ordered ? a : b;
+        Book high = ordered ? b : a;
+        int chunkLow = ordered ? chunkA : chunkB;
+        int chunkHigh = ordered ? chunkB : chunkA;
+        jdbc.update("""
+                INSERT INTO book_overlap (book_a, book_b, space_id, score, shared_ratio_a, shared_ratio_b, section_pairs,
+                    generation_a, generation_b) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)""", low.id(), high.id(),
+                spaces.active().id(), score, score, score / 2, low.seeded().generation(), high.seeded().generation());
+        var rowLow = jdbc.queryForMap("SELECT core_start, char_end, page_start, section_title, heading_path FROM chunk WHERE id = ?",
+                low.seeded().chunkIds().get(chunkLow));
+        var rowHigh = jdbc.queryForMap("SELECT core_start, char_end, page_start, section_title, heading_path FROM chunk WHERE id = ?",
+                high.seeded().chunkIds().get(chunkHigh));
+        String samples = "[{\"chunkA\": \"" + low.seeded().chunkIds().get(chunkLow) + "\", \"chunkB\": \""
+                + high.seeded().chunkIds().get(chunkHigh) + "\", \"pageA\": 1, \"pageB\": 1, \"similarity\": 0.91}]";
+        jdbc.update("""
+                INSERT INTO section_overlap (id, book_a, book_b, section_a, section_b, title_a, title_b, heading_path_a,
+                    heading_path_b, char_start_a, char_end_a, char_start_b, char_end_b, pdf_page_a, pdf_page_b, level, score,
+                    similarity, topic_label, topic_concept_id, sample_pairs)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'overlapping', 0.8, 0.9, ?, ?, CAST(? AS jsonb))""",
+                UUID.randomUUID(), low.id(), high.id(),
+                low.seeded().sectionIds().get(low.seeded().chunkSections().get(chunkLow)),
+                high.seeded().sectionIds().get(high.seeded().chunkSections().get(chunkHigh)),
+                rowLow.get("section_title"), rowHigh.get("section_title"), rowLow.get("heading_path"),
+                rowHigh.get("heading_path"), rowLow.get("core_start"), rowLow.get("char_end"), rowHigh.get("core_start"),
+                rowHigh.get("char_end"), rowLow.get("page_start"), rowHigh.get("page_start"), topic, topicConcept, samples);
+    }
+
+    /** A category the books are in (the catalog card carries the ids, as the catalog projector writes them). */
+    UUID category(String name, Book... books) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO category (id, name) VALUES (?, ?)", id, name + " " + id);
+        for (Book book : books) {
+            jdbc.update("INSERT INTO book_category (book_id, category_id, source) VALUES (?, ?, 'USER')", book.id(), id);
+            jdbc.update("UPDATE book_card SET category_ids = category_ids || ?::uuid WHERE book_id = ?", id.toString(), book.id());
+        }
+        return id;
+    }
+
+    JsonNode getJson(String url, int expectedStatus) throws Exception {
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url)).andReturn()
+                .getResponse();
+        org.assertj.core.api.Assertions.assertThat(response.getStatus()).as(response.getContentAsString())
+                .isEqualTo(expectedStatus);
+        return json.readTree(response.getContentAsString());
+    }
+
     // ----------------------------------------------------------------------------------------------------- the API
 
     JsonNode postJson(String url, String body) throws Exception {
