@@ -78,7 +78,7 @@ final class Judging {
                 json = Json.tree(llm.call(phase, "eval/judge", vars, vendor, model,
                         config.judgeOutputTokensPerPassage * todo.size() + 100).text());
             } catch (com.personallibrary.model.ModelException e) {
-            Llm.failIfPromptDefect(e);
+                Llm.failIfPromptDefect(e);
                 continue;
             }
             for (JsonNode item : json.get("judgments")) {

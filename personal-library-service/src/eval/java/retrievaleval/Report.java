@@ -120,7 +120,7 @@ final class Report {
                     + (level == Failures.Level.OK ? "" : level == Failures.Level.DEGRADED ? " **DEGRADED**" : " **ABORT**"));
         }
         md.append(String.join("; ", parts)).append(".\n\n");
-        md.append("A judgment that could not be graded after three tries is left out of the measures (it is never counted as grade 0); a passage ")
+        md.append("A judgment that could not be graded after three tries is never counted as grade 0 or as not relevant: it is removed from the lists of every variant before the pooled measures and nDCG are computed, and an unanswerable question whose pool holds one is left out of the AUC (strict measures need no judgment); a passage ")
                 .append("without a context is indexed without one and a passage without generated questions has none. Above ")
                 .append((int) (config.degradedShare * 100)).append("% of a kind the run is COMPLETE_DEGRADED, above ")
                 .append((int) (config.abortShare * 100)).append("% it stops.\n\n");
@@ -233,9 +233,9 @@ final class Report {
                 .append("A difference between two variants that is smaller than the gap in their judged shares is not a finding:\n\n");
         List<String[]> rows = new ArrayList<>();
         for (String v : data.lists.keySet()) {
-            rows.add(new String[] {v, pct(eval.judgedShare(v, 10)), pct(eval.judgedShare(v, 20))});
+            rows.add(new String[] {v, pct(eval.judgedShare(v, 10)), pct(eval.judgedShare(v, 20)), pct(eval.failedShare(v, 10))});
         }
-        table(md, new String[] {"Variant", "Top 10 judged", "Top 20 judged"}, rows);
+        table(md, new String[] {"Variant", "Top 10 judged", "Top 20 judged", "Top 10 failed judgment (left out)"}, rows);
         md.append('\n');
     }
 
@@ -414,8 +414,9 @@ final class Report {
 
     private static void unanswerable(StringBuilder md, RunData data, Evaluation eval) {
         md.append("## Unanswerable questions (h): does the top score tell?\n\n");
-        md.append(eval.unanswerable.size()).append(" unanswerable and ").append(eval.answerable.size())
+        md.append(eval.unanswerable.size() - eval.undetermined().size()).append(" unanswerable and ").append(eval.answerable.size())
                 .append(" answerable questions. AUC: the chance that a random answerable question has a higher best score than a random unanswerable one (0.5 = no information). ")
+                .append(eval.undetermined().isEmpty() ? "" : eval.undetermined().size() + " further unanswerable questions are undetermined (their pool holds a passage whose judgment failed, which may answer them) and are left out. ")
                 .append("The scores of B0, V1, V2, V4 combinations are reciprocal-rank-fusion sums (they depend on rank agreement, not on similarity); B0.vec is cosine; V3 variants are reranker scores.\n\n");
         List<String[]> rows = new ArrayList<>();
         for (String v : data.lists.keySet()) {

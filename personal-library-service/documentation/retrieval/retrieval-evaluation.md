@@ -70,7 +70,7 @@ which also has no web server, workers, batch poller or start-up queueing, and th
 reservation, report) use `Tokens`: characters / 3, characters / 2 for text that is mostly outside the Latin script. After each
 major phase `UsageAudit` compares the ledger with the call log (`llm_call`) for this run: calls that failed after being billed
 and retries are added to the ledger and the cap, and the retriever's own calls (its query embedding, its relevance decisions)
-are measured there instead of estimated. A run past the cap stops with status `STOPPED_AT_SPEND_CAP`, and `report.md` says so
+are measured there instead of estimated. Retries inside a gateway are only seen when the call log is read, after each phase, so a run can pass the cap by what one phase's unseen retries cost: set the cap with a margin. A run past the cap stops with status `STOPPED_AT_SPEND_CAP`, and `report.md` says so
 and lists what was done.
 
 ### Restriction
@@ -98,7 +98,7 @@ records its overlap, and results are also broken down by overlap tercile.
 grades each pooled passage 0, 1 or 2 with the rubric in `eval-prompts/eval/judge.md`; a second judge from the other family
 grades a random 15% and the report gives Cohen's kappa (and a quadratic-weighted kappa). `spotcheck.md` holds 50 pairs for the
 owner to grade by hand. Type h questions that the judge finds a passage for (grade 2) are removed from h. A judgment that gets
-no usable grade after three tries is stored as -1 and is left out of every measure; it is never a grade 0.
+no usable grade after three tries is stored as -1; it is never a grade 0 and never counts as not relevant. For every variant alike the passage is removed from the question's list before the pooled measures and nDCG are computed (strict measures need no judgment), the report gives each variant's share of its top 10 that failed, and an unanswerable question whose pool holds such a passage is undetermined: it is left out of the AUC and counted in the report.
 
 **Failed outputs.** The report counts failed judgments, passages without a context (V2) and passages without generated
 questions (V4). Above 1% of a kind (`degradedShare`) the run ends `COMPLETE_DEGRADED`, which outranks a shortfall status, and

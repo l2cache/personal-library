@@ -185,9 +185,15 @@ final class Variants {
     }
 
     /** Reranks the first {@code rerankCandidates} of a base list; the rest is dropped (the list has that many). */
-    private Result reranked(Result base, String queryText) {
+    Result reranked(Result base, String queryText) {
         List<Fusion.Ranked> top = base.ranked().size() > config.rerankCandidates
                 ? base.ranked().subList(0, config.rerankCandidates) : base.ranked();
+        for (Fusion.Ranked r : top) {
+            if (corpus.byId.get(r.chunkId()) == null) {
+                throw new IllegalStateException("The list of a variant holds passage " + r.chunkId() + " that is not in the evaluated corpus: "
+                        + "the index changed since the corpus was loaded, or a scope returned a passage outside it. Reload the corpus and run again.");
+            }
+        }
         List<String> docs = top.stream().map(r -> corpus.byId.get(r.chunkId()).text()).toList();
         Rerank.Scores scores = rerank.scores("rerank", queryText, docs);
         List<Integer> order = new ArrayList<>();

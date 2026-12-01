@@ -39,6 +39,7 @@ final class Evaluation {
     final List<Question> unanswerable;
     private final Map<String, Map<UUID, Integer>> grades = new HashMap<>();
     private final Map<String, Set<UUID>> pooledRelevant = new HashMap<>();
+    private final Map<String, Set<UUID>> failed = new HashMap<>();
     private final Map<String, Map<Metric, double[]>> cache = new HashMap<>();
 
     Evaluation(RunData data) {
@@ -48,8 +49,11 @@ final class Evaluation {
         for (Question q : data.questions) {
             Map<UUID, Integer> g = new HashMap<>();
             Set<UUID> relevant = new HashSet<>();
+            Set<UUID> unjudged = new HashSet<>();
             data.judgments.getOrDefault(q.id(), Map.of()).forEach((id, j) -> {
-                if (j.grade() >= 0) {
+                if (j.grade() < 0) {
+                    unjudged.add(id);
+                } else {
                     g.put(id, j.grade());
                     if (j.grade() == 2) {
                         relevant.add(id);
@@ -58,11 +62,28 @@ final class Evaluation {
             });
             grades.put(q.id(), g);
             pooledRelevant.put(q.id(), relevant);
+            failed.put(q.id(), unjudged);
         }
     }
 
     Set<UUID> pooledRelevant(Question q) {
         return pooledRelevant.get(q.id());
+    }
+
+    /** Passages of the question's pool whose judgment failed: they have no grade, relevant or not. */
+    Set<UUID> failedJudgments(Question q) {
+        return failed.get(q.id());
+    }
+
+    /**
+     * The list for the measures that need a judgment (pooled recall, MRR and hit, nDCG): the passages whose judgment failed
+     * are removed for every variant alike (they are in the shared pool), so none of them counts as not relevant. Strict
+     * measures do not use a judgment and keep the whole list.
+     */
+    List<UUID> rankedJudged(String variant, Question q) {
+        Set<UUID> unjudged = failedJudgments(q);
+        List<UUID> ranked = ranked(variant, q);
+        return unjudged.isEmpty() ? ranked : ranked.stream().filter(id -> !unjudged.contains(id)).toList();
     }
 
     Map<UUID, Integer> grades(Question q) {
@@ -76,20 +97,21 @@ final class Evaluation {
 
     double value(Metric metric, String variant, Question q) {
         List<UUID> ranked = ranked(variant, q);
+        List<UUID> judged = rankedJudged(variant, q);
         Set<UUID> strict = new HashSet<>(q.sources());
         Set<UUID> pooled = pooledRelevant(q);
         return switch (metric) {
             case RECALL5_STRICT -> Metrics.recallAtK(ranked, strict, 5);
             case RECALL10_STRICT -> Metrics.recallAtK(ranked, strict, 10);
             case RECALL20_STRICT -> Metrics.recallAtK(ranked, strict, 20);
-            case RECALL5_POOLED -> Metrics.recallAtK(ranked, pooled, 5);
-            case RECALL10_POOLED -> Metrics.recallAtK(ranked, pooled, 10);
-            case RECALL20_POOLED -> Metrics.recallAtK(ranked, pooled, 20);
+            case RECALL5_POOLED -> Metrics.recallAtK(judged, pooled, 5);
+            case RECALL10_POOLED -> Metrics.recallAtK(judged, pooled, 10);
+            case RECALL20_POOLED -> Metrics.recallAtK(judged, pooled, 20);
             case MRR10_STRICT -> Metrics.reciprocalRankAtK(ranked, strict, 10);
-            case MRR10_POOLED -> Metrics.reciprocalRankAtK(ranked, pooled, 10);
-            case NDCG10 -> Metrics.ndcgAtK(ranked, grades(q), 10);
+            case MRR10_POOLED -> Metrics.reciprocalRankAtK(judged, pooled, 10);
+            case NDCG10 -> Metrics.ndcgAtK(judged, grades(q), 10);
             case HIT1_STRICT -> Metrics.hitAt1(ranked, strict);
-            case HIT1_POOLED -> Metrics.hitAt1(ranked, pooled);
+            case HIT1_POOLED -> Metrics.hitAt1(judged, pooled);
         };
     }
 
@@ -223,6 +245,27 @@ final class Evaluation {
         return total == 0 ? Double.NaN : judged / (double) total;
     }
 
+    /** Share of the top k of a variant whose judgment failed (and which therefore count in no pooled measure). */
+    double failedShare(String variant, int k) {
+        long failedCount = 0;
+        long total = 0;
+        for (Question q : data.questions) {
+            List<UUID> top = ranked(variant, q);
+            for (int i = 0; i < Math.min(k, top.size()); i++) {
+                total++;
+                if (failedJudgments(q).contains(top.get(i))) {
+                    failedCount++;
+                }
+            }
+        }
+        return total == 0 ? Double.NaN : failedCount / (double) total;
+    }
+
+    /** Unanswerable questions whose pool holds a passage that could not be judged: it may answer, so they are undetermined. */
+    List<Question> undetermined() {
+        return unanswerable.stream().filter(q -> !failedJudgments(q).isEmpty()).toList();
+    }
+
     /** The score of the best passage of a variant for each question; 0 when the variant found nothing. */
     double topScore(String variant, Question q) {
         List<Fusion.Ranked> list = data.lists.get(variant).getOrDefault(q.id(), List.of());
@@ -235,7 +278,7 @@ final class Evaluation {
 
     Separation separation(String variant) {
         double[] positive = answerable.stream().mapToDouble(q -> topScore(variant, q)).toArray();
-        double[] negative = unanswerable.stream().mapToDouble(q -> topScore(variant, q)).toArray();
+        double[] negative = unanswerable.stream().filter(q -> failedJudgments(q).isEmpty()).mapToDouble(q -> topScore(variant, q)).toArray();
         return new Separation(Stats.aucInterval(positive, negative, data.config.bootstrapResamples,
                 seedFor("auc", variant), data.config.confidence), positive, negative);
     }
