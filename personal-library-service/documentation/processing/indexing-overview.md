@@ -49,7 +49,8 @@ identification in [../catalog/catalog-ready-processing.md](../catalog/catalog-re
 
 **How a question uses the index.** Passage search runs two legs: the vector leg scans exactly for a scope of up to 3,000
 chunks and uses the HNSW index otherwise; the full-text leg ranks with `ts_rank_cd`. Hybrid search fuses them by
-reciprocal rank (each passage scores 1/(60 + rank) per leg), and a relevance decision filters the result. See
+reciprocal rank (each passage scores 1/(60 + rank) per leg), and a relevance decision filters the result. The whole
+question flow is in [../conversation/question-flow-overview.md](../conversation/question-flow-overview.md); see also
 [../retrieval/passage-search.md](../retrieval/passage-search.md) and
 [../retrieval/passage-retrieval.md](../retrieval/passage-retrieval.md).
 
