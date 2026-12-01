@@ -64,12 +64,12 @@ documentation topics are under `personal-library-service/documentation/` (writte
 
 | Requirement | Evidence | Topic | Status |
 |---|---|---|---|
-| Direct answer, plain explanation, summary of section, chapter, book | `AskQuestionIT`, `SummaryIntentIT`, `SummarizeStageIT`, `intents.spec.ts` | svc: `conversation/intents.md`, `knowledge/summaries.md` | Met (gap 5) |
-| Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts` | svc: `conversation/intents.md` | Partly (gap 4) |
+| Direct answer, plain explanation, summary of section, chapter, book | `AskQuestionIT`, `SummaryIntentIT`, `SummarizeStageIT`, `intents.spec.ts` | svc: `conversation/intents.md`, `knowledge/summaries.md` | Met |
+| Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts`, `QuestionLanguageTest` (the question's language is named for English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Turkish, Swedish, Danish, Norwegian, Russian, Ukrainian, Bulgarian, Greek, Japanese, Chinese, Korean and Hebrew; an English title or phrase in a Cyrillic or Greek question does not change it; a Turkish question with unquoted English phrases is never named English), `SummaryIntentIT` (the default directive for an unnamed language) | svc: `conversation/intents.md` | Partly (gap 4; the new detection is not yet run live) |
 | Comparison attributes definitions, assumptions, limitations, disagreements per author | `CompareIT`, `CompareRoutingIT`, `DisagreementVerificationIT`, `RealCompareAnswerTest`, `compare.spec.ts`, `requirements-e2e.spec.ts` | svc: `conversation/comparison.md` | Met |
 | Reopen conversations, branch from an exchange, regenerate with other retrieval settings | `ConversationHistoryApiIT`, `BranchIT`, `RegenerateWithDifferentRetrievalIT`, `conversation-tree.spec.ts`, `requirements-e2e.spec.ts` (reopen after recreation) | svc: `conversation/history.md` | Met |
 | Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts`. Live (real models, three real books, 2026-12-01): subject search ranked the right book with cited passages ("flaky tests" gave Test Automation at 96% relevance, "builders" gave the Kotlin book, "Byzantine poetry" found none and listed all books without evidence); prerequisites of "lambda with receiver" gave one step with a SUPPORTED explanation and the other concepts honestly "no prerequisite stated"; next reads gave a reason tied to the question, SUPPORTED, with 2 citations; after the review fix the response shows `withoutEvidence` and `reasonStatus` | svc: `discovery/starting-points.md` | Met |
-| Chapters on the same concept; books an author references, pointing to the mention | `ConceptChaptersIT`, `ReferenceResolutionIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`, `references.spec.ts` | svc: `knowledge/concept-graph.md`, `knowledge/references.md` | Partly (gaps 1, 2) |
+| Chapters on the same concept; books an author references, pointing to the mention | `ConceptChaptersIT`, `ReferenceResolutionIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`, `references.spec.ts` | svc: `knowledge/concept-graph.md`, `knowledge/references.md` | Partly (gaps 1, 2; the changes are not yet run live) |
 | Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts`. Live (real models, 2026-12-01): on "data type" two candidate pairs went through the real stance decision and were rejected as `OTHER_STANCE`; other topics gave `NO_COMPARABLE_STATEMENTS`. The real decision ran, but no confirmed conflict or alternative has been produced on real prose | svc: `discovery/compare-approaches.md` | Partly (gap 10) |
 | Books with substantial shared content; which topics and chapters overlap | `OverlapStageIT`, `OverlapViewIT`, `discovery-compare.spec.ts` | svc: `knowledge/overlap.md` | Partly (gap 3) |
 
@@ -95,7 +95,7 @@ documentation topics are under `personal-library-service/documentation/` (writte
 | Local files outside the volume are disposable caches only | `DownloadWithEmptyCacheIT`, `CacheDirectoryIT`, `CitationLinkAfterCacheWipeIT` | svc: `storage/cache.md` | Met |
 | After recreation a download and a citation URL resolve with an empty cache | `requirements-e2e.spec.ts` phase 2 (cache volume removed; links reopened; download SHA-256), `citation-link.spec.ts`, `CitationLinkAfterCacheWipeIT` | [../compose/recreation.md](../compose/recreation.md) | Met |
 | Anthropic for general processing, "Jev" (TypeSafe) for classification, Voyage for embeddings | `VendorResolutionTest`, `ClassificationVendorResolutionTest`, `TypeSafeDecisionContractTest`, `VoyageEmbeddingVendorTest`; opt-in `liveTest` classes | svc: `model/vendors-and-substitution.md` | Met (gap 9) |
-| Switch to OpenAI for generation and decisions; OpenAI embeddings with additional indexing | `RoleSwitchIT`, `OpenAiDecisionContractTest`, `EmbeddingSpaceSwitchIT` (backfill, switch, halfvec above 2000 dimensions), `EmbeddingSpaceFallbackIT`, `switching.spec.ts`. Live (real data, 2026-12-01): embeddings switched voyage to OpenAI `text-embedding-3-small` (27 s) and to `text-embedding-3-large` (3072 dimensions, halfvec, 29 s) and back, with tags and the other stages unchanged; classification switched to OpenAI at runtime, and the route, relevance and claim-support decisions were answered by `gpt-6-luna` in DECISION mode, then switched back. Generation was not switched to OpenAI live (only the stub and `RoleSwitchIT` show it) | svc: `processing/embedding-spaces.md` | Met (gap 6) |
+| Switch to OpenAI for generation and decisions; OpenAI embeddings with additional indexing | `RoleSwitchIT`, `OpenAiDecisionContractTest`, `EmbeddingSpaceSwitchIT` (backfill, switch, halfvec above 2000 dimensions), `EmbeddingSpaceFallbackIT`, `switching.spec.ts`. Live (real data, 2026-12-01): embeddings switched voyage to OpenAI `text-embedding-3-small` (27 s) and to `text-embedding-3-large` (3072 dimensions, halfvec, 29 s) and back, with tags and the other stages unchanged; classification switched to OpenAI at runtime, and the route, relevance and claim-support decisions were answered by `gpt-6-luna` in DECISION mode, then switched back. Generation switched at runtime too (`PUT /api/models/roles/generation {vendor: openai}`): an ANSWER on the Test Automation book was generated by openai `gpt-5.5` (mode STREAM) with 18 citations, the claim check stayed on the decision model, and `DELETE` restored anthropic | svc: `processing/embedding-spaces.md` | Met (gap 6) |
 | Prompts are editable Markdown files in the resources directory | `PromptFilesIT`, `PromptContractTest`, `DecisionFileParserTest` | svc: `model/prompts.md`, `model/decision-files.md` | Met |
 | YAML frontmatter names prompt version, model and vendor | `PromptFrontmatterParserTest`, `PromptYamlCoreSchemaTest` | svc: `model/prompts.md` | Met |
 | A revised prompt or configuration is used without recompiling | `PromptHotReloadIT`, `DecisionHotReloadIT`; the prompts directory is mounted read-only into the container | svc: `model/prompts.md` | Met |
@@ -108,30 +108,40 @@ documentation topics are under `personal-library-service/documentation/` (writte
 What is missing or only partly met, found by the live checks of the owner's real books (Programming DSLs in Kotlin, Test
 Automation Engineering Handbook, Artificial Intelligence with Power BI) and by this audit.
 
-1. **Knowledge extraction reads at most 40 parts of a book.** A longer book (50 parts in the Power BI book) leaves the rest
-   unread; the book page and the badge say "partly read" and name the unread parts, and the book is still ready for
-   discovery, so concepts, references and overlap of that book cover only what was read. Chat and passage search are not
-   affected (they use chunks, not the graph). Raising the limit costs one model call per part.
-2. **Concept merging can merge different concepts.** The merge decision joined "lambda with receiver" into "implicit
-   receiver" at the accept threshold 0.6. A wrong merge puts chapters of two concepts under one name in the concept views.
-   The threshold is in `prompts/knowledge/merge-concepts.md` (editable without a rebuild); no review screen undoes a merge.
+1. **Knowledge extraction reads at most `personal-library.knowledge.max-parts` parts of a book (default 120, was 40).** An
+   ordinary book is now read completely; a book with more parts is read at parts spread evenly over it and still says
+   "partly read" and names the unread parts. Cost: one Haiku-class call per part of about 14,000 characters (a 300-page
+   book is 50 to 70 calls). The books read with the old limit (the Power BI book: 50 parts, 10 unread) are read again on
+   the next deploy, asking only for the parts that have no answer. Not yet verified live: the extra reading of the Power
+   BI book and what it adds to its concepts, references and overlap.
+2. **Concept merging can still merge different concepts, now less often.** The merge decision joined "lambda with receiver" into
+   "implicit receiver" at the accept threshold 0.6. The prompt (`prompts/knowledge/merge-concepts.md`, version 2) now says that
+   a narrower, a wider or a merely related concept, or one that shares a word, is not the same, and that in doubt the answer
+   is `NEW`; the threshold is 0.75 for every vendor and a concept is asked about only from a cosine similarity of 0.5. The
+   books linked before are linked again on deploy and every name merged as an alias is decided again (about one decision
+   call per 10 such names), removing an alias the new decision does not repeat. Verified with the stub (a related concept
+   leaning at 0.7 is not merged; a stale merge is decided again). Not verified with the real decision; no screen lets the
+   owner undo a merge by hand.
 3. **The overlap decision has never run on real data.** The three books do not overlap (the largest similarity between
    chunks of two books is 0.739, below the candidate threshold 0.75), so only the stub exercised confirmation of section
    pairs. The thresholds are untested against real prose.
-4. **A question in an unsupported language with unquoted English phrases is answered in English.** The service names the
-   language of a question itself only for English, German, French, Spanish, Italian, Portuguese and Dutch
-   (`QuestionLanguage`); for any other language (a Turkish question was tried) it abstains and the prompt asks the model to
-   answer in the language of the question, which the model did not follow when the question held English phrases. "Explain
-   foreign-language material in my language" is therefore guaranteed for the seven languages only.
-5. **Whole-book summaries sometimes open with "using only the passages available".** The wording is the model's reading of
-   the strict-library instruction; the summary is correct but reads like a disclaimer. The wording is steered by
-   `prompts/answer/summarize.md`.
+4. **A question in a language without a word list can still be answered in the wrong language.** `QuestionLanguage` names
+   the question's language itself for 21 languages (see the table row); for any other language, for Danish and Norwegian
+   or Polish and Czech questions without a word that tells them apart, and for a mixed question where English and the
+   question's language have nearly as many listed words (the Turkish test question "Kitap the aggregate hakkında ne
+   söylüyor, how does it work?" is left unnamed), it abstains and the prompt asks for the language of the question's own
+   words, ignoring quoted text, foreign phrases and the passages. The live failure (a Turkish question with unquoted
+   English phrases answered in English) has not been repeated since the change.
+5. **Closed in code: whole-book summaries opening with "using only the passages available".** The prompts forbid it
+   (`answer/summarize` version 6, `knowledge/summarize-*` version 2) and `SummaryPreamble` drops such an opening from a
+   summary answer, from every stored summary and from every summary the stage stores (`SummaryPreambleTest`,
+   `SummaryIntentIT`). Not yet seen live.
 6. **Recall of the vector indexes is not measured on real embeddings, and not for halfvec.** Spaces above 2000
    dimensions (for example OpenAI `text-embedding-3-large`, 3072) are indexed as `halfvec` and searched through it;
    `EmbeddingSpaceSwitchIT` proves that the index is built and the search answers in that space. `PassageSearchRecallIT`
    checks the filtered (iterative) scan on synthetic 8-dimensional vectors. The other callers (concept, tag and overlap
    matching) compare with an exact, unindexed cast to `vector(N)`, correct at any size.
-7. **No authentication, and the UI can be bound to the local network.** By requirement there is no sign-in. With
+7. **No authentication, and the UI can be bound to the local network. This is the owner's decision, not a defect to close in code.** By requirement there is no sign-in. With
    `PL_HTTP_BIND` set to a LAN address anyone on that network can read the library, upload PDFs, delete books and spend the
    model keys. The default binds to `127.0.0.1`.
 8. **A 40 GB library has not been loaded.** Evidence is per part: a 200 MiB file streams under a 256 MB heap, passage search
