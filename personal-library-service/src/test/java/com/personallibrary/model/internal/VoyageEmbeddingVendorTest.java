@@ -168,4 +168,34 @@ class VoyageEmbeddingVendorTest {
         assertThat(slept).hasSize(1).allSatisfy(d -> assertThat(d).isBetween(Duration.ofSeconds(50), Duration.ofSeconds(60)));
         Thread.interrupted();
     }
+
+    @Test
+    void aRedirectIsRefusedAndNeverFollowedWithTheKey() throws IOException {
+        com.personallibrary.model.decision.MockVendorServer other = new com.personallibrary.model.decision.MockVendorServer();
+        try {
+            other.respondWith(r -> com.personallibrary.model.decision.MockVendorServer.Reply.json("{}"));
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/v1/embeddings", exchange -> {
+                calls.incrementAndGet();
+                exchange.getResponseHeaders().add("Location", other.baseUrl() + "/secret/path");
+                exchange.sendResponseHeaders(307, -1);
+                exchange.close();
+            });
+            server.start();
+            VoyageEmbeddingVendor vendor = new VoyageEmbeddingVendor("secret-key",
+                    "http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofSeconds(5), 2,
+                    Duration.ofSeconds(1), d -> { }, 10);
+
+            assertThatThrownBy(() -> vendor.embed("voyage-4", 3, List.of("a"), Purpose.DOCUMENT))
+                    .isInstanceOf(VendorFailure.class).satisfies(e -> {
+                        assertThat(((ModelException) e.getCause()).code()).isEqualTo("VENDOR_REDIRECT_REFUSED");
+                        assertThat(e.getMessage()).contains("HTTP 307").contains("http://127.0.0.1")
+                                .doesNotContain("secret");
+                    });
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(other.requests()).isEmpty();
+        } finally {
+            other.close();
+        }
+    }
 }

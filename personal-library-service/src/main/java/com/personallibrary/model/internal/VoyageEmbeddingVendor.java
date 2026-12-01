@@ -124,6 +124,14 @@ final class VoyageEmbeddingVendor implements EmbeddingVendor {
                                 "Voyage answered HTTP " + status + " with a body that is not JSON");
                     }
                 }
+                if (status / 100 == 3) { // the client never follows a redirect: the key goes only to Voyage's origin
+                    String where = response.headers().firstValue("location").map(endpoint::resolve)
+                            .filter(t -> t.getHost() != null).map(t -> t.getScheme() + "://" + t.getHost())
+                            .orElse("no usable location");
+                    throw new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_REDIRECT_REFUSED", "voyage answered HTTP "
+                            + status + " redirecting to " + where + "; not followed (the API key goes only to the "
+                            + "vendor's own https host)");
+                }
                 if (status == 401 || status == 403) {
                     throw new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_AUTH_FAILED",
                             "Voyage rejected the API key (HTTP " + status + ")");

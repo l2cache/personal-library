@@ -28,7 +28,8 @@ final class AnthropicGenerationVendor extends SpringAiGenerationVendor {
             defaults.baseUrl(baseUrl);
         }
         this.chatModel = AnthropicChatModel.builder().options(defaults.build())
-                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)
+                        .interceptor(new OkHttpNoRedirect("anthropic"))).build();
     }
 
     @Override

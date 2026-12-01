@@ -15,6 +15,11 @@ final class VendorErrors {
             return me;
         }
         for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            for (Throwable s : t.getSuppressed()) { // OkHttp wraps a failure of an async call as "canceled due to"
+                if (s instanceof ModelException refused && "VENDOR_REDIRECT_REFUSED".equals(refused.code())) {
+                    return refused;
+                }
+            }
             Integer status = null;
             if (t instanceof com.anthropic.errors.AnthropicServiceException a) {
                 status = a.statusCode();

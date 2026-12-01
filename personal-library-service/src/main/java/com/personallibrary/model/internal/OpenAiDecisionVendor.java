@@ -38,7 +38,8 @@ final class OpenAiDecisionVendor extends SpringAiDecisionVendor {
             options.baseUrl(baseUrl);
         }
         return OpenAiDecisionModel.builder().options(options.build())
-                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)).build();
+                .httpClientBuilderCustomizer(http -> http.interceptor(OkHttpCapture.INSTANCE)
+                        .interceptor(new OkHttpNoRedirect("openai"))).build();
     }
 
     @Override

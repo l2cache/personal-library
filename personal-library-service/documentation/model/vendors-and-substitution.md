@@ -156,6 +156,15 @@ text delivered so far and the sink's exception is rethrown unchanged; if the ven
   `ToolCallingManager.executeToolCalls` itself.
 - Vendor HTTP errors are translated by `VendorErrors`: 401/403 `VENDOR_AUTH_FAILED`, 429 `VENDOR_RATE_LIMITED`, others
   `MODEL_CALL_FAILED` (the cause is logged, never the key).
+- **No client follows a redirect; a key goes only to its vendor's origin.** OkHttp (the Anthropic and OpenAI SDK clients)
+  follows redirects by default and strips only `Authorization` on another host, not `x-api-key`, and the Spring AI builders
+  have no setting for it. `OkHttpNoRedirect` (the last interceptor of the Anthropic and OpenAI generation, embedding and
+  decision clients) therefore sends each request through a client with `followRedirects(false)` and `followSslRedirects(false)`
+  that takes its connect, read, write and call timeouts from the calling client, and turns a 3xx into `VENDOR_REDIRECT_REFUSED`
+  ("<vendor> answered HTTP 307 redirecting to <scheme>://<host>; not followed"; never the path, query or key; not retried).
+  The Voyage embedding client and the TypeSafe decision client use the JDK `HttpClient` (default `Redirect.NEVER`); Voyage maps
+  a 3xx the same way, `BatchHttp` follows only a batch file download (see `batch.md`). `NoRedirectContractTest` and
+  `VoyageEmbeddingVendorTest` assert that a second server behind a 307 receives no request.
 
 ## How to add a vendor
 
