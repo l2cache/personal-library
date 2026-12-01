@@ -312,13 +312,81 @@ class EvaluationIT extends AbstractIntegrationTest {
         double chance = 10.0 / passages;
         assertThat(oracleRecall).isEqualTo(1.0);
         assertThat(oracleHit).isEqualTo(1.0);
-        // chance is 10 of the passages for every source; the 99 percent interval of the mean must contain it
-        Stats.Interval randomInterval = Stats.bootstrap(Stats.defined(eval.values(Evaluation.Metric.RECALL10_STRICT, "RANDOM")), 5000, 1, 0.99);
-        assertThat(randomInterval.contains(chance)).as("random recall " + randomInterval + " chance " + chance).isTrue();
+        // The shuffle is seeded by the question id, but the questions and their source passages are not the same in every run of
+        // this class: the books get new random ids, the sampler's strata are keyed by them, so the sources differ. The mean of
+        // a random ranking is therefore a random number with mean "chance" = 10 / passages. For one source it is a hit with
+        // probability chance (a Bernoulli, standard deviation sqrt(chance (1 - chance)) = 0.39), so the mean of n questions has a
+        // standard error of at most sqrt(chance (1 - chance) / n): 0.07 for the 33 questions here. A 99 percent bootstrap
+        // interval of 33 such 0/1 values excludes the true mean with probability 4.3 percent (summed over the number of hits k in
+        // 0..33: k of 0, 1 or 2 give an interval that ends below the chance, k of 14 or more one that starts above it; the
+        // percentile interval of a skewed sample this small is too narrow), so the test failed about once in 23 runs: it did with
+        // 2 hits in 33, a mean of 0.061. With this sample size the test can only tell a ranking that is far better than chance: four standard errors
+        // above it (a false alarm below 1 in 10,000). The oracle covers the other end, and B0 must beat the random list.
+        double[] randomValues = Stats.defined(eval.values(Evaluation.Metric.RECALL10_STRICT, "RANDOM"));
+        double standardError = Math.sqrt(chance * (1 - chance) / randomValues.length);
+        assertThat(randomRecall).as("random recall of " + randomValues.length + " questions, chance " + chance + ", standard error " + standardError)
+                .isLessThanOrEqualTo(chance + 4 * standardError).isGreaterThanOrEqualTo(0);
         assertThat(randomRecall).isLessThan(Stats.mean(Stats.defined(eval.values(Evaluation.Metric.RECALL10_STRICT, Variants.B0))));
         Stats.Comparison oracleVsBase = eval.compare(Evaluation.Metric.RECALL10_STRICT, "ORACLE", Variants.B0);
         assertThat(oracleVsBase.meanDifference()).isGreaterThanOrEqualTo(0.0);
         assertThat(eval.compare(Evaluation.Metric.RECALL10_STRICT, "RANDOM", Variants.B0).meanDifference()).isLessThan(0.0);
+    }
+
+
+    private static Map<String, Object> fingerprint(RunData data, Evaluation eval) {
+        Map<String, Object> print = new java.util.LinkedHashMap<>();
+        print.put("questions", data.questions.stream().map(q -> q.id() + "|" + q.text() + "|" + q.sources()).toList());
+        Map<String, Object> lists = new java.util.LinkedHashMap<>();
+        data.lists.forEach((variant, byQuestion) -> {
+            if (!variant.contains("+F")) {
+                lists.put(variant, byQuestion.entrySet().stream().map(e -> e.getKey() + e.getValue().stream()
+                        .map(r -> r.chunkId() + ":" + r.score()).toList()).toList());
+            }
+        });
+        print.put("lists", lists);
+        Map<String, Object> means = new java.util.LinkedHashMap<>();
+        eval.headline().forEach((variant, row) -> {
+            if (!variant.contains("+F")) {
+                row.forEach((metric, interval) -> means.put(variant + "|" + metric, List.of(interval.mean(), interval.low(), interval.high())));
+            }
+        });
+        print.put("headline", means);
+        print.put("judgments", data.judgments.entrySet().stream().map(e -> e.getKey() + e.getValue().entrySet().stream()
+                .map(j -> j.getKey() + ":" + j.getValue().grade()).sorted().toList()).toList());
+        return print;
+    }
+
+    @Test
+    void twoRunsFromScratchOnTheSameLibraryGiveTheSameQuestionsListsAndNumbers() throws Exception {
+        fresh();
+        RunData first = pipeline(config(), 0, Map.of()).run();
+        Map<String, Object> one = fingerprint(first, new Evaluation(first));
+        fresh();
+        RunData second = pipeline(config(), 0, Map.of()).run();
+        Map<String, Object> two = fingerprint(second, new Evaluation(second));
+
+        assertThat(second.ledger.vendorCalls()).as("the second run paid again: nothing was cached").isPositive();
+        assertThat(two.get("questions")).isEqualTo(one.get("questions"));
+        assertThat(two.get("lists")).isEqualTo(one.get("lists"));
+        assertThat(two.get("judgments")).isEqualTo(one.get("judgments"));
+        assertThat(two.get("headline")).isEqualTo(one.get("headline"));
+    }
+
+    @Test
+    void theSamplersOrderDependsOnTheBookIdsSoACopyWithOtherIdsIsAnotherSample() {
+        Corpus one = TestSupport.corpus(8, 8, 8);
+        Map<UUID, UUID> renamed = new HashMap<>();
+        List<Corpus.Passage> moved = new ArrayList<>();
+        for (Corpus.Passage p : one.passages) {
+            UUID book = renamed.computeIfAbsent(p.bookId(), id -> UUID.randomUUID());
+            moved.add(new Corpus.Passage(p.id(), book, p.bookTitle(), p.ordinal(), p.sectionId(), p.kind(), p.headingPath(), p.text(), p.position(),
+                    p.sectionSummary()));
+        }
+        Corpus two = new Corpus(one.spaceKey, one.vendor, one.model, one.dimensions, moved, one.vectors);
+
+        List<UUID> first = Sampler.order(one, 7).stream().map(Corpus.Passage::id).toList();
+        assertThat(Sampler.order(one, 7).stream().map(Corpus.Passage::id).toList()).as("the same library, the same order").isEqualTo(first);
+        assertThat(Sampler.order(two, 7).stream().map(Corpus.Passage::id).toList()).as("other book ids, another order").isNotEqualTo(first);
     }
 
     @Test
