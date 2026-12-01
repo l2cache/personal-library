@@ -9,8 +9,8 @@ import com.personallibrary.processing.BookIndex.PlacedChunk;
 /**
  * What the extraction reads, worked out from the chunks of the book's own text (no model, no database): runs of
  * consecutive chunks, each about {@link KnowledgeRules#PART_CHARS} characters, closed at a section boundary when the
- * part is half full, otherwise when the next chunk would not fit. A book has at most {@link KnowledgeRules#MAX_PARTS}
- * parts that are read; when it has more they are spread evenly over the book (the first and the last included) and the
+ * part is half full, otherwise when the next chunk would not fit. A book has at most {@code maxParts}
+ * ({@link KnowledgeProperties}) parts that are read; when it has more they are spread evenly over the book (the first and the last included) and the
  * others are recorded as skipped. A part with too little text is not read either.
  */
 final class ExtractionPlan {
@@ -40,7 +40,7 @@ final class ExtractionPlan {
     private ExtractionPlan() {
     }
 
-    static List<Part> of(List<PlacedChunk> chunks) {
+    static List<Part> of(List<PlacedChunk> chunks, int maxParts) {
         List<List<PlacedChunk>> runs = new ArrayList<>();
         List<PlacedChunk> current = new ArrayList<>();
         int chars = 0;
@@ -69,7 +69,7 @@ final class ExtractionPlan {
             }
         }
         java.util.Set<Integer> chosen = new java.util.HashSet<>();
-        int take = Math.min(KnowledgeRules.MAX_PARTS, readable.size());
+        int take = Math.min(maxParts, readable.size());
         for (int i = 0; i < take; i++) {
             // spread evenly, the first and the last part included
             int at = take == 1 ? 0 : (int) Math.round((double) i * (readable.size() - 1) / (take - 1));

@@ -18,11 +18,15 @@ final class KnowledgeRules {
     static final double PART_CLOSE_SHARE = 0.5;
     /** A part with less text than this is not read on its own (characters). */
     static final int MIN_PART_CHARS = 600;
-    /** Parts of a book that are read at most; the others are spread evenly over the book and recorded as skipped. */
-    static final int MAX_PARTS = 40;
-    /** The reason recorded for a part left unread because the book has more parts than {@link #MAX_PARTS}. */
-    static final String OVER_LIMIT_REASON = "Over the limit of " + MAX_PARTS + " parts a book; the parts that are read are"
+    /**
+     * The reason recorded for a part left unread because the book has more parts than {@code
+     * personal-library.knowledge.max-parts} ({@link KnowledgeProperties}); the others are spread evenly over the book. It
+     * names no number, so a stored reason stays true when the limit changes.
+     */
+    static final String OVER_LIMIT_REASON = "Over the limit of parts read in a book; the parts that are read are"
             + " spread evenly over the book";
+    /** What the reason of every over-limit part starts with (also the reason an earlier version wrote, with a number). */
+    static final String OVER_LIMIT_PREFIX = "Over the limit of ";
     /** Calls one part gets when the model gives no usable answer; after them the part is a gap. */
     static final int MAX_ATTEMPTS = 2;
     /** Titles of gaps the result line names. */

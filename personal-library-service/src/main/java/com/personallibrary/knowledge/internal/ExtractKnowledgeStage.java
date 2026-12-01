@@ -52,7 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
  * concepts of the answer are dropped, and every place is kept as a chunk id with a position inside the chunk's own text,
  * so it stays valid when the book text is extracted again without a change of that chunk.
  *
- * <p>The cost of a book is bounded: at most {@link KnowledgeRules#MAX_PARTS} parts of about
+ * <p>The cost of a book is bounded: at most {@link KnowledgeProperties#getMaxParts} parts of about
  * {@link KnowledgeRules#PART_CHARS} characters are read; a longer book is read at parts spread evenly over it and the
  * others are recorded as skipped. A part whose calls give no usable answer in {@link KnowledgeRules#MAX_ATTEMPTS}
  * attempts is a <em>gap</em>: recorded with the reason, and the stage still finishes; the next run asks for the gaps
@@ -97,9 +97,11 @@ class ExtractKnowledgeStage implements Stage {
     private final PromptRepository prompts;
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final KnowledgeProperties properties;
 
     ExtractKnowledgeStage(BookIndex index, BookService books, GenerationGateway generation, PromptRepository prompts,
-            JdbcClient jdbc, JsonMapper json) {
+            JdbcClient jdbc, JsonMapper json, KnowledgeProperties properties) {
+        this.properties = properties;
         this.index = index;
         this.books = books;
         this.generation = generation;
@@ -130,6 +132,21 @@ class ExtractKnowledgeStage implements Stage {
     @Override
     public int version() {
         return KnowledgeRules.EXTRACT_VERSION;
+    }
+
+    /**
+     * A book that was read partly (parts recorded as over the limit) is outdated when the limit now allows more parts than
+     * were read: the next run reads the parts that have no answer yet and reuses the others by their input hash. A book
+     * with no part over the limit, or whose reading already holds as many parts as the limit allows, is not.
+     */
+    @Override
+    public boolean outdated(BookId bookId) {
+        int[] counts = jdbc.sql("""
+                SELECT count(*) FILTER (WHERE status = 'SKIPPED' AND reason LIKE :prefix || '%')::int,
+                       count(*) FILTER (WHERE status <> 'SKIPPED')::int
+                FROM knowledge_extraction WHERE book_id = :book""").param("prefix", KnowledgeRules.OVER_LIMIT_PREFIX)
+                .param("book", bookId.value()).query((rs, n) -> new int[] {rs.getInt(1), rs.getInt(2)}).single();
+        return counts[0] > 0 && properties.getMaxParts() > counts[1];
     }
 
     @Override
@@ -248,7 +265,7 @@ class ExtractKnowledgeStage implements Stage {
                 + (run.calls == 0 ? "no model call (answers reused)" : run.calls + " model call"
                         + (run.calls == 1 ? "" : "s") + ", " + run.reused + " answers reused")
                 + (skippedLimit == 0 ? "" : "; " + skippedLimit + " parts skipped (over the limit of "
-                        + KnowledgeRules.MAX_PARTS + " parts a book; the others are spread over the book)")
+                        + properties.getMaxParts() + " parts a book; the others are spread over the book)")
                 + (skippedSmall == 0 ? "" : "; " + skippedSmall + " small parts not read")
                 + (gaps == 0 ? "" : "; " + gaps + " parts could not be read (" + gapNames(run.gapTitles, gaps)
                         + "), " + (run.vendorGaps == 0 ? "a retry asks for them again" : run.vendorGaps
@@ -440,7 +457,7 @@ class ExtractKnowledgeStage implements Stage {
         BookService.BookView view = books.view(bookId);
         String authors = String.join(", ", view.authors().stream().map(Author::displayName).toList());
         return new Inputs(bookId, view.book().identification().title(), authors.isBlank() ? "unknown" : authors,
-                generation.get(), ExtractionPlan.of(chunks));
+                generation.get(), ExtractionPlan.of(chunks, properties.getMaxParts()));
     }
 
     private Work work(Inputs in, Part part) {

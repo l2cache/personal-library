@@ -25,8 +25,16 @@ matter) part by part with `BookIndex.contentChunks`.
 
 - **Parts** (`ExtractionPlan`): consecutive chunks up to `PART_CHARS` (14,000 characters); a part is closed at a section
   boundary once it is half full. A part with fewer than `MIN_PART_CHARS` (600) characters is not read (`TOO_SMALL`).
-- **Cost bound**: at most `MAX_PARTS` (40) parts are read. A longer book is read at parts spread evenly over it, the first and
-  the last included; the others are recorded as skipped (`OVER_LIMIT`) and the result line says how many.
+- **Cost bound**: at most `personal-library.knowledge.max-parts` parts are read (`KnowledgeProperties`, default 120, in
+  `application.yml`). A part is about 14,000 characters and costs one Haiku-class call, so a 300-page book is about 50 to 70
+  calls and the default reads an ordinary book completely. A longer book is read at parts spread evenly over it, the first and
+  the last included; the others are recorded as skipped (`OVER_LIMIT`, with a reason that names no number) and the result line
+  says how many. The limit is read when a book is processed.
+- **Raising the limit reaches the books read before**: `ExtractKnowledgeStage.outdated` is true for a book with parts recorded
+  as over the limit while the limit now allows more parts than the reading holds. The next time the book's jobs are queued
+  (startup, upload) EXTRACT_KNOWLEDGE runs again with the stages behind it. An answer is stored with the hash of everything
+  its call was given (not of the part's position), so the parts read before are reused and only the parts without an answer
+  are asked: 10 more calls for a book of 50 parts of which 40 were read. `KnowledgeExtractionIT` shows it.
 - **One call per part** (`knowledge/extract-knowledge`): concepts with mentions (`label`, `kind`, `statement`), relations and
   referenced works. Only labelled passages of the request can be named; the answer is checked before it is stored (a label
   that is not in the request, a concept without a place and a relation between names that are no concepts of the answer are

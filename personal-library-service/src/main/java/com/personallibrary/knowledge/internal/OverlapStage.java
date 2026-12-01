@@ -329,10 +329,10 @@ class OverlapStage implements Stage {
     private static int[] extractionReading(org.springframework.jdbc.core.JdbcTemplate t, UUID book) {
         return t.queryForObject("""
                 SELECT count(*) FILTER (WHERE status = 'GAP')::int,
-                       count(*) FILTER (WHERE status = 'SKIPPED' AND reason = ?)::int,
-                       count(*) FILTER (WHERE status <> 'SKIPPED' OR reason = ?)::int
+                       count(*) FILTER (WHERE status = 'SKIPPED' AND reason LIKE ? || '%')::int,
+                       count(*) FILTER (WHERE status <> 'SKIPPED' OR reason LIKE ? || '%')::int
                 FROM knowledge_extraction WHERE book_id = ?""", (rs, n) -> new int[] {rs.getInt(1), rs.getInt(2),
-                        rs.getInt(3)}, KnowledgeRules.OVER_LIMIT_REASON, KnowledgeRules.OVER_LIMIT_REASON, book);
+                        rs.getInt(3)}, KnowledgeRules.OVER_LIMIT_PREFIX, KnowledgeRules.OVER_LIMIT_PREFIX, book);
     }
 
     /** Characters of the book text the chunk covers (its own part, without the overlap with the one before). */

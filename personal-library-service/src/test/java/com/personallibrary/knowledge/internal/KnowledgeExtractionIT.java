@@ -15,6 +15,24 @@ import tools.jackson.databind.JsonNode;
  */
 class KnowledgeExtractionIT extends AbstractKnowledgeIT {
 
+    /** The cap of the long-book tests; the application default is {@link KnowledgeProperties#DEFAULT_MAX_PARTS}. */
+    private static final int CAP = 40;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    KnowledgeProperties properties;
+    @org.springframework.beans.factory.annotation.Autowired
+    ExtractKnowledgeStage extractStage;
+
+    @org.junit.jupiter.api.BeforeEach
+    void capParts() {
+        properties.setMaxParts(CAP);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void restoreCap() {
+        properties.setMaxParts(KnowledgeProperties.DEFAULT_MAX_PARTS);
+    }
+
     /** Three chunks of 12,000 characters: each is a part of its own. */
     private com.personallibrary.retrieval.RetrievalLibrary.Sec threeParts(String second) {
         return chapter("Chapter", prose(12_000, "aggregates", "repositories"),
@@ -85,7 +103,7 @@ class KnowledgeExtractionIT extends AbstractKnowledgeIT {
 
     @Test
     void aLongBookIsReadAtPartsSpreadOverItAndTheRestIsRecordedAsSkipped() throws Exception {
-        String[] chunks = new String[KnowledgeRules.MAX_PARTS + 5];
+        String[] chunks = new String[CAP + 5];
         for (int i = 0; i < chunks.length; i++) {
             chunks[i] = prose(12_000, "aggregates") + " Part number " + i + ".";
         }
@@ -94,11 +112,11 @@ class KnowledgeExtractionIT extends AbstractKnowledgeIT {
         engine.runUntilIdle();
 
         assertThat(stageStatus(book, "EXTRACT_KNOWLEDGE")).isEqualTo("DONE");
-        assertThat(knowledge.extractRequests.get()).isEqualTo(KnowledgeRules.MAX_PARTS);
+        assertThat(knowledge.extractRequests.get()).isEqualTo(CAP);
         assertThat(count("SELECT count(*) FROM knowledge_extraction WHERE book_id = ? AND status = 'SKIPPED'", book))
                 .isEqualTo(5);
         assertThat(count("SELECT count(*) FROM knowledge_extraction WHERE book_id = ? AND status = 'DONE'", book))
-                .isEqualTo(KnowledgeRules.MAX_PARTS);
+                .isEqualTo(CAP);
         assertThat(stageSummary(book, "EXTRACT_KNOWLEDGE")).contains("5 parts skipped");
         List<Integer> read = jdbc.queryForList("SELECT ordinal FROM knowledge_extraction WHERE book_id = ? AND status ="
                 + " 'DONE' ORDER BY ordinal", Integer.class, book);
@@ -119,6 +137,37 @@ class KnowledgeExtractionIT extends AbstractKnowledgeIT {
         assertThat(detail.at("/discoverySkipped").asInt()).isEqualTo(5);
         assertThat(detail.at("/discoveryParts").asInt()).isEqualTo(chunks.length);
         assertThat(detail.at("/discoveryGaps").asInt()).isZero();
+    }
+
+    @Test
+    void raisingTheLimitReadsOnlyThePartsThatWereNotReadBefore() throws Exception {
+        String[] chunks = new String[CAP + 5];
+        for (int i = 0; i < chunks.length; i++) {
+            chunks[i] = prose(12_000, "aggregates") + " Part number " + i + ".";
+        }
+        UUID book = book("Raised Book " + System.nanoTime(), null, chapter("Everything", chunks));
+        engine.runUntilIdle();
+        assertThat(knowledge.extractRequests.get()).isEqualTo(CAP);
+        assertThat(extractStage.outdated(new com.personallibrary.shared.BookId(book))).as("same limit").isFalse();
+        knowledge.reset();
+
+        properties.setMaxParts(KnowledgeProperties.DEFAULT_MAX_PARTS);
+        assertThat(extractStage.outdated(new com.personallibrary.shared.BookId(book))).isTrue();
+        start(book);
+        engine.runUntilIdle();
+
+        assertThat(knowledge.extractRequests.get()).as("only the five parts that had no answer").isEqualTo(5);
+        assertThat(count("SELECT count(*) FROM knowledge_extraction WHERE book_id = ? AND status = 'DONE'", book))
+                .isEqualTo(CAP + 5);
+        assertThat(count("SELECT count(*) FROM knowledge_extraction WHERE book_id = ? AND status = 'SKIPPED'", book))
+                .isZero();
+        assertThat(stageSummary(book, "EXTRACT_KNOWLEDGE")).contains("45 of 45 parts read").contains("5 model calls")
+                .doesNotContain("skipped");
+        assertThat(extractStage.outdated(new com.personallibrary.shared.BookId(book))).isFalse();
+        JsonNode view = json.readTree(mvc.perform(get("/api/books/" + book + "/knowledge")).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(view.at("/readiness/partial").asBoolean()).isFalse();
+        assertThat(view.at("/readiness/skipped").asInt()).isZero();
     }
 
     @Test
