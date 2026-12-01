@@ -325,7 +325,8 @@ public class JobEngine {
         }
         wakeIfDue();
         var claimed = jobs.claim(owner, properties.lease(), registry.predecessors(), registry.softPredecessors(),
-                registry.tolerantOfOwnerDecision(), versions(), onlyBook);
+                registry.tolerantOfOwnerDecision(), registry.enrichmentStages(), properties.enrichmentMaxWait(),
+                versions(), onlyBook);
         if (claimed.isEmpty()) {
             return false;
         }

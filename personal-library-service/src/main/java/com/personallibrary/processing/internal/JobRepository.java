@@ -74,28 +74,43 @@ class JobRepository {
     }
 
     /**
-     * Reserves the oldest job that is due and whose predecessors are finished: a PENDING job whose {@code run_after}
+     * Reserves the oldest job that is due and whose predecessors are finished, a core job before any enrichment job: a PENDING job whose {@code run_after}
      * passed, or a RUNNING one whose lease expired (its worker is gone; that is a reclaim, not a failure). Concurrent
      * workers skip locked rows.
      *
+     * <p>Two passes of the same query. The first takes the oldest runnable job that is not an enrichment job, or an
+     * enrichment job that has waited {@code enrichmentMaxWait} since it became due (so a steady stream of uploads cannot
+     * starve it); the second, reached only when the first finds nothing, takes the oldest runnable job of any kind.
+     * Each pass keeps the order of {@code processing_job_claim_idx} ({@code created_at, id}), so it stops at the first
+     * runnable row instead of sorting; an {@code ORDER BY} on an enrichment flag first would defeat the index.
+     *
      * @param predecessors every registered stage with its predecessors; jobs of other stages are ignored
      * @param versions     the current code version of every stage; a claimed job records the version it runs with
+     * @param enrichment   the enrichment stages; their jobs are taken only when no core job is runnable
+     * @param enrichmentMaxWait after this wait an enrichment job counts as a core one; zero: never
      * @param onlyBook     restricts the claim to one book (tests); null: any book
      */
     Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
-            Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant, Map<StageKey, Integer> versions,
-            BookId onlyBook) {
+            Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant, Set<StageKey> enrichment,
+            Duration enrichmentMaxWait, Map<StageKey, Integer> versions, BookId onlyBook) {
         // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
         String deps = predecessors.entrySet().stream()
                 .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
                         + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ", "
-                        + versions.getOrDefault(e.getKey(), 1) + ", " + tolerant.contains(e.getKey()) + ")")
+                        + versions.getOrDefault(e.getKey(), 1) + ", " + tolerant.contains(e.getKey()) + ", "
+                        + enrichment.contains(e.getKey()) + ")")
                 .collect(Collectors.joining(", "));
         if (deps.isEmpty()) {
             return Optional.empty();
         }
+        var core = claim(owner, lease, deps, enrichment, enrichmentMaxWait, false, onlyBook);
+        return core.isPresent() ? core : claim(owner, lease, deps, enrichment, enrichmentMaxWait, true, onlyBook);
+    }
+
+    private Optional<ClaimedJob> claim(String owner, Duration lease, String deps, Set<StageKey> enrichment,
+            Duration enrichmentMaxWait, boolean anyJob, BookId onlyBook) {
         return jdbc.sql("""
-                WITH deps(stage, after, soft, version, tolerant) AS (VALUES %s)
+                WITH deps(stage, after, soft, version, tolerant, enrichment) AS (VALUES %s)
                 UPDATE processing_job j
                 SET reclaims = j.reclaims + CASE WHEN j.status = 'RUNNING' THEN 1 ELSE 0 END,
                     status = 'RUNNING', claims = j.claims + 1, lease_owner = :owner,
@@ -104,6 +119,8 @@ class JobRepository {
                 WHERE j.id = (
                     SELECT c.id FROM processing_job c JOIN deps d ON d.stage = c.stage
                     WHERE (CAST(:onlyBook AS uuid) IS NULL OR c.book_id = CAST(:onlyBook AS uuid))
+                      AND (:anyJob OR NOT d.enrichment
+                           OR (:maxWait > 0 AND c.run_after < now() - make_interval(secs => :maxWait)))
                       AND ((c.status = 'PENDING' AND c.run_after <= now())
                            OR (c.status = 'RUNNING' AND c.lease_until < now()))
                       AND NOT EXISTS (SELECT 1 FROM processing_job p
@@ -118,7 +135,8 @@ class JobRepository {
                     LIMIT 1)
                 RETURNING j.id, j.book_id, j.stage, (SELECT b.indexing_mode FROM book b WHERE b.id = j.book_id) AS mode,
                     j.claims, j.attempts, j.trace_id""".formatted(deps))
-                .param("owner", owner).param("lease", lease.toMillis() / 1000.0)
+                .param("owner", owner).param("lease", lease.toMillis() / 1000.0).param("anyJob", anyJob)
+                .param("maxWait", enrichmentMaxWait.toMillis() / 1000.0)
                 .param("onlyBook", onlyBook == null ? null : onlyBook.value(), java.sql.Types.OTHER)
                 .query((rs, n) -> new ClaimedJob(rs.getObject("id", UUID.class),
                         new BookId(rs.getObject("book_id", UUID.class)), new StageKey(rs.getString("stage")),

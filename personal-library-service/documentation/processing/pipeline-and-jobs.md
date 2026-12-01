@@ -19,7 +19,7 @@ local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md]
 - `processing/web/ProcessingController` - `GET /api/books/{id}/processing`, `POST /api/books/{id}/processing/retry`.
 - Table `processing_job` (migration `V060_1__processing.sql`).
 - Tests: `PipelineRunsLocalStagesIT`, `JobRecoveryIT`, `StageFencingIT` (competing workers, lease loss, heartbeat
-  failures, shutdown), `StageGraphTest`; `AbstractPipelineIT` is the base class.
+  failures, shutdown), `StageGraphTest`, `CoreBeforeEnrichmentIT` (claim order and the wait limit); `AbstractPipelineIT` is the base class.
 
 ## Flow
 
@@ -28,7 +28,7 @@ local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md]
    after commit and creates one `processing_job` row per registered stage (`PENDING`, unique per book and stage).
 2. Worker threads call `JobEngine.runOne(owner)`; every thread has its own owner id (`engine-<uuid>/worker-<n>`). One
    `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)` reserves the oldest job that is due and whose
-   predecessor stages are all `DONE` or `SKIPPED`. A job is due when it is `PENDING` and `run_after` has passed, or
+   predecessor stages are all `DONE` or `SKIPPED`, a core job before any enrichment job (see "Claim order"). A job is due when it is `PENDING` and `run_after` has passed, or
    `RUNNING` with an expired lease (its worker is gone). The claim sets `RUNNING`, the owner and the lease and
    increments `claims`; taking over an expired lease also increments `reclaims`.
 3. If the stage `requiresTextLayer()` and the book has no text layer, the job is marked `SKIPPED` with the summary
@@ -41,6 +41,26 @@ local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md]
    (see "Attempts").
 6. After every state change `JobEngine.refresh` recomputes `book.indexing_status` (`JobEngine.aggregate`); see "Book
    status".
+
+## Claim order
+
+Core stages of every book run before the enrichment stages (`Stage.enrichment()`) of any book. The claim runs one query
+twice: the first pass takes the oldest runnable job (`created_at, id`) that is not an enrichment job, or that is one
+which has waited `enrichment-max-wait` (default 2 h, counted from `run_after`, the moment it became due; `0` switches the
+exception off); only when it finds nothing, the second pass takes the oldest runnable job of any kind. The stage graph in
+the query carries an `enrichment` flag per stage. Each pass keeps the order of `processing_job_claim_idx`
+(`created_at, id`, only `PENDING` and `RUNNING` rows), so it stops at the first runnable row; ordering by the flag first
+would need a sort of every active row on every poll.
+
+- Uploading 100 books at once makes each book ready for questions after its own core stages, not after the summaries and
+  knowledge extraction of the books before it; enrichment fills in once no core job is runnable.
+- A running stage is never pre-empted: the next claim prefers core. A core stage that waits for a batch
+  (`AWAITING_BATCH`) frees its worker, which may run enrichment meanwhile.
+- Enrichment jobs queued again (a version bump re-queues `LINK_KNOWLEDGE` of every book at startup) have `run_after` of
+  the re-queue, so they stay behind the core stages of new uploads.
+- Trade-off: with an unbroken stream of uploads enrichment waits, for at most `enrichment-max-wait`; after that an
+  enrichment job competes as a core job by age (so the jobs of a very large upload that outlast the wait are not starved,
+  and may run ahead of the later books' core stages).
 
 ## The fence
 
@@ -275,7 +295,7 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 
 `personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `startup-enqueue` (true; see "Restart and recovery"), `workers` (2),
 `poll-interval` (1 s), `lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
-(5 s), `batch-max-rounds` (3). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
+(5 s), `batch-max-rounds` (3), `enrichment-max-wait` (2 h). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
 
 ## How to make a stage batch-capable
 

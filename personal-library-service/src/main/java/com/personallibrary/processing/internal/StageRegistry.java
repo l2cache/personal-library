@@ -105,6 +105,17 @@ public class StageRegistry {
         return result;
     }
 
+    /** The enrichment stages: the claim takes them only when no core job is runnable. */
+    Set<StageKey> enrichmentStages() {
+        Set<StageKey> result = new LinkedHashSet<>();
+        stages.forEach((key, stage) -> {
+            if (stage.enrichment()) {
+                result.add(key);
+            }
+        });
+        return result;
+    }
+
     /** The stages {@code key} waits for, whether or not their failure blocks it. */
     public Set<StageKey> allPredecessors(StageKey key) {
         Set<StageKey> all = new LinkedHashSet<>(get(key).after());

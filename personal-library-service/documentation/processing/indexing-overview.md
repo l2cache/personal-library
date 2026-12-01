@@ -26,7 +26,7 @@ Upload (PDF ≤ 2,000 pages, ≤ 200 MiB)
 
 Every stage writes only while it holds its job's lease, and a stage's output becomes visible all at once. A crash or
 restart resumes from the job table, and model answers are stored with a hash of their input, so a re-run does not pay
-again. The engine, leases, retries and batch mode are in [pipeline-and-jobs.md](pipeline-and-jobs.md); upload and
+again. The engine takes the core stages of every book before any enrichment stage, so a large upload makes each book ready for questions without waiting for the summaries of the books before it. The engine, leases, retries and batch mode are in [pipeline-and-jobs.md](pipeline-and-jobs.md); upload and
 identification in [../catalog/catalog-ready-processing.md](../catalog/catalog-ready-processing.md); PDF storage in
 [../storage/pdf-large-objects.md](../storage/pdf-large-objects.md).
 

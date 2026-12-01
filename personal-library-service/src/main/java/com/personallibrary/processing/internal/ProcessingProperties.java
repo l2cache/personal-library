@@ -23,6 +23,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param waitingMaxDelay longest pause of a waiting stage
  * @param batchMaxRounds  times a stage may submit batches for the same work (a round is one submit); failed or expired
  *                        requests are submitted again until this many rounds were used, then the stage does the rest online
+ * @param enrichmentMaxWait how long an enrichment job may wait (counted from when it became due) before the claim treats it as
+ *                          a core job; zero keeps core stages ahead of enrichment without limit
  */
 @ConfigurationProperties("personal-library.processing")
 public record ProcessingProperties(
@@ -37,5 +39,6 @@ public record ProcessingProperties(
         @DefaultValue("12h") Duration waitingHorizon,
         @DefaultValue("30s") Duration waitingMinDelay,
         @DefaultValue("15m") Duration waitingMaxDelay,
-        @DefaultValue("3") int batchMaxRounds) {
+        @DefaultValue("3") int batchMaxRounds,
+        @DefaultValue("2h") Duration enrichmentMaxWait) {
 }
