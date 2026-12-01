@@ -124,6 +124,7 @@ export const prerequisitesRun: DiscoveryRun = {
     overviewSupport: 'SUPPORTED',
     synthesis: 'DONE',
     synthesisProblem: null,
+    overviewStatus: 'WRITTEN',
   },
   citations: [citation(1, BOOK_A, 'Roots')],
 }
@@ -145,9 +146,12 @@ export const nextReadsRun: DiscoveryRun = {
         cautions: ['80% of it overlaps "Finished", which you finished'],
         citations: [1],
         support: 'SUPPORTED',
+        reasonStatus: 'WRITTEN',
       },
     ],
     excluded: [book(BOOK_B, 'Finished')],
+    withoutEvidence: [],
+    notShown: 0,
   },
   citations: [citation(1, BOOK_A, 'Roots')],
 }

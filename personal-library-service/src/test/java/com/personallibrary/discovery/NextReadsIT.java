@@ -38,7 +38,28 @@ class NextReadsIT extends AbstractDiscoveryIT {
         assertThat(citation.path("bookId").asString()).isEqualTo(roots.id().toString());
         assertThat(citation.path("claim").asString()).isEqualTo(read.path("reason").asString());
         assertThat(run.at("/nextReads/candidates").asInt()).isEqualTo(2);
+        assertThat(read.path("reasonStatus").asString()).isEqualTo("WRITTEN");
+        // the book that bears on nothing is not dropped silently
+        assertThat(run.at("/nextReads/withoutEvidence")).hasSize(1);
+        assertThat(run.at("/nextReads/withoutEvidence/0/title").asString()).startsWith("Gardens");
+        assertThat(codes(run)).contains("BOOKS_WITHOUT_EVIDENCE");
         assertThat(run.path("promptVersions").has("discovery/next-reads")).isTrue();
+    }
+
+    @Test
+    void aBookListedOnlyForItsConceptsSaysThatNoPassageBearsOnTheQuestion() throws Exception {
+        Book concepts = readyBook("Concepts", "Cora Concept", "Zebras graze on the savannah all day long.");
+        readyBook("Gardens", "Bob Gardener", "Gardens need water and sunshine in the morning.");
+        mention(concept("aggregate root"), concepts, 0, "MENTIONS", "Mentioned in passing");
+
+        JsonNode run = ask(QUESTION);
+
+        JsonNode reads = run.at("/nextReads/reads");
+        assertThat(reads).hasSize(1);
+        assertThat(reads.get(0).path("reason").isNull()).isTrue();
+        assertThat(reads.get(0).path("reasonStatus").asString()).isEqualTo("NO_PASSAGE");
+        assertThat(codes(run)).contains("READS_WITHOUT_PASSAGE");
+        assertThat(run.at("/nextReads/withoutEvidence")).hasSize(1);
     }
 
     @Test

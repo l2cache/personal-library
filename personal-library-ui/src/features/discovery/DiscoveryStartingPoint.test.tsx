@@ -64,6 +64,19 @@ describe('DiscoveryStartingPoint', () => {
     expect(screen.getByTestId('prerequisites-overview')).toHaveTextContent('Learn events first.')
   })
 
+  it('says why a single prerequisite has no overview', async () => {
+    const run = {
+      ...prerequisitesRun,
+      prerequisites: { ...prerequisitesRun.prerequisites!, overview: null, overviewCitations: [], overviewSupport: 'NONE', overviewStatus: 'NOT_NEEDED' },
+    }
+    server.use(http.post('/api/discovery/prerequisites', () => HttpResponse.json(run, { status: 201 })))
+    renderPage()
+    await userEvent.click(await screen.findByText('What to understand first'))
+    await userEvent.type(screen.getByTestId('discovery-text'), 'aggregate root')
+    await userEvent.click(screen.getByTestId('discovery-submit'))
+    expect(await screen.findByTestId('overview-not-needed')).toHaveTextContent('single prerequisite')
+  })
+
   it('marks a statement that could not be checked neutrally, not as supported and not as unsupported', async () => {
     const unchecked = {
       ...prerequisitesRun,
@@ -94,8 +107,9 @@ describe('DiscoveryStartingPoint', () => {
         ...nextReadsRun.nextReads!,
         reads: [
           { ...nextReadsRun.nextReads!.reads[0]!, support: 'UNCHECKED' },
-          { ...nextReadsRun.nextReads!.reads[0]!, book: { ...nextReadsRun.nextReads!.reads[0]!.book, id: BOOK_B }, rank: 2, reason: null, support: 'NONE' },
+          { ...nextReadsRun.nextReads!.reads[0]!, book: { ...nextReadsRun.nextReads!.reads[0]!.book, id: BOOK_B }, rank: 2, reason: null, support: 'NONE', reasonStatus: 'NO_PASSAGE' },
         ],
+        withoutEvidence: [{ ...nextReadsRun.nextReads!.reads[0]!.book, id: 'x1', title: 'Silent book' }],
       },
     }
     server.use(http.post('/api/discovery/next-reads', () => HttpResponse.json(run, { status: 201 })))
@@ -103,7 +117,8 @@ describe('DiscoveryStartingPoint', () => {
 
     const reads = await screen.findAllByTestId('next-read')
     expect(within(reads[0]!).getByTestId('reason-unsupported-unchecked')).toHaveTextContent('not checked')
-    expect(reads[1]).toHaveTextContent('No reason was written for this book.')
+    expect(reads[1]).toHaveTextContent('No passage of this book bears on your question')
+    expect(screen.getByTestId('next-without-evidence')).toHaveTextContent('Silent book')
   })
 
   it('opens with the question of a conversation asked at once, showing reasons, cautions and finished books', async () => {

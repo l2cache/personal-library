@@ -27,7 +27,10 @@ of the same concept. Behavior of the service: `personal-library-service/document
     "not supported by the passage", and one the check could not run for carries the neutral badge "not checked". A step
     or book without a text says that none was written. Without steps the places where the topic is explained are listed.
   - What should I read next: each book with its reason and chips, the basis, the cautions (overlap with a finished book, and
-    so on) and a folded list of the finished books that are not suggested.
+    so on), a book listed without a reason says why (`data-testid="next-read-no-reason"`: no passage bears on the question, no reason its
+    passages support, or the model could not be asked), a folded list of the unfinished books that bear on nothing
+    (`next-without-evidence`) and one of the finished books that are not suggested. When a topic has a single prerequisite the view
+    says there is no order to describe (`overview-not-needed`).
 - **Notes** (`RunNotes`, `data-testid="run-note"`, `data-code`) come first in every result: they say why a result is empty,
   limited or partial.
 - **Trace connections**: a concept search with a switch "Only concepts that several books speak of" (on by default); an empty

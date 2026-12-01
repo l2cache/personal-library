@@ -139,7 +139,7 @@ class PrerequisitesFinder {
                     + " states what must be understood before " + String.join(", ", targets.stream().map(MatchedConcept::name)
                     .toList()) + ". The books that explain it are listed so that you can start there."));
             return store(id, input, snapshot, notes, new PrerequisitesResult(topic, targets, List.of(), targetPlaces, null,
-                    List.of(), "NONE", "NONE", null), List.of(), List.of(), Map.of(), context);
+                    List.of(), "NONE", "NONE", null, "NONE"), List.of(), List.of(), Map.of(), context);
         }
         if (edges.size() >= MAX_STEPS) {
             notes.add(new DiscoveryNote("PREREQUISITES_LIMITED", "The graph has more prerequisites than the " + MAX_STEPS
@@ -211,7 +211,7 @@ class PrerequisitesFinder {
                 state = "DONE";
                 JsonNode root = generated.json();
                 Set<String> allLabels = new LinkedHashSet<>(labelOf.values());
-                if (root.path("overview").isString() && !root.path("overview").asString().isBlank()) {
+                if (orderNeeded(edges) && root.path("overview").isString() && !root.path("overview").asString().isBlank()) {
                     overview = clean(root.path("overview").asString());
                     overviewLabels = validLabels(root.path("overviewLabels"), allLabels);
                     if (overviewLabels.isEmpty()) {
@@ -284,7 +284,7 @@ class PrerequisitesFinder {
         }
         PrerequisitesResult result = new PrerequisitesResult(topic, targets, steps, targetPlaces, overview,
                 ordinals.getOrDefault("overview", List.of()), supportName(checked.support().get("overview"),
-                        overview != null), state, problem);
+                        overview != null), state, problem, overviewStatus(state, overview != null, orderNeeded(edges)));
         notes.addAll(partialNotes(steps, snapshot));
         return store(id, input, snapshot, notes, result, cited, passages, versions, context);
     }
@@ -297,7 +297,7 @@ class PrerequisitesFinder {
     }
 
     private static PrerequisitesResult empty(String topic, List<MatchedConcept> targets, String synthesis, String problem) {
-        return new PrerequisitesResult(topic, targets, List.of(), List.of(), null, List.of(), "NONE", synthesis, problem);
+        return new PrerequisitesResult(topic, targets, List.of(), List.of(), null, List.of(), "NONE", synthesis, problem, "NONE");
     }
 
     private static List<DiscoveryNote> partialNotes(List<PrerequisiteStep> steps, DiscoveryLibrary.Snapshot snapshot) {
@@ -307,6 +307,18 @@ class PrerequisitesFinder {
                 .map(b -> new DiscoveryNote("BOOK_PARTLY_READ", "\"" + b.title() + "\" was read only in part (" + b.gaps()
                         + " parts unreadable, " + b.skipped() + " left unread of " + b.parts() + "): it may state more"
                         + " prerequisites than shown.")).toList();
+    }
+
+    /** An order of learning exists only between two or more prerequisites. */
+    private static boolean orderNeeded(List<Edge> edges) {
+        return edges.size() > 1;
+    }
+
+    private static String overviewStatus(String state, boolean written, boolean orderNeeded) {
+        if (!"DONE".equals(state)) {
+            return "NONE";
+        }
+        return written ? "WRITTEN" : orderNeeded ? "NOT_SUPPORTED" : "NOT_NEEDED";
     }
 
     private static String supportName(Synthesis.Support support, boolean hasText) {
@@ -354,6 +366,7 @@ class PrerequisitesFinder {
         variables.put("boundary", "b" + com.personallibrary.shared.UuidV7.generate().toString().replace("-", "")
                 .substring(20));
         variables.put("topic", topic);
+        variables.put("orderNeeded", orderNeeded(edges));
         variables.put("targets", targets.stream().map(t -> Map.of("name", t.name())).toList());
         variables.put("steps", steps);
         variables.put("passages", grounding.promptPassages(passages));

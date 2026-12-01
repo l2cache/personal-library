@@ -156,10 +156,14 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
      * @param overviewSupport   the claim check of the overview (see {@link PrerequisiteStep#support})
      * @param synthesis         {@code DONE}, {@code NONE} (nothing to synthesise: the books state no prerequisite) or
      *                          {@code UNAVAILABLE} (the model could not be asked; {@code synthesisProblem} says why)
+     * @param overviewStatus    {@code WRITTEN}; {@code NOT_NEEDED} (a single prerequisite has no order to describe, none is
+     *                          asked for); {@code NOT_SUPPORTED} (the passages did not support an order, or the model gave none);
+     *                          {@code NONE} (no synthesis)
      */
     public record PrerequisitesResult(String topic, List<MatchedConcept> targets, List<PrerequisiteStep> steps,
             List<ConceptPlace> targetPlaces, @Schema(nullable = true) String overview, List<Integer> overviewCitations,
-            String overviewSupport, String synthesis, @Schema(nullable = true) String synthesisProblem) {
+            String overviewSupport, String synthesis, @Schema(nullable = true) String synthesisProblem,
+            String overviewStatus) {
         public PrerequisitesResult {
             targets = List.copyOf(targets);
             steps = List.copyOf(steps);
@@ -196,11 +200,16 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
      * @param reads      books to read next, best first
      * @param excluded   ready books left out because the owner finished them, at most 50
      * @param candidates ready books that are not finished
+     * @param withoutEvidence candidates considered and left out because no passage of them bears on the question and none
+     *                   speaks of a concept it is about, at most 50
+     * @param notShown   candidates with evidence that ranked below the limit
      */
-    public record NextReadsResult(String question, List<NextRead> reads, List<DiscoveryBook> excluded, int candidates) {
+    public record NextReadsResult(String question, List<NextRead> reads, List<DiscoveryBook> excluded, int candidates,
+            List<DiscoveryBook> withoutEvidence, int notShown) {
         public NextReadsResult {
             reads = List.copyOf(reads);
             excluded = List.copyOf(excluded);
+            withoutEvidence = withoutEvidence == null ? List.of() : List.copyOf(withoutEvidence);
         }
     }
 
@@ -209,9 +218,12 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
      * @param basis    what the ranking rests on, in words
      * @param cautions what to keep in mind, in words (for example that much of it overlaps a book already finished)
      * @param support  as {@link PrerequisiteStep#support} for the reason
+     * @param reasonStatus {@code WRITTEN}; {@code NO_PASSAGE} (no passage of the book bears on the question, it is listed for
+     *                 the concepts it speaks of, so no reason could be written); {@code NOT_WRITTEN} (the model wrote none the
+     *                 passages support); {@code SYNTHESIS_UNAVAILABLE} (the model could not be asked)
      */
     public record NextRead(DiscoveryBook book, int rank, double score, @Schema(nullable = true) String reason,
-            List<String> basis, List<String> cautions, List<Integer> citations, String support) {
+            List<String> basis, List<String> cautions, List<Integer> citations, String support, String reasonStatus) {
         public NextRead {
             basis = List.copyOf(basis);
             cautions = List.copyOf(cautions);

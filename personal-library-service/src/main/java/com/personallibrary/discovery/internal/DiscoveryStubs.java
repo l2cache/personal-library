@@ -69,9 +69,10 @@ class DiscoveryStubs {
                     steps.add(out);
                 }
                 Map<String, Object> answer = new LinkedHashMap<>();
-                answer.put("overview", firstLabel == null ? null : "Learn the prerequisites in the order listed before "
+                boolean order = Boolean.TRUE.equals(request.variables().get("orderNeeded"));
+                answer.put("overview", firstLabel == null || !order ? null : "Learn the prerequisites in the order listed before "
                         + "turning to the topic itself.");
-                answer.put("overviewLabels", firstLabel == null ? List.of() : List.of(firstLabel));
+                answer.put("overviewLabels", firstLabel == null || !order ? List.of() : List.of(firstLabel));
                 answer.put("steps", steps);
                 return JSON.writeValueAsString(answer);
             }

@@ -14,7 +14,7 @@ The chapters of one concept are in [connections.md](connections.md); the graph t
   `partial: true` everywhere it appears, and the notes say what that means for the result.
 - **Notes explain every empty or limited result** (`notes: [{code, message}]`, stable codes): `NO_READY_BOOKS`,
   `BOOKS_NOT_READY`, `BOOKS_PARTLY_READ`, `BOOK_PARTLY_READ`, `NO_CONCEPT_MATCH`, `NOTHING_ON_SUBJECT`,
-  `BOOKS_WITHOUT_EVIDENCE`, `MORE_BOOKS_THAN_SHOWN`, `NO_PREREQUISITE_RELATIONS`, `ALL_FINISHED`, `NOTHING_RELEVANT`,
+  `BOOKS_WITHOUT_EVIDENCE`, `MORE_BOOKS_THAN_SHOWN`, `READS_WITHOUT_PASSAGE`, `NO_PREREQUISITE_RELATIONS`, `ALL_FINISHED`, `NOTHING_RELEVANT`,
   `FINISHED_BOOKS_LEFT_OUT`, `RELEVANCE_UNAVAILABLE`, `CONCEPTS_BY_NAME_ONLY`, `SYNTHESIS_UNAVAILABLE`,
   `STATEMENTS_NOT_SUPPORTED`, `CLAIM_CHECK_UNAVAILABLE`. A result is never an empty list without a note that says why.
 - **A stored run.** Each POST creates a `discovery_run` (kind, question, input, result, trace id) and returns it with `201`;
@@ -66,7 +66,9 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
 3. When the graph states none, the result says so (`NO_PREREQUISITE_RELATIONS`) and lists where the topic itself is
    explained (`targetPlaces`); no generation call is made and `synthesis` is `NONE`. When no concept matches the topic,
    `NO_CONCEPT_MATCH` points to the passage search.
-4. The explanation (`discovery/prerequisites`, structured output `schemas/prerequisites.json`): the passages given are the
+4. The explanation (`discovery/prerequisites`, structured output `schemas/prerequisites.json`; the overview is asked for only
+   when there are two or more prerequisites, a single one has no order to describe, `overviewStatus` is then `NOT_NEEDED`;
+   `NOT_SUPPORTED` when the passages did not support an order; `WRITTEN`; `NONE` without a synthesis): the passages given are the
    chunks the relations rest on (`evidence_chunk_id`) and a chunk where a ready book defines or explains the concept, read
    through `PassageRetriever.readChunks`. Two tries (the second asks for a shorter answer). A label that is not a passage of
    that prerequisite is dropped; a step left without a label has no explanation (`support: NONE`).
@@ -86,6 +88,11 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
   `work_reference`; other referrers are named in `basis`), times `1 - 0.5 x overlap` where overlap is the largest
   `book_overlap.score` with a finished book. `basis` lists what the ranking rests on, `cautions` what to keep in mind (overlap of
   at least 20% with a finished book, an abandoned book, a book read only in part).
+- Candidates that are not in the ranking are not dropped silently: those with no passage judged relevant and no concept
+  mention are listed in `withoutEvidence` (up to 50; note `BOOKS_WITHOUT_EVIDENCE`), those that rank below `limit` are counted
+  in `notShown` (`MORE_BOOKS_THAN_SHOWN`). A listed read carries `reasonStatus`: `WRITTEN`, `NO_PASSAGE` (listed for the concepts it
+  speaks of while no passage bears on the question, so no reason can be written; note `READS_WITHOUT_PASSAGE`), `NOT_WRITTEN`
+  (the model wrote none its passages support) or `SYNTHESIS_UNAVAILABLE`.
 - The reason (`discovery/next-reads`, structured output `schemas/next-reads.json`) is written for the books of the ranking
   from at most 3 of their own passages each and tied to the question; it may cite only that book's passages, is checked like
   the explanations above, and a book without a usable reason stays in the ranking with `reason: null`. The model never

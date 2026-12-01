@@ -84,7 +84,7 @@ class NextReadsFinder {
                 notes.add(new DiscoveryNote("ALL_FINISHED", "All " + finished.size() + " books ready for discovery are"
                         + " marked as finished, so there is nothing left to suggest."));
             }
-            return store(id, input, snapshot, notes, new NextReadsResult(question, List.of(), excluded, 0), List.of(),
+            return store(id, input, snapshot, notes, new NextReadsResult(question, List.of(), excluded, 0, List.of(), 0), List.of(),
                     List.of(), Map.of(), context);
         }
         if (!finished.isEmpty()) {
@@ -145,6 +145,22 @@ class NextReadsFinder {
         }
         ranked.sort(java.util.Comparator.comparingDouble(Ranked::score).reversed());
         List<Ranked> top = ranked.stream().limit(limit).toList();
+        Set<UUID> withEvidence = new LinkedHashSet<>();
+        found.byBook().forEach(e -> withEvidence.add(e.bookId()));
+        List<DiscoveryBook> withoutEvidence = candidates.stream().filter(b -> !withEvidence.contains(b.id()))
+                .limit(LISTED_EXCLUDED).toList();
+        int notShown = ranked.size() - top.size();
+        if (!withoutEvidence.isEmpty() && !top.isEmpty()) {
+            long total = candidates.stream().filter(b -> !withEvidence.contains(b.id())).count();
+            notes.add(new DiscoveryNote("BOOKS_WITHOUT_EVIDENCE", total + " unfinished books are not listed because no"
+                    + " passage of them bears on the question and none speaks of a concept it is about: "
+                    + String.join("; ", withoutEvidence.stream().limit(5).map(DiscoveryBook::title).toList())
+                    + (total > 5 ? "; ..." : "") + "."));
+        }
+        if (notShown > 0) {
+            notes.add(new DiscoveryNote("MORE_BOOKS_THAN_SHOWN", notShown + " more unfinished books bear on the question"
+                    + " and rank below the " + limit + " shown."));
+        }
         if (top.isEmpty()) {
             notes.add(new DiscoveryNote("NOTHING_RELEVANT", "None of the " + candidates.size() + " unfinished books ready for"
                     + " discovery has a passage that bears on the question or speaks of a concept it is about."));
@@ -163,6 +179,7 @@ class NextReadsFinder {
         Map<String, Integer> versions = new LinkedHashMap<>();
         versions.put("answer/passage-relevance", prompts.get("answer/passage-relevance").version());
         Map<String, JsonNode> reasons = new LinkedHashMap<>();
+        boolean synthesisFailed = false;
         if (!passages.isEmpty()) {
             versions.put(PROMPT, prompts.get(PROMPT).version());
             versions.put("answer/claim-support", prompts.get("answer/claim-support").version());
@@ -173,6 +190,7 @@ class NextReadsFinder {
                     reasons.putIfAbsent(read.path("book").asString(""), read);
                 }
             } else {
+                synthesisFailed = true;
                 notes.add(new DiscoveryNote("SYNTHESIS_UNAVAILABLE", "The reasons could not be written ("
                         + generated.problem() + "); the books below are ranked without them."));
             }
@@ -218,11 +236,18 @@ class NextReadsFinder {
         for (Ranked r : top) {
             UUID book = r.evidence().bookId();
             Synthesis.Support support = checked.support().get(book.toString());
+            String status = texts.containsKey(book) ? "WRITTEN" : r.evidence().passages().isEmpty() ? "NO_PASSAGE"
+                    : synthesisFailed ? "SYNTHESIS_UNAVAILABLE" : "NOT_WRITTEN";
             reads.add(new NextRead(snapshot.byId().get(book), reads.size() + 1, r.score(), texts.get(book), r.basis(),
                     r.cautions(), ordinals.getOrDefault(book, List.of()), !texts.containsKey(book) ? "NONE"
-                            : support == null ? "UNCHECKED" : support.name()));
+                            : support == null ? "UNCHECKED" : support.name(), status));
         }
-        return store(id, input, snapshot, notes, new NextReadsResult(question, reads, excluded, candidates.size()), cited,
+        long noPassage = reads.stream().filter(r -> "NO_PASSAGE".equals(r.reasonStatus())).count();
+        if (noPassage > 0) {
+            notes.add(new DiscoveryNote("READS_WITHOUT_PASSAGE", noPassage + " of the books listed have no reason: no passage"
+                    + " of them bears on the question, they are listed because they speak of a concept it is about."));
+        }
+        return store(id, input, snapshot, notes, new NextReadsResult(question, reads, excluded, candidates.size(), withoutEvidence, notShown), cited,
                 passages, versions, context);
     }
 

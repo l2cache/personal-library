@@ -75,9 +75,28 @@ class PrerequisitesIT extends AbstractDiscoveryIT {
         }
         assertThat(result.path("overview").asString()).isNotBlank();
         assertThat(result.path("overviewSupport").asString()).isEqualTo("SUPPORTED");
+        assertThat(result.path("overviewStatus").asString()).isEqualTo("WRITTEN");
         assertThat(run.path("promptVersions").has("discovery/prerequisites")).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE trace_id = ?::uuid AND purpose = ?",
                 Integer.class, run.path("traceId").asString(), "DISCOVERY_PREREQUISITES")).isPositive();
+    }
+
+    @Test
+    void aSinglePrerequisiteHasNoOverviewAndTheResultSaysWhy() throws Exception {
+        Book roots = readyBook("Roots", "Dave Developer", "The aggregate root rests on domain events that are recorded first.");
+        UUID root = concept("aggregate root");
+        UUID event = concept("domain events");
+        mention(root, roots, 0, "DEFINES", "The root guards its boundary");
+        mention(event, roots, 0, "EXPLAINS", "Events are recorded first");
+        prerequisite(event, root, roots, 0);
+
+        JsonNode result = ask("aggregate root").path("prerequisites");
+
+        assertThat(result.path("steps")).hasSize(1);
+        assertThat(result.path("steps").get(0).path("support").asString()).isEqualTo("SUPPORTED");
+        assertThat(result.path("synthesis").asString()).isEqualTo("DONE");
+        assertThat(result.path("overview").isNull()).isTrue();
+        assertThat(result.path("overviewStatus").asString()).isEqualTo("NOT_NEEDED");
     }
 
     @Test

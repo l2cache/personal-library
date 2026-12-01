@@ -155,6 +155,16 @@ function PrerequisitesView({ run }: { run: DiscoveryRun }) {
           <SupportBadge support={result.overviewSupport} testId="overview-support" />
         </Text>
       )}
+      {!result.overview && result.overviewStatus === 'NOT_NEEDED' && (
+        <Text size="sm" c="dimmed" data-testid="overview-not-needed">
+          There is a single prerequisite, so there is no order of learning to describe.
+        </Text>
+      )}
+      {!result.overview && result.overviewStatus === 'NOT_SUPPORTED' && (
+        <Text size="sm" c="dimmed" data-testid="overview-not-supported">
+          The passages do not support an order of learning, so none is given.
+        </Text>
+      )}
       {result.steps.map((step) => (
         <Paper key={step.conceptId} withBorder p="sm" ml={(step.depth - 1) * 24} data-testid="prerequisite-step" data-depth={step.depth}>
           <Group gap="xs">
@@ -192,6 +202,12 @@ function PrerequisitesView({ run }: { run: DiscoveryRun }) {
   )
 }
 
+const NO_REASON: Record<string, string> = {
+  NO_PASSAGE: 'No passage of this book bears on your question; it is listed for the concepts it speaks of.',
+  NOT_WRITTEN: 'No reason that its passages support could be written for this book.',
+  SYNTHESIS_UNAVAILABLE: 'The reason could not be written because the model could not be asked.',
+}
+
 function NextReadsView({ run }: { run: DiscoveryRun }) {
   const result = run.nextReads!
   return (
@@ -216,8 +232,8 @@ function NextReadsView({ run }: { run: DiscoveryRun }) {
               <SupportBadge support={read.support} testId="reason-unsupported" />
             </Text>
           ) : (
-            <Text size="sm" c="dimmed" mt={4}>
-              No reason was written for this book.
+            <Text size="sm" c="dimmed" mt={4} data-testid="next-read-no-reason" data-status={read.reasonStatus}>
+              {NO_REASON[read.reasonStatus] ?? 'No reason was written for this book.'}
             </Text>
           )}
           {read.basis.length > 0 && (
@@ -232,6 +248,20 @@ function NextReadsView({ run }: { run: DiscoveryRun }) {
           ))}
         </Paper>
       ))}
+      {result.withoutEvidence.length > 0 && (
+        <details data-testid="next-without-evidence">
+          <summary>
+            <Text component="span" size="sm" c="dimmed">
+              Unfinished books that bear on nothing in your question ({result.withoutEvidence.length})
+            </Text>
+          </summary>
+          <List size="sm">
+            {result.withoutEvidence.map((book) => (
+              <List.Item key={book.id}>{book.title}</List.Item>
+            ))}
+          </List>
+        </details>
+      )}
       {result.excluded.length > 0 && (
         <details data-testid="finished-books">
           <summary>

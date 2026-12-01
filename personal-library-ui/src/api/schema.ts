@@ -2390,6 +2390,7 @@ export interface components {
             cautions: string[];
             citations: number[];
             support: string;
+            reasonStatus: string;
         };
         NextReadsResult: {
             question: string;
@@ -2397,6 +2398,9 @@ export interface components {
             excluded: components["schemas"]["DiscoveryBook"][];
             /** Format: int32 */
             candidates: number;
+            withoutEvidence: components["schemas"]["DiscoveryBook"][];
+            /** Format: int32 */
+            notShown: number;
         };
         PrerequisiteStep: {
             /** Format: uuid */
@@ -2421,6 +2425,7 @@ export interface components {
             overviewSupport: string;
             synthesis: string;
             synthesisProblem?: string | null;
+            overviewStatus: string;
         };
         SubjectBook: {
             book: components["schemas"]["DiscoveryBook"];
