@@ -149,6 +149,18 @@ of the catalog that have no space yet as `AVAILABLE`. The recipe, `EmbeddingSwit
    Nothing is deleted: the old space keeps vectors and index, so switching back needs only what was added since, and a space
    that holds every vector swaps at once.
 
+A switch only fills the new space. `EMBED` that fills it ends `supplementary` and is `outdated` without invalidating its
+dependents ([pipeline-and-jobs.md](pipeline-and-jobs.md)), so neither the fill nor the swap runs `CLASSIFY`, the knowledge
+stages or `OVERLAP` again, and no model call but embeddings is made; after the swap `CLASSIFY` tag relevance makes the
+new space's tag vectors on use. Reprocessing a book (new chunks) still queues its dependents.
+
+`EmbeddingStates.activeSpace` reads the ACTIVE row `FOR SHARE`, so the swap's `UPDATE` waits for store transactions in
+flight (a store takes its job row, then this row; the swap takes the advisory lock, then this row: no cycle); a read that
+waited across a swap repeats and sees the new active space.
+
+`activate` and `cancel` wait at most 1.5 s for the switch's lock (a worker may hold it while it embeds a batch of concepts)
+and otherwise answer 409 `EMBEDDING_SWITCH_BUSY` ("try again in a moment"), which the Settings panel shows.
+
 The switch advances after every `EMBED` job (`JobEngine.onEmbedJob`), when a worker is idle (every 30 s it also queues the
 books that still lack vectors, `onIdle`) and at startup. It is only ever started by the owner's `activate`; a deploy, a
 restart or an upload never starts one and a restart with nothing changed makes no embedding request. A book whose `EMBED` fails

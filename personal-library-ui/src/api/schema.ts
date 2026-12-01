@@ -302,7 +302,7 @@ export interface paths {
         put?: never;
         /**
          * Switches to an embedding space
-         * @description The space is {vendor}/{model} of the catalog. It becomes BACKFILLING: every book is embedded there too and the concepts of the knowledge graph as well, while questions are still answered from the active space; when everything is complete the spaces swap and this one is ACTIVE. Activating the active space ends a switch under way; activating a space that holds all the vectors swaps at once. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_UNAVAILABLE (no API key).
+         * @description The space is {vendor}/{model} of the catalog. It becomes BACKFILLING: every book is embedded there too and the concepts of the knowledge graph as well, while questions are still answered from the active space; when everything is complete the spaces swap and this one is ACTIVE. Activating the active space ends a switch under way; activating a space that holds all the vectors swaps at once. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_UNAVAILABLE (no API key), 409 EMBEDDING_SWITCH_BUSY (try again in a moment).
          */
         post: operations["activate"];
         delete?: never;

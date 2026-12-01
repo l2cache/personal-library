@@ -37,7 +37,7 @@ class EmbeddingSpacesController {
                     + "from the active space; when everything is complete the spaces swap and this one is ACTIVE. "
                     + "Activating the active space ends a switch under way; activating a space that holds all the "
                     + "vectors swaps at once. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_UNAVAILABLE (no API "
-                    + "key).")
+                    + "key), 409 EMBEDDING_SWITCH_BUSY (try again in a moment).")
     @PostMapping("/{vendor}/{model}/activate")
     EmbeddingSwitch.EmbeddingSpacesOverview activate(@PathVariable String vendor, @PathVariable String model) {
         return embeddingSwitch.activate(vendor, model);

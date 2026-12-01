@@ -130,6 +130,64 @@ class EmbeddingSpaceSwitchIT extends AbstractSectionIT {
                 .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].booksReady").value(2));
     }
 
+    /** Stage to the time its job finished, for the stages other than EMBED. */
+    private java.util.Map<String, java.time.Instant> finishedTimes(UUID book) {
+        java.util.Map<String, java.time.Instant> times = new java.util.TreeMap<>();
+        jdbc.query("SELECT stage, finished_at FROM processing_job WHERE book_id = ? AND stage <> 'EMBED'",
+                rs -> {
+                    times.put(rs.getString(1), rs.getTimestamp(2) == null ? null : rs.getTimestamp(2).toInstant());
+                }, book);
+        return times;
+    }
+
+    private int callsOtherThanEmbeddings() {
+        return jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE role <> 'embeddings'", Integer.class);
+    }
+
+    @Test
+    void aSwitchOnlyFillsTheNewSpaceAndNoStageBehindEmbedRunsAgain() throws Exception {
+        UUID one = book("fill-one-" + System.nanoTime());
+        UUID two = book("fill-two-" + System.nanoTime());
+        engine.runUntilIdle();
+        java.util.Map<String, java.time.Instant> beforeOne = finishedTimes(one);
+        java.util.Map<String, java.time.Instant> beforeTwo = finishedTimes(two);
+        assertThat(beforeOne.keySet()).contains("CLASSIFY", "EXTRACT_KNOWLEDGE", "LINK_KNOWLEDGE", "OVERLAP");
+        assertThat(beforeOne.values()).doesNotContainNull();
+        int others = callsOtherThanEmbeddings();
+        List<String> tagsBefore = jdbc.queryForList(
+                "SELECT book_id || ':' || tag_id || ':' || source FROM book_tag ORDER BY 1", String.class);
+
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(B);
+        assertThat(finishedTimes(one)).isEqualTo(beforeOne);
+        assertThat(finishedTimes(two)).isEqualTo(beforeTwo);
+        assertThat(callsOtherThanEmbeddings()).isEqualTo(others);
+        assertThat(jdbc.queryForList("SELECT book_id || ':' || tag_id || ':' || source FROM book_tag ORDER BY 1",
+                String.class)).isEqualTo(tagsBefore);
+        assertThat(jdbc.queryForObject("SELECT status FROM processing_job WHERE book_id = ? AND stage = 'EMBED'",
+                String.class, one)).isEqualTo("DONE");
+    }
+
+    @Test
+    void reprocessingABooksTextStillRunsTheStagesBehindIt() throws Exception {
+        UUID one = book("again-" + System.nanoTime());
+        engine.runUntilIdle();
+        java.util.Map<String, java.time.Instant> before = finishedTimes(one);
+
+        // a real change of the text: one chunk of the book has to be made (and embedded) again
+        jdbc.update("DELETE FROM chunk WHERE id = (SELECT id FROM chunk WHERE book_id = ? ORDER BY ordinal LIMIT 1)",
+                one);
+        engine.rerun(bookId(one), com.personallibrary.processing.StageKey.CHUNK, false);
+        engine.runUntilIdle();
+
+        java.util.Map<String, java.time.Instant> after = finishedTimes(one);
+        for (String stage : List.of("CHUNK", "CLASSIFY", "EXTRACT_KNOWLEDGE", "LINK_KNOWLEDGE", "OVERLAP")) {
+            assertThat(after.get(stage)).as(stage).isAfter(before.get(stage));
+        }
+    }
+
     @Test
     void switchingBackToASpaceThatHoldsEverythingCostsNoRequest() throws Exception {
         book("back-" + System.nanoTime());

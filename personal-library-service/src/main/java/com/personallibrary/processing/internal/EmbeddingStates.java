@@ -56,10 +56,24 @@ class EmbeddingStates {
         activeSpace(t).ifPresent(active -> publish(t, bookId, active));
     }
 
+    /**
+     * The active space, its row read {@code FOR SHARE}: a swap's {@code UPDATE} of that row waits until this
+     * transaction ends, so a store of vectors that ran against the old active space publishes before the swap
+     * publishes the new one (lock order: a store holds its job row, then this row; a swap holds the advisory lock, then
+     * this row; neither waits for the other's first lock, so they cannot deadlock). When a swap committed while this
+     * statement waited, the row no longer matches and the read is repeated, which then sees the new active space.
+     */
     private Optional<EmbeddingSpace> activeSpace(JdbcTemplate t) {
-        return t.query("SELECT id, key, vendor, model, dimensions FROM embedding_space WHERE status = 'ACTIVE'",
-                (rs, n) -> new EmbeddingSpace(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                        rs.getInt(5), true)).stream().findFirst();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Optional<EmbeddingSpace> active = t.query("""
+                    SELECT id, key, vendor, model, dimensions FROM embedding_space WHERE status = 'ACTIVE' FOR SHARE""",
+                    (rs, n) -> new EmbeddingSpace(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                            rs.getInt(5), true)).stream().findFirst();
+            if (active.isPresent()) {
+                return active;
+            }
+        }
+        return Optional.empty();
     }
 
     /** Sets the catalog's readiness of the book from its state in the active space. */

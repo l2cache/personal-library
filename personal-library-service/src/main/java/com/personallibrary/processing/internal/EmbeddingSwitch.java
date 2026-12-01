@@ -55,6 +55,9 @@ public class EmbeddingSwitch {
     /** Books are looked at again for the filling space at most this often (milliseconds) while idle. */
     private static final long SWEEP_EVERY_MS = 30_000;
 
+    /** How long a request waits for the switch's lock (milliseconds) before it answers that the switch is busy. */
+    private static final long LOCK_WAIT_MS = 1_500;
+
     /**
      * One space the owner can switch to.
      *
@@ -153,7 +156,7 @@ public class EmbeddingSwitch {
             throw new ApiException(HttpStatus.NOT_FOUND, "EMBEDDING_SPACE_UNKNOWN",
                     "No embedding model " + vendor + "/" + model + " in the catalog");
         }
-        lock.lock();
+        acquire();
         try {
             EmbeddingSpace active = spaces.active();
             String key = EmbeddingSpace.keyOf(vendor, model);
@@ -181,13 +184,31 @@ public class EmbeddingSwitch {
 
     /** Ends the switch under way without a swap; the filling space keeps its vectors. */
     public EmbeddingSpacesOverview cancel() {
-        lock.lock();
+        acquire();
         try {
             spaces.cancelBackfill();
             return overview();
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Takes the switch's lock for a request thread, waiting only briefly: a worker may hold it while it embeds a batch
+     * of concepts, and a request must not hang behind a vendor call.
+     *
+     * @throws ApiException 409 {@code EMBEDDING_SWITCH_BUSY}
+     */
+    private void acquire() {
+        try {
+            if (lock.tryLock(LOCK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                return;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SWITCH_BUSY",
+                "The embedding switch is busy embedding a batch; try again in a moment.");
     }
 
     private EmbeddingGateway.ModelInfo callable(String vendor, String model) {

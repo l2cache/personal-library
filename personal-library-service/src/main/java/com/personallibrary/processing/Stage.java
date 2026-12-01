@@ -51,6 +51,15 @@ public interface Stage {
     }
 
     /**
+     * Whether the stages behind this one are queued again together with it when {@link #outdated} says so. A stage
+     * whose outdated state only means that it still has something to add beside its results (embeddings in a space
+     * that is being filled) answers false: what the stages behind it read did not change. Default: true.
+     */
+    default boolean outdatedInvalidatesDependents() {
+        return true;
+    }
+
+    /**
      * Whether the stage reads the extracted text. For a book whose PDF has no usable text layer the engine marks such
      * a stage {@code SKIPPED} (with the reason) instead of running it; stages that do not read the text (cover, PDF
      * page labels, contents from the outline or the owner) keep running. Default: false.

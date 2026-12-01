@@ -118,7 +118,10 @@ public class JobEngine {
             if (registry.contains(finished.stage()) && (finished.stageVersion() < registry.version(finished.stage())
                     || isOutdated(finished, bookId))) {
                 outdated.add(finished.stage());
-                outdated.addAll(registry.dependents(finished.stage()));
+                if (finished.stageVersion() < registry.version(finished.stage())
+                        || registry.get(finished.stage()).outdatedInvalidatesDependents()) {
+                    outdated.addAll(registry.dependents(finished.stage()));
+                }
             }
         }
         if (!outdated.isEmpty()) {
@@ -564,7 +567,9 @@ public class JobEngine {
         if (reason != null) {
             log.warn("Stage {} of book {} ended degraded: {}", job.stage(), job.bookId(), reason);
         }
-        JobRepository.requeue(tx, job.bookId(), registry.softDependents(job.stage()));
+        if (!outcome.supplementary()) {
+            JobRepository.requeue(tx, job.bookId(), registry.softDependents(job.stage()));
+        }
         return true;
     }
 

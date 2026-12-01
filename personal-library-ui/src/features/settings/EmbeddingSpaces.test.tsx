@@ -76,6 +76,27 @@ describe('Embedding spaces', () => {
     expect(screen.getByTestId('backfill-cost')).toHaveTextContent('120,000 tokens still to embed')
   })
 
+  it('shows the message when the switch is busy', async () => {
+    server.use(
+      modelsHandler(),
+      promptsHandler(),
+      ...userSettingsHandlers(null),
+      embeddingSpacesHandler(),
+      http.post('/api/embedding-spaces/:vendor/:model/activate', () =>
+        HttpResponse.json(
+          { code: 'EMBEDDING_SWITCH_BUSY', detail: 'The embedding switch is busy embedding a batch; try again in a moment.' },
+          { status: 409 },
+        ),
+      ),
+    )
+    renderSettings()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByTestId('activate-openai/text-embedding-3-small'))
+
+    expect(await screen.findByTestId('spaces-error')).toHaveTextContent('try again in a moment')
+  })
+
   it('cancels a switch under way and keeps the active space', async () => {
     let cancelled = 0
     server.use(

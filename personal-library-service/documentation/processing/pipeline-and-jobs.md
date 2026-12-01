@@ -199,8 +199,16 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 - `Stage.outdated(bookId)` (default false) lets a stage say that the output of its finished job no longer fits the
   book although neither code nor text changed: `CHUNK` when the chunking settings changed, `EMBED` when the book lacks
   vectors in the active embedding space. `JobEngine.enqueue` asks it for `DONE`/`SKIPPED` jobs only (a failed job waits for
-  the retry endpoint) and queues the stage with everything behind it, exactly as for a version change. It must be cheap
-  and must not write.
+  the retry endpoint) and queues the stage with everything behind it, exactly as for a version change, unless the
+  stage answers false to `outdatedInvalidatesDependents()` (default true): then only the stage itself is queued. `EMBED`
+  does so, because a space that lacks vectors is something to fill, not a change of what the stages behind it read. It
+  must be cheap and must not write.
+- `StageOutcome.supplementary` (`StageOutcome.supplementary(summary)`): a finished stage whose output changes nothing the
+  stages behind it read. `settle` then does not queue its soft dependents again. `EMBED` ends this way when the active
+  space lacked no vector at the start of the run (`prepare` notes it), that is when it only filled the space a switch is
+  filling: `CLASSIFY`, `EXTRACT_KNOWLEDGE`, `LINK_KNOWLEDGE` and `OVERLAP` do not run again and no tag is replaced. A run
+  that stored vectors the active space lacked (new text, a re-chunked book, a retry after a failure) ends as a normal
+  completion and queues them as before.
 - **Recipe: soft + hard rerun.** `CHUNK` depends hard on `SECTION_MAP` and softly on it as well (`after` and `softAfter`):
   the hard edge makes it wait for the section map, the soft edge makes it run again whenever the section map finishes
   again (a rerun after `TOC_PARSE` finished late, a version bump, a new text generation). `EMBED` does the same for `CHUNK`.

@@ -72,6 +72,28 @@ class EmbedStage implements Stage {
         return Set.of(StageKey.CHUNK);
     }
 
+    /** Books whose current run found the active space lacking vectors (see {@link #prepare}). */
+    private final java.util.Set<UUID> activeLacked = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Notes whether the active space lacks vectors for the book. When it does not, the run only fills another space
+     * and its outcome is {@linkplain StageOutcome#supplementary supplementary}: the stages behind EMBED are neither
+     * queued again by it nor invalidated by it. The note survives the rounds of a batch run until the stage completes.
+     */
+    @Override
+    public void prepare(StageContext context) {
+        BookId bookId = context.bookId();
+        if (missing(jdbc, bookId, spaces.active()) > 0) {
+            activeLacked.add(bookId.value());
+        }
+    }
+
+    /** An embedding space that lacks vectors is something to fill, not a change of what the stages behind read. */
+    @Override
+    public boolean outdatedInvalidatesDependents() {
+        return false;
+    }
+
     /** Also run again when the chunks are rebuilt; what is already embedded costs nothing. */
     @Override
     public Set<StageKey> softAfter() {
@@ -184,6 +206,8 @@ class EmbedStage implements Stage {
         int finalRequests = requests;
         long finalTokens = tokens;
         int finalEmbedded = embedded;
+        // vectors made only for the space being filled change nothing the stages behind read
+        boolean supplementary = !activeLacked.contains(bookId.value());
         return context.complete(t -> {
             states.refresh(t, bookId);
             for (EmbeddingSpace space : targets) {
@@ -193,10 +217,11 @@ class EmbedStage implements Stage {
                             + space.key());
                 }
             }
+            activeLacked.remove(bookId.value());
             String where = targets.stream().map(sp -> sp.key() + " (" + sp.dimensions() + " dimensions)")
                     .collect(java.util.stream.Collectors.joining(" and "));
             if (total == 0) {
-                return StageOutcome.done("No chunks to embed");
+                return outcome(supplementary, "No chunks to embed");
             }
             if (finalRequests == 0) {
                 var batched = t.queryForMap("""
@@ -205,14 +230,14 @@ class EmbedStage implements Stage {
                         bookId.value(), SyncVectorProvider.PURPOSE);
                 long batchRequests = ((Number) batched.get("requests")).longValue();
                 if (batchRequests > 0) {
-                    return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks embedded in %s through the "
+                    return outcome(supplementary, String.format(Locale.ROOT, "All %,d chunks embedded in %s through the "
                             + "vendor's batch API: %d request%s, %,d tokens", total, where, batchRequests,
                             batchRequests == 1 ? "" : "s", ((Number) batched.get("tokens")).longValue()));
                 }
-                return StageOutcome.done(String.format(Locale.ROOT, "All %,d chunks are already embedded in %s; "
+                return outcome(supplementary, String.format(Locale.ROOT, "All %,d chunks are already embedded in %s; "
                         + "no embedding request", total, where));
             }
-            return StageOutcome.done(String.format(Locale.ROOT, "%,d chunk vectors embedded in %s: %d request%s, "
+            return outcome(supplementary, String.format(Locale.ROOT, "%,d chunk vectors embedded in %s: %d request%s, "
                     + "%,d tokens (%,d chunks)", finalEmbedded, where, finalRequests, finalRequests == 1 ? "" : "s",
                     finalTokens, total));
         });
@@ -241,6 +266,10 @@ class EmbedStage implements Stage {
                 default -> throw e;
             }
         }
+    }
+
+    private static StageOutcome outcome(boolean supplementary, String summary) {
+        return supplementary ? StageOutcome.supplementary(summary) : StageOutcome.done(summary);
     }
 
     private static long missing(JdbcTemplate t, BookId bookId, EmbeddingSpace space) {
