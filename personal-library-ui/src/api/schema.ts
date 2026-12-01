@@ -391,6 +391,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discovery/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare approaches: conflicting opinions on a topic
+         * @description As alternatives, but the items are the pairs the stance decision confirmed as conflicting; pairs judged agreeing, alternative or unrelated are never presented as conflicts. The run is stored. 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.
+         */
+        post: operations["conflicts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discovery/alternatives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare approaches: alternative solutions to a problem
+         * @description For the concepts the topic is about, pairs of statements that different authors (the author units of the catalog) of the ready books are recorded as making are judged by the stance decision; the pairs confirmed as alternatives are items, each author's side with a position and assumptions written from that author's passage and checked against it. Pairs of another stance, unsure or undecided are listed apart. Says why it is empty. The optional model selects the generation model. The run is stored. 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.
+         */
+        post: operations["alternatives"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations": {
         parameters: {
             query?: never;
@@ -1020,6 +1060,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discovery/overlap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What two books share
+         * @description Score and shares of the overlap the indexing worked out, the topics and the pairs of sections with the passages that brought them together (one from each side, within each book's excerpt policy, with reader links). A book that is not ready for discovery has no overlap yet and the result says so. Reads stored data only. 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.
+         */
+        get: operations["overlap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversation-defaults": {
         parameters: {
             query?: never;
@@ -1257,6 +1317,26 @@ export interface paths {
          * @description Immutable: the ETag identifies the bytes, the response is cached for a year.
          */
         get: operations["cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Related books
+         * @description Books that overlap the book, speak of the same concepts, refer to it or are referred to by it (only when it is ready for discovery), or share an author or category, each with its reasons. 404 BOOK_NOT_FOUND, 400 DISCOVERY_INPUT_INVALID.
+         */
+        get: operations["related"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2309,6 +2389,45 @@ export interface components {
             /** Format: int32 */
             limit: number;
         };
+        ApproachItem: {
+            /** Format: uuid */
+            conceptId: string;
+            concept: string;
+            title?: string | null;
+            /** Format: double */
+            confidence: number;
+            sides: components["schemas"]["ApproachSide"][];
+        };
+        ApproachSide: {
+            voice: components["schemas"]["Voice"];
+            book: components["schemas"]["DiscoveryBook"];
+            kind: string;
+            statement: string;
+            position?: string | null;
+            assumptions: components["schemas"]["Assumption"][];
+            citations: number[];
+            support: string;
+            readerPath?: string | null;
+        };
+        ApproachesResult: {
+            topic: string;
+            relation: string;
+            concepts: components["schemas"]["MatchedConcept"][];
+            voices: components["schemas"]["Voice"][];
+            /** Format: int32 */
+            pairsFound: number;
+            /** Format: int32 */
+            pairsJudged: number;
+            items: components["schemas"]["ApproachItem"][];
+            rejected: components["schemas"]["RejectedPair"][];
+            synthesis: string;
+            synthesisProblem?: string | null;
+        };
+        Assumption: {
+            text: string;
+            citations: number[];
+            support: string;
+        };
         ConceptPlace: {
             book: components["schemas"]["DiscoveryBook"];
             sectionTitle: string;
@@ -2360,6 +2479,7 @@ export interface components {
             subjectBooks?: components["schemas"]["SubjectBooksResult"];
             prerequisites?: components["schemas"]["PrerequisitesResult"];
             nextReads?: components["schemas"]["NextReadsResult"];
+            approaches?: components["schemas"]["ApproachesResult"];
             citations: components["schemas"]["Citation"][];
             promptVersions: {
                 [key: string]: number;
@@ -2427,6 +2547,17 @@ export interface components {
             synthesisProblem?: string | null;
             overviewStatus: string;
         };
+        RejectedPair: {
+            concept: string;
+            leftVoice: string;
+            leftStatement: string;
+            rightVoice: string;
+            rightStatement: string;
+            stance?: string | null;
+            /** Format: double */
+            confidence?: number | null;
+            reason: string;
+        };
         SubjectBook: {
             book: components["schemas"]["DiscoveryBook"];
             /** Format: int32 */
@@ -2456,6 +2587,10 @@ export interface components {
             authors: string[];
             reason: string;
         };
+        Voice: {
+            name: string;
+            books: components["schemas"]["DiscoveryBook"][];
+        };
         PrerequisitesRequest: {
             topic: string;
             model: components["schemas"]["ModelSelection"];
@@ -2464,6 +2599,10 @@ export interface components {
             question: string;
             /** Format: int32 */
             limit: number;
+            model: components["schemas"]["ModelSelection"];
+        };
+        ApproachesRequest: {
+            topic: string;
             model: components["schemas"]["ModelSelection"];
         };
         CreateConversation: {
@@ -2858,6 +2997,71 @@ export interface components {
             concepts: number;
             /** Format: int32 */
             sharedConcepts: number;
+        };
+        BookPairOverlap: {
+            a: components["schemas"]["OverlapBook"];
+            b: components["schemas"]["OverlapBook"];
+            compared: boolean;
+            /** Format: double */
+            score?: number | null;
+            /** Format: double */
+            sharedA: number;
+            /** Format: double */
+            sharedB: number;
+            topics: components["schemas"]["OverlapTopic"][];
+            sections: components["schemas"]["OverlapSection"][];
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        OverlapBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            ready: boolean;
+        };
+        OverlapPassage: {
+            text?: string | null;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPage: number;
+            printedPage?: string | null;
+            readerPath: string;
+        };
+        OverlapSample: {
+            a: components["schemas"]["OverlapPassage"];
+            b: components["schemas"]["OverlapPassage"];
+            /** Format: double */
+            similarity: number;
+        };
+        OverlapSection: {
+            a: components["schemas"]["OverlapSide"];
+            b: components["schemas"]["OverlapSide"];
+            level: string;
+            /** Format: double */
+            score: number;
+            /** Format: double */
+            similarity: number;
+            topic: string;
+            /** Format: uuid */
+            topicConceptId?: string | null;
+            samples: components["schemas"]["OverlapSample"][];
+        };
+        OverlapSide: {
+            /** Format: uuid */
+            sectionId: string;
+            title: string;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPage: number;
+            readerPath: string;
+        };
+        OverlapTopic: {
+            topic: string;
+            /** Format: uuid */
+            conceptId?: string | null;
+            /** Format: int32 */
+            sectionPairs: number;
+            level: string;
         };
         ConversationList: {
             items: components["schemas"]["ConversationListItem"][];
@@ -3360,6 +3564,27 @@ export interface components {
             partial: boolean;
             pages: components["schemas"]["HighlightPage"][];
         };
+        RelatedBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            ready: boolean;
+            /** Format: double */
+            score: number;
+            reasons: components["schemas"]["RelatedReason"][];
+        };
+        RelatedBooks: {
+            /** Format: uuid */
+            bookId: string;
+            discoveryReady: boolean;
+            related: components["schemas"]["RelatedBook"][];
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        RelatedReason: {
+            kind: string;
+            text: string;
+        };
         ReferenceMention: {
             /** Format: int32 */
             pdfPage: number;
@@ -3394,15 +3619,6 @@ export interface components {
             /** Format: double */
             sharedTheirs: number;
             sections: components["schemas"]["SectionOverlapPair"][];
-        };
-        OverlapSide: {
-            /** Format: uuid */
-            sectionId: string;
-            title: string;
-            headingPath: string;
-            /** Format: int32 */
-            pdfPage: number;
-            readerPath: string;
         };
         OverlapsResponse: {
             overlaps: components["schemas"]["BookOverlap"][];
@@ -4202,6 +4418,54 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NextReadsRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
+                };
+            };
+        };
+    };
+    conflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproachesRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
+                };
+            };
+        };
+    };
+    alternatives: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproachesRequest"];
             };
         };
         responses: {
@@ -5351,6 +5615,29 @@ export interface operations {
             };
         };
     };
+    overlap: {
+        parameters: {
+            query: {
+                bookA: string;
+                bookB: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookPairOverlap"];
+                };
+            };
+        };
+    };
     defaults_1: {
         parameters: {
             query?: never;
@@ -5647,6 +5934,30 @@ export interface operations {
                 };
                 content: {
                     "image/png": string;
+                };
+            };
+        };
+    };
+    related: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelatedBooks"];
                 };
             };
         };
