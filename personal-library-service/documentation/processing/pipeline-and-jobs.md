@@ -58,8 +58,12 @@ per stage.
   does not promote enrichment whose predecessors finished recently.
 - The planner reads the active rows (`PENDING` and `RUNNING`, see `processing_job_claim_idx`) and sorts them, so a pass
   costs time proportional to the number of active jobs; it does not stop at the first runnable row. Measured with 24,000
-  active rows (3,000 books of 13 stages): about 50-60 ms for a pass without the age condition (the second pass); the
-  first adds two column comparisons. Finished, failed and blocked rows cost nothing.
+  active rows (3,000 books of 13 stages): with a core job present, the first pass takes 62-68 ms; with only enrichment
+  left, the first pass takes 5-6 ms and the second 80-93 ms. `markRunnable` costs about 0.4 ms per refresh. Finished,
+  failed and blocked rows cost nothing.
+- `runnable_since` is repaired, not guaranteed: a crash between a state change and the refresh of its book leaves a
+  runnable job with NULL. Such a job is not promoted, but the second pass still runs it, and the next refresh of its book
+  sets the value.
 - Uploading 100 books at once makes each book ready for questions after its own core stages, not after the summaries and
   knowledge extraction of the books before it; enrichment fills in once no core job is runnable.
 - A running stage is never pre-empted: the next claim prefers core. A core stage that waits for a batch

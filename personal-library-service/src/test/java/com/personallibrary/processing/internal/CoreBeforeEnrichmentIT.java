@@ -81,6 +81,32 @@ class CoreBeforeEnrichmentIT extends AbstractSectionIT {
         jdbc.update("UPDATE processing_job SET " + column + " = now() - interval '3 hours' WHERE book_id = ?", book);
     }
 
+    private boolean hasRunnableSince(UUID book, String stage) {
+        return jdbc.queryForObject("SELECT runnable_since IS NOT NULL FROM processing_job WHERE book_id = ? AND stage = ?",
+                Boolean.class, book, stage);
+    }
+
+    @Test
+    void runnableSinceIsSetWhenThePredecessorsFinishAndClearedWhenAPredecessorIsQueuedAgain() throws Exception {
+        UUID id = book("since-" + System.nanoTime());
+        // right after the upload an enrichment job waits for its predecessors
+        assertThat(hasRunnableSince(id, "SUMMARIZE")).isFalse();
+        assertThat(hasRunnableSince(id, "COVER")).isTrue();
+
+        while (!"DONE".equals(stageStatus(id, "EMBED"))) {
+            assertThat(engine.runOne(engine.defaultOwner(), bookId(id))).isTrue();
+        }
+        assertThat(hasRunnableSince(id, "SUMMARIZE")).isTrue();
+        assertThat(hasRunnableSince(id, "CLASSIFY")).isTrue();
+        assertThat(hasRunnableSince(id, "LINK_KNOWLEDGE")).as("waits for EXTRACT_KNOWLEDGE").isFalse();
+
+        // CHUNK is queued again: SUMMARIZE waits for it and has no value
+        jdbc.update("UPDATE processing_job SET status = 'PENDING', run_after = now(), finished_at = NULL "
+                + "WHERE book_id = ? AND stage = 'CHUNK'", id);
+        engine.refresh(bookId(id));
+        assertThat(hasRunnableSince(id, "SUMMARIZE")).isFalse();
+    }
+
     @Test
     void anEnrichmentJobThatWaitedTooLongIsTakenBeforeCoreJobs() throws Exception {
         UUID[] books = coreReadyThenLaterBook("starve-" + System.nanoTime());
