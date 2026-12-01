@@ -23,6 +23,7 @@ public class StubBatchControl {
     private final AtomicInteger failedCancels = new AtomicInteger();
     private final AtomicInteger failedPolls = new AtomicInteger();
     private final AtomicInteger failedResults = new AtomicInteger();
+    private final AtomicInteger oversizedResults = new AtomicInteger();
     private final java.util.concurrent.ConcurrentLinkedQueue<Integer> foreign = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final AtomicReference<Runnable> onSubmit = new AtomicReference<>();
     private final java.util.concurrent.CopyOnWriteArrayList<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -85,6 +86,16 @@ public class StubBatchControl {
 
     public boolean takeFailedResults() {
         return take(failedResults);
+    }
+
+    /** The next {@code n} downloads of results fail as a file larger than the application reads (permanent). */
+    public StubBatchControl oversizeNextResults(int n) {
+        oversizedResults.set(n);
+        return this;
+    }
+
+    public boolean takeOversizedResults() {
+        return take(oversizedResults);
     }
 
     /** Listings show batches without telling whose they are, like Anthropic (no batch metadata). */
@@ -165,6 +176,7 @@ public class StubBatchControl {
         failedCancels.set(0);
         failedPolls.set(0);
         failedResults.set(0);
+        oversizedResults.set(0);
         anonymous.set(false);
         onSubmit.set(null);
         cancelled.clear();

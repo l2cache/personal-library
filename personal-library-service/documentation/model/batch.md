@@ -91,7 +91,9 @@ kept with its finish reason so the stage can decide, for example split a content
    results cannot be collected (download, an unreadable line, a database error) the poll is repeated with the same backoff and the
    card shows "The results of the finished batch could not be collected, trying again: <code>: <message>" until it works. The
 vendor ends a batch no later than its expiry, so once the results have stayed unreadable `results-give-up` (3 days) past the
-expiry, the batch is settled `FAILED` (code `results_unreadable`, the last error in the item errors) and the stage asks again.
+expiry, the batch is settled `FAILED` (code `results_unreadable`, the last error in the item errors) and the stage asks again; without
+an expiry the bound is the submit plus 24 hours. A results file over the cap (`BATCH_RESPONSE_TOO_LARGE`) will not get smaller:
+the batch fails at once (`results_too_large`) with a message that names `max-result-mb`.
    `BatchStore.claimDue` reserves a batch for five minutes before it is asked, so `next_poll_at` shortly after the last poll with no
    later poll means the process stopped, not that the poller gave up. `FOR UPDATE SKIP LOCKED` reserves a batch, so two
    processes never poll the same one.

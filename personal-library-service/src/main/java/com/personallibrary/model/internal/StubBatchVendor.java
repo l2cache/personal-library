@@ -175,6 +175,10 @@ class StubBatchVendor implements BatchVendor {
 
     @Override
     public List<Result> results(String id, boolean embeddings) {
+        if (control.takeOversizedResults()) {
+            throw new ModelException(HttpStatus.BAD_GATEWAY, "BATCH_RESPONSE_TOO_LARGE",
+                    "stub answered more than 64 MB; the answer was not read");
+        }
         if (control.takeFailedResults()) {
             throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED", "stub results download failed");
         }

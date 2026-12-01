@@ -566,6 +566,42 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
+    void aResultsFileTooLargeToReadFailsTheBatchAtOnceWithAMessageForTheOwner() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("big-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        stub.release();
+        stub.oversizeNextResults(1000);
+
+        jdbc.update("UPDATE model_batch SET next_poll_at = now() WHERE book_id = ?", id);
+        batches.pollDue();
+
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("FAILED"); // not retried for days
+        assertThat(jdbc.queryForObject("SELECT i.error FROM model_batch_item i JOIN model_batch b ON b.id = i.batch_id"
+                + " WHERE b.book_id = ?", String.class, id)).contains("larger than this application reads")
+                .contains("max-result-mb");
+    }
+
+    @Test
+    void aBatchWithoutAnExpiryGivesUpDaysAfterItsSubmitPlusADay() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("noexp-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        stub.release();
+        stub.failNextResults(1000);
+
+        jdbc.update("UPDATE model_batch SET expires_at = NULL, submitted_at = now() - interval '2 days',"
+                + " next_poll_at = now() WHERE book_id = ?", id);
+        batches.pollDue();
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("SUBMITTED"); // 24 h + 3 d not yet past
+
+        jdbc.update("UPDATE model_batch SET submitted_at = now() - interval '5 days', next_poll_at = now() WHERE book_id = ?",
+                id);
+        batches.pollDue();
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("FAILED");
+    }
+
+    @Test
     void theModeChangeIsVisibleToClientsHoldingAnETag() throws Exception {
         UUID id = outlineBook(false);
         String before = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");

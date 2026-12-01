@@ -521,15 +521,27 @@ class BatchService implements BatchGateway {
                 log.warn("Collecting the results of ended batch {} ({}) failed: {}", batch.id(), batch.vendor(),
                         e.toString());
                 String message = e instanceof ModelException m ? m.code() + ": " + m.getMessage() : e.toString();
-                if (batch.expiresAt() != null
-                        && Instant.now().isAfter(batch.expiresAt().plus(settings.resultsGiveUp()))) {
-                    // The batch ended no later than its expiry, so its results have been unreadable for at least this
-                    // long: it is not polled for ever. It fails with the last error and the stage asks again.
+                if (e instanceof ModelException m && "BATCH_RESPONSE_TOO_LARGE".equals(m.code())) {
+                    // Permanent: the file will not get smaller. Not retried for days and paid for again; the owner is told.
+                    log.warn("Batch {} ended but its results file is too large to read; failing it", batch.id());
+                    settleWholly(batch, "FAILED", "ERRORED", "results_too_large",
+                            "The vendor ended the batch but its results file is larger than this application reads ("
+                                    + m.getMessage() + "). Raise personal-library.models.batch.max-result-mb "
+                                    + "(and the memory of the service) to read such a file.", "results too large");
+                    return;
+                }
+                // The batch ended no later than its expiry (without one: 24 h after the submit), so its results have
+                // been unreadable for at least this long once the bound is past: it is not polled for ever.
+                Instant ended = batch.expiresAt() != null ? batch.expiresAt()
+                        : batch.submittedAt() != null ? batch.submittedAt().plus(Duration.ofHours(24)) : null;
+                if (ended != null && Instant.now().isAfter(ended.plus(settings.resultsGiveUp()))) {
+                    // It fails with the last error and the stage asks again.
                     log.warn("Batch {} ended but its results stayed unreadable {} past its expiry; failing it",
                             batch.id(), settings.resultsGiveUp());
                     settleWholly(batch, "FAILED", "ERRORED", "results_unreadable",
-                            "The vendor ended the batch but its results could not be read for " + settings.resultsGiveUp().toDays()
-                                    + " days after its expiry. Last error: " + message, "results unreadable");
+                            "The vendor ended the batch but its results could not be read for "
+                                    + settings.resultsGiveUp().toDays() + " days after its expiry. Last error: "
+                                    + message, "results unreadable");
                     return;
                 }
                 store.recordPollError(batch.id(), RESULTS_ERROR + message, delay(batch.pollCount() + 1));

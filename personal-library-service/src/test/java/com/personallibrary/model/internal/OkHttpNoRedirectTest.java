@@ -67,6 +67,12 @@ class OkHttpNoRedirectTest {
                 exchange.close();
             }
         });
+        server.createContext("/finite", exchange -> {
+            byte[] body = "one\ntwo\n".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         server.start();
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/stream";
     }
@@ -128,5 +134,23 @@ class OkHttpNoRedirectTest {
         assertThat(failed.await(3, TimeUnit.SECONDS)).as("the cancelled call ended").isTrue();
         assertThat(error.get()).isInstanceOf(IOException.class);
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isLessThan(3000);
+    }
+
+    @Test
+    void theWatchIsGoneAfterTheBodyIsClosedAndAfterItIsExhausted() throws Exception {
+        String url = serve(true).replace("/stream", "/finite");
+        int before = OkHttpNoRedirect.activeWatches();
+
+        Response closed = call(url).execute();
+        assertThat(OkHttpNoRedirect.activeWatches()).isEqualTo(before + 1); // running while the body is open
+        closed.close();
+        assertThat(OkHttpNoRedirect.activeWatches()).isEqualTo(before);
+
+        Response exhausted = call(url).execute();
+        assertThat(OkHttpNoRedirect.activeWatches()).isEqualTo(before + 1);
+        assertThat(exhausted.body().source().readUtf8()).isEqualTo("one\ntwo\n"); // read to the end, never closed
+        assertThat(OkHttpNoRedirect.activeWatches()).isEqualTo(before);
+        exhausted.close();
+        assertThat(OkHttpNoRedirect.activeWatches()).isEqualTo(before);
     }
 }

@@ -46,6 +46,31 @@ final class OkHttpNoRedirect implements Interceptor {
             });
     private static final long WATCH_MILLIS = 20;
 
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Watches in force (tests only): every call's watch must be gone once its body is closed or exhausted. */
+    static int activeWatches() {
+        return ACTIVE.get();
+    }
+
+    /** A scheduled check that ends exactly once. */
+    private static final class Watch {
+        private final java.util.concurrent.ScheduledFuture<?> task;
+        private final java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
+
+        Watch(Runnable check) {
+            ACTIVE.incrementAndGet();
+            this.task = WATCHER.scheduleWithFixedDelay(check, WATCH_MILLIS, WATCH_MILLIS, TimeUnit.MILLISECONDS);
+        }
+
+        void stop() {
+            if (stopped.compareAndSet(false, true)) {
+                task.cancel(false);
+                ACTIVE.decrementAndGet();
+            }
+        }
+    }
+
     @Override
     public Response intercept(Chain chain) throws IOException {
         Request request = chain.request();
@@ -61,20 +86,20 @@ final class OkHttpNoRedirect implements Interceptor {
         Call inner = client.newCall(request);
         // Whoever stops an answer cancels the outer call (async client) or closes the response body (the sync client
         // and Spring AI's stream disposal); the body close reaches the inner response directly, the cancel is relayed.
-        java.util.concurrent.ScheduledFuture<?> watch = WATCHER.scheduleWithFixedDelay(() -> {
+        Watch watch = new Watch(() -> {
             if (outer.isCanceled()) {
                 inner.cancel();
             }
-        }, WATCH_MILLIS, WATCH_MILLIS, TimeUnit.MILLISECONDS);
+        });
         Response response;
         try {
             response = inner.execute();
         } catch (IOException | RuntimeException e) {
-            watch.cancel(false);
+            watch.stop();
             throw e;
         }
         if (response.code() / 100 == 3) {
-            watch.cancel(false);
+            watch.stop();
             String location = response.header("Location");
             int code = response.code();
             response.close();
@@ -83,19 +108,28 @@ final class OkHttpNoRedirect implements Interceptor {
                     + "; not followed (the API key goes only to the vendor's own https host)");
         }
         if (outer.isCanceled()) {
-            watch.cancel(false);
+            watch.stop();
             response.close();
             throw new IOException("Canceled");
         }
         ResponseBody body = response.body();
         if (body == null) {
-            watch.cancel(false);
+            watch.stop();
             return response;
         }
         okio.BufferedSource source = okio.Okio.buffer(new okio.ForwardingSource(body.source()) {
             @Override
+            public long read(okio.Buffer sink, long byteCount) throws IOException {
+                long read = super.read(sink, byteCount);
+                if (read == -1) { // exhausted: nothing left to cancel, even when the body is never closed
+                    watch.stop();
+                }
+                return read;
+            }
+
+            @Override
             public void close() throws IOException {
-                watch.cancel(false);
+                watch.stop();
                 super.close();
             }
         });
