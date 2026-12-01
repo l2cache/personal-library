@@ -18,6 +18,7 @@ repository `CLAUDE.md`.
 | [organization/collections.md](organization/collections.md) | Changing manual or smart collections, their endpoints or storage; resolving which books a collection holds from another module (`CollectionMembership`) |
 | [catalog/catalog-ready-processing.md](catalog/catalog-ready-processing.md) | Changing what happens during upload after the PDF is stored: local extraction, cover, model identification and its fallback, crash recovery, the `BookCatalogued` event |
 | [catalog/upload-eligibility.md](catalog/upload-eligibility.md) | Changing upload, eligibility limits or rejection codes; the books and file download endpoints (Range, ETag) |
+| [processing/indexing-overview.md](processing/indexing-overview.md) | Getting the whole picture of indexing: every stage in order with its algorithm, the data flow from upload to discovery, measured sizes and a 40 GB extrapolation |
 | [processing/pipeline-and-jobs.md](processing/pipeline-and-jobs.md) | Changing the job engine, leases, retries or the book's indexing status; adding a pipeline stage; the processing endpoints |
 | [processing/text-extraction.md](processing/text-extraction.md) | Changing how page text is extracted or stored, the no-text-layer rule, character offsets, the cover backfill |
 | [processing/highlight.md](processing/highlight.md) | Computing rectangles for a character range of the text (glyph positions, crop box, rotation, page breaks); `GET /api/books/{id}/highlight` |
