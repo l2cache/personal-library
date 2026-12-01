@@ -76,11 +76,11 @@ A small, cheap run that asks only whether each variant retrieves the passage a q
   the cache of an earlier run pays for the questions only; the dry run counts matching index entries there as paid. The
   prompt files of the new `--out` are the installed ones: an earlier run whose prompts were edited by hand has other keys.
 
-Dry run of the pilot with 10 passages, 5 types, Haiku questions, Sonnet validation, strict-only, without the filter, reusing the
-cache of an earlier run:
+Dry run of a pilot with 10 passages, 5 types, Haiku questions and validation (the defaults), strict-only, without the filter,
+reusing the cache of an earlier run:
 
 ```powershell
-.\gradlew.bat retrievalEval --args="--jdbc-url jdbc:postgresql://localhost:55433/<copy> --out D:/eval/run-pilot --cache-dir D:/eval/run-p20/cache --strict-only --source-passages 10 --question-model anthropic/claude-haiku-5-5 --no-filter --dry-run"
+.\gradlew.bat retrievalEval --args="--jdbc-url jdbc:postgresql://localhost:55433/<copy> --out D:/eval/run-pilot --cache-dir D:/eval/run-p20/cache --strict-only --source-passages 10 --no-filter --dry-run"
 ```
 
 The real run is the same line without `--dry-run` and with `--max-spend-usd`.
@@ -118,8 +118,12 @@ through production's book scope, so the comparison stays fair. The report names 
 the kinds that production retrieval searches (no contents, index, bibliography, publisher matter). Eight question types: a
 factual, b conceptual, c how-to, d paraphrase, e keyword, f multi-passage (one book), g cross-book, h unanswerable. Targets and
 minimums per type are in `EvalConfig` (together at least 400 answerable; at least 40 each for a to e, 30 for f and g, 30 for h).
-Questions are written by an OpenAI model and validated by a Sonnet model: the questions of a test set are not written by the
-family that serves as judge or index model, so a variant is not scored against its own family's wording. Candidates are
+By default questions are written and validated by Haiku (`EvalConfig.questionModel`, `validatorModel`), the cheapest model:
+the owner's choice for cost. Haiku also writes the doc2query questions of V4, so with the default the test questions share
+V4's wording and V4 is favoured; the other variants are not affected. For a fair V4 measurement write the questions with
+another model (`--question-model`, e.g. `anthropic/claude-sonnet-5-5` or `openai/gpt-5.5`); the validator is set with
+`validatorModel` in `--config`. Haiku validates less strictly than Sonnet: more ambiguous questions pass, which adds the same
+noise to every variant. Candidates are
 over-generated and dropped for stated reasons (generation failed, overlap too high, leaks its source, not answerable,
 answerable from the source for h, not self-contained, duplicate, no partner passage, over quota); every drop is counted per type
 and reported as a drop rate. Type d is filtered by an idf-weighted lexical overlap with its source (`Lexical`): above the
