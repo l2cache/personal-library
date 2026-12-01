@@ -37,4 +37,9 @@ when the model cannot be called as itself, for example no API key). A switch und
 the concepts, the tokens sent so far and still to embed (the cost), books whose embedding failed (with links to their pages) and the reason the switch
 does not advance; the list is read again every three seconds while one runs. "Cancel the switch" ends it. When the active space replaced another because that one's API key is missing, an alert says so and names the space to switch
 back to once the key is restored; when no embedding model can be called at all, an alert gives the reason. The cost note
-comes from the service. Tests: `EmbeddingSpaces.test.tsx`; `e2e/switching.spec.ts`.
+comes from the service. An inactive space that holds vectors shows what it holds (chunk and concept vectors, approximate
+size) and a "Delete" button; it opens a dialog naming the space and the number of chunk and concept vectors that will be
+deleted, saying that switching back later embeds the library again at the vendor's cost. "Delete the vectors" calls
+`DELETE /api/embedding-spaces/{vendor}/{model}` (`useDeleteSpace`), shows "Deleting" meanwhile, keeps the dialog open
+with the service's message on a refusal (409, for example a switch under way) and on success closes it and shows an
+alert with what was freed; the space then holds nothing and has no Delete button. Tests: `EmbeddingSpaces.test.tsx`; `e2e/switching.spec.ts`.

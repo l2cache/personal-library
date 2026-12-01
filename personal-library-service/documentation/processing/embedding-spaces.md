@@ -17,7 +17,7 @@ readiness of a book for questions, and how embedding is structured so that anoth
   `processing.SpaceBackfill` (the port parts such as the concepts implement; `knowledge/internal/ConceptBackfill`).
 - Tables `embedding_space`, `chunk_embedding`, `book_embedding_state`, `book_question_readiness` (`V112_1`; `V122_1` allows 2 to 4,000 dimensions; `V121_1` adds
   the status BACKFILLING and `backfill_started_at`, `activated_at`, `backfill_problem`).
-- Tests: `SyncIndexingIT`, `EmbeddingPlannerTest`, `PassageSearchIT`, `PassageSearchTimingIT`.
+- Tests: `EmbeddingSpaceDeleteIT`, `SyncIndexingIT`, `EmbeddingPlannerTest`, `PassageSearchIT`, `PassageSearchTimingIT`.
 
 ## Embedding space
 
@@ -134,7 +134,7 @@ that has a vector in the space, which is the **content-hash memo**: unchanged te
 ## Switching the space
 
 The owner switches in Settings (`GET /api/embedding-spaces`, `POST /api/embedding-spaces/{vendor}/{model}/activate`,
-`POST /api/embedding-spaces/backfill/cancel`; the key `vendor/model` is two path segments). A space has the status
+`POST /api/embedding-spaces/backfill/cancel`, `DELETE /api/embedding-spaces/{vendor}/{model}`; the key `vendor/model` is two path segments). A space has the status
 `ACTIVE` (one), `BACKFILLING` (at most one), `INACTIVE` (keeps its vectors); the overview also lists the embedding models
 of the catalog that have no space yet as `AVAILABLE`. The recipe, `EmbeddingSwitch`:
 
@@ -184,6 +184,33 @@ space, `backfill`: books ready and failed, chunk vectors embedded of all chunks,
 still lacking a vector), `tokensSpent` (input tokens of the embedding calls to that model since the switch began), the progress
 of each part (`concepts`) and `problem`; `costNote` says what a switch costs. The per-book view is
 `GET /api/books/{id}/indexing` (each space with its counts and readiness).
+
+## Deleting a space
+
+`DELETE /api/embedding-spaces/{vendor}/{model}` frees the storage of a model the owner no longer wants
+(`EmbeddingSwitch.delete`, `EmbeddingSpaces.deleteVectors`). It deletes the chunk, concept and tag vectors, the
+`book_embedding_state` rows and the HNSW index of an `INACTIVE` space, including one left partly filled by a cancelled
+switch, and answers what was deleted plus the new overview. Refused: the ACTIVE space (409 `EMBEDDING_SPACE_ACTIVE`),
+the BACKFILLING one (409 `EMBEDDING_SPACE_BACKFILLING`, cancel the switch first), a space never registered (404
+`EMBEDDING_SPACE_UNKNOWN`), and 409 `EMBEDDING_SWITCH_BUSY` while the switch's lock is held.
+
+- **The `embedding_space` row stays.** `book_overlap` rows computed while the space was active refer to it by foreign key,
+  and those results belong to the owner and outlive their vectors. A deleted space is an INACTIVE space that holds
+  nothing; `GET /api/embedding-spaces` shows it with zero `holdings` and the UI offers no delete for it. Activating it
+  again finds no state rows, so every book is queued and embedded from scratch, and `EmbeddingSpaces.register` (also the
+  `active()` takeover) re-creates the missing index (`CREATE INDEX IF NOT EXISTS`).
+- **Locking.** `EmbeddingSwitch.delete` holds the switch's lock for the whole deletion (an activate or a swap of any space
+  waits or answers `EMBEDDING_SWITCH_BUSY`), and every batch transaction also takes the advisory lock of the registration
+  (`pg_advisory_xact_lock(hashtext('embedding_space'))`) and re-checks that the space is still INACTIVE.
+- **No long locks.** The index is dropped first with `DROP INDEX CONCURRENTLY` outside a transaction (it blocks neither
+  reads nor writes, and deleting rows with the graph still there is far slower); then the rows go in batches of 5,000
+  rows per transaction, table by table. The active space has its own partial index and its own rows, so its searches and
+  writes are not affected. An interrupted deletion leaves an INACTIVE space with fewer vectors and no index; repeating the
+  delete finishes it, activating it re-creates the index.
+- **What the overview shows.** Per INACTIVE space `holdings`: `chunkVectors`, `conceptVectors`, `tagVectors` (counted on
+  the key index) and `approxBytes`, an estimate (4 bytes per dimension plus row overhead per vector, plus the size of the
+  index), computed without reading vectors.
+- The request is synchronous: it answers when everything is deleted.
 
 ## Calls and vendors
 

@@ -27,3 +27,13 @@ export function useCancelSwitch() {
     onSuccess: (spaces) => queryClient.setQueryData(key, spaces),
   })
 }
+
+/** Deletes the vectors of an inactive space; the answer carries the overview after the deletion. */
+export function useDeleteSpace() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ vendor, model }: { vendor: string; model: string }) => api.deleteEmbeddingSpace(vendor, model),
+    onSuccess: (result) => queryClient.setQueryData(key, result.overview),
+    onError: () => queryClient.invalidateQueries({ queryKey: key }),
+  })
+}

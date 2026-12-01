@@ -1514,6 +1514,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/embedding-spaces/{vendor}/{model}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Deletes the vectors of an inactive embedding space
+         * @description Frees the space of a model that is no longer wanted: its chunk, concept and tag vectors, its per-book states and its HNSW index are deleted (in batches; the active space is not touched). The space stays registered and empty; activating it again embeds the library from scratch at the vendor's cost. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_ACTIVE, 409 EMBEDDING_SPACE_BACKFILLING (cancel the switch first), 409 EMBEDDING_SWITCH_BUSY.
+         */
+        delete: operations["delete_4"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/tags/{tagId}": {
         parameters: {
             query?: never;
@@ -2359,6 +2379,16 @@ export interface components {
             parts: components["schemas"]["EmbeddingBackfillPart"][];
             problem?: string | null;
         };
+        EmbeddingHoldings: {
+            /** Format: int64 */
+            chunkVectors: number;
+            /** Format: int64 */
+            conceptVectors: number;
+            /** Format: int64 */
+            tagVectors: number;
+            /** Format: int64 */
+            approxBytes: number;
+        };
         EmbeddingSpaceView: {
             key: string;
             vendor: string;
@@ -2375,6 +2405,7 @@ export interface components {
             /** Format: date-time */
             activatedAt?: string | null;
             backfill?: components["schemas"]["EmbeddingBackfillView"];
+            holdings?: components["schemas"]["EmbeddingHoldings"];
         };
         EmbeddingSpacesOverview: {
             activeKey?: string | null;
@@ -3804,6 +3835,11 @@ export interface components {
             sortName: string;
             /** Format: int64 */
             bookCount: number;
+        };
+        EmbeddingSpaceDeletion: {
+            key: string;
+            deleted: components["schemas"]["EmbeddingHoldings"];
+            overview: components["schemas"]["EmbeddingSpacesOverview"];
         };
     };
     responses: never;
@@ -6161,6 +6197,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthorResponse"];
+                };
+            };
+        };
+    };
+    delete_4: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vendor: string;
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingSpaceDeletion"];
                 };
             };
         };

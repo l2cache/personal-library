@@ -4,6 +4,7 @@ import com.personallibrary.processing.internal.EmbeddingSwitch;
 
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +42,17 @@ class EmbeddingSpacesController {
     @PostMapping("/{vendor}/{model}/activate")
     EmbeddingSwitch.EmbeddingSpacesOverview activate(@PathVariable String vendor, @PathVariable String model) {
         return embeddingSwitch.activate(vendor, model);
+    }
+
+    @Operation(summary = "Deletes the vectors of an inactive embedding space",
+            description = "Frees the space of a model that is no longer wanted: its chunk, concept and tag vectors, its "
+                    + "per-book states and its HNSW index are deleted (in batches; the active space is not touched). "
+                    + "The space stays registered and empty; activating it again embeds the library from scratch at "
+                    + "the vendor's cost. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_ACTIVE, 409 "
+                    + "EMBEDDING_SPACE_BACKFILLING (cancel the switch first), 409 EMBEDDING_SWITCH_BUSY.")
+    @DeleteMapping("/{vendor}/{model}")
+    EmbeddingSwitch.EmbeddingSpaceDeletion delete(@PathVariable String vendor, @PathVariable String model) {
+        return embeddingSwitch.delete(vendor, model);
     }
 
     @Operation(summary = "Ends a switch under way",

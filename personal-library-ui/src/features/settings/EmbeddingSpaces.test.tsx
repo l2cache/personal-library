@@ -168,4 +168,113 @@ describe('Embedding spaces', () => {
     expect(await screen.findByTestId('backfill-failed')).toHaveTextContent('2 books failed')
     expect(screen.getByTestId('backfill-problem')).toHaveTextContent('429')
   })
+
+  describe('deleting an inactive space', () => {
+    const holding: EmbeddingSpaces = {
+      ...sampleSpaces,
+      spaces: [
+        sampleSpaces.spaces[0]!,
+        {
+          ...sampleSpaces.spaces[1]!,
+          status: 'INACTIVE',
+          booksReady: 3,
+          holdings: { chunkVectors: 625, conceptVectors: 397, tagVectors: 4, approxBytes: 12_000_000 },
+        },
+      ],
+    }
+    const emptied: EmbeddingSpaces = {
+      ...holding,
+      spaces: [
+        holding.spaces[0]!,
+        { ...holding.spaces[1]!, booksReady: 0, holdings: { chunkVectors: 0, conceptVectors: 0, tagVectors: 0, approxBytes: 0 } },
+      ],
+    }
+    const key = 'openai/text-embedding-3-small'
+
+    it('offers Delete only for an inactive space that holds vectors', async () => {
+      server.use(modelsHandler(), promptsHandler(), ...userSettingsHandlers(null), embeddingSpacesHandler(emptied))
+      renderSettings()
+
+      expect(await screen.findByTestId(`space-${key}`)).toBeInTheDocument()
+      expect(screen.queryByTestId(`delete-${key}`)).not.toBeInTheDocument()
+      expect(screen.queryByTestId('delete-voyage/voyage-4')).not.toBeInTheDocument()
+    })
+
+    it('confirms with the counts and the cost, deletes and shows the result', async () => {
+      const deleted: string[] = []
+      server.use(
+        modelsHandler(),
+        promptsHandler(),
+        ...userSettingsHandlers(null),
+        embeddingSpacesHandler(holding),
+        http.delete('/api/embedding-spaces/:vendor/:model', ({ params }) => {
+          deleted.push(`${String(params.vendor)}/${String(params.model)}`)
+          return HttpResponse.json({
+            key,
+            deleted: holding.spaces[1]!.holdings,
+            overview: emptied,
+          })
+        }),
+      )
+      renderSettings()
+      const user = userEvent.setup()
+
+      expect(await screen.findByTestId(`holdings-${key}`)).toHaveTextContent('625 chunk and 397 concept vectors')
+      await user.click(screen.getByTestId(`delete-${key}`))
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('625 chunk vectors and 397 concept vectors')
+      expect(dialog).toHaveTextContent(key)
+      expect(dialog).toHaveTextContent("embedding the whole library again, at the vendor's cost")
+      expect(deleted).toEqual([])
+      await user.click(screen.getByTestId('confirm-delete'))
+
+      await waitFor(() => expect(deleted).toEqual([key]))
+      expect(await screen.findByTestId('delete-result')).toHaveTextContent('625 chunk vectors')
+      expect(screen.queryByTestId(`delete-${key}`)).not.toBeInTheDocument()
+    })
+
+    it('keeps the dialog open and shows the refusal of the server', async () => {
+      server.use(
+        modelsHandler(),
+        promptsHandler(),
+        ...userSettingsHandlers(null),
+        embeddingSpacesHandler(holding),
+        http.delete('/api/embedding-spaces/:vendor/:model', () =>
+          HttpResponse.json(
+            { code: 'EMBEDDING_SPACE_BACKFILLING', detail: 'It is being filled by a switch. Cancel the switch first.' },
+            { status: 409 },
+          ),
+        ),
+      )
+      renderSettings()
+      const user = userEvent.setup()
+
+      await user.click(await screen.findByTestId(`delete-${key}`))
+      await user.click(await screen.findByTestId('confirm-delete'))
+
+      expect(await screen.findByTestId('delete-error')).toHaveTextContent('Cancel the switch first')
+    })
+
+    it('does nothing when the dialog is cancelled', async () => {
+      let calls = 0
+      server.use(
+        modelsHandler(),
+        promptsHandler(),
+        ...userSettingsHandlers(null),
+        embeddingSpacesHandler(holding),
+        http.delete('/api/embedding-spaces/:vendor/:model', () => {
+          calls += 1
+          return HttpResponse.json({}, { status: 500 })
+        }),
+      )
+      renderSettings()
+      const user = userEvent.setup()
+
+      await user.click(await screen.findByTestId(`delete-${key}`))
+      await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(calls).toBe(0)
+    })
+  })
 })

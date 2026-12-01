@@ -68,7 +68,23 @@ public class EmbeddingSwitch {
      */
     public record EmbeddingSpaceView(String key, String vendor, String model, int dimensions, String status, boolean callable,
             @Schema(nullable = true) String unavailableReason, int booksReady, int booksTotal,
-            @Schema(nullable = true) Instant activatedAt, @Schema(nullable = true) EmbeddingBackfillView backfill) {
+            @Schema(nullable = true) Instant activatedAt, @Schema(nullable = true) EmbeddingBackfillView backfill,
+            @Schema(nullable = true) EmbeddingHoldings holdings) {
+    }
+
+    /**
+     * What an INACTIVE space holds, so the owner sees what deleting it frees; {@code approxBytes} is an estimate
+     * (vectors plus the chunk index).
+     */
+    public record EmbeddingHoldings(long chunkVectors, long conceptVectors, long tagVectors, long approxBytes) {
+
+        static EmbeddingHoldings of(EmbeddingSpaces.Holdings h) {
+            return new EmbeddingHoldings(h.chunkVectors(), h.conceptVectors(), h.tagVectors(), h.approxBytes());
+        }
+    }
+
+    /** The answer to a deletion: what was deleted and the overview after it. */
+    public record EmbeddingSpaceDeletion(String key, EmbeddingHoldings deleted, EmbeddingSpacesOverview overview) {
     }
 
     /**
@@ -194,6 +210,26 @@ public class EmbeddingSwitch {
         try {
             spaces.cancelBackfill();
             return overview();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Deletes everything an INACTIVE space holds (index, vectors, per-book states; see
+     * {@link EmbeddingSpaces#deleteVectors}). Holds the switch's lock for the whole deletion, so an activate or a swap of
+     * the same space cannot run meanwhile (they answer 409 {@code EMBEDDING_SWITCH_BUSY}); the active space's searches and
+     * writes do not use it.
+     *
+     * @throws ApiException 404 {@code EMBEDDING_SPACE_UNKNOWN}, 409 {@code EMBEDDING_SPACE_ACTIVE},
+     *                      {@code EMBEDDING_SPACE_BACKFILLING} or {@code EMBEDDING_SWITCH_BUSY}
+     */
+    public EmbeddingSpaceDeletion delete(String vendor, String model) {
+        acquire();
+        try {
+            EmbeddingSpaces.Holdings held = spaces.deleteVectors(EmbeddingSpace.keyOf(vendor, model));
+            return new EmbeddingSpaceDeletion(EmbeddingSpace.keyOf(vendor, model), EmbeddingHoldings.of(held),
+                    overview());
         } finally {
             lock.unlock();
         }
@@ -414,8 +450,9 @@ public class EmbeddingSwitch {
                     return at == null ? null : at.toInstant();
                 }, space.id());
         EmbeddingBackfillView backfill = "BACKFILLING".equals(status) ? backfill(space, totalBooks, ready) : null;
+        EmbeddingHoldings holdings = "INACTIVE".equals(status) ? EmbeddingHoldings.of(spaces.holdings(space)) : null;
         return new EmbeddingSpaceView(space.key(), space.vendor(), space.model(), space.dimensions(), status, callable, reason,
-                ready, totalBooks, activatedAt, backfill);
+                ready, totalBooks, activatedAt, backfill, holdings);
     }
 
     private EmbeddingBackfillView backfill(EmbeddingSpace space, int totalBooks, int ready) {

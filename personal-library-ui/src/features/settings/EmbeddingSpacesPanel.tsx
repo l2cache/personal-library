@@ -1,7 +1,8 @@
-import { Alert, Anchor, Badge, Button, Center, Group, Loader, Progress, Stack, Table, Text, Title } from '@mantine/core'
+import { useState } from 'react'
+import { Alert, Anchor, Badge, Button, Center, Group, Loader, Modal, Progress, Stack, Table, Text, Title } from '@mantine/core'
 import { Link } from 'react-router'
 import { ApiProblem, type EmbeddingBackfill, type EmbeddingSpace } from '../../api/client'
-import { useActivateSpace, useCancelSwitch, useEmbeddingSpaces } from './useEmbeddingSpaces'
+import { useActivateSpace, useCancelSwitch, useDeleteSpace, useEmbeddingSpaces } from './useEmbeddingSpaces'
 
 const STATUS_COLOR: Record<string, string> = { ACTIVE: 'green', BACKFILLING: 'yellow', INACTIVE: 'gray', AVAILABLE: 'blue' }
 
@@ -50,17 +51,28 @@ function Backfill({ backfill }: { backfill: EmbeddingBackfill }) {
   )
 }
 
+function megabytes(bytes: number) {
+  return bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`
+}
+
+function vectorCount(space: EmbeddingSpace) {
+  const h = space.holdings
+  return h == null ? 0 : h.chunkVectors + h.conceptVectors + h.tagVectors
+}
+
 function Row({
   space,
   anyBackfilling,
   onActivate,
   onCancel,
+  onDelete,
   busy,
 }: {
   space: EmbeddingSpace
   anyBackfilling: boolean
   onActivate: () => void
   onCancel: () => void
+  onDelete: () => void
   busy: boolean
 }) {
   return (
@@ -96,6 +108,25 @@ function Row({
             >
               {space.status === 'INACTIVE' ? 'Switch back to this space' : 'Switch to this space'}
             </Button>
+            {space.status === 'INACTIVE' && space.holdings != null && vectorCount(space) > 0 && (
+              <>
+                <Text size="xs" c="dimmed" data-testid={`holdings-${space.key}`}>
+                  Holds {space.holdings.chunkVectors.toLocaleString('en')} chunk and{' '}
+                  {space.holdings.conceptVectors.toLocaleString('en')} concept vectors, about{' '}
+                  {megabytes(space.holdings.approxBytes)}
+                </Text>
+                <Button
+                  size="xs"
+                  variant="light"
+                  color="red"
+                  disabled={busy}
+                  onClick={onDelete}
+                  data-testid={`delete-${space.key}`}
+                >
+                  Delete
+                </Button>
+              </>
+            )}
             {anyBackfilling && space.callable && (
               <Text size="xs" c="dimmed">
                 replaces the switch under way
@@ -118,6 +149,8 @@ export function EmbeddingSpacesPanel() {
   const spaces = useEmbeddingSpaces()
   const activate = useActivateSpace()
   const cancel = useCancelSwitch()
+  const remove = useDeleteSpace()
+  const [toDelete, setToDelete] = useState<EmbeddingSpace | null>(null)
 
   if (spaces.isPending) {
     return (
@@ -130,7 +163,7 @@ export function EmbeddingSpacesPanel() {
     return <Alert color="red">The embedding spaces could not be loaded.</Alert>
   }
   const data = spaces.data
-  const failure = activate.error ?? cancel.error
+  const failure = activate.error ?? cancel.error ?? (toDelete == null ? remove.error : null)
   return (
     <Stack>
       <Title order={3}>Embedding spaces</Title>
@@ -154,6 +187,58 @@ export function EmbeddingSpacesPanel() {
           {failure instanceof ApiProblem ? failure.message : 'The change could not be made.'}
         </Alert>
       )}
+      {remove.data != null && toDelete == null && (
+        <Alert color="green" data-testid="delete-result" withCloseButton onClose={() => remove.reset()}>
+          Deleted {remove.data.key}: {remove.data.deleted.chunkVectors.toLocaleString('en')} chunk vectors,{' '}
+          {remove.data.deleted.conceptVectors.toLocaleString('en')} concept vectors and{' '}
+          {remove.data.deleted.tagVectors.toLocaleString('en')} tag vectors, about {megabytes(remove.data.deleted.approxBytes)}{' '}
+          freed.
+        </Alert>
+      )}
+      <Modal
+        opened={toDelete != null}
+        onClose={() => remove.isPending || setToDelete(null)}
+        title="Delete this embedding space?"
+        data-testid="delete-dialog"
+      >
+        {toDelete != null && (
+          <Stack>
+            <Text>
+              This deletes {toDelete.holdings?.chunkVectors.toLocaleString('en')} chunk vectors and{' '}
+              {toDelete.holdings?.conceptVectors.toLocaleString('en')} concept vectors of{' '}
+              <strong>{toDelete.key}</strong> (about {megabytes(toDelete.holdings?.approxBytes ?? 0)}). Questions are not
+              affected: they are answered from the active space.
+            </Text>
+            <Text size="sm">
+              Switching back to it later means embedding the whole library again, at the vendor's cost.
+            </Text>
+            {remove.isError && (
+              <Alert color="red" data-testid="delete-error">
+                {remove.error instanceof ApiProblem ? remove.error.message : 'The space could not be deleted.'}
+              </Alert>
+            )}
+            {remove.isPending && <Text size="sm">Deleting, this can take a while for a large space...</Text>}
+            <Group justify="flex-end">
+              <Button variant="default" disabled={remove.isPending} onClick={() => setToDelete(null)}>
+                Cancel
+              </Button>
+              <Button
+                color="red"
+                loading={remove.isPending}
+                data-testid="confirm-delete"
+                onClick={() =>
+                  remove.mutate(
+                    { vendor: toDelete.vendor, model: toDelete.model },
+                    { onSuccess: () => setToDelete(null) },
+                  )
+                }
+              >
+                Delete the vectors
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
       <Table data-testid="spaces-table">
         <Table.Tbody>
           {data.spaces.map((space) => (
@@ -161,7 +246,11 @@ export function EmbeddingSpacesPanel() {
               key={space.key}
               space={space}
               anyBackfilling={data.backfillingKey != null}
-              busy={activate.isPending || cancel.isPending}
+              busy={activate.isPending || cancel.isPending || remove.isPending}
+              onDelete={() => {
+                remove.reset()
+                setToDelete(space)
+              }}
               onActivate={() => activate.mutate({ vendor: space.vendor, model: space.model })}
               onCancel={() => cancel.mutate()}
             />

@@ -69,6 +69,7 @@ export type ModelsOverview = components['schemas']['ModelsOverview']
 export type RoleEffect = components['schemas']['RoleEffect']
 export type EmbeddingSpaces = components['schemas']['EmbeddingSpacesOverview']
 export type EmbeddingSpace = components['schemas']['EmbeddingSpaceView']
+export type EmbeddingSpaceDeletion = components['schemas']['EmbeddingSpaceDeletion']
 export type EmbeddingBackfill = components['schemas']['EmbeddingBackfillView']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
 export type ModelTestResult = components['schemas']['ModelTestResult']
@@ -552,6 +553,8 @@ export const api = {
   embeddingSpaces: () => getJson<EmbeddingSpaces>('/api/embedding-spaces'),
   activateEmbeddingSpace: (vendor: string, model: string) =>
     sendEmpty<EmbeddingSpaces>('POST', `/api/embedding-spaces/${encodeURIComponent(vendor)}/${encodeURIComponent(model)}/activate`),
+  deleteEmbeddingSpace: (vendor: string, model: string) =>
+    sendEmpty<EmbeddingSpaceDeletion>('DELETE', `/api/embedding-spaces/${encodeURIComponent(vendor)}/${encodeURIComponent(model)}`),
   cancelEmbeddingSwitch: () => sendEmpty<EmbeddingSpaces>('POST', '/api/embedding-spaces/backfill/cancel'),
   testModel: (request: ModelTestRequest) => postJson<ModelTestResult>('/api/models/test', request),
   prompts: () => getJson<PromptInfo[]>('/api/prompts'),
