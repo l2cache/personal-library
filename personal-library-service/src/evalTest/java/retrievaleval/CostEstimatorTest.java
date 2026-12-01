@@ -39,7 +39,7 @@ class CostEstimatorTest {
         List<CostEstimator.Row> rows = new CostEstimator(corpus, new EvalConfig(), out).estimate();
 
         assertThat(rows).allSatisfy(r -> assertThat(r.cachedCalls()).as(r.phase()).isZero());
-        assertThat(rows).allSatisfy(r -> assertThat(r.usdRemaining()).as(r.phase()).isEqualTo(r.usd()));
+        assertThat(rows).allSatisfy(r -> assertThat(r.usdRemaining()).as(r.phase()).isCloseTo(r.usd(), org.assertj.core.api.Assertions.within(1e-9)));
         assertThat(row(rows, "v0.embed").calls()).isEqualTo(16);
         assertThat(row(rows, "v2.context").calls()).isEqualTo(16);
     }

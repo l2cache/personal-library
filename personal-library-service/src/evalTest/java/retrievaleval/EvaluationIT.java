@@ -504,7 +504,8 @@ class EvaluationIT extends AbstractIntegrationTest {
         audit.begin();
 
         // what the accounting saw: one good call of a phase, an estimate for the retriever's decisions, a cheap embedding phase
-        ledger.record("v2.context", false, 1000, 100, 0.0015);
+        double haiku = (1000 * config.price("claude-haiku-5-5").input + 100 * config.price("claude-haiku-5-5").output) / 1e6;
+        ledger.record("v2.context", false, 1000, 100, haiku);
         ledger.record("filter.production", false, 9000, 0, 0.0045);
         ledger.record("v2.embed", false, 500, 0, 0.5);
         budget.reserve(0.0060);
@@ -520,12 +521,12 @@ class EvaluationIT extends AbstractIntegrationTest {
         Map<String, UsageAudit.Measured> adjusted = audit.reconcile();
 
         assertThat(adjusted).containsOnlyKeys("v2.context", "filter.production");
-        assertThat(ledger.phase("v2.context").usdPaidNow()).as("the failed call is paid for").isCloseTo(0.003, org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(ledger.phase("v2.context").usdPaidNow()).as("the failed call is paid for").isCloseTo(2 * haiku, org.assertj.core.api.Assertions.within(1e-9));
         assertThat(ledger.phase("filter.production").usdPaidNow()).as("the measurement replaces the estimate")
                 .isCloseTo(3000 * 2 * 0.5e-6 + 100 * 0.06e-6, org.assertj.core.api.Assertions.within(1e-9));
         assertThat(ledger.phase("filter.production").paidInputTokens.get()).isEqualTo(6100);
         assertThat(ledger.phase("v2.embed").usdPaidNow()).as("a phase is never lowered below what the vendor reported").isEqualTo(0.5);
-        assertThat(budget.spent()).isCloseTo(0.0060 + 0.0015 - (0.0045 - (0.003 + 0.000006)), org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(budget.spent()).isCloseTo(0.0060 + haiku - (0.0045 - (0.003 + 0.000006)), org.assertj.core.api.Assertions.within(1e-9));
         double spent = budget.spent();
 
         assertThat(audit.reconcile()).as("nothing new, nothing more to charge").isEmpty();

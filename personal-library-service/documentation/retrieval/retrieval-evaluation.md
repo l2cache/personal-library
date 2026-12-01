@@ -222,8 +222,12 @@ shortfall and the command line.
 - A prompt variable used only inside a mustache section counts as unused by the prompt validator; pass such text as one
   variable (as `bannedInstruction` and `situation` do). A prompt file that is invalid stops the run instead of counting as a
   failed call.
-- Prices in `EvalConfig` are estimates; the dry run and the spend cap use them. Correct them in a config file when a vendor's
-  price differs.
+- Prices in `EvalConfig` (`defaultPrices`) are the vendors' list prices written down by hand, USD per million tokens: Anthropic
+  first-party for Claude Haiku 5.5 (0.10 in, 0.50 out, prompts up to 100K tokens), Sonnet 5.5 (2 and 10) and Opus 5.5 (4 and 20),
+  and the OpenAI and Voyage prices of the other entries. They are not read from any vendor, so check them against the vendors'
+  pages before a run. A `prices` map in the `--config` file is merged into the table: it adds models and changes the models it
+  names, and every other entry keeps its default. The dry run, the spend cap and the report use the table (the report names a
+  model that is not in it and uses the fallback price).
 - The default reranker is `rerank-2.5`; the vendor also offers `rerank-3`. Pass `--rerank-model` to measure another; the
   report names the model that was used.
 - The harness reads the whole corpus and every variant's vectors into memory: raise `-PevalXmx` for a library of hundreds of

@@ -116,6 +116,11 @@ public class EvalConfig {
     /** Input tokens assumed for one relevance decision of a passage in the dry run and the reservation; the report uses the measured usage. */
     public int decisionInputTokens = 900;
 
+    /**
+     * USD per million tokens by model. A {@code prices} map in the configuration file is merged into these defaults: it adds
+     * models and replaces the price of the models it names, and leaves the others as they are.
+     */
+    @com.fasterxml.jackson.annotation.JsonMerge
     public Map<String, Price> prices = defaultPrices();
     /** Used for a model that is not in the table (and listed as a warning). */
     public Price fallbackPrice = new Price(15, 75);
@@ -133,8 +138,11 @@ public class EvalConfig {
 
     static Map<String, Price> defaultPrices() {
         Map<String, Price> p = new LinkedHashMap<>();
-        p.put("claude-haiku-5-5", new Price(1, 5));
-        p.put("claude-sonnet-5-5", new Price(3, 15));
+        // Anthropic first-party list prices (USD per million tokens, Haiku for prompts up to 100K tokens); check them against
+        // the vendors' pages before a run
+        p.put("claude-haiku-5-5", new Price(0.10, 0.50));
+        p.put("claude-sonnet-5-5", new Price(2, 10));
+        p.put("claude-opus-5-5", new Price(4, 20));
         p.put("gpt-5.5", new Price(2.5, 15));
         p.put("gpt-6-luna", new Price(0.5, 2));
         p.put("voyage-4", new Price(0.06, 0));

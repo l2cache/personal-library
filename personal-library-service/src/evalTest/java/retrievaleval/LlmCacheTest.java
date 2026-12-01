@@ -117,17 +117,17 @@ class LlmCacheTest {
     @Test
     void theSpendCapStopsBeforeTheCallThatCouldExceedIt() {
         TestSupport.FakeGateway gateway = new TestSupport.FakeGateway(call -> "{\"x\":1}", 1000, 100);
-        Budget budget = new Budget(0.01);
+        Budget budget = new Budget(0.006);
         Llm llm = TestSupport.llm(out, gateway, new EvalConfig(), budget, new Ledger());
         Map<String, Object> vars = Map.of("question", "q", "passages", List.of(Map.of("label", "J1", "path", "p", "text", "t")));
 
-        // each call costs 1000 x $3 + 100 x $15 per million = $0.0045 and is reserved at its worst case first
+        // each call costs 1000 x $2 + 100 x $10 per million = $0.003 and is reserved at its worst case first
         llm.call("judge", "eval/judge", vars, "anthropic", "claude-sonnet-5-5", 300);
         assertThatThrownBy(() -> llm.call("judge", "eval/judge", Map.of("question", "q2", "passages", List.of()), "anthropic",
                 "claude-sonnet-5-5", 300)).isInstanceOf(SpendCapReached.class).hasMessageContaining("cap");
 
         assertThat(gateway.total()).isEqualTo(1);
-        assertThat(budget.spent()).isLessThanOrEqualTo(0.01).isGreaterThan(0);
+        assertThat(budget.spent()).isLessThanOrEqualTo(0.006).isGreaterThan(0);
         assertThat(budget.stopped()).isTrue();
         // a result that is already paid for is still served
         assertThat(llm.call("judge", "eval/judge", vars, "anthropic", "claude-sonnet-5-5", 300).cached()).isTrue();
