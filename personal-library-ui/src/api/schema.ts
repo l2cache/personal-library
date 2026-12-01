@@ -906,7 +906,11 @@ export interface paths {
         get: operations["run"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a discovery run and its citations
+         * @description 204; 404 DISCOVERY_RUN_NOT_FOUND.
+         */
+        delete: operations["deleteRun"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5030,6 +5034,26 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DiscoveryRun"];
                 };
+            };
+        };
+    };
+    deleteRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

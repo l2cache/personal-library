@@ -47,6 +47,13 @@ public interface Discovery {
      */
     DiscoveryRun run(UUID id);
 
+    /**
+     * Deletes a run with its citations.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_RUN_NOT_FOUND} (404)
+     */
+    void deleteRun(UUID id);
+
     /** The newest runs, at most {@code limit}. */
     List<DiscoveryRun.DiscoveryRunLine> runs(int limit);
 

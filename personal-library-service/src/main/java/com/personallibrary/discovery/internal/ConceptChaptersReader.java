@@ -13,6 +13,7 @@ import com.personallibrary.discovery.DiscoveryRun.ChapterMention;
 import com.personallibrary.discovery.DiscoveryRun.ChaptersOfBook;
 import com.personallibrary.discovery.DiscoveryRun.ConceptChapters;
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryBook;
+import com.personallibrary.discovery.DiscoveryRun.DiscoveryCoverage;
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryNote;
 import com.personallibrary.knowledge.KnowledgeGraph;
 import com.personallibrary.processing.BookIndex;
@@ -31,6 +32,8 @@ class ConceptChaptersReader {
 
     /** Sections listed per book. */
     static final int MAX_SECTIONS = 50;
+    /** Mentions read of one book, in reading order; the count of all of them is still reported. */
+    static final int MENTIONS_PER_BOOK = 500;
 
     private final JdbcClient jdbc;
     private final KnowledgeGraph knowledge;
@@ -45,7 +48,7 @@ class ConceptChaptersReader {
     }
 
     private record Mention(UUID book, UUID section, String kind, String statement, int page, long generation, long start,
-            long end, String sectionTitle, String headingPath) {
+            long end, String sectionTitle, String headingPath, int total) {
     }
 
     /**
@@ -54,33 +57,46 @@ class ConceptChaptersReader {
     ConceptChapters read(UUID conceptId) {
         KnowledgeGraph.ConceptDetail concept = knowledge.concept(conceptId);
         DiscoveryLibrary.Snapshot snapshot = library.snapshot();
+        UUID[] readyIds = snapshot.readyIds().toArray(UUID[]::new);
+        // Only the ready books are read, and of each at most MENTIONS_PER_BOOK mentions in reading order (the count of
+        // all of its mentions comes with each row).
         List<Mention> mentions = jdbc.sql("""
-                SELECT m.book_id, m.section_id, m.kind, m.statement, m.pdf_page, m.text_generation, m.char_start, m.char_end,
-                       s.title, k.heading_path
-                FROM concept_mention m LEFT JOIN section s ON s.id = m.section_id LEFT JOIN chunk k ON k.id = m.chunk_id
-                WHERE m.concept_id = :c ORDER BY m.book_id, m.char_start, m.id""").param("c", conceptId)
+                SELECT book_id, section_id, kind, statement, pdf_page, text_generation, char_start, char_end, title,
+                       heading_path, total
+                FROM (SELECT m.book_id, m.section_id, m.kind, m.statement, m.pdf_page, m.text_generation, m.char_start,
+                             m.char_end, s.title, k.heading_path, m.id,
+                             row_number() OVER (PARTITION BY m.book_id ORDER BY m.char_start, m.id) AS n,
+                             count(*) OVER (PARTITION BY m.book_id) AS total
+                      FROM concept_mention m LEFT JOIN section s ON s.id = m.section_id
+                          LEFT JOIN chunk k ON k.id = m.chunk_id
+                      WHERE m.concept_id = :c AND m.book_id = ANY (:ready)) x
+                WHERE n <= :cap ORDER BY book_id, char_start, id""").param("c", conceptId).param("ready", readyIds)
+                .param("cap", MENTIONS_PER_BOOK)
                 .query((rs, n) -> new Mention(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3),
                         rs.getString(4), rs.getInt(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getString(9),
-                        rs.getString(10))).list();
+                        rs.getString(10), rs.getInt(11))).list();
+        List<UUID> notReadyBooks = jdbc.sql("SELECT DISTINCT book_id FROM concept_mention WHERE concept_id = :c AND NOT"
+                + " (book_id = ANY (:ready)) ORDER BY book_id").param("c", conceptId).param("ready", readyIds)
+                .query(UUID.class).list();
         Map<UUID, List<Mention>> perBook = new LinkedHashMap<>();
         mentions.forEach(m -> perBook.computeIfAbsent(m.book(), k -> new ArrayList<>()).add(m));
 
         List<ChaptersOfBook> books = new ArrayList<>();
-        Set<UUID> notReady = new LinkedHashSet<>();
+        Set<UUID> notReady = new LinkedHashSet<>(notReadyBooks);
         List<DiscoveryNote> notes = new ArrayList<>();
         for (Map.Entry<UUID, List<Mention>> entry : perBook.entrySet()) {
             DiscoveryBook book = snapshot.byId().get(entry.getKey());
             if (book == null) {
-                notReady.add(entry.getKey());
                 continue;
             }
             long generation = index.chunkGeneration(new BookId(book.id())).orElse(-1L);
             List<ChapterMention> chapters = chapters(entry.getValue(), generation);
             if (chapters.size() > MAX_SECTIONS) {
                 notes.add(new DiscoveryNote("SECTIONS_LIMITED", "\"" + book.title() + "\" speaks of the concept in "
-                        + chapters.size() + " sections; the first " + MAX_SECTIONS + " are shown."));
+                        + chapters.size() + (entry.getValue().size() < entry.getValue().get(0).total() ? " or more" : "")
+                        + " sections; the first " + MAX_SECTIONS + " are shown."));
             }
-            books.add(new ChaptersOfBook(book, entry.getValue().size(), chapters.stream().limit(MAX_SECTIONS).toList()));
+            books.add(new ChaptersOfBook(book, entry.getValue().get(0).total(), chapters.stream().limit(MAX_SECTIONS).toList()));
             if (book.partial()) {
                 notes.add(new DiscoveryNote("BOOK_PARTLY_READ", "\"" + book.title() + "\" was read only in part ("
                         + book.gaps() + " parts unreadable, " + book.skipped() + " left unread of " + book.parts()
@@ -103,7 +119,7 @@ class ConceptChaptersReader {
                     + " discovery and are not used."));
         }
         return new ConceptChapters(conceptId, concept.name(), concept.description(), concept.aliases(), books,
-                library.unusable(notReady), notes);
+                library.unusable(notReady.stream().limit(DiscoveryCoverage.LISTED).toList()), notes);
     }
 
     /** Mentions grouped by section, in reading order. */

@@ -34,6 +34,9 @@ class DefaultDiscovery implements Discovery {
         this.jdbc = jdbc;
     }
 
+    /** Books named by the overview; the coverage counts all of them. */
+    static final int OVERVIEW_BOOKS = 100;
+
     @Override
     public DiscoveryRun.DiscoveryOverview overview() {
         DiscoveryLibrary.Snapshot snapshot = library.snapshot();
@@ -48,7 +51,8 @@ class DefaultDiscovery implements Discovery {
             concepts = counts[0];
             shared = counts[1];
         }
-        return new DiscoveryRun.DiscoveryOverview(snapshot.coverage(), snapshot.notes(), snapshot.ready(), concepts, shared);
+        return new DiscoveryRun.DiscoveryOverview(snapshot.coverage(), snapshot.notes(),
+                snapshot.ready().stream().limit(OVERVIEW_BOOKS).toList(), concepts, shared);
     }
 
     @Override
@@ -72,6 +76,13 @@ class DefaultDiscovery implements Discovery {
     public DiscoveryRun run(UUID id) {
         return runs.find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "DISCOVERY_RUN_NOT_FOUND",
                 "No such discovery run"));
+    }
+
+    @Override
+    public void deleteRun(UUID id) {
+        if (!runs.delete(id)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "DISCOVERY_RUN_NOT_FOUND", "No such discovery run");
+        }
     }
 
     @Override

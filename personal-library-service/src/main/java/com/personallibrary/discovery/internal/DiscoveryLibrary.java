@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Which books of the library a discovery query may use: those ready for discovery on their current text
- * ({@link KnowledgeGraph#discoveryReadyBooks()}), with how completely each was read, and the reason for every other book.
+ * ({@link KnowledgeGraph#readyBooks()}), with how completely each was read, and the reason for every other book.
  */
 @Component
 class DiscoveryLibrary {
@@ -66,10 +66,13 @@ class DiscoveryLibrary {
         }
     }
 
+    /** Five queries however large the library is: the ready books, their cards, the counts and the first not-ready cards. */
     Snapshot snapshot() {
+        List<KnowledgeGraph.ReadyBook> readyBooks = knowledge.readyBooks();
+        UUID[] readyIds = readyBooks.stream().map(KnowledgeGraph.ReadyBook::bookId).toArray(UUID[]::new);
         Map<UUID, Card> cards = new LinkedHashMap<>();
-        jdbc.sql("SELECT book_id, title, authors, status, reading_status FROM book_card ORDER BY created_at, book_id")
-                .query((rs, n) -> {
+        jdbc.sql("SELECT book_id, title, authors, status, reading_status FROM book_card WHERE book_id = ANY (:ids)")
+                .param("ids", readyIds).query((rs, n) -> {
                     UUID id = rs.getObject(1, UUID.class);
                     cards.put(id, new Card(id, rs.getString(2), List.of((String[]) rs.getArray(3).getArray()),
                             rs.getString(4), rs.getString(5)));
@@ -77,29 +80,25 @@ class DiscoveryLibrary {
                 }).list();
         List<DiscoveryBook> ready = new ArrayList<>();
         Map<UUID, DiscoveryBook> byId = new LinkedHashMap<>();
-        for (UUID id : knowledge.discoveryReadyBooks()) {
-            Card card = cards.get(id);
+        for (KnowledgeGraph.ReadyBook readyBook : readyBooks) {
+            Card card = cards.get(readyBook.bookId());
             if (card == null) {
                 continue;
             }
-            KnowledgeGraph.DiscoveryReadiness r = knowledge.readiness(new com.personallibrary.shared.BookId(id));
-            DiscoveryBook book = new DiscoveryBook(id, card.title(), card.authors(), r.partial(), r.gaps(), r.skipped(),
-                    r.parts(), card.readingStatus());
+            KnowledgeGraph.DiscoveryReadiness r = readyBook.readiness();
+            DiscoveryBook book = new DiscoveryBook(card.id(), card.title(), card.authors(), r.partial(), r.gaps(),
+                    r.skipped(), r.parts(), card.readingStatus());
             ready.add(book);
-            byId.put(id, book);
+            byId.put(card.id(), book);
         }
-        List<UnusableBook> notReady = new ArrayList<>();
-        int notReadyCount = 0;
-        for (Card card : cards.values()) {
-            if (byId.containsKey(card.id())) {
-                continue;
-            }
-            notReadyCount++;
-            if (notReady.size() < DiscoveryCoverage.LISTED) {
-                notReady.add(new UnusableBook(card.id(), card.title(), card.authors(), notReadyReason(card.status())));
-            }
-        }
-        return new Snapshot(ready, byId, new DiscoveryCoverage(cards.size(), ready.size(),
+        UUID[] usable = byId.keySet().toArray(UUID[]::new);
+        int libraryBooks = jdbc.sql("SELECT count(*) FROM book_card").query(Integer.class).single();
+        int notReadyCount = libraryBooks - usable.length;
+        List<UnusableBook> notReady = jdbc.sql("SELECT book_id, title, authors, status FROM book_card WHERE NOT (book_id ="
+                + " ANY (:ids)) ORDER BY created_at, book_id LIMIT " + DiscoveryCoverage.LISTED).param("ids", usable)
+                .query((rs, n) -> new UnusableBook(rs.getObject(1, UUID.class), rs.getString(2),
+                        List.of((String[]) rs.getArray(3).getArray()), notReadyReason(rs.getString(4)))).list();
+        return new Snapshot(ready, byId, new DiscoveryCoverage(libraryBooks, ready.size(),
                 (int) ready.stream().filter(DiscoveryBook::partial).count(), notReadyCount, notReady));
     }
 

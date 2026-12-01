@@ -24,7 +24,8 @@ of the same concept. Behavior of the service: `personal-library-service/document
     ready books with nothing on the subject.
   - What to understand first: the concepts of the topic, the overview, and the steps indented by depth with the books that
     state them, the explanation and its chips; an explanation the claim check doubted stays visible with the badge
-    "not supported by the passage". Without steps the places where the topic is explained are listed.
+    "not supported by the passage", and one the check could not run for carries the neutral badge "not checked". A step
+    or book without a text says that none was written. Without steps the places where the topic is explained are listed.
   - What should I read next: each book with its reason and chips, the basis, the cautions (overlap with a finished book, and
     so on) and a folded list of the finished books that are not suggested.
 - **Notes** (`RunNotes`, `data-testid="run-note"`, `data-code`) come first in every result: they say why a result is empty,

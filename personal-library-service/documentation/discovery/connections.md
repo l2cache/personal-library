@@ -11,7 +11,8 @@ model call, no stored run). Query rules shared with the other discovery queries 
   in reading order: one entry per section with the number of mentions, the kinds of mention (`DEFINES` first), what the
   author says at the strongest mention (`DEFINES`, `EXPLAINS`, `APPLIES`, `CRITIQUES`, `MENTIONS`, then the earliest) and a
   `readerPath` that opens the reader at that mention (the highlight only when the mention is of the book's current text).
-  A mention without a section is grouped by its page. At most 50 sections per book (`SECTIONS_LIMITED`).
+  A mention without a section is grouped by its page. At most 50 sections per book (`SECTIONS_LIMITED`); only the ready books are read, and of each at most 500 mentions in reading
+  order (the number of all its mentions is still reported, and the note then says "or more" sections), grouped and limited in SQL.
 - Books that speak of the concept but are not ready for discovery are not used; they are listed in `notReady` with the
   reason (`BOOKS_NOT_READY`). A book read only in part says so (`BOOK_PARTLY_READ`).
 - Notes for a sparse graph: `ONE_BOOK_ONLY` (only one ready book speaks of it, so there is nothing to trace across books;

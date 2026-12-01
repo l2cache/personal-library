@@ -86,7 +86,8 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
     /**
      * What discovery can use at the moment, for a screen to explain an empty result before a question is asked.
      *
-     * @param readyBooks     the books a query uses
+     * @param readyBooks     the first 100 books a query uses, in the order they became ready ({@code coverage.readyBooks}
+     *                       counts all of them)
      * @param concepts       concepts of the knowledge graph that the ready books speak of
      * @param sharedConcepts of those, concepts that at least two ready books speak of: the links between books
      */

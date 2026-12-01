@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import com.personallibrary.knowledge.internal.Concepts;
 import com.personallibrary.model.CallContext;
 import com.personallibrary.model.EmbeddingGateway;
 import com.personallibrary.model.ModelException;

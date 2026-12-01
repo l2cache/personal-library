@@ -37,4 +37,13 @@ class EvidenceScoringTest {
         assertThat(Evidence.combine(1, 0)).isCloseTo(0.7, within(1e-9));
         assertThat(Evidence.combine(0, 1)).isCloseTo(0.3, within(1e-9));
     }
+
+    @Test
+    void booksAreSearchedInGroupsThatAScopeCanName() {
+        List<java.util.UUID> books = java.util.stream.IntStream.range(0, 450).mapToObj(i -> java.util.UUID.randomUUID()).toList();
+        List<List<java.util.UUID>> batches = Evidence.batches(books);
+        assertThat(batches).extracting(List::size).containsExactly(200, 200, 50);
+        assertThat(batches.stream().flatMap(List::stream)).containsExactlyElementsOf(books);
+        assertThat(Evidence.batches(List.of())).isEmpty();
+    }
 }

@@ -111,6 +111,26 @@ function SubjectBooksView({ run }: { run: DiscoveryRun }) {
 }
 
 const SUPPORT_TEXT = 'not supported by the passage'
+const UNCHECKED_TEXT = 'not checked'
+
+/** The mark of a statement the passages contradict (red) or that could not be checked against them (neutral). */
+function SupportBadge({ support, testId }: { support: string | undefined | null; testId?: string }) {
+  if (support === 'UNSUPPORTED') {
+    return (
+      <Badge ml="xs" color="red" variant="light" data-testid={testId}>
+        {SUPPORT_TEXT}
+      </Badge>
+    )
+  }
+  if (support === 'UNCHECKED') {
+    return (
+      <Badge ml="xs" color="gray" variant="outline" title="The check against the passages could not be made" data-testid={testId ? `${testId}-unchecked` : undefined}>
+        {UNCHECKED_TEXT}
+      </Badge>
+    )
+  }
+  return null
+}
 
 function PrerequisitesView({ run }: { run: DiscoveryRun }) {
   const result = run.prerequisites!
@@ -132,11 +152,7 @@ function PrerequisitesView({ run }: { run: DiscoveryRun }) {
         <Text data-testid="prerequisites-overview">
           {result.overview}
           <Chips run={run} ordinals={result.overviewCitations} />
-          {result.overviewSupport === 'UNSUPPORTED' && (
-            <Badge ml="xs" color="red" variant="light">
-              {SUPPORT_TEXT}
-            </Badge>
-          )}
+          <SupportBadge support={result.overviewSupport} testId="overview-support" />
         </Text>
       )}
       {result.steps.map((step) => (
@@ -154,15 +170,11 @@ function PrerequisitesView({ run }: { run: DiscoveryRun }) {
             <Text size="sm" mt={4} data-testid="step-explanation">
               {step.explanation}
               <Chips run={run} ordinals={step.citations} />
-              {step.support === 'UNSUPPORTED' && (
-                <Badge ml="xs" color="red" variant="light" data-testid="step-unsupported">
-                  {SUPPORT_TEXT}
-                </Badge>
-              )}
+              <SupportBadge support={step.support} testId="step-unsupported" />
             </Text>
           ) : (
             <Text size="sm" c="dimmed" mt={4}>
-              No explanation the passages support.
+              No explanation was written for this step.
             </Text>
           )}
           <PlaceLinks places={step.readIn} />
@@ -201,15 +213,11 @@ function NextReadsView({ run }: { run: DiscoveryRun }) {
             <Text size="sm" mt={4} data-testid="next-read-reason">
               {read.reason}
               <Chips run={run} ordinals={read.citations} />
-              {read.support === 'UNSUPPORTED' && (
-                <Badge ml="xs" color="red" variant="light" data-testid="reason-unsupported">
-                  {SUPPORT_TEXT}
-                </Badge>
-              )}
+              <SupportBadge support={read.support} testId="reason-unsupported" />
             </Text>
           ) : (
             <Text size="sm" c="dimmed" mt={4}>
-              No reason the passages support.
+              No reason was written for this book.
             </Text>
           )}
           {read.basis.length > 0 && (

@@ -86,6 +86,11 @@ class DiscoveryRuns {
                         rs.getString(4), rs.getObject(5, UUID.class), rs.getTimestamp(6))).optional();
     }
 
+    /** Deletes the run; its citations go with it (foreign key cascade). False when there is no such run. */
+    boolean delete(UUID id) {
+        return jdbc.sql("DELETE FROM discovery_run WHERE id = :id").param("id", id).update() > 0;
+    }
+
     List<DiscoveryRunLine> list(int limit) {
         return jdbc.sql("SELECT id, kind, question, created_at FROM discovery_run ORDER BY created_at DESC, id DESC LIMIT"
                 + " :limit").param("limit", limit).query((rs, n) -> new DiscoveryRunLine(rs.getObject(1, UUID.class),

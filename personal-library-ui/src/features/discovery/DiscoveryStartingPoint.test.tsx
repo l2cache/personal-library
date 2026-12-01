@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { server } from '../../test/server'
 import { DiscoveryPage } from './DiscoveryPage'
-import { BOOK_A, nextReadsRun, overview, prerequisitesRun, subjectRun } from './discoveryFixtures'
+import { BOOK_A, BOOK_B, nextReadsRun, overview, prerequisitesRun, subjectRun } from './discoveryFixtures'
 
 function renderPage(url = '/discovery') {
   server.use(http.get('/api/discovery/overview', () => HttpResponse.json(overview)))
@@ -62,6 +62,48 @@ describe('DiscoveryStartingPoint', () => {
     expect(within(step).getByTestId('step-explanation')).toHaveTextContent('Domain events are needed')
     expect(within(step).getByTestId('step-unsupported')).toHaveTextContent('not supported by the passage')
     expect(screen.getByTestId('prerequisites-overview')).toHaveTextContent('Learn events first.')
+  })
+
+  it('marks a statement that could not be checked neutrally, not as supported and not as unsupported', async () => {
+    const unchecked = {
+      ...prerequisitesRun,
+      prerequisites: {
+        ...prerequisitesRun.prerequisites!,
+        overviewSupport: 'UNCHECKED',
+        steps: prerequisitesRun.prerequisites!.steps.map((step) => ({ ...step, support: 'UNCHECKED' })),
+      },
+    }
+    server.use(http.post('/api/discovery/prerequisites', () => HttpResponse.json(unchecked, { status: 201 })))
+    renderPage()
+    await userEvent.click(await screen.findByText('What to understand first'))
+    await userEvent.type(screen.getByTestId('discovery-text'), 'aggregate root')
+    await userEvent.click(screen.getByTestId('discovery-submit'))
+
+    const step = await screen.findByTestId('prerequisite-step')
+    expect(within(step).getByTestId('step-unsupported-unchecked')).toHaveTextContent('not checked')
+    expect(within(step).queryByTestId('step-unsupported')).toBeNull()
+    expect(within(screen.getByTestId('prerequisites-overview')).getByTestId('overview-support-unchecked')).toHaveTextContent(
+      'not checked',
+    )
+  })
+
+  it('says no reason was written for a book without one, and marks an unchecked reason', async () => {
+    const run = {
+      ...nextReadsRun,
+      nextReads: {
+        ...nextReadsRun.nextReads!,
+        reads: [
+          { ...nextReadsRun.nextReads!.reads[0]!, support: 'UNCHECKED' },
+          { ...nextReadsRun.nextReads!.reads[0]!, book: { ...nextReadsRun.nextReads!.reads[0]!.book, id: BOOK_B }, rank: 2, reason: null, support: 'NONE' },
+        ],
+      },
+    }
+    server.use(http.post('/api/discovery/next-reads', () => HttpResponse.json(run, { status: 201 })))
+    renderPage('/discovery?mode=next&question=how%20do%20roots%20work')
+
+    const reads = await screen.findAllByTestId('next-read')
+    expect(within(reads[0]!).getByTestId('reason-unsupported-unchecked')).toHaveTextContent('not checked')
+    expect(reads[1]).toHaveTextContent('No reason was written for this book.')
   })
 
   it('opens with the question of a conversation asked at once, showing reasons, cautions and finished books', async () => {

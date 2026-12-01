@@ -67,6 +67,30 @@ class SubjectBooksIT extends AbstractDiscoveryIT {
     }
 
     @Test
+    void aRunCanBeDeletedWithItsCitationsAndOnlyOnce() throws Exception {
+        Book strong = readyBook("Roots", "Dave Developer", ABOUT, "More on the aggregate root and its consistency"
+                + " boundary: the root guards every invariant.");
+        UUID aggregate = concept("aggregate root");
+        mention(aggregate, strong, 0, "DEFINES", "The root guards the boundary");
+        JsonNode run = ask(SUBJECT);
+        String id = run.path("id").asString();
+        assertThat(run.path("citations")).isNotEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM citation WHERE discovery_run_id = ?::uuid", Integer.class, id))
+                .isPositive();
+
+        var delete = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/discovery/runs/" + id);
+        assertThat(mvc.perform(delete).andReturn().getResponse().getStatus()).isEqualTo(204);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM citation WHERE discovery_run_id = ?::uuid", Integer.class, id))
+                .isZero();
+        var gone = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/discovery/runs/" + id))
+                .andReturn().getResponse();
+        assertThat(gone.getStatus()).isEqualTo(404);
+        assertThat(json.readTree(gone.getContentAsString()).path("code").asString()).isEqualTo("DISCOVERY_RUN_NOT_FOUND");
+        assertThat(mvc.perform(delete).andReturn().getResponse().getStatus()).isEqualTo(404);
+    }
+
+    @Test
     void aBookThatOnlyTheGraphKnowsIsRankedWithoutPassages() throws Exception {
         Book graphOnly = readyBook("Terms", "Eve Editor", "Completely different words about nothing in common.");
         UUID concept = concept("consistency boundary");

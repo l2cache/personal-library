@@ -10,6 +10,7 @@ import com.personallibrary.discovery.DiscoveryRun;
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -92,6 +93,13 @@ class DiscoveryController {
     @GetMapping("/api/discovery/runs/{id}")
     DiscoveryRun run(@PathVariable UUID id) {
         return discovery.run(id);
+    }
+
+    @Operation(summary = "Delete a discovery run and its citations", description = "204; 404 DISCOVERY_RUN_NOT_FOUND.")
+    @DeleteMapping("/api/discovery/runs/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteRun(@PathVariable UUID id) {
+        discovery.deleteRun(id);
     }
 
     @Operation(summary = "The newest discovery runs")

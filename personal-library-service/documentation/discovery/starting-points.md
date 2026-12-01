@@ -7,7 +7,7 @@ The chapters of one concept are in [connections.md](connections.md); the graph t
 
 ## What every query does
 
-- **Only books ready for discovery** (`KnowledgeGraph.discoveryReadyBooks()`, the readiness of the book's current text). Other
+- **Only books ready for discovery** (`KnowledgeGraph.readyBooks()`, one query, the readiness of the book's current text). Other
   books are never searched; the result's `coverage` counts the catalog, the ready books and those read only in part, and
   lists up to 20 books that are not ready with the reason ("still being indexed" or "concepts, references and overlaps not
   worked out yet"). A book read only in part (`gaps` unreadable parts, `skipped` parts left unread of `parts`) carries
@@ -18,14 +18,15 @@ The chapters of one concept are in [connections.md](connections.md); the graph t
   `FINISHED_BOOKS_LEFT_OUT`, `RELEVANCE_UNAVAILABLE`, `CONCEPTS_BY_NAME_ONLY`, `SYNTHESIS_UNAVAILABLE`,
   `STATEMENTS_NOT_SUPPORTED`, `CLAIM_CHECK_UNAVAILABLE`. A result is never an empty list without a note that says why.
 - **A stored run.** Each POST creates a `discovery_run` (kind, question, input, result, trace id) and returns it with `201`;
-  `GET /api/discovery/runs/{id}` returns it again, `GET /api/discovery/runs?limit=` lists the newest. A stored result that
+  `GET /api/discovery/runs/{id}` returns it again, `GET /api/discovery/runs?limit=` lists the newest, `DELETE /api/discovery/runs/{id}` (204, 404
+  `DISCOVERY_RUN_NOT_FOUND`) removes a run and, by the foreign key cascade, its citations. A stored result that
   cannot be read comes back with the note `RESULT_UNREADABLE` instead of an error.
 - **Citations of the same shape as an answer's.** The passages a result rests on are rows of `citation` with
   `discovery_run_id` (and no `message_id`; the table allows exactly one of the two). They are built by the same
   `CitationBuilder` through the public port `conversation/GroundedEvidence`, so a run citation has the narrowed span, pages,
   excerpt policy and reader link of a message citation, and `GET /api/citations/{id}` resolves it. The result refers to a
   citation by its `ordinal` in `run.citations`.
-- **`GET /api/discovery/overview`**: the same coverage plus the ready books and the number of concepts they speak of and
+- **`GET /api/discovery/overview`**: the same coverage (exact counts) plus the first 100 ready books and the number of concepts they speak of and
   share; a screen shows it before anything is asked.
 - Input: `subject`/`topic` at most 500 characters, `question` at most 2,000, `limit` 1 to 20 (subject) or 1 to 10 (next
   reads); `400 DISCOVERY_INPUT_INVALID`. `model` (`ModelSelection`) on the two syntheses selects the generation model
@@ -38,7 +39,8 @@ The chapters of one concept are in [connections.md](connections.md); the graph t
 1. **Concepts**: `knowledge/ConceptMatcher` finds the concepts whose name or alias occurs in the text as words, then the
    nearest concepts by vector in the active embedding space (cosine at least 0.5, at most 8 in all). A text that cannot be
    embedded still matches by name (`CONCEPTS_BY_NAME_ONLY`).
-2. **Passages**: the passage search over the books (a scope of the books, or the library when there are more than 200) with
+2. **Passages**: the passage search over the ready books only, in groups of at most 200 books (a scope names no more), each
+   group searched and judged on its own so that a ready book is not crowded out by other books, with
    the relevance decision on (40 passages judged, none kept for lack of better). A passage the decision judged relevant
    counts with its probability; one that was not judged counts at most 0.5. Without the decision the result says so
    (`RELEVANCE_UNAVAILABLE`).
@@ -70,7 +72,8 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
    that prerequisite is dropped; a step left without a label has no explanation (`support: NONE`).
 5. **Strict grounding**: the overview and each explanation go to `answer/claim-support` against the passages they cite
    (`GroundedEvidence.check`). `support` is `SUPPORTED`, `UNSUPPORTED` (shown marked, never removed or repaired),
-   `UNCHECKED` (no verdict, or the check could not run) or `NONE`. If the model cannot be asked, `synthesis` is
+   `UNCHECKED` (no verdict, or the check could not run) or `NONE` (no statement was written: the model gave none, or none
+   whose labels name a passage of the book). If the model cannot be asked, `synthesis` is
    `UNAVAILABLE` with `synthesisProblem`, and the graph's prerequisites are returned without explanations.
 
 ## next-reads

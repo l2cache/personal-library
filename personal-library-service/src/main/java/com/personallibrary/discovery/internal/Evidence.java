@@ -86,13 +86,41 @@ class Evidence {
     }
 
     static RetrievalSettings settings() {
-        return new RetrievalSettings(null, null, PASSAGE_LIMIT, CANDIDATES, null, null, null, true, 1, 5, 1, null, false,
-                false, null, new RetrievalSettings.Relevance(true, null, null, PASSAGE_LIMIT, 0), false);
+        return new RetrievalSettings(
+                null,                 // version: current
+                null,                 // mode: the default (hybrid)
+                PASSAGE_LIMIT,        // limit: passages returned
+                CANDIDATES,           // candidates: passages the search considers before the cut
+                null,                 // vectorWeight: default
+                null,                 // textWeight: default
+                null,                 // rrfK: default
+                true,                 // diversify: passages of several books, not of one
+                1,                    // perBookMin
+                5,                    // perBookMax
+                1,                    // neighbours: the passages next to a hit are not merged in
+                null,                 // maxMergedChunks: default
+                false,                // includeBibliography
+                false,                // includePublisherMatter
+                null,                 // perBookFloor: default
+                new RetrievalSettings.Relevance(true, null, null, PASSAGE_LIMIT, 0), // judge all returned passages
+                false);               // rewriteQuery: the text is searched as written
     }
 
-    /** The scope of the given books: the books themselves, or the whole library when there are more than a scope names. */
+    /**
+     * The scope for reading chunks by id (not for searching): the books themselves, or the whole library when there are
+     * more than a scope names.
+     */
     static SourceScope scopeOf(List<UUID> books) {
         return books.size() <= SourceScope.MAX_BOOKS ? new SourceScope.SelectedBooks(books) : new SourceScope.Library();
+    }
+
+    /** The books in groups a scope can name; the passages of each group are searched on their own. */
+    static List<List<UUID>> batches(List<UUID> books) {
+        List<List<UUID>> batches = new ArrayList<>();
+        for (int i = 0; i < books.size(); i += SourceScope.MAX_BOOKS) {
+            batches.add(books.subList(i, Math.min(books.size(), i + SourceScope.MAX_BOOKS)));
+        }
+        return batches;
     }
 
     Gathered gather(String text, List<UUID> books, CallContext context) {
@@ -105,29 +133,34 @@ class Evidence {
         Map<UUID, Map<UUID, Integer>> mentions = mentions(found.matches(), books);
         List<MatchedConcept> concepts = describe(found.matches(), mentions);
 
-        ScopeResolution resolution = scopes.resolve(scopeOf(books));
         Map<UUID, List<FoundPassage>> passages = new LinkedHashMap<>();
-        boolean applied = false;
-        if (!resolution.usable()) {
-            notes.add(new DiscoveryNote("SCOPE_UNUSABLE", "The passages of the books could not be searched: "
-                    + (resolution.problem() == null ? "no usable scope" : resolution.problem().message()) + "."));
-        } else {
-            if (resolution.excludedCount() > 0) {
-                notes.add(new DiscoveryNote("BOOKS_NOT_SEARCHED", resolution.excludedCount() + " books ready for discovery"
-                        + " are not ready for questions in the active embedding space, so their passages were not"
-                        + " searched."));
+        boolean applied = true;
+        boolean searched = false;
+        ScopeResolution resolution = null;
+        int notSearched = 0;
+        int unjudged = 0;
+        String unavailable = null;
+        Set<UUID> allowed = Set.copyOf(books);
+        // Each group of at most 200 ready books is searched on its own, so a book that is ready is never crowded out by
+        // a book of the library that is not (or by the other groups).
+        for (List<UUID> batch : batches(books)) {
+            ScopeResolution own = scopes.resolve(new SourceScope.SelectedBooks(batch));
+            if (resolution == null || (!resolution.usable() && own.usable())) {
+                resolution = own;
             }
-            RetrievalResult result = retriever.retrieve(text, resolution, settings(), context);
-            applied = result.relevance().applied();
-            if (!applied) {
-                notes.add(new DiscoveryNote("RELEVANCE_UNAVAILABLE", "The relevance check of the passages could not be"
-                        + " made" + (result.relevance().reason() == null ? "" : " (" + result.relevance().reason() + ")")
-                        + ": passages are ranked by the search alone and count for less."));
-            } else if (result.relevance().unjudged() > 0) {
-                notes.add(new DiscoveryNote("RELEVANCE_PARTLY_UNJUDGED", result.relevance().unjudged() + " passages could"
-                        + " not be judged for relevance and count for less."));
+            if (!own.usable()) {
+                notes.add(new DiscoveryNote("SCOPE_UNUSABLE", "The passages of some books could not be searched: "
+                        + (own.problem() == null ? "no usable scope" : own.problem().message()) + "."));
+                continue;
             }
-            Set<UUID> allowed = Set.copyOf(books);
+            searched = true;
+            notSearched += own.excludedCount();
+            RetrievalResult result = retriever.retrieve(text, own, settings(), context);
+            if (!result.relevance().applied()) {
+                applied = false;
+                unavailable = result.relevance().reason();
+            }
+            unjudged += result.relevance().unjudged();
             for (FoundPassage p : result.passages()) {
                 if (allowed.contains(p.book().id()) && (p.relevance() == null
                         || p.relevance().status() != FoundPassage.RelevanceVerdict.Status.KEPT_ANYWAY)) {
@@ -135,6 +168,19 @@ class Evidence {
                 }
             }
         }
+        if (notSearched > 0) {
+            notes.add(new DiscoveryNote("BOOKS_NOT_SEARCHED", notSearched + " books ready for discovery are not ready for"
+                    + " questions in the active embedding space, so their passages were not searched."));
+        }
+        if (searched && !applied) {
+            notes.add(new DiscoveryNote("RELEVANCE_UNAVAILABLE", "The relevance check of the passages could not be made"
+                    + (unavailable == null ? "" : " (" + unavailable + ")") + ": passages are ranked by the search alone"
+                    + " and count for less."));
+        } else if (searched && unjudged > 0) {
+            notes.add(new DiscoveryNote("RELEVANCE_PARTLY_UNJUDGED", unjudged + " passages could not be judged for"
+                    + " relevance and count for less."));
+        }
+        applied = searched && applied;
         double maxFused = passages.values().stream().flatMap(List::stream).mapToDouble(FoundPassage::score).max()
                 .orElse(1.0);
         List<BookEvidence> byBook = new ArrayList<>();

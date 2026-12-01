@@ -115,6 +115,25 @@ public class KnowledgeGraph {
                 .optional().orElse(new DiscoveryReadiness(false, null, null, null, 0, 0, 0, false));
     }
 
+    /** A book that is ready for discovery and how completely it was read ({@code readiness.ready()} is true). */
+    public record ReadyBook(UUID bookId, DiscoveryReadiness readiness) {
+    }
+
+    /**
+     * The books that are ready for discovery on their current text with their readiness, in the order they became ready,
+     * in one query (the readiness of each book is the stored one; it counts only while the book's chunk set is of the same
+     * text generation).
+     */
+    public List<ReadyBook> readyBooks() {
+        return jdbc.sql("""
+                SELECT r.book_id, r.ready_at, r.space_key, r.text_generation, r.gaps, r.skipped, r.parts
+                FROM book_discovery_readiness r JOIN chunk_set cs ON cs.book_id = r.book_id
+                    AND cs.text_generation = r.text_generation ORDER BY r.ready_at, r.book_id""")
+                .query((rs, n) -> new ReadyBook(rs.getObject(1, UUID.class), new DiscoveryReadiness(true,
+                        rs.getObject(2, java.time.OffsetDateTime.class).toInstant(), rs.getString(3), rs.getLong(4),
+                        rs.getInt(5), rs.getInt(6), rs.getInt(7), rs.getInt(5) > 0 || rs.getInt(6) > 0))).list();
+    }
+
     /** The books that are ready for discovery on their current text, in the order they became ready. */
     public List<UUID> discoveryReadyBooks() {
         return jdbc.sql("""
