@@ -6,17 +6,17 @@ import { expect, test } from '@playwright/test'
 test('switches the embedding space with backfill and back again', async ({ page }) => {
   await page.goto('/settings')
 
-  await expect(page.getByTestId('space-stub/stub')).toContainText('active')
+  await expect(page.getByTestId('space-status-stub/stub')).toHaveText('active')
   await expect(page.getByTestId('spaces-cost-note')).toContainText('vendor bills')
 
   await page.getByTestId('activate-stub/stub-wide').click()
   // the library has few books: the switch may be over before the first poll, so wait for the end state
-  await expect(page.getByTestId('space-stub/stub-wide')).toContainText('active', { timeout: 90_000 })
-  await expect(page.getByTestId('space-stub/stub')).toContainText('inactive')
+  await expect(page.getByTestId('space-status-stub/stub-wide')).toHaveText('active', { timeout: 90_000 })
+  await expect(page.getByTestId('space-status-stub/stub')).toHaveText('inactive')
 
   await page.getByTestId('activate-stub/stub').click()
-  await expect(page.getByTestId('space-stub/stub')).toContainText('active', { timeout: 90_000 })
-  await expect(page.getByTestId('space-stub/stub-wide')).toContainText('inactive')
+  await expect(page.getByTestId('space-status-stub/stub')).toHaveText('active', { timeout: 90_000 })
+  await expect(page.getByTestId('space-status-stub/stub-wide')).toHaveText('inactive')
 })
 
 test('switches classification to OpenAI and back and sees the requested and the answering vendor', async ({ page }) => {

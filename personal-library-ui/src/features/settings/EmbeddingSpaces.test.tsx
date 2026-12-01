@@ -63,7 +63,7 @@ describe('Embedding spaces', () => {
     renderSettings()
     const user = userEvent.setup()
 
-    expect(await screen.findByTestId('space-voyage/voyage-4')).toHaveTextContent('active')
+    expect(await screen.findByTestId('space-status-voyage/voyage-4')).toHaveTextContent('active')
     expect(screen.getByTestId('spaces-cost-note')).toHaveTextContent('vendor bills')
     await user.click(screen.getByTestId('activate-openai/text-embedding-3-small'))
 

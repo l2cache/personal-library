@@ -64,7 +64,7 @@ function Row({
         {space.backfill && <Backfill backfill={space.backfill} />}
       </Table.Td>
       <Table.Td>
-        <Badge color={STATUS_COLOR[space.status] ?? 'gray'}>{space.status.toLowerCase()}</Badge>
+        <Badge color={STATUS_COLOR[space.status] ?? 'gray'} data-testid={`space-status-${space.key}`}>{space.status.toLowerCase()}</Badge>
       </Table.Td>
       <Table.Td>
         {space.booksReady} of {space.booksTotal} books ready for questions
