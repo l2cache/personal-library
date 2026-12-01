@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# TRIAL (see .claude/TRIAL.md). PreToolUse (Write|Edit|NotebookEdit|Bash|PowerShell), registered only in the frontmatter of
+# PreToolUse (Write|Edit|NotebookEdit|Bash|PowerShell), registered only in the frontmatter of
 # the step-reviewer agent: the reviewer reports, it never changes the repository. The agent definition already removes
 # Write, Edit and NotebookEdit; this hook covers git commands and file-changing shell commands that name the repository.
 # The repository root is derived from this script's location (<repo>/.claude/hooks), not from CLAUDE_PROJECT_DIR, which is
