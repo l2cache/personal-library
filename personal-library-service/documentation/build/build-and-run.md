@@ -47,6 +47,7 @@ The OpenAPI document is written to `build/openapi.json` by `OpenApiSpecExportTes
 | `server.port` | `8081` | HTTP port inside the container and on the host |
 | `personal-library.upload.max-bytes`, `.max-pages` | `209715200`, `2000` | Inclusive upload limits, see [../catalog/upload-eligibility.md](../catalog/upload-eligibility.md) |
 | `personal-library.cache.directory` (`PL_CACHE_DIR`), `.max-bytes` (`PL_CACHE_MAX_BYTES`) | temp dir, 10 GiB | Disposable cache, see [../storage/cache.md](../storage/cache.md) |
+| `spring.datasource.hikari.keepalive-time`, `.max-lifetime` | `30000` ms, `1500000` ms (25 min) | An idle pooled connection is probed every 30 s and retired after 25 min: the Docker network drops idle connections without telling either side, and the first use then fails with SQLSTATE 08006 (`An I/O error occurred while sending to the backend`); the pool size is `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` (`PL_DB_POOL_SIZE`) |
 | `spring.servlet.multipart.*` | 256 MB file and request, 64 KB spool threshold | Uploads are spooled to disk |
 | `personal-library.prompts.directory` (`PL_PROMPTS_DIR`) | empty (classpath only) | Directory read before the classpath prompts, see [../model/prompts.md](../model/prompts.md) |
 | `personal-library.vendors.anthropic.api-key`, `.openai.api-key`, `.typesafe.api-key` (`PL_ANTHROPIC_API_KEY`, `PL_OPENAI_API_KEY`, `PL_TYPESAFE_API_KEY`) | empty | Vendor keys; absent means unavailable, never a startup failure |

@@ -641,7 +641,8 @@ class BatchService implements BatchGateway {
         response.put("customId", item.customId());
         response.put("vendorBatchId", batch.vendorBatchId());
         Object rowResult = null;
-        String text = result.text();
+        String text = item.outputSchema() == null ? ModelOutput.text(result.text())
+                : ModelOutput.json(result.text());
         switch (result.outcome()) {
             case SUCCEEDED -> {
                 if (batch.embeddings()) {

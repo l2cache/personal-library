@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import com.personallibrary.shared.BookId;
@@ -100,7 +101,7 @@ public class PageLabelService {
             String clean = PdfText.sanitise(label);
             return clean == null || clean.isEmpty() ? null : clean;
         });
-        if (result.stream().allMatch(java.util.Objects::isNull)) {
+        if (result.stream().allMatch(Objects::isNull)) {
             return none(pageCount);
         }
         return new PageLabels(PageLabelSource.PDF_PAGE_LABELS, Collections.unmodifiableList(result));

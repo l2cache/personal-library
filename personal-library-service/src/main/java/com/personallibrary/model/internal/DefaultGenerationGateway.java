@@ -114,6 +114,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         Instant vendorStarted = Instant.now();
         GenerationVendor.Response response = callVendor(vendor, vendorRequest, sink, entry, started);
 
+        String answer = schema == null ? ModelOutput.text(response.text()) : ModelOutput.json(response.text());
         Instant finished = Instant.now();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("finishReason", response.finishReason());
@@ -121,7 +122,7 @@ class DefaultGenerationGateway implements GenerationGateway {
                 response.answeringModel());
         String structured = null;
         if (schema != null) {
-            List<String> violations = violations(schema, response.text());
+            List<String> violations = violations(schema, answer);
             if (!violations.isEmpty()) {
                 result.put("structured", false);
                 ModelException invalid = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_OUTPUT_INVALID",
@@ -131,11 +132,11 @@ class DefaultGenerationGateway implements GenerationGateway {
                 record(entry);
                 throw invalid;
             }
-            structured = response.text();
+            structured = answer;
             result.put("structured", true);
         }
         UUID callId = record(entry);
-        return new GenerationResult(callId, response.text(), structured, response.usage(), resolved,
+        return new GenerationResult(callId, answer, structured, response.usage(), resolved,
                 response.answeringModel(), doc.version(), doc.revisionId(),
                 finished.toEpochMilli() - vendorStarted.toEpochMilli(), response.finishReason());
     }

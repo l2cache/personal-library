@@ -51,7 +51,7 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   (`PdfTextExtractor`), the document properties and the first/last pages text of identification (`PdfExtractor`),
   outline titles, heading lines and outline anchors (`PdfStructure`) and page labels (`PageLabelService.read`). PostgreSQL
   text cannot hold U+0000; a NUL in an outline title once failed `SECTION_MAP` of a book on every attempt.
-  Tests: `PdfTextTest`, `PdfStringsTest`, `OutlineFallbackIT`.
+  The upload file name (`UploadService.displayName`) passes it too. Model answers are cleaned of U+0000 by `model/internal/ModelOutput` in `DefaultGenerationGateway` and in the batch settlement (`BatchService`): the character and, for an answer with an output schema, every JSON escape of it (backslash, u, four zeros) are removed, so titles, summaries and jsonb payloads built from the parsed answer never carry NUL; the call log keeps the vendor text unchanged. Decision answers carry no free text. Tests: `PdfTextTest`, `PdfStringsTest`, `OutlineFallbackIT`, `ModelOutputTest`, `ModelOutputNulIT`, `UploadDisplayNameTest`.
 - **Generations.** Every run writes its pages under a new `generation` number (`book_text_generation_seq`) in
   transactions of 25 pages (`StageContext.fenced`, each verifying the lease). Nothing reads a generation until the final
   transaction (`StageContext.complete`) sets `book_text.generation` to it, deletes the other generations of the book and
@@ -99,8 +99,9 @@ them after an upgrade.
   `PdfTextExtractor.OUTPUT_VERSION`. Reason: it is part of `EXTRACTOR_VERSION` (stored text and offsets are attributable
   to the algorithm that produced them) and it is the stage version of `EXTRACT_TEXT`, which makes books extracted
   earlier get the new text, and the stages behind it run again, on the next start.
-- A string read from a PDF MUST pass `PdfText.sanitise` before it is stored, compared or sent to a model. Reason: NUL
-  cannot be stored in PostgreSQL text and fails the whole stage.
+- A string read from a PDF MUST pass `PdfText.sanitise` where it enters the domain: outline titles, heading lines, page labels,
+  document properties and the page text sent to identification. Reason: NUL cannot be stored in PostgreSQL text and fails the whole stage.
+  Strings that come from a model are not covered by it: `model/internal/ModelOutput` does that at the generation gateway.
 - Offsets MUST be counted in code points. Reason: SQL and Java must slice the same characters.
 - Readers of page text MUST read `book_page_active`, never `book_page` directly. Reason: other generations are staging
   or garbage.

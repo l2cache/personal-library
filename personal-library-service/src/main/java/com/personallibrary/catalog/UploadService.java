@@ -12,6 +12,7 @@ import com.personallibrary.catalog.LocalExtraction.Image;
 import com.personallibrary.catalog.UploadRejectedException.Reason;
 import com.personallibrary.catalog.internal.BookRepository;
 import com.personallibrary.model.TraceContext;
+import com.personallibrary.shared.PdfText;
 import com.personallibrary.storage.BlobInfo;
 import com.personallibrary.storage.BlobTooLargeException;
 import com.personallibrary.storage.CacheDirectory;
@@ -185,7 +186,7 @@ public class UploadService {
     }
 
     static String displayName(String filename) {
-        String name = filename == null ? "" : filename.replace('\\', '/');
+        String name = filename == null ? "" : PdfText.sanitise(filename).replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).strip();
         return name.isEmpty() ? "book.pdf" : name;
     }

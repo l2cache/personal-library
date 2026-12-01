@@ -13,6 +13,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import com.personallibrary.shared.PdfText;
+
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
@@ -377,7 +379,7 @@ public class PdfTextExtractor {
      * page is removed.
      */
     static String normalise(String raw) {
-        String out = com.personallibrary.shared.PdfText.sanitise(raw);
+        String out = PdfText.sanitise(raw);
         int end = out.length();
         while (end > 0 && Character.isWhitespace(out.charAt(end - 1))) {
             end--;

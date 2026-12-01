@@ -10,8 +10,8 @@ import javax.imageio.ImageIO;
 
 import com.personallibrary.catalog.LocalExtraction.Image;
 import com.personallibrary.catalog.LocalExtraction.PdfProperties;
-
 import com.personallibrary.shared.PdfText;
+
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.io.IOUtils;

@@ -42,6 +42,8 @@ class TocStubs {
         volatile boolean failTocPage;
         volatile boolean failTocParse;
         volatile boolean invalidTocParse;
+        /** Every title of the parsed contents ends in U+0000, as a JSON escape in the answer. */
+        volatile boolean nulInTocParse;
 
         void reset() {
             outputCharacters = Integer.MAX_VALUE;
@@ -49,6 +51,7 @@ class TocStubs {
             failTocPage = false;
             failTocParse = false;
             invalidTocParse = false;
+            nulInTocParse = false;
         }
     }
 
@@ -94,7 +97,7 @@ class TocStubs {
                     int level = PART.matcher(title).matches() ? 1
                             : numbering.find() ? numbering.group(1).split("\\.").length : 1;
                     Map<String, Object> entry = new LinkedHashMap<>();
-                    entry.put("title", title);
+                    entry.put("title", controls.nulInTocParse ? title + "\0" : title);
                     entry.put("level", level);
                     entry.put("page", m.group("page"));
                     entries.add(entry);
