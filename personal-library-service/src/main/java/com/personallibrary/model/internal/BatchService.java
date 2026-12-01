@@ -281,7 +281,8 @@ class BatchService implements BatchGateway {
 
     private static boolean refusedByVendor(ModelException e) {
         return switch (e.code()) {
-            case "VENDOR_AUTH_FAILED", "MODEL_REQUEST_REJECTED", "VENDOR_RATE_LIMITED", "BATCH_NOT_AVAILABLE" -> true;
+            case "VENDOR_AUTH_FAILED", "MODEL_REQUEST_REJECTED", "VENDOR_RATE_LIMITED", "BATCH_NOT_AVAILABLE",
+                    "VENDOR_REDIRECT_REFUSED" -> true;
             default -> false;
         };
     }
@@ -422,7 +423,8 @@ class BatchService implements BatchGateway {
             }
             unsettled |= p.status().equals("PREPARED") || p.status().equals("SUBMITTED");
             if (detail == null && p.pollError() != null) {
-                detail = p.pollError().startsWith("The key for ") ? p.pollError()
+                detail = p.pollError().startsWith("The key for ") || p.pollError().startsWith(RESULTS_ERROR)
+                        ? p.pollError()
                         : "The last status check failed: " + p.pollError();
             }
             if (detail == null && p.status().equals("PREPARED")) {
@@ -477,6 +479,8 @@ class BatchService implements BatchGateway {
         events.publishEvent(new BatchProgressed(batch.bookId()));
     }
 
+    private static final String RESULTS_ERROR = "The results of the finished batch could not be collected, trying again: ";
+
     /** Pause before the next poll: grows by half each time from {@code min-poll} to {@code max-poll}. */
     Duration delay(int pollCount) {
         double factor = Math.pow(1.5, Math.min(pollCount, 40));
@@ -508,8 +512,18 @@ class BatchService implements BatchGateway {
             return;
         }
         if (status.state() == BatchVendor.State.ENDED) {
-            List<BatchVendor.Result> results = vendor.results(batch.vendorBatchId(), batch.embeddings());
-            applyResults(batch, results, status.detail());
+            try {
+                applyResults(batch, vendor.results(batch.vendorBatchId(), batch.embeddings()), status.detail());
+            } catch (RuntimeException e) {
+                // The vendor reported the batch ended, so its results exist (and are paid for): a failing download,
+                // an unreadable line or a database error is retried with backoff and shown to the owner, never
+                // settled as expired.
+                log.warn("Collecting the results of ended batch {} ({}) failed: {}", batch.id(), batch.vendor(),
+                        e.toString());
+                String message = e instanceof ModelException m ? m.code() + ": " + m.getMessage() : e.toString();
+                store.recordPollError(batch.id(), RESULTS_ERROR + message, delay(batch.pollCount() + 1));
+                return;
+            }
             log.info("Batch {} ({}) ended: {} request(s) answered of {}", batch.id(), batch.vendor(), status.done(),
                     batch.requestCount());
             return;

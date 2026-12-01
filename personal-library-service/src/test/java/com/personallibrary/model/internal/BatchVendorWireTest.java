@@ -340,6 +340,61 @@ class BatchVendorWireTest {
     }
 
     @Test
+    void aFollowedHopToAnotherOriginCarriesNoKeyAndNeitherDoesTheHopBack() {
+        MockVendorServer other = new MockVendorServer();
+        try {
+            server.respondWith(r -> switch (r.path()) {
+                case "/file" -> Reply.status(307, "", Map.of("Location", other.baseUrl() + "/signed"));
+                case "/back" -> Reply.json("end");
+                default -> Reply.status(404, "{}");
+            });
+            other.respondWith(r -> Reply.status(302, "", Map.of("Location", server.baseUrl() + "/back")));
+            BatchHttp http = new BatchHttp("voyage", server.baseUrl(),
+                    Map.of("Authorization", "Bearer pa-secret", "x-api-key", "pa-secret"), Duration.ofSeconds(5))
+                    .allowPlainHttpHops();
+
+            assertThat(new String(http.bytes("/file"))).isEqualTo("end");
+
+            assertThat(server.requests().get(0).header("Authorization")).isEqualTo("Bearer pa-secret"); // the vendor
+            assertThat(other.requests()).hasSize(1);
+            assertThat(other.requests().get(0).header("Authorization")).isNull();
+            assertThat(other.requests().get(0).header("x-api-key")).isNull();
+            assertThat(server.requests().get(1).path()).isEqualTo("/back");
+            assertThat(server.requests().get(1).header("Authorization")).isNull(); // back at the vendor: still none
+            assertThat(server.requests().get(1).header("x-api-key")).isNull();
+
+            // production is strict: without the test seam a plain-http hop to another origin is refused
+            BatchHttp strict = new BatchHttp("voyage", server.baseUrl(), Map.of("Authorization", "Bearer k"),
+                    Duration.ofSeconds(5));
+            assertThatThrownBy(() -> strict.bytes("/file")).isInstanceOf(ModelException.class)
+                    .satisfies(e -> assertThat(((ModelException) e).code()).isEqualTo("VENDOR_REDIRECT_REFUSED"));
+            assertThat(other.requests()).hasSize(1);
+        } finally {
+            other.close();
+        }
+    }
+
+    @Test
+    void anAnswerLargerThanTheCapIsRefusedWithAClearCode() {
+        server.respondWith(r -> Reply.json("x".repeat(5000)));
+        BatchHttp http = new BatchHttp("voyage", server.baseUrl(), Map.of(), Duration.ofSeconds(5)).limitBody(1000);
+
+        assertThatThrownBy(() -> http.bytes("/big")).isInstanceOf(ModelException.class).satisfies(e -> {
+            assertThat(((ModelException) e).code()).isEqualTo("BATCH_RESPONSE_TOO_LARGE");
+            assertThat(e.getMessage()).contains("more than").contains("not read");
+        });
+        assertThat(new BatchHttp("voyage", server.baseUrl(), Map.of(), Duration.ofSeconds(5)).limitBody(5000)
+                .bytes("/big")).hasSize(5000); // exactly at the cap is fine
+        assertThat(BatchHttp.DEFAULT_MAX_BODY_BYTES).isGreaterThanOrEqualTo(512L * 1024 * 1024);
+    }
+
+    @Test
+    void aRefusedRedirectCountsAsTheVendorNotTakingTheRequest() {
+        assertThat(FileBatchVendor.refused(new ModelException(org.springframework.http.HttpStatus.BAD_GATEWAY,
+                "VENDOR_REDIRECT_REFUSED", "x"))).isTrue();
+    }
+
+    @Test
     void aLostSubmitIsFoundThroughTheMetadataOfTheVendorsBatches() {
         UUID marker = UUID.randomUUID();
         server.respondWith(r -> Reply.json("{\"data\":[{\"id\":\"b_other\",\"created_at\":1796000100,\"metadata\":{}},"

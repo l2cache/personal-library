@@ -22,6 +22,7 @@ public class StubBatchControl {
     private final AtomicInteger refusedSubmits = new AtomicInteger();
     private final AtomicInteger failedCancels = new AtomicInteger();
     private final AtomicInteger failedPolls = new AtomicInteger();
+    private final AtomicInteger failedResults = new AtomicInteger();
     private final java.util.concurrent.ConcurrentLinkedQueue<Integer> foreign = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final AtomicReference<Runnable> onSubmit = new AtomicReference<>();
     private final java.util.concurrent.CopyOnWriteArrayList<String> cancelled = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -74,6 +75,16 @@ public class StubBatchControl {
 
     public boolean takeFailedPoll() {
         return take(failedPolls);
+    }
+
+    /** The next {@code n} downloads of results fail, while the status says the batch ended. */
+    public StubBatchControl failNextResults(int n) {
+        failedResults.set(n);
+        return this;
+    }
+
+    public boolean takeFailedResults() {
+        return take(failedResults);
     }
 
     /** Listings show batches without telling whose they are, like Anthropic (no batch metadata). */
@@ -153,6 +164,7 @@ public class StubBatchControl {
         failRequests.set(0);
         failedCancels.set(0);
         failedPolls.set(0);
+        failedResults.set(0);
         anonymous.set(false);
         onSubmit.set(null);
         cancelled.clear();

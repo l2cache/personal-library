@@ -79,14 +79,17 @@ kept with its finish reason so the stage can decide, for example split a content
    a limit goes alone and the vendor refuses it.
 3. **Intent.** One transaction stores the `PREPARED` batch and its items; then one `llm_call` row per request with status
    `SUBMITTED`, mode `BATCH`, the batch id and the custom id. Only then is the vendor called.
-4. **Submit.** A vendor refusal (`VENDOR_AUTH_FAILED`, `MODEL_REQUEST_REJECTED`, `VENDOR_RATE_LIMITED`) marks the batch `FAILED`
+4. **Submit.** A vendor refusal (`VENDOR_AUTH_FAILED`, `MODEL_REQUEST_REJECTED`, `VENDOR_RATE_LIMITED`, `VENDOR_REDIRECT_REFUSED`) marks the batch `FAILED`
    at once and is thrown. Any other failure (a timeout, a 5xx, a lost answer) leaves it `PREPARED`: the vendor may hold it.
    On success the batch is `SUBMITTED` with the vendor's id and expiry.
 5. **Poll.** The poller asks every batch whose `next_poll_at` has passed. The pause grows by half each time from `min-poll` to
    `max-poll`; a failed check records `poll_error` (shown on the book's processing card as "The last status check failed:
    <code>: <message>", cleared by the next successful check) and backs off the same way, with no cap on the number of
    failures while the vendor batch has not expired. Once a `SUBMITTED` batch is past its expiry plus `expiry-grace` and its
-   checks still fail, it is settled as expired (the last error is in the item errors) so the stage goes on or asks the owner.
+   status checks still fail (the vendor never reported the batch ended), it is settled as expired (the last error is in the item
+   errors) so the stage goes on or asks the owner. A batch the vendor reported as ended is never settled as expired: when its
+   results cannot be collected (download, an unreadable line, a database error) the poll is repeated with the same backoff and the
+   card shows "The results of the finished batch could not be collected, trying again: <code>: <message>" until it works.
    `BatchStore.claimDue` reserves a batch for five minutes before it is asked, so `next_poll_at` shortly after the last poll with no
    later poll means the process stopped, not that the poller gave up. `FOR UPDATE SKIP LOCKED` reserves a batch, so two
    processes never poll the same one.
@@ -155,7 +158,11 @@ path, with no trailing slash: `POST /v1/files`, `POST /v1/batches`, `GET /v1/bat
 Voyage. A request without a body sends no `Content-Type`. The HTTP client never follows a redirect by itself, because the key
 must go only to the vendor's own https host. A redirect answer is the error `VENDOR_REDIRECT_REFUSED` ("<vendor> answered HTTP 307
 redirecting to <scheme>://<host>; not followed"; never the path, query or key). Only a file download follows a redirect (at most
-three), and only to an https address or the same origin; the key is sent only to the same origin.
+three), and only to an https address or the same origin; the key is sent only while every hop stayed on the vendor's origin (a hop
+to another origin, and any later hop even back to the vendor, carries no `Authorization` or `x-api-key`). A body is read with a
+cap (`BatchHttp.DEFAULT_MAX_BODY_BYTES`, 512 MB, far above the few MB a book's batch returns); a larger answer is the error
+`BATCH_RESPONSE_TOO_LARGE` and is not read to the end. `VENDOR_REDIRECT_REFUSED` is treated like `MODEL_REQUEST_REJECTED` where
+a vendor's refusal is handled (the submit, the stage's `BATCH_INCOMPLETE` decision).
 
 A batch whose vendor has no client any more (the key was removed) is not polled in silence: its poll error says "The key for
 <vendor> is missing - batch <id> cannot be collected", and the normal expiry check (expiry plus grace) still ends it.

@@ -326,7 +326,7 @@ final class FileBatchVendor implements BatchVendor {
     /** Used by tests: whether a thrown failure means "the vendor did not take the request". */
     static boolean refused(ModelException e) {
         return switch (e.code()) {
-            case "VENDOR_AUTH_FAILED", "MODEL_REQUEST_REJECTED", "VENDOR_RATE_LIMITED" -> true;
+            case "VENDOR_AUTH_FAILED", "MODEL_REQUEST_REJECTED", "VENDOR_RATE_LIMITED", "VENDOR_REDIRECT_REFUSED" -> true;
             default -> false;
         };
     }

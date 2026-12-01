@@ -511,6 +511,42 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
+    void aBatchTheVendorEndedIsNeverSettledAsExpiredWhileItsResultsCannotBeCollected() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("dl-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("SUBMITTED");
+        stub.release();
+        stub.failNextResults(1000);
+
+        // the vendor reports the batch ended, the download fails every time: retried with backoff and shown to the owner
+        for (int i = 0; i < 6; i++) {
+            jdbc.update("UPDATE model_batch SET next_poll_at = now() WHERE book_id = ?", id);
+            batches.pollDue();
+        }
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("SUBMITTED");
+        assertThat(batches.hasUnsettled(id, "TOC_PARSE")).isTrue();
+        assertThat(batches.progress(id, "TOC_PARSE")).get().extracting(BatchGateway.Progress::detail).asString()
+                .startsWith("The results of the finished batch could not be collected, trying again: ")
+                .contains("MODEL_CALL_FAILED");
+
+        // even past the expiry and the grace: the results exist and are paid for, so it is not thrown away
+        jdbc.update("UPDATE model_batch SET expires_at = now() - interval '3 hours', next_poll_at = now() WHERE book_id = ?",
+                id);
+        batches.pollDue();
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("SUBMITTED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM model_batch_item i JOIN model_batch b ON b.id = i.batch_id"
+                + " WHERE b.book_id = ? AND i.status = 'ERROR'", Integer.class, id)).isZero();
+
+        // the download works again: the results are applied
+        stub.failNextResults(0);
+        jdbc.update("UPDATE model_batch SET next_poll_at = now() WHERE book_id = ?", id);
+        batches.pollDue();
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("COMPLETED");
+        assertThat(callRows(id, "TOC_PARSE", "BATCH", "SUCCEEDED")).isEqualTo(1);
+    }
+
+    @Test
     void theModeChangeIsVisibleToClientsHoldingAnETag() throws Exception {
         UUID id = outlineBook(false);
         String before = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");

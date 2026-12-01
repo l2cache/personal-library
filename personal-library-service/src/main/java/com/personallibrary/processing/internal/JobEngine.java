@@ -516,7 +516,8 @@ public class JobEngine {
                 case "VENDOR_RATE_LIMITED", "MODEL_VENDOR_UNAVAILABLE", "MODEL_CALL_FAILED", "MODEL_CALL_TIMEOUT" ->
                         throw new StageWaitingException("the vendor's batch service is not answering ("
                                 + e.getMessage() + ")", e);
-                case "BATCH_NOT_AVAILABLE", "MODEL_REQUEST_REJECTED" -> throw incomplete(book, key, e.getMessage());
+                case "BATCH_NOT_AVAILABLE", "MODEL_REQUEST_REJECTED", "VENDOR_REDIRECT_REFUSED" ->
+                        throw incomplete(book, key, e.getMessage());
                 default -> throw e;
             }
         }

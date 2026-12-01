@@ -33,6 +33,11 @@ final class BatchHttp {
     private final String baseUrl;
     private final Map<String, String> headers;
     private final Duration timeout;
+    /** The largest answer body read into memory; a larger one is {@code BATCH_RESPONSE_TOO_LARGE}. */
+    static final long DEFAULT_MAX_BODY_BYTES = 512L * 1024 * 1024;
+
+    private long maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
+    private boolean plainHttpHops; // tests only: lets a followed redirect go to a plain-http address
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     BatchHttp(String vendor, String baseUrl, Map<String, String> headers, Duration timeout) {
@@ -40,6 +45,18 @@ final class BatchHttp {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.headers = headers;
         this.timeout = timeout;
+    }
+
+    /** Tests only. */
+    BatchHttp limitBody(long bytes) {
+        this.maxBodyBytes = bytes;
+        return this;
+    }
+
+    /** Tests only: production follows a redirect to https or the same origin and nothing else. */
+    BatchHttp allowPlainHttpHops() {
+        this.plainHttpHops = true;
+        return this;
     }
 
     /**
@@ -163,10 +180,21 @@ final class BatchHttp {
      * origin; the headers (the key) go along only when the target has the same origin as the request.
      */
     private byte[] send(HttpRequest request, boolean download) {
+        boolean keyed = true; // the headers go along only while every hop stayed on the vendor's origin
         for (int hop = 0;; hop++) {
-            HttpResponse<byte[]> response;
+            HttpResponse<?> response;
+            byte[] body;
             try {
-                response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<java.io.InputStream> streamed = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                try (java.io.InputStream in = streamed.body()) {
+                    body = in.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBodyBytes + 1));
+                }
+                if (body.length > maxBodyBytes) {
+                    throw new ModelException(HttpStatus.BAD_GATEWAY, "BATCH_RESPONSE_TOO_LARGE", vendor
+                            + " answered more than " + maxBodyBytes / (1024 * 1024)
+                            + " MB; the answer was not read");
+                }
+                response = streamed;
             } catch (IOException e) {
                 throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED", "The " + vendor
                         + " batch request failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -177,17 +205,18 @@ final class BatchHttp {
             }
             int status = response.statusCode();
             if (status / 100 == 2) {
-                return response.body();
+                return body;
             }
             if (status / 100 != 3) {
-                throw error(status, response.body());
+                throw error(status, body);
             }
             URI target = target(request.uri(), response);
             if (!download || target == null || hop >= MAX_REDIRECTS || !followable(request.uri(), target)) {
                 throw redirected(response);
             }
             HttpRequest.Builder next = HttpRequest.newBuilder(target).timeout(timeout).GET();
-            if (sameOrigin(request.uri(), target)) {
+            keyed &= sameOrigin(request.uri(), target);
+            if (keyed) {
                 headers.forEach(next::header);
             }
             request = next.build();
@@ -209,8 +238,9 @@ final class BatchHttp {
                 && a.getPort() == b.getPort();
     }
 
-    private static boolean followable(URI from, URI target) {
-        return target.getHost() != null && ("https".equalsIgnoreCase(target.getScheme()) || sameOrigin(from, target));
+    private boolean followable(URI from, URI target) {
+        return target.getHost() != null && ("https".equalsIgnoreCase(target.getScheme()) || sameOrigin(from, target)
+                || plainHttpHops && "http".equalsIgnoreCase(target.getScheme()));
     }
 
     /** A redirect that was not followed: the status and where it pointed (scheme and host only, no path or query). */

@@ -153,7 +153,7 @@ readable and downloadable throughout: catalog-ready processing is always synchro
 2. In `SYNC` mode: `runOnline` (it does only what is missing and completes).
 3. In `BATCH` mode: if a batch of the stage is still unsettled, suspend again without submitting (a retried or reclaimed
    execution never pays twice); else ask `toBatchRequests` for what is missing; nothing missing means `runOnline`; work the vendor cannot batch, or
-   `batch-max-rounds` submits used up, or a vendor refusal of the batch (`BATCH_NOT_AVAILABLE`, `MODEL_REQUEST_REJECTED`) means
+   `batch-max-rounds` submits used up, or a vendor refusal of the batch (`BATCH_NOT_AVAILABLE`, `MODEL_REQUEST_REJECTED`, `VENDOR_REDIRECT_REFUSED`) means
    `BATCH_INCOMPLETE`; otherwise `BatchGateway.submit` and suspend.
 4. **Suspend** is `JobRepository.awaitBatch`: the job becomes `AWAITING_BATCH`, `batch_rounds` grows by one for a new submit, no
    attempt is used, the lease is released, the summary says it waits. It only succeeds while the book is still in `BATCH` mode;
