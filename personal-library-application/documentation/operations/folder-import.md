@@ -43,7 +43,8 @@ root is running (`manifest.lock`, removed at the end).
 5. For each PDF not yet done: skip when too large; SHA-256 (local); collection; upload or, for known content, no upload;
    membership; manifest record; pause.
 
-Output: a line per book (`[12/686] Bundle/PDF/book.pdf -> UPLOADED <bookId>`), then the counts, the remaining count, the
+Output: a line per book (`[12/686] Bundle/PDF/book.pdf -> UPLOADED <bookId>`; the position counts over every PDF of the
+tree, files recorded in earlier runs first, so a rerun continues the numbering), then the counts, the remaining count, the
 skipped and failed files, and the duplicate-name list again.
 
 ## Identity is the content

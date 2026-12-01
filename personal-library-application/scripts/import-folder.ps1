@@ -445,6 +445,9 @@ $stopReason = $null
 $exitCode = 0
 $processed = 0
 $total = $pending.Count
+# The progress label counts over every PDF in the tree, so a rerun continues the numbering: files done in earlier runs
+# come first.
+$doneBefore = $allItems.Count - $pending.Count
 
 function Register-Failure([string]$What, [string]$Book) {
     $script:failures++
@@ -487,7 +490,7 @@ try {
         if ($stopReason) { break }
         if ($PSBoundParameters.ContainsKey('MaxBooks') -and $counts.UPLOADED -ge $MaxBooks) { $stopReason = "Stopping: -MaxBooks $MaxBooks uploads reached."; break }
         $processed++
-        $label = "[$processed/$total] $($item.Rel)"
+        $label = "[$($doneBefore + $processed)/$($allItems.Count)] $($item.Rel)"
         $size = (Get-Item -LiteralPath $item.Full).Length
 
         if ($size -gt $MaxSizeBytes) {
