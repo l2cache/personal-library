@@ -189,6 +189,25 @@ class EmbeddingSpaceSwitchIT extends AbstractSectionIT {
     }
 
     @Test
+    void embedStoringVectorsTheActiveSpaceLackedQueuesTheStagesBehindItAgain() throws Exception {
+        UUID one = book("late-vectors-" + System.nanoTime());
+        engine.runUntilIdle();
+        java.util.Map<String, java.time.Instant> before = finishedTimes(one);
+        // the stages behind EMBED finished, then vectors of the active space were stored after them (as a retried
+        // EMBED does): the derivation is from stored rows, so it needs no memory of the earlier run
+        jdbc.update("""
+                DELETE FROM chunk_embedding WHERE chunk_id = (SELECT id FROM chunk WHERE book_id = ?
+                    ORDER BY ordinal LIMIT 1) AND space_id = (SELECT id FROM embedding_space WHERE key = ?)""",
+                one, A);
+
+        runAgain(one, "EMBED");
+
+        java.util.Map<String, java.time.Instant> after = finishedTimes(one);
+        assertThat(after.get("CLASSIFY")).isAfter(before.get("CLASSIFY"));
+        assertThat(after.get("EXTRACT_KNOWLEDGE")).isAfter(before.get("EXTRACT_KNOWLEDGE"));
+    }
+
+    @Test
     void switchingBackToASpaceThatHoldsEverythingCostsNoRequest() throws Exception {
         book("back-" + System.nanoTime());
         engine.runUntilIdle();

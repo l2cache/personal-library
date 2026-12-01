@@ -51,15 +51,18 @@ class EmbedStage implements Stage {
     private final EmbeddingStates states;
     private final IndexingProperties properties;
     private final JdbcTemplate jdbc;
+    private final org.springframework.beans.factory.ObjectProvider<StageRegistry> registry;
 
     EmbedStage(EmbeddingSpaces spaces, EmbeddingGateway gateway, VectorProvider provider, EmbeddingStates states,
-            IndexingProperties properties, JdbcTemplate jdbc) {
+            IndexingProperties properties, JdbcTemplate jdbc,
+            org.springframework.beans.factory.ObjectProvider<StageRegistry> registry) {
         this.spaces = spaces;
         this.gateway = gateway;
         this.provider = provider;
         this.states = states;
         this.properties = properties;
         this.jdbc = jdbc;
+        this.registry = registry;
     }
 
     @Override
@@ -72,20 +75,21 @@ class EmbedStage implements Stage {
         return Set.of(StageKey.CHUNK);
     }
 
-    /** Books whose current run found the active space lacking vectors (see {@link #prepare}). */
-    private final java.util.Set<UUID> activeLacked = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
     /**
-     * Notes whether the active space lacks vectors for the book. When it does not, the run only fills another space
-     * and its outcome is {@linkplain StageOutcome#supplementary supplementary}: the stages behind EMBED are neither
-     * queued again by it nor invalidated by it. The note survives the rounds of a batch run until the stage completes.
+     * Whether the stages behind EMBED read less than the active space now holds: one of them finished before the
+     * newest vector the book has there was stored. Derived from stored rows, so it survives a rolled back completion,
+     * a restart and a retry. A run that only filled another space finds none (the active vectors are older than the
+     * dependents) and ends {@linkplain StageOutcome#supplementary supplementary}.
      */
-    @Override
-    public void prepare(StageContext context) {
-        BookId bookId = context.bookId();
-        if (missing(jdbc, bookId, spaces.active()) > 0) {
-            activeLacked.add(bookId.value());
-        }
+    private boolean dependentsReadLess(JdbcTemplate t, BookId bookId, EmbeddingSpace active) {
+        String[] dependents = registry.getObject().softDependents(StageKey.EMBED).stream().map(StageKey::value)
+                .toArray(String[]::new);
+        return Boolean.TRUE.equals(t.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM processing_job j
+                               WHERE j.book_id = ? AND j.stage = ANY (?) AND j.status IN ('DONE', 'SKIPPED')
+                                 AND j.finished_at < (SELECT max(e.created_at) FROM chunk_embedding e
+                                                      WHERE e.book_id = ? AND e.space_id = ?))""", Boolean.class,
+                bookId.value(), dependents, bookId.value(), active.id()));
     }
 
     /** An embedding space that lacks vectors is something to fill, not a change of what the stages behind read. */
@@ -206,8 +210,6 @@ class EmbedStage implements Stage {
         int finalRequests = requests;
         long finalTokens = tokens;
         int finalEmbedded = embedded;
-        // vectors made only for the space being filled change nothing the stages behind read
-        boolean supplementary = !activeLacked.contains(bookId.value());
         return context.complete(t -> {
             states.refresh(t, bookId);
             for (EmbeddingSpace space : targets) {
@@ -217,7 +219,8 @@ class EmbedStage implements Stage {
                             + space.key());
                 }
             }
-            activeLacked.remove(bookId.value());
+            // vectors made only for the space being filled change nothing the stages behind read
+            boolean supplementary = !dependentsReadLess(t, bookId, active);
             String where = targets.stream().map(sp -> sp.key() + " (" + sp.dimensions() + " dimensions)")
                     .collect(java.util.stream.Collectors.joining(" and "));
             if (total == 0) {

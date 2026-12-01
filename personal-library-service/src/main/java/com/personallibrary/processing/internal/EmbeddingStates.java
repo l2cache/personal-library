@@ -24,6 +24,8 @@ class EmbeddingStates {
     record State(EmbeddingSpace space, int embedded, int total, Instant readyAt) {
     }
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(EmbeddingStates.class);
+
     private final IndexingProgress catalog;
 
     EmbeddingStates(IndexingProgress catalog) {
@@ -73,6 +75,7 @@ class EmbeddingStates {
                 return active;
             }
         }
+        log.warn("No ACTIVE embedding space after two reads: the catalog readiness was not published");
         return Optional.empty();
     }
 
