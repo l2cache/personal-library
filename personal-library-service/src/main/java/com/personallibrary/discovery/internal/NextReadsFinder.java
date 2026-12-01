@@ -255,7 +255,7 @@ class NextReadsFinder {
             NextReadsResult result, List<GroundedEvidence.Cited> cited, List<GroundedEvidence.Passage> passages,
             Map<String, Integer> versions, CallContext context) {
         return runs.create(id, DiscoveryRun.NEXT_READS, input.question(), input, new DiscoveryRuns.Stored(snapshot.coverage(),
-                notes, null, null, result, versions), context.traceId(), () -> cited, passages);
+                notes, null, null, result, null, versions), context.traceId(), () -> cited, passages);
     }
 
     private Map<String, Object> variables(String question, List<Ranked> top, List<GroundedEvidence.Passage> passages,

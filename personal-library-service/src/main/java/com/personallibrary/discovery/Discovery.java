@@ -43,6 +43,37 @@ public interface Discovery {
     DiscoveryRun nextReads(String question, Integer limit, ModelSelection model);
 
     /**
+     * Alternative solutions to a problem, each author's approach with the passages and assumptions it rests on: pairs of
+     * statements of different authors on the same concepts that the stance decision confirmed as alternatives.
+     *
+     * @throws com.personallibrary.shared.ApiException as {@link #prerequisites}
+     */
+    DiscoveryRun alternatives(String topic, ModelSelection model);
+
+    /**
+     * Conflicting opinions on a topic: pairs of statements of different authors that the stance decision confirmed as
+     * conflicting, each side with its own passages.
+     *
+     * @throws com.personallibrary.shared.ApiException as {@link #prerequisites}
+     */
+    DiscoveryRun conflicts(String topic, ModelSelection model);
+
+    /**
+     * What two books share, with sample passages from each side; not stored, no model call.
+     *
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code BOOK_NOT_FOUND} (404)
+     */
+    DiscoveryRun.BookPairOverlap overlap(UUID bookA, UUID bookB);
+
+    /**
+     * The books related to a book, each with the reasons; before the book is ready for discovery by author and category only.
+     *
+     * @param limit null for the default
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code BOOK_NOT_FOUND} (404)
+     */
+    DiscoveryRun.RelatedBooks relatedBooks(UUID bookId, Integer limit);
+
+    /**
      * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_RUN_NOT_FOUND} (404)
      */
     DiscoveryRun run(UUID id);

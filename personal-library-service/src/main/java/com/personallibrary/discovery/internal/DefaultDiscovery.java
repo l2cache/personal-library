@@ -20,11 +20,18 @@ class DefaultDiscovery implements Discovery {
     private final PrerequisitesFinder prerequisites;
     private final NextReadsFinder nextReads;
     private final ConceptChaptersReader chapters;
+    private final ApproachesFinder approaches;
+    private final OverlapViewer overlapViewer;
+    private final RelatedBooksFinder related;
     private final DiscoveryRuns runs;
     private final JdbcClient jdbc;
 
     DefaultDiscovery(DiscoveryLibrary library, SubjectBooksFinder subjects, PrerequisitesFinder prerequisites,
-            NextReadsFinder nextReads, ConceptChaptersReader chapters, DiscoveryRuns runs, JdbcClient jdbc) {
+            NextReadsFinder nextReads, ConceptChaptersReader chapters, ApproachesFinder approaches,
+            OverlapViewer overlapViewer, RelatedBooksFinder related, DiscoveryRuns runs, JdbcClient jdbc) {
+        this.approaches = approaches;
+        this.overlapViewer = overlapViewer;
+        this.related = related;
         this.library = library;
         this.subjects = subjects;
         this.prerequisites = prerequisites;
@@ -70,6 +77,26 @@ class DefaultDiscovery implements Discovery {
     public DiscoveryRun nextReads(String question, Integer limit, ModelSelection model) {
         return nextReads.find(text(question, "question", MAX_QUESTION_CHARS),
                 limit(limit, NextReadsFinder.DEFAULT_LIMIT, NextReadsFinder.MAX_LIMIT), model);
+    }
+
+    @Override
+    public DiscoveryRun alternatives(String topic, ModelSelection model) {
+        return approaches.find(text(topic, "topic", MAX_SUBJECT_CHARS), ApproachesFinder.ALTERNATIVE, model);
+    }
+
+    @Override
+    public DiscoveryRun conflicts(String topic, ModelSelection model) {
+        return approaches.find(text(topic, "topic", MAX_SUBJECT_CHARS), ApproachesFinder.CONFLICTING, model);
+    }
+
+    @Override
+    public DiscoveryRun.BookPairOverlap overlap(UUID bookA, UUID bookB) {
+        return overlapViewer.view(bookA, bookB);
+    }
+
+    @Override
+    public DiscoveryRun.RelatedBooks relatedBooks(UUID bookId, Integer limit) {
+        return related.find(bookId, limit);
     }
 
     @Override

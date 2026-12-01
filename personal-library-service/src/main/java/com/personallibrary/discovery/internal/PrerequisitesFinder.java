@@ -293,7 +293,7 @@ class PrerequisitesFinder {
             PrerequisitesResult result, List<GroundedEvidence.Cited> cited, List<GroundedEvidence.Passage> passages,
             Map<String, Integer> versions, CallContext context) {
         return runs.create(id, DiscoveryRun.PREREQUISITES, input.topic(), input, new DiscoveryRuns.Stored(snapshot.coverage(),
-                notes, null, result, null, versions), context.traceId(), () -> cited, passages);
+                notes, null, result, null, null, versions), context.traceId(), () -> cited, passages);
     }
 
     private static PrerequisitesResult empty(String topic, List<MatchedConcept> targets, String synthesis, String problem) {

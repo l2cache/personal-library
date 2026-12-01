@@ -114,6 +114,50 @@ class DiscoveryStubs {
         };
     }
 
+    @Bean
+    StubResponder approachesStubResponder() {
+        return new StubResponder() {
+            @Override
+            public String promptId() {
+                return ApproachesFinder.PROMPT;
+            }
+
+            @Override
+            public String respond(Request request) {
+                String topic = text(request.variables().get("topic"));
+                guard(topic);
+                if (topic.contains("BADJSON")) {
+                    return "This is not the JSON the schema asks for.";
+                }
+                List<Map<String, Object>> items = new ArrayList<>();
+                boolean first = true;
+                for (Object pair : list(request.variables().get("pairs"))) {
+                    Map<?, ?> p = (Map<?, ?>) pair;
+                    List<Object> sides = list(p.get("sides"));
+                    List<Map<String, Object>> out = new ArrayList<>();
+                    for (int i = 0; i < sides.size(); i++) {
+                        Map<?, ?> side = (Map<?, ?>) sides.get(i);
+                        String label = firstLabel(side);
+                        if (first && i == 0 && topic.contains("FOREIGNLABEL") && sides.size() > 1) {
+                            label = firstLabel((Map<?, ?>) sides.get(1));
+                        }
+                        Map<String, Object> o = new LinkedHashMap<>();
+                        o.put("author", text(side.get("key")));
+                        o.put("position", text(side.get("author")) + " holds a position on " + text(p.get("concept"))
+                                + (first && i == 0 && topic.contains("UNSUPPORTED") ? " UNSUPPORTED" : "") + ".");
+                        o.put("assumptions", List.of(text(side.get("author")) + " assumes the setting of "
+                                + text(p.get("concept")) + "."));
+                        o.put("labels", label == null ? List.of() : List.of(label));
+                        out.add(o);
+                    }
+                    items.add(Map.of("pair", text(p.get("id")), "title", "Views on " + text(p.get("concept")), "sides", out));
+                    first = false;
+                }
+                return JSON.writeValueAsString(Map.of("items", items));
+            }
+        };
+    }
+
     private static void guard(String text) {
         if (text.contains("GENFAIL")) {
             throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_REJECTED", "The stub refuses this synthesis");

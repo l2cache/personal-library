@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pair", "title", "sides"],
+        "properties": {
+          "pair": { "type": "string" },
+          "title": { "type": "string" },
+          "sides": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["author", "position", "assumptions", "labels"],
+              "properties": {
+                "author": { "type": "string" },
+                "position": { "type": "string" },
+                "assumptions": { "type": "array", "items": { "type": "string" } },
+                "labels": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

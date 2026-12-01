@@ -11,7 +11,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * A discovery query with its result, as it was stored. Exactly one of {@code subjectBooks}, {@code prerequisites} and
- * {@code nextReads} is set, the one of {@code kind} ({@code SUBJECT_BOOKS}, {@code PREREQUISITES}, {@code NEXT_READS}); all are
+ * {@code nextReads} and {@code approaches} is set, the one of {@code kind} ({@code SUBJECT_BOOKS}, {@code PREREQUISITES},
+ * {@code NEXT_READS}, {@code ALTERNATIVES}, {@code CONFLICTS}; the last two share {@code approaches}); all are
  * null when the stored result could not be read ({@code notes} then holds {@code RESULT_UNREADABLE}). Every statement of
  * the result that rests on a passage names it by the ordinal of an entry of {@code citations}.
  *
@@ -23,11 +24,13 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record DiscoveryRun(UUID id, String kind, String question, Instant createdAt, DiscoveryCoverage coverage,
         List<DiscoveryNote> notes, @Schema(nullable = true) SubjectBooksResult subjectBooks,
         @Schema(nullable = true) PrerequisitesResult prerequisites, @Schema(nullable = true) NextReadsResult nextReads,
-        List<Citation> citations, Map<String, Integer> promptVersions, @Schema(nullable = true) UUID traceId) {
+        @Schema(nullable = true) ApproachesResult approaches, List<Citation> citations, Map<String, Integer> promptVersions, @Schema(nullable = true) UUID traceId) {
 
     public static final String SUBJECT_BOOKS = "SUBJECT_BOOKS";
     public static final String PREREQUISITES = "PREREQUISITES";
     public static final String NEXT_READS = "NEXT_READS";
+    public static final String ALTERNATIVES = "ALTERNATIVES";
+    public static final String CONFLICTS = "CONFLICTS";
 
     public DiscoveryRun {
         notes = List.copyOf(notes);
@@ -260,6 +263,168 @@ public record DiscoveryRun(UUID id, String kind, String question, Instant create
             int mentions, List<String> kinds, String statement, @Schema(nullable = true) String readerPath) {
         public ChapterMention {
             kinds = List.copyOf(kinds);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------- alternatives and conflicts
+
+    /** A voice of the comparison: the books of one author unit (one author or the same set of co-authors). */
+    public record Voice(String name, List<DiscoveryBook> books) {
+        public Voice {
+            books = List.copyOf(books);
+        }
+    }
+
+    /**
+     * What one voice holds in a pair.
+     *
+     * @param statement   what the author says about the concept at that place, as the knowledge graph has it (the extractor's
+     *                    words, not checked again)
+     * @param position    the position in the words of the synthesis, written from the passage and checked against it; null
+     *                    when none the passage supports was written (the statement above is then all there is)
+     * @param assumptions what the author takes for granted or conditions the position on, checked like the position
+     * @param citations   ordinals of the citations of the position
+     * @param support     claim check of the position as {@link PrerequisiteStep#support}
+     * @param readerPath  opens the reader at the place of the statement
+     */
+    public record ApproachSide(Voice voice, DiscoveryBook book, String kind, String statement,
+            @Schema(nullable = true) String position, List<Assumption> assumptions, List<Integer> citations, String support,
+            @Schema(nullable = true) String readerPath) {
+        public ApproachSide {
+            assumptions = List.copyOf(assumptions);
+            citations = List.copyOf(citations);
+        }
+    }
+
+    public record Assumption(String text, List<Integer> citations, String support) {
+        public Assumption {
+            citations = List.copyOf(citations);
+        }
+    }
+
+    /**
+     * Two voices on one concept that the stance decision confirmed as the relation asked for.
+     *
+     * @param concept    the concept both speak of
+     * @param title      what the pair is about, from the synthesis; null without one
+     * @param confidence of the stance decision
+     * @param sides      one per voice
+     */
+    public record ApproachItem(UUID conceptId, String concept, @Schema(nullable = true) String title, double confidence,
+            List<ApproachSide> sides) {
+        public ApproachItem {
+            sides = List.copyOf(sides);
+        }
+    }
+
+    /**
+     * A pair that was considered and is not in the result.
+     *
+     * @param stance   what the decision chose; null when it gave no answer
+     * @param reason   {@code OTHER_STANCE} (judged something else with confidence), {@code NOT_SURE} (below the threshold) or
+     *                 {@code NOT_VERIFIED} (the decision could not be made: never counted as an answer)
+     */
+    public record RejectedPair(String concept, String leftVoice, String leftStatement, String rightVoice,
+            String rightStatement, @Schema(nullable = true) String stance, @Schema(nullable = true) Double confidence,
+            String reason) {
+    }
+
+    /**
+     * @param relation      {@code CONFLICTING} (the conflicts of a topic) or {@code ALTERNATIVE} (alternative solutions)
+     * @param voices        the voices of the ready books (at most 20 named)
+     * @param pairsFound    candidate pairs of statements of two voices on the same concept
+     * @param pairsJudged   pairs the stance decision was asked about
+     * @param items         the pairs the decision confirmed with enough confidence as {@code relation}
+     * @param rejected      the other judged pairs, at most 20
+     * @param synthesis     {@code DONE}, {@code NONE} (no pair was confirmed: nothing to write) or {@code UNAVAILABLE} (the
+     *                      model could not be asked; the items then carry the graph's statements only)
+     */
+    public record ApproachesResult(String topic, String relation, List<MatchedConcept> concepts, List<Voice> voices,
+            int pairsFound, int pairsJudged, List<ApproachItem> items, List<RejectedPair> rejected, String synthesis,
+            @Schema(nullable = true) String synthesisProblem) {
+        public ApproachesResult {
+            concepts = List.copyOf(concepts);
+            voices = List.copyOf(voices);
+            items = List.copyOf(items);
+            rejected = List.copyOf(rejected);
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------------------- overlap
+
+    public record OverlapBook(UUID id, String title, List<String> authors, boolean ready) {
+        public OverlapBook {
+            authors = List.copyOf(authors);
+        }
+    }
+
+    /**
+     * A passage of one side of a section pair.
+     *
+     * @param text a text within the book's excerpt policy; null when the policy permits none
+     */
+    public record OverlapPassage(@Schema(nullable = true) String text, String headingPath, int pdfPage,
+            @Schema(nullable = true) String printedPage, String readerPath) {
+    }
+
+    public record OverlapSample(OverlapPassage a, OverlapPassage b, double similarity) {
+    }
+
+    public record OverlapSection(com.personallibrary.knowledge.BookOverlaps.OverlapSide a,
+            com.personallibrary.knowledge.BookOverlaps.OverlapSide b, String level, double score, double similarity,
+            String topic, @Schema(nullable = true) UUID topicConceptId, List<OverlapSample> samples) {
+        public OverlapSection {
+            samples = List.copyOf(samples);
+        }
+    }
+
+    /** A topic two books share: the sections under one label. */
+    public record OverlapTopic(String topic, @Schema(nullable = true) UUID conceptId, int sectionPairs, String level) {
+    }
+
+    /**
+     * What two books share. {@code compared} is false when a book is not ready for discovery: the overlap of the pair has not
+     * been worked out and nothing is said about it.
+     *
+     * @param score   the larger of the two shares of text that lies in overlapping sections; null when not compared
+     * @param sharedA the share of book A's text in the overlapping sections; {@code sharedB} the same for B
+     */
+    public record BookPairOverlap(OverlapBook a, OverlapBook b, boolean compared, @Schema(nullable = true) Double score,
+            double sharedA, double sharedB, List<OverlapTopic> topics, List<OverlapSection> sections,
+            List<DiscoveryNote> notes) {
+        public BookPairOverlap {
+            topics = List.copyOf(topics);
+            sections = List.copyOf(sections);
+            notes = List.copyOf(notes);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------- related
+
+    /**
+     * Why a book is related. {@code kind}: {@code OVERLAP}, {@code SHARED_CONCEPTS}, {@code REFERS_TO} (this book refers to
+     * it), {@code REFERRED_BY} (it refers to this book), {@code SAME_AUTHOR}, {@code SAME_CATEGORY}; {@code text} says it
+     * in a sentence.
+     */
+    public record RelatedReason(String kind, String text) {
+    }
+
+    /** @param score orders the list only: the sum of the weights of the reasons; it is not a measure */
+    public record RelatedBook(UUID id, String title, List<String> authors, boolean ready, double score,
+            List<RelatedReason> reasons) {
+        public RelatedBook {
+            authors = List.copyOf(authors);
+            reasons = List.copyOf(reasons);
+        }
+    }
+
+    /**
+     * @param discoveryReady whether this book is ready for discovery; when it is not, only authors and categories relate books
+     */
+    public record RelatedBooks(UUID bookId, boolean discoveryReady, List<RelatedBook> related, List<DiscoveryNote> notes) {
+        public RelatedBooks {
+            related = List.copyOf(related);
+            notes = List.copyOf(notes);
         }
     }
 }

@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.personallibrary.conversation.GroundedEvidence;
 import com.personallibrary.discovery.DiscoveryRun;
+import com.personallibrary.discovery.DiscoveryRun.ApproachesResult;
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryCoverage;
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryNote;
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryRunLine;
@@ -36,7 +37,8 @@ class DiscoveryRuns {
     /** The part of a run that is kept as JSON in {@code result}. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Stored(DiscoveryCoverage coverage, List<DiscoveryNote> notes, SubjectBooksResult subjectBooks,
-            PrerequisitesResult prerequisites, NextReadsResult nextReads, Map<String, Integer> promptVersions) {
+            PrerequisitesResult prerequisites, NextReadsResult nextReads, ApproachesResult approaches,
+            Map<String, Integer> promptVersions) {
     }
 
     private final JdbcClient jdbc;
@@ -103,13 +105,13 @@ class DiscoveryRuns {
             Stored stored = json.readValue(result, Stored.class);
             return new DiscoveryRun(id, kind, question, created.toInstant(), stored.coverage(),
                     stored.notes() == null ? List.of() : stored.notes(), stored.subjectBooks(), stored.prerequisites(),
-                    stored.nextReads(), citations, stored.promptVersions() == null ? Map.of() : stored.promptVersions(),
+                    stored.nextReads(), stored.approaches(), citations, stored.promptVersions() == null ? Map.of() : stored.promptVersions(),
                     trace);
         } catch (RuntimeException e) {
             log.warn("The result of discovery run {} cannot be read: {}", id, e.toString());
             return new DiscoveryRun(id, kind, question, created.toInstant(), new DiscoveryCoverage(0, 0, 0, 0, List.of()),
                     List.of(new DiscoveryNote("RESULT_UNREADABLE", "The stored result of this run cannot be read by this"
-                            + " version; ask the question again.")), null, null, null, citations, Map.of(), trace);
+                            + " version; ask the question again.")), null, null, null, null, citations, Map.of(), trace);
         }
     }
 }

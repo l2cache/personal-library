@@ -69,6 +69,24 @@ public class BookOverlaps {
         return result;
     }
 
+    /**
+     * What the two books share, seen from {@code self}; empty when no pair of sections of the two overlaps (or the pair was
+     * never compared).
+     */
+    public java.util.Optional<BookOverlap> pair(BookId selfId, BookId otherId) {
+        UUID self = selfId.value();
+        UUID other = otherId.value();
+        UUID a = self.compareTo(other) < 0 ? self : other;
+        UUID b = a.equals(self) ? other : self;
+        return jdbc.sql("""
+                SELECT score, shared_ratio_a, shared_ratio_b, generation_a, generation_b FROM book_overlap
+                WHERE book_a = :a AND book_b = :b""").param("a", a).param("b", b).query((rs, n) -> {
+                    boolean selfFirst = a.equals(self);
+                    return new BookOverlap(bookRef(other), rs.getDouble(1), rs.getDouble(selfFirst ? 2 : 3),
+                            rs.getDouble(selfFirst ? 3 : 2), sections(self, other, rs.getLong(4), rs.getLong(5)));
+                }).optional();
+    }
+
     /** @param storedA the text generation of book a the overlap was computed on; the same for b */
     private List<SectionOverlapPair> sections(UUID self, UUID other, long storedA, long storedB) {
         boolean selfFirst = self.compareTo(other) < 0;

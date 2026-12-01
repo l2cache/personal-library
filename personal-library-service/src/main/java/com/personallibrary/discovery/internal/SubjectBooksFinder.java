@@ -65,7 +65,7 @@ class SubjectBooksFinder {
         if (snapshot.ready().isEmpty()) {
             return runs.create(id, DiscoveryRun.SUBJECT_BOOKS, subject, new Input(subject, limit),
                     new DiscoveryRuns.Stored(snapshot.coverage(), notes, new SubjectBooksResult(subject, List.of(),
-                            List.of(), List.of()), null, null, Map.of()), context.traceId(), List::of, List.of());
+                            List.of(), List.of()), null, null, null, Map.of()), context.traceId(), List::of, List.of());
         }
         Evidence.Gathered found = evidence.gather(subject, snapshot.readyIds(), context);
         notes.addAll(found.notes());
@@ -131,7 +131,7 @@ class SubjectBooksFinder {
         versions.put("answer/passage-relevance", prompts.get("answer/passage-relevance").version());
         return runs.create(id, DiscoveryRun.SUBJECT_BOOKS, subject, new Input(subject, limit),
                 new DiscoveryRuns.Stored(snapshot.coverage(), notes, new SubjectBooksResult(subject, found.concepts(), books,
-                        without), null, null, versions), context.traceId(), () -> cited, passages);
+                        without), null, null, null, versions), context.traceId(), () -> cited, passages);
     }
 
     static double round(double value) {

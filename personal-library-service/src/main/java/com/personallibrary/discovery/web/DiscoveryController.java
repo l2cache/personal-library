@@ -34,6 +34,9 @@ class DiscoveryController {
     public record NextReadsRequest(String question, Integer limit, ModelSelection model) {
     }
 
+    public record ApproachesRequest(String topic, ModelSelection model) {
+    }
+
     public record RunsResponse(List<DiscoveryRun.DiscoveryRunLine> runs) {
     }
 
@@ -87,6 +90,48 @@ class DiscoveryController {
     @ResponseStatus(HttpStatus.CREATED)
     DiscoveryRun nextReads(@RequestBody NextReadsRequest body) {
         return discovery.nextReads(body.question(), body.limit(), body.model());
+    }
+
+    @Operation(summary = "Compare approaches: alternative solutions to a problem",
+            description = "For the concepts the topic is about, pairs of statements that different authors (the author units of"
+                    + " the catalog) of the ready books are recorded as making are judged by the stance decision; the pairs"
+                    + " confirmed as alternatives are items, each author's side with a position and assumptions written"
+                    + " from that author's passage and checked against it. Pairs of another stance, unsure or undecided are"
+                    + " listed apart. Says why it is empty. The optional model selects the generation model. The run is"
+                    + " stored. 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.")
+    @PostMapping(path = "/api/discovery/alternatives", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    DiscoveryRun alternatives(@RequestBody ApproachesRequest body) {
+        return discovery.alternatives(body.topic(), body.model());
+    }
+
+    @Operation(summary = "Compare approaches: conflicting opinions on a topic",
+            description = "As alternatives, but the items are the pairs the stance decision confirmed as conflicting; pairs"
+                    + " judged agreeing, alternative or unrelated are never presented as conflicts. The run is stored."
+                    + " 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.")
+    @PostMapping(path = "/api/discovery/conflicts", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    DiscoveryRun conflicts(@RequestBody ApproachesRequest body) {
+        return discovery.conflicts(body.topic(), body.model());
+    }
+
+    @Operation(summary = "What two books share",
+            description = "Score and shares of the overlap the indexing worked out, the topics and the pairs of sections with"
+                    + " the passages that brought them together (one from each side, within each book's excerpt policy,"
+                    + " with reader links). A book that is not ready for discovery has no overlap yet and the result says"
+                    + " so. Reads stored data only. 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.")
+    @GetMapping("/api/discovery/overlap")
+    DiscoveryRun.BookPairOverlap overlap(@RequestParam UUID bookA, @RequestParam UUID bookB) {
+        return discovery.overlap(bookA, bookB);
+    }
+
+    @Operation(summary = "Related books",
+            description = "Books that overlap the book, speak of the same concepts, refer to it or are referred to by it (only"
+                    + " when it is ready for discovery), or share an author or category, each with its reasons. 404"
+                    + " BOOK_NOT_FOUND, 400 DISCOVERY_INPUT_INVALID.")
+    @GetMapping("/api/books/{bookId}/related")
+    DiscoveryRun.RelatedBooks related(@PathVariable UUID bookId, @RequestParam(required = false) Integer limit) {
+        return discovery.relatedBooks(bookId, limit);
     }
 
     @Operation(summary = "A stored discovery run with its citations", description = "404 DISCOVERY_RUN_NOT_FOUND.")
