@@ -305,6 +305,11 @@ public class JobEngine {
         }
     }
 
+    /** The owner id {@link #runOne()} claims with. */
+    String defaultOwner() {
+        return defaultOwner;
+    }
+
     /** Claims and runs one job as the default owner. Returns false when no job was due. */
     public boolean runOne() {
         return runOne(defaultOwner);
@@ -773,6 +778,8 @@ public class JobEngine {
                     .param("id", bookId.value()).query(Boolean.class).single();
             progress.setStatus(bookId, aggregate(statuses, noTextLayer));
             batchHint(bookId);
+            jobs.markRunnable(bookId, registry.predecessors(), registry.softPredecessors(),
+                    registry.tolerantOfOwnerDecision());
         });
     }
 

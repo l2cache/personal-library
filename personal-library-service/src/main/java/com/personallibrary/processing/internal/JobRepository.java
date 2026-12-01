@@ -74,15 +74,17 @@ class JobRepository {
     }
 
     /**
-     * Reserves the oldest job that is due and whose predecessors are finished, a core job before any enrichment job: a PENDING job whose {@code run_after}
-     * passed, or a RUNNING one whose lease expired (its worker is gone; that is a reclaim, not a failure). Concurrent
-     * workers skip locked rows.
+     * Reserves the oldest job that is due and whose predecessors are finished, taking core jobs before enrichment jobs.
+     * Due means a PENDING job whose {@code run_after} passed, or a RUNNING one whose lease expired (its worker is gone:
+     * a reclaim, not a failure). Concurrent workers skip locked rows.
      *
-     * <p>Two passes of the same query. The first takes the oldest runnable job that is not an enrichment job, or an
-     * enrichment job that has waited {@code enrichmentMaxWait} since it became due (so a steady stream of uploads cannot
-     * starve it); the second, reached only when the first finds nothing, takes the oldest runnable job of any kind.
-     * Each pass keeps the order of {@code processing_job_claim_idx} ({@code created_at, id}), so it stops at the first
-     * runnable row instead of sorting; an {@code ORDER BY} on an enrichment flag first would defeat the index.
+     * <p>Two passes of one query, oldest first ({@code created_at, id}) in both. The first considers the jobs of core
+     * stages and the enrichment jobs that have been runnable for {@code enrichmentMaxWait}: both {@code run_after} and
+     * {@code runnable_since} (see {@link #markRunnable}) are that old, so a long core phase does not promote a job
+     * whose predecessors finished recently. The second pass, reached only when the first finds nothing, considers
+     * every job.
+     * The planner reads the active rows of {@code processing_job_claim_idx} (PENDING and RUNNING only) and sorts them,
+     * so a pass costs time proportional to the number of active jobs, as the claim did before the split.
      *
      * @param predecessors every registered stage with its predecessors; jobs of other stages are ignored
      * @param versions     the current code version of every stage; a claimed job records the version it runs with
@@ -93,18 +95,53 @@ class JobRepository {
     Optional<ClaimedJob> claim(String owner, Duration lease, Map<StageKey, Set<StageKey>> predecessors,
             Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant, Set<StageKey> enrichment,
             Duration enrichmentMaxWait, Map<StageKey, Integer> versions, BookId onlyBook) {
-        // Stage keys are validated against [A-Z][A-Z0-9_]* by StageKey, so inlining them is safe.
-        String deps = predecessors.entrySet().stream()
-                .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
-                        + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ", "
-                        + versions.getOrDefault(e.getKey(), 1) + ", " + tolerant.contains(e.getKey()) + ", "
-                        + enrichment.contains(e.getKey()) + ")")
-                .collect(Collectors.joining(", "));
+        String deps = depsValues(predecessors, softPredecessors, tolerant, enrichment, versions);
         if (deps.isEmpty()) {
             return Optional.empty();
         }
         var core = claim(owner, lease, deps, enrichment, enrichmentMaxWait, false, onlyBook);
         return core.isPresent() ? core : claim(owner, lease, deps, enrichment, enrichmentMaxWait, true, onlyBook);
+    }
+
+    /** The stage graph as the rows of the {@code deps} CTE. Stage keys match [A-Z][A-Z0-9_]*, so inlining is safe. */
+    private static String depsValues(Map<StageKey, Set<StageKey>> predecessors,
+            Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant, Set<StageKey> enrichment,
+            Map<StageKey, Integer> versions) {
+        return predecessors.entrySet().stream()
+                .map(e -> "('" + e.getKey().value() + "', " + array(e.getValue()) + ", "
+                        + array(softPredecessors.getOrDefault(e.getKey(), Set.of())) + ", "
+                        + versions.getOrDefault(e.getKey(), 1) + ", " + tolerant.contains(e.getKey()) + ", "
+                        + enrichment.contains(e.getKey()) + ")")
+                .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * Keeps {@code runnable_since} of the book's jobs: the moment a PENDING job's predecessors were all finished (set
+     * once, kept while they stay so), NULL while it waits for one. Called after every state change of the book, so the
+     * claim can tell how long an enrichment job has been runnable without looking at its predecessors.
+     */
+    void markRunnable(BookId bookId, Map<StageKey, Set<StageKey>> predecessors,
+            Map<StageKey, Set<StageKey>> softPredecessors, Set<StageKey> tolerant) {
+        String deps = depsValues(predecessors, softPredecessors, tolerant, Set.of(), Map.of());
+        if (deps.isEmpty()) {
+            return;
+        }
+        jdbc.sql("""
+                WITH deps(stage, after, soft, version, tolerant, enrichment) AS (VALUES %s)
+                UPDATE processing_job j
+                SET runnable_since = CASE WHEN r.runnable THEN coalesce(j.runnable_since, now()) END
+                FROM (SELECT c.id, NOT EXISTS (SELECT 1 FROM processing_job p
+                                               WHERE p.book_id = c.book_id AND p.stage = ANY (d.after)
+                                                 AND p.status NOT IN ('DONE', 'SKIPPED'))
+                          AND NOT EXISTS (SELECT 1 FROM processing_job p
+                                          WHERE p.book_id = c.book_id AND p.stage = ANY (d.soft)
+                                            AND p.status NOT IN ('DONE', 'SKIPPED', 'FAILED', 'BLOCKED')
+                                            AND NOT (d.tolerant AND p.status = 'BATCH_INCOMPLETE')) AS runnable
+                      FROM processing_job c JOIN deps d ON d.stage = c.stage
+                      WHERE c.book_id = :book AND c.status = 'PENDING') r
+                WHERE j.id = r.id
+                  AND j.runnable_since IS DISTINCT FROM CASE WHEN r.runnable THEN coalesce(j.runnable_since, now()) END
+                """.formatted(deps)).param("book", bookId.value()).update();
     }
 
     private Optional<ClaimedJob> claim(String owner, Duration lease, String deps, Set<StageKey> enrichment,
@@ -120,7 +157,8 @@ class JobRepository {
                     SELECT c.id FROM processing_job c JOIN deps d ON d.stage = c.stage
                     WHERE (CAST(:onlyBook AS uuid) IS NULL OR c.book_id = CAST(:onlyBook AS uuid))
                       AND (:anyJob OR NOT d.enrichment
-                           OR (:maxWait > 0 AND c.run_after < now() - make_interval(secs => :maxWait)))
+                           OR (:maxWait > 0 AND c.run_after < now() - make_interval(secs => :maxWait)
+                               AND c.runnable_since < now() - make_interval(secs => :maxWait)))
                       AND ((c.status = 'PENDING' AND c.run_after <= now())
                            OR (c.status = 'RUNNING' AND c.lease_until < now()))
                       AND NOT EXISTS (SELECT 1 FROM processing_job p

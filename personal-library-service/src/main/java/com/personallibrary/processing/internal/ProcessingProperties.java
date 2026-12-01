@@ -41,4 +41,19 @@ public record ProcessingProperties(
         @DefaultValue("15m") Duration waitingMaxDelay,
         @DefaultValue("3") int batchMaxRounds,
         @DefaultValue("2h") Duration enrichmentMaxWait) {
+
+    public ProcessingProperties {
+        if (workers < 1 || maxAttempts < 1 || maxReclaims < 1 || batchMaxRounds < 1) {
+            throw new IllegalArgumentException("workers, max-attempts, max-reclaims and batch-max-rounds must be at least 1");
+        }
+        for (var duration : new Duration[] {pollInterval, lease, retryBackoff, waitingHorizon, waitingMinDelay,
+                waitingMaxDelay, enrichmentMaxWait}) {
+            if (duration.isNegative()) {
+                throw new IllegalArgumentException("processing durations must not be negative: " + duration);
+            }
+        }
+        if (lease.isZero() || pollInterval.isZero()) {
+            throw new IllegalArgumentException("lease and poll-interval must be positive");
+        }
+    }
 }

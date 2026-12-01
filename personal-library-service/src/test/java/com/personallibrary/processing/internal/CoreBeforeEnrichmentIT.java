@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * The claim takes a runnable core job of any book before an enrichment job of any book, unless the enrichment job has
@@ -63,28 +64,81 @@ class CoreBeforeEnrichmentIT extends AbstractSectionIT {
         }
     }
 
-    @Test
-    void anEnrichmentJobThatWaitedTooLongIsTakenBeforeCoreJobs() throws Exception {
-        String marker = "starve-" + System.nanoTime();
+    @Autowired
+    JobRepository jobs;
+
+    /** Runs the first book up to its core-ready state; returns it with a later book queued behind it. */
+    private UUID[] coreReadyThenLaterBook(String marker) throws Exception {
         UUID first = book(marker + "a");
         while (!"DONE".equals(stageStatus(first, "EMBED"))) {
-            assertThat(engine.runOne(engineOwner(), bookId(first))).isTrue();
+            assertThat(engine.runOne(engine.defaultOwner(), bookId(first))).isTrue();
         }
         assertThat(enrichmentStarted(first)).isZero();
-        UUID second = book(marker + "b");
+        return new UUID[] {first, book(marker + "b")};
+    }
+
+    private void backdate(UUID book, String column) {
+        jdbc.update("UPDATE processing_job SET " + column + " = now() - interval '3 hours' WHERE book_id = ?", book);
+    }
+
+    @Test
+    void anEnrichmentJobThatWaitedTooLongIsTakenBeforeCoreJobs() throws Exception {
+        UUID[] books = coreReadyThenLaterBook("starve-" + System.nanoTime());
+        UUID first = books[0];
+        UUID second = books[1];
 
         // fresh enrichment job: the later book's core job goes first
         assertThat(engine.runOne()).isTrue();
         assertThat(enrichmentStarted(first)).isZero();
         assertThat(jobStatuses(second).values()).contains("DONE");
 
-        // after the maximum wait it counts as a core job and, being older, goes first
-        jdbc.update("UPDATE processing_job SET run_after = now() - interval '3 hours' WHERE book_id = ?", first);
+        // the job was created long ago, but its predecessors finished just now (a long core phase): still core first
+        backdate(first, "run_after");
+        assertThat(engine.runOne()).isTrue();
+        assertThat(enrichmentStarted(first)).isZero();
+
+        // runnable for longer than the maximum wait: it counts as a core job and, being older, goes first
+        backdate(first, "runnable_since");
         assertThat(engine.runOne()).isTrue();
         assertThat(enrichmentStarted(first)).isEqualTo(1);
     }
 
-    private String engineOwner() {
-        return "test-owner";
+    @Test
+    void aZeroMaximumWaitNeverPromotesEnrichment() throws Exception {
+        UUID[] books = coreReadyThenLaterBook("nopromote-" + System.nanoTime());
+        backdate(books[0], "run_after");
+        backdate(books[0], "runnable_since");
+
+        var claimed = jobs.claim(engine.defaultOwner(), java.time.Duration.ofSeconds(60), registry.predecessors(),
+                registry.softPredecessors(), registry.tolerantOfOwnerDecision(), registry.enrichmentStages(),
+                java.time.Duration.ZERO, versions(), null);
+
+        assertThat(claimed).isPresent();
+        assertThat(claimed.get().bookId()).isEqualTo(bookId(books[1]));
+        assertThat(enrichment()).doesNotContain(claimed.get().stage().value());
+    }
+
+    @Test
+    void anEnrichmentJobWhoseLeaseExpiredIsTakenBackWhenNoCoreJobIsRunnable() throws Exception {
+        UUID id = book("lease-" + System.nanoTime());
+        while (!"DONE".equals(stageStatus(id, "EMBED"))) {
+            assertThat(engine.runOne()).isTrue();
+        }
+        jdbc.update("""
+                UPDATE processing_job SET status = 'RUNNING', claims = 1, lease_owner = 'dead-worker',
+                    lease_until = now() - interval '1 minute'
+                WHERE book_id = ? AND stage = 'SUMMARIZE'""", id);
+
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(id, "SUMMARIZE")).isEqualTo("DONE");
+        assertThat(jdbc.queryForObject("SELECT reclaims FROM processing_job WHERE book_id = ? AND stage = 'SUMMARIZE'",
+                Integer.class, id)).isEqualTo(1);
+    }
+
+    private java.util.Map<com.personallibrary.processing.StageKey, Integer> versions() {
+        var result = new java.util.LinkedHashMap<com.personallibrary.processing.StageKey, Integer>();
+        registry.order().forEach(key -> result.put(key, registry.version(key)));
+        return result;
     }
 }

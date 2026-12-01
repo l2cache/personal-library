@@ -17,9 +17,10 @@ local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md]
   `JobWorkers` - the polling threads (one owner id each); `ProcessingStarter` - queues jobs; `ProcessingProperties` -
   settings.
 - `processing/web/ProcessingController` - `GET /api/books/{id}/processing`, `POST /api/books/{id}/processing/retry`.
-- Table `processing_job` (migration `V060_1__processing.sql`).
+- Table `processing_job` (migrations `V060_1__processing.sql`, `V123_1__processing_job_runnable_since.sql`).
 - Tests: `PipelineRunsLocalStagesIT`, `JobRecoveryIT`, `StageFencingIT` (competing workers, lease loss, heartbeat
-  failures, shutdown), `StageGraphTest`, `CoreBeforeEnrichmentIT` (claim order and the wait limit); `AbstractPipelineIT` is the base class.
+  failures, shutdown), `StageGraphTest`, `CoreBeforeEnrichmentIT` (claim order and the wait limit); `AbstractPipelineIT` is
+  the base class.
 
 ## Flow
 
@@ -44,23 +45,31 @@ local stages are in [text-extraction.md](text-extraction.md), [printed-pages.md]
 
 ## Claim order
 
-Core stages of every book run before the enrichment stages (`Stage.enrichment()`) of any book. The claim runs one query
-twice: the first pass takes the oldest runnable job (`created_at, id`) that is not an enrichment job, or that is one
-which has waited `enrichment-max-wait` (default 2 h, counted from `run_after`, the moment it became due; `0` switches the
-exception off); only when it finds nothing, the second pass takes the oldest runnable job of any kind. The stage graph in
-the query carries an `enrichment` flag per stage. Each pass keeps the order of `processing_job_claim_idx`
-(`created_at, id`, only `PENDING` and `RUNNING` rows), so it stops at the first runnable row; ordering by the flag first
-would need a sort of every active row on every poll.
+Core stages of every book run before the enrichment stages (`Stage.enrichment()`) of any book. The claim runs one
+query twice, oldest job first (`created_at, id`) in both passes. The first pass considers the jobs of core stages and the
+enrichment jobs that have been runnable for `enrichment-max-wait` (default 2 h; `0` switches the exception off). Only
+when it finds nothing does the second pass consider every job. The stage graph in the query carries an `enrichment` flag
+per stage.
 
+- An enrichment job counts as waiting since it became runnable: both its `run_after` (its creation, a re-queue or the end
+  of a retry delay) and `runnable_since` must be older than the wait. `runnable_since` is the moment all predecessors of
+  a `PENDING` job finished; `JobRepository.markRunnable` sets it, and clears it while a predecessor is unfinished,
+  in the transaction of `JobEngine.refresh`, which runs after every state change of the book. A long upload therefore
+  does not promote enrichment whose predecessors finished recently.
+- The planner reads the active rows (`PENDING` and `RUNNING`, see `processing_job_claim_idx`) and sorts them, so a pass
+  costs time proportional to the number of active jobs; it does not stop at the first runnable row. Measured with 24,000
+  active rows (3,000 books of 13 stages): about 50-60 ms for a pass without the age condition (the second pass); the
+  first adds two column comparisons. Finished, failed and blocked rows cost nothing.
 - Uploading 100 books at once makes each book ready for questions after its own core stages, not after the summaries and
   knowledge extraction of the books before it; enrichment fills in once no core job is runnable.
 - A running stage is never pre-empted: the next claim prefers core. A core stage that waits for a batch
-  (`AWAITING_BATCH`) frees its worker, which may run enrichment meanwhile.
-- Enrichment jobs queued again (a version bump re-queues `LINK_KNOWLEDGE` of every book at startup) have `run_after` of
-  the re-queue, so they stay behind the core stages of new uploads.
-- Trade-off: with an unbroken stream of uploads enrichment waits, for at most `enrichment-max-wait`; after that an
-  enrichment job competes as a core job by age (so the jobs of a very large upload that outlast the wait are not starved,
-  and may run ahead of the later books' core stages).
+  (`AWAITING_BATCH`) frees its worker, which may run enrichment meanwhile. A `RUNNING` enrichment job with an expired
+  lease is taken over like any other, once no core job is runnable.
+- Enrichment jobs queued again (a version bump re-queues `LINK_KNOWLEDGE` of every book at startup) have the `run_after`
+  of the re-queue, so they stay behind the core stages of new uploads.
+- Trade-off: with an unbroken stream of uploads enrichment waits, for at most `enrichment-max-wait` after it became
+  runnable; then it competes as a core job by age. That bounds starvation at the price of enrichment sometimes running
+  ahead of the core stages of the books uploaded after it.
 
 ## The fence
 
@@ -295,7 +304,8 @@ The processing view gives the sentence as `summary` and the tally as `batch` (`d
 
 `personal-library.processing.*` (`ProcessingProperties`): `workers-enabled` (true), `startup-enqueue` (true; see "Restart and recovery"), `workers` (2),
 `poll-interval` (1 s), `lease` (60 s), `max-attempts` (3, failed executions), `max-reclaims` (5, takeovers of an expired lease), `retry-backoff`
-(5 s), `batch-max-rounds` (3), `enrichment-max-wait` (2 h). Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
+(5 s), `batch-max-rounds` (3), `enrichment-max-wait` (2 h, see "Claim order"). Negative durations and counts below 1 fail the
+startup. Batch polling is `personal-library.models.batch.*` ([../model/batch.md](../model/batch.md)).
 
 ## How to make a stage batch-capable
 
