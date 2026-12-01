@@ -139,6 +139,10 @@ A citation lives as long as its conversation: it belongs to a message and is rem
 the links to its citations** (`GET /api/citations/{id}` answers 404 `CITATION_NOT_FOUND`). The delete confirmation in the UI
 says so. A book that is deleted does not end them (above).
 
+A citation may instead belong to a discovery run (`citation.discovery_run_id`, `messageId` null, exactly one of the two is set): the
+same builder makes it through `GroundedEvidence` and the same endpoint resolves it; it is removed with its run. See
+[../discovery/starting-points.md](../discovery/starting-points.md).
+
 **Rule.** Nothing a citation shows or needs to be followed MUST come from the cache or from a file. Reason: the link is
 opened after the containers were recreated.
 

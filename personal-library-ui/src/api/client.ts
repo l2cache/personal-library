@@ -48,6 +48,14 @@ export type BookReferences = components['schemas']['ReferencesResponse']
 export type WorkReference = components['schemas']['WorkReference']
 export type ReferenceMention = components['schemas']['ReferenceMention']
 export type BookCitedBy = components['schemas']['CitedByResponse']
+/** A discovery query with its result; `kind` says which of `subjectBooks`, `prerequisites` and `nextReads` is set. */
+export type DiscoveryRun = components['schemas']['DiscoveryRun']
+export type DiscoveryOverview = components['schemas']['DiscoveryOverview']
+export type DiscoveryBook = components['schemas']['DiscoveryBook']
+export type DiscoveryNote = components['schemas']['DiscoveryNote']
+export type DiscoveryCoverage = components['schemas']['DiscoveryCoverage']
+export type ConceptChapters = components['schemas']['ConceptChapters']
+export type ConceptLine = components['schemas']['ConceptLine']
 export type SectionItem = components['schemas']['SectionResponse']
 export type ModelsOverview = components['schemas']['ModelsOverview']
 export type ModelTestRequest = components['schemas']['ModelTestRequest']
@@ -338,6 +346,19 @@ export const api = {
   sections: (id: string) => getJson<SectionList>(`/api/books/${id}/sections`),
   references: (id: string) => getJson<BookReferences>(`/api/books/${id}/references`),
   citedBy: (id: string) => getJson<BookCitedBy>(`/api/books/${id}/cited-by`),
+  /** What discovery can use now: the ready books, those that are not, and how many concepts the ready books share. */
+  discoveryOverview: () => getJson<DiscoveryOverview>('/api/discovery/overview'),
+  subjectBooks: (subject: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/subject-books', { subject }),
+  prerequisites: (topic: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/prerequisites', { topic }),
+  nextReads: (question: string) => sendJson<DiscoveryRun>('POST', '/api/discovery/next-reads', { question }),
+  /** The concepts of the library, those spoken of in most books first; `shared` keeps those of at least two books. */
+  concepts: (query = '', shared = false) => {
+    const params = new URLSearchParams({ limit: '50' })
+    if (query) params.set('q', query)
+    if (shared) params.set('shared', 'true')
+    return getJson<{ concepts: ConceptLine[] }>(`/api/concepts?${params.toString()}`)
+  },
+  conceptChapters: (id: string) => getJson<ConceptChapters>(`/api/concepts/${id}/chapters`),
   resolveScope: (scope: ScopeDocument) => postJson<ScopeResolution>('/api/scopes/resolve', scope),
   searchPassages: (request: PassageSearchRequest) =>
     postJson<PassageSearchResult>('/api/search/passages', request),

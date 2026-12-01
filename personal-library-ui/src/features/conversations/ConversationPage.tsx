@@ -121,6 +121,11 @@ export function ConversationPage() {
     () => (detail.data ? pathToLeaf(detail.data.messages, detail.data.conversation.activeLeafId) : []),
     [detail.data],
   )
+  /** The question of the path that is shown (the newest of the owner's), which "What should I read next?" asks again. */
+  const lastQuestion = useMemo(
+    () => [...path].reverse().find((entry) => entry.message.role === 'USER')?.message.content.trim() || null,
+    [path],
+  )
   const busy = live?.answer.state === 'streaming'
   /** The settings the next question is asked with, when the path holds an answer that was made again with its own. */
   const branchBase = useMemo(() => branchSettings(path), [path])
@@ -314,9 +319,22 @@ export function ConversationPage() {
         ) : (
           <TitleBar id={conversationId} title={detail.data?.conversation.title ?? null} />
         )}
-        <Button component={Link} to="/conversations" variant="subtle" size="xs">
-          All conversations
-        </Button>
+        <Group gap="xs" wrap="nowrap">
+          {lastQuestion && (
+            <Button
+              component={Link}
+              to={`/discovery?${new URLSearchParams({ mode: 'next', question: lastQuestion })}`}
+              variant="light"
+              size="xs"
+              data-testid="read-next"
+            >
+              What should I read next?
+            </Button>
+          )}
+          <Button component={Link} to="/conversations" variant="subtle" size="xs">
+            All conversations
+          </Button>
+        </Group>
       </Group>
 
       {isNew && !live && (

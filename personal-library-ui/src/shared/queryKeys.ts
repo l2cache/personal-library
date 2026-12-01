@@ -53,6 +53,10 @@ export const queryKeys = {
   collectionBooks: (id: string) => ['collections', 'books', id] as const,
   /** The manual collections that hold one book. */
   bookCollections: (bookId: string) => ['books', bookId, 'collections'] as const,
+  /** What discovery can use now. */
+  discoveryOverview: ['discovery', 'overview'] as const,
+  concepts: (query: string, shared: boolean) => ['concepts', 'list', query, shared] as const,
+  conceptChapters: (id: string) => ['concepts', 'chapters', id] as const,
   authorList: (text: string) => ['authors', 'list', text] as const,
   authorsByIds: (ids: string[]) => ['authors', 'ids', ids] as const,
   author: (id: string) => ['authors', 'one', id] as const,

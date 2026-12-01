@@ -4,8 +4,6 @@ import { CollectionsSidebar } from '../features/collections/CollectionsSidebar'
 import { SystemFooter } from '../features/system/SystemFooter'
 import { navItems } from './routes'
 
-const PLACEHOLDERS = ['Discovery']
-
 export function Shell() {
   const sidebar = navItems.filter((item) => item.placement === 'sidebar')
   const footer = navItems.filter((item) => item.placement === 'footer')
@@ -18,9 +16,6 @@ export function Shell() {
         <Stack gap={4} component="nav" aria-label="Main">
           {sidebar.map((item) => (
             <NavLink key={item.to} component={RouterNavLink} to={item.to} label={item.label} end={item.end} />
-          ))}
-          {PLACEHOLDERS.map((label) => (
-            <NavLink key={label} label={label} disabled />
           ))}
         </Stack>
         <CollectionsSidebar />

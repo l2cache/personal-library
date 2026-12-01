@@ -62,7 +62,8 @@ class DiscoveryRuns {
     /**
      * Stores the run and its citations together.
      *
-     * @param build makes the citations of the run once its row exists (they refer to it)
+     * @param cited    the citations to make once the run's row exists (they refer to it), numbered in this order
+     * @param passages the passages the labels of {@code cited} name
      */
     DiscoveryRun create(UUID id, String kind, String question, Object input, Stored result, UUID traceId,
             java.util.function.Supplier<List<GroundedEvidence.Cited>> cited,

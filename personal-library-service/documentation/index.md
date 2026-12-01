@@ -27,6 +27,8 @@ repository `CLAUDE.md`.
 | [knowledge/concept-graph.md](knowledge/concept-graph.md) | Changing the EXTRACT_KNOWLEDGE or LINK_KNOWLEDGE stages: parts, caps and gaps, concept canonicalisation, `concept*` tables, `/api/concepts`, `/api/books/{id}/knowledge` |
 | [knowledge/references.md](knowledge/references.md) | Changing how referenced works are stored and resolved to books of the library, `work_reference*`, references and cited-by API |
 | [knowledge/overlap.md](knowledge/overlap.md) | Changing the OVERLAP stage, `section_overlap`/`book_overlap`, or the readiness for discovery (`discoveryReadyAt`) |
+| [discovery/starting-points.md](discovery/starting-points.md) | Changing discovery queries (`subject-books`, `prerequisites`, `next-reads`), `discovery_run`, the evidence score, the notes that explain an empty or partial result, run citations |
+| [discovery/connections.md](discovery/connections.md) | Changing `GET /api/concepts/{id}/chapters` (the sections of ready books that speak of a concept) |
 | [processing/classify-stage.md](processing/classify-stage.md) | Changing the CLASSIFY stage: candidate tag generation, the tag, category and subcategory decisions and thresholds, category suggestions, the enrichment flag, re-classification |
 | [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, the degraded-stage outcome, or reading the sections of a book (`SectionService`); `GET /api/books/{id}/sections` |
 | [processing/chunking.md](processing/chunking.md) | Changing how the text is cut into chunks (sizes, kinds, overlap), the `chunk` tables, or how chunks are replaced when the text or the tree changes |
