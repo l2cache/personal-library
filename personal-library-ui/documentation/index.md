@@ -16,7 +16,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/passage-search.md](features/passage-search.md) | Changing the search page (`/search`), the reusable `ScopePicker`, the scope resolution summary or the passage results |
 | [features/conversations.md](features/conversations.md) | Changing the conversation list or view (`/conversations`), the composer and its settings, the answer stream (SSE), the answer text rendering or the Ask about these books selection |
 | [features/comparison.md](features/comparison.md) | Changing the comparison view of a COMPARE answer: author columns, disagreement table, the per-author evidence panel |
-| [features/discovery.md](features/discovery.md) | Changing the Discovery page (`/discovery`): the readiness line, "Find a starting point", "Trace connections", the result views, the "What should I read next?" button of a conversation |
+| [features/discovery.md](features/discovery.md) | Changing the Discovery page (`/discovery`): the readiness line, "Find a starting point", "Trace connections", "Compare approaches", "Assess overlap", the result views, the "What should I read next?" button of a conversation |
 | [features/citations.md](features/citations.md) | Changing the citation chip and card: pages, excerpt, gaps in words, the reader link |
 | [shared/readiness.md](shared/readiness.md) | Changing `ReadinessBadge`: what the badge says about a book, in which cases "Ready for questions" shows, and the embedding-space line |
 | [features/book-processing.md](features/book-processing.md) | Changing the Processing panel on the book page, its polling, the readiness badge texts or the stage display names |

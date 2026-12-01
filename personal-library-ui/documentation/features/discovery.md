@@ -1,16 +1,21 @@
 # Discovery page
 
-`/discovery`: find books for a subject, see what to understand first, ask what to read next, and trace where the books speak
-of the same concept. Behavior of the service: `personal-library-service/documentation/discovery/starting-points.md` and
-`connections.md`.
+`/discovery`: find books for a subject, see what to understand first, ask what to read next, trace where the books speak
+of the same concept, compare the approaches of different authors and assess the overlap of two books. Behavior of the
+service: `personal-library-service/documentation/discovery/starting-points.md`, `connections.md`, `compare-approaches.md` and
+`overlap-and-related.md`.
 
 ## Code locations
 
-- `src/features/discovery/DiscoveryPage.tsx` (coverage line, the two tabs, the `mode`/`question` link),
+- `src/features/discovery/DiscoveryPage.tsx` (coverage line, the four tabs `?tab=trace|compare|overlap`, the `mode`/`question` link),
   `DiscoveryStartingPoint.tsx` (the three queries), `ConceptChapters.tsx` (`TraceConnections` and the chapters of a concept),
-  `RunView.tsx` (the three result views), `RunNotes.tsx` (notes, `BookLine`), `useDiscovery.ts` (hooks), `routes.tsx`.
-- Tests: `DiscoveryStartingPoint.test.tsx`, `ConceptChapters.test.tsx` (fixtures `discoveryFixtures.ts`); Playwright
-  `e2e/discovery-start.spec.ts`.
+  `RunView.tsx` (the result views; `runParts.tsx` holds the citation chips and the support badge they share),
+  `CompareApproaches.tsx` and `ApproachesView.tsx` (conflicts and alternatives), `AssessOverlap.tsx` and `OverlapView.tsx`,
+  `RunNotes.tsx` (notes, `BookLine`), `useDiscovery.ts` (hooks), `routes.tsx`. The book page sections `RelatedBooks.tsx` and
+  `BookOverlapSection.tsx` are registered by `bookPageSection.tsx` (see [book-page.md](book-page.md)).
+- Tests: `DiscoveryStartingPoint.test.tsx`, `ConceptChapters.test.tsx`, `ConflictsView.test.tsx`, `OverlapView.test.tsx`,
+  `RelatedBooks.test.tsx` (fixtures `discoveryFixtures.ts`); Playwright `e2e/discovery-start.spec.ts`,
+  `e2e/discovery-compare.spec.ts`.
 
 ## What is shown
 
@@ -37,6 +42,19 @@ of the same concept. Behavior of the service: `personal-library-service/document
   list says that no concept is spoken of by more than one ready book. The chosen concept shows its books, each with the
   sections that speak of it (heading path, page, mentions, kinds, what the author says) as links that open the reader at the
   mention, the notes (one book only, partly read) and the books that are not used.
+- **Compare approaches** (`tab=compare`): a switch "Conflicting opinions" / "Alternative solutions", a topic box and a submit
+  button. The result (`ApproachesView`) starts with a line of what was compared (authors, pairs found and judged, items
+  confirmed); each item (`approach-item`) has one column per author (`approach-side`, `data-voice`): the author, the book, the
+  position with citation chips and the badge "not supported by the passage" or "not checked" when the claim check doubted it
+  or could not run, what the author takes for granted (`approach-assumption`, checked and marked the same way) and the statement
+  recorded from the book with a link that opens the reader at the place (`approach-open`). A side without a position the passage
+  supports says so and keeps the recorded statement. A folded list (`rejected-pairs`) shows the pairs that were judged and are
+  not shown as that relation, with what they were judged to be and why. Notes say why a result is empty.
+- **Assess overlap** (`tab=overlap`): two book selectors; the two books are kept in the address (`a`, `b`), so the book page can
+  link to a pair. `OverlapView` shows the notes (a book that is not ready has not been compared, books that were compared and
+  share nothing say so), the score line with the share of each book, the shared topics, and each pair of sections with its
+  level, links to both sections and a sample passage from each side with a reader link (`overlap-passage`); a book whose excerpt
+  policy permits no excerpt shows that and still links to the passage. The same book twice asks for two different books.
 - A conversation with a question offers "What should I read next?" (`data-testid="read-next"`): it opens
   `/discovery?mode=next&question=<its newest question>`, and the page asks at once.
 

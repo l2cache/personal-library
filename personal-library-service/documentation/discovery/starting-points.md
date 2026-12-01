@@ -2,7 +2,9 @@
 
 Where to start for a subject, what to understand before a hard topic, and what to read next for a question. Module
 `discovery` (`Discovery` is the port, `DefaultDiscovery` the implementation; controller `discovery/web/DiscoveryController`).
-The chapters of one concept are in [connections.md](connections.md); the graph the queries read is in
+The chapters of one concept are in [connections.md](connections.md), alternatives and conflicts in
+[compare-approaches.md](compare-approaches.md), the overlap of two books and related books in
+[overlap-and-related.md](overlap-and-related.md); the graph the queries read is in
 [../knowledge/concept-graph.md](../knowledge/concept-graph.md) and [../knowledge/overlap.md](../knowledge/overlap.md).
 
 ## What every query does
@@ -16,7 +18,7 @@ The chapters of one concept are in [connections.md](connections.md); the graph t
   `BOOKS_NOT_READY`, `BOOKS_PARTLY_READ`, `BOOK_PARTLY_READ`, `NO_CONCEPT_MATCH`, `NOTHING_ON_SUBJECT`,
   `BOOKS_WITHOUT_EVIDENCE`, `MORE_BOOKS_THAN_SHOWN`, `READS_WITHOUT_PASSAGE`, `NO_PREREQUISITE_RELATIONS`, `ALL_FINISHED`, `NOTHING_RELEVANT`,
   `FINISHED_BOOKS_LEFT_OUT`, `RELEVANCE_UNAVAILABLE`, `CONCEPTS_BY_NAME_ONLY`, `SYNTHESIS_UNAVAILABLE`,
-  `STATEMENTS_NOT_SUPPORTED`, `CLAIM_CHECK_UNAVAILABLE`. A result is never an empty list without a note that says why.
+  `STATEMENTS_NOT_SUPPORTED`, `CLAIM_CHECK_UNAVAILABLE`, `NOT_ENOUGH_AUTHORS`, `NO_COMPARABLE_STATEMENTS`, `NO_CONFLICTS`, `NO_ALTERNATIVES`, `PAIRS_OF_OTHER_KIND`, `PAIRS_LIMITED`, `STANCE_UNAVAILABLE`, `PASSAGES_NOT_READABLE`. A result is never an empty list without a note that says why.
 - **A stored run.** Each POST creates a `discovery_run` (kind, question, input, result, trace id) and returns it with `201`;
   `GET /api/discovery/runs/{id}` returns it again, `GET /api/discovery/runs?limit=` lists the newest, `DELETE /api/discovery/runs/{id}` (204, 404
   `DISCOVERY_RUN_NOT_FOUND`) removes a run and, by the foreign key cascade, its citations. A stored result that
@@ -101,8 +103,8 @@ the subject are listed in `withoutEvidence` (up to 50). No generation call.
 ## Code locations
 
 `discovery/Discovery`, `DiscoveryRun` (all result records), `discovery/internal/`: `DiscoveryLibrary` (ready books,
-coverage), `Evidence`, `Places`, `SubjectBooksFinder`, `PrerequisitesFinder`, `NextReadsFinder`, `Synthesis` (generation
+coverage), `Evidence`, `Places`, `SubjectBooksFinder`, `PrerequisitesFinder`, `NextReadsFinder`, `ApproachesFinder`, `OverlapViewer`, `RelatedBooksFinder`, `Synthesis` (generation
 with two tries, claim check), `DiscoveryRuns` (the table), `DiscoveryStubs` (offline answers; test words `UNSUPPORTED`,
 `FOREIGNLABEL`, `BADJSON`, `GENFAIL`). `conversation/GroundedEvidence` (port) and `conversation/internal/DefaultGroundedEvidence`.
-Migration `V120_1__discovery_runs.sql`. Prompts `prompts/discovery/prerequisites.md`, `prompts/discovery/next-reads.md`.
+Migration `V120_1__discovery_runs.sql`. Prompts `prompts/discovery/prerequisites.md`, `prompts/discovery/next-reads.md`, `prompts/discovery/approaches.md`.
 Tests: `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `ConceptChaptersIT`, `EvidenceScoringTest`.

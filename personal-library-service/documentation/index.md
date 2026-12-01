@@ -28,6 +28,8 @@ repository `CLAUDE.md`.
 | [knowledge/references.md](knowledge/references.md) | Changing how referenced works are stored and resolved to books of the library, `work_reference*`, references and cited-by API |
 | [knowledge/overlap.md](knowledge/overlap.md) | Changing the OVERLAP stage, `section_overlap`/`book_overlap`, or the readiness for discovery (`discoveryReadyAt`) |
 | [discovery/starting-points.md](discovery/starting-points.md) | Changing discovery queries (`subject-books`, `prerequisites`, `next-reads`), `discovery_run`, the evidence score, the notes that explain an empty or partial result, run citations |
+| [discovery/compare-approaches.md](discovery/compare-approaches.md) | Changing `conflicts` / `alternatives` (voices, candidate pairs, the stance decision, the approaches synthesis and its checks) |
+| [discovery/overlap-and-related.md](discovery/overlap-and-related.md) | Changing `GET /api/discovery/overlap` or `GET /api/books/{id}/related` (sample passages, excerpt policy, reasons, readiness) |
 | [discovery/connections.md](discovery/connections.md) | Changing `GET /api/concepts/{id}/chapters` (the sections of ready books that speak of a concept) |
 | [processing/classify-stage.md](processing/classify-stage.md) | Changing the CLASSIFY stage: candidate tag generation, the tag, category and subcategory decisions and thresholds, category suggestions, the enrichment flag, re-classification |
 | [processing/toc-and-sections.md](processing/toc-and-sections.md) | Changing how the contents are parsed, how entries are placed on pages, the section tree and its ranges, the two contents/kind decisions, the degraded-stage outcome, or reading the sections of a book (`SectionService`); `GET /api/books/{id}/sections` |

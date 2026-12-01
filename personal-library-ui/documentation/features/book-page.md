@@ -19,10 +19,11 @@
   [book-processing.md](book-processing.md)), `features/collections/bookPageSection.tsx` the collections
   ([collections.md](collections.md)) and `features/contents/bookPageSection.tsx` the Contents list: every section with
   its printed and PDF page, linking to `/books/:id/read?page=N` (`ContentsPanel.tsx`, `data-testid="contents-panel"`;
-  hidden until sections exist) and `features/knowledge/bookPageSection.tsx` the References section
-  (`ReferencesTab.tsx`, `useReferences.ts`).
-- Tests: `BookPage.test.tsx`, `features/knowledge/ReferencesTab.test.tsx`; Playwright `e2e/catalog.spec.ts`,
-  `e2e/references.spec.ts`.
+  hidden until sections exist), `features/knowledge/bookPageSection.tsx` the References section
+  (`ReferencesTab.tsx`, `useReferences.ts`) and `features/discovery/bookPageSection.tsx` the Related books and Overlap sections
+  (`RelatedBooks.tsx`, `BookOverlapSection.tsx`).
+- Tests: `BookPage.test.tsx`, `features/knowledge/ReferencesTab.test.tsx`, `features/discovery/RelatedBooks.test.tsx`;
+  Playwright `e2e/catalog.spec.ts`, `e2e/references.spec.ts`, `e2e/discovery-compare.spec.ts`.
 
 ## Behaviour
 
@@ -56,6 +57,18 @@
   "Cited by" lists the books of the library that name this one, each with its own places. Both tabs say so when empty and
   show an error alert when their request fails. Data: `GET /api/books/{id}/references` and `/cited-by`
   ([../../../personal-library-service/documentation/knowledge/references.md](../../../personal-library-service/documentation/knowledge/references.md)).
+- The Related books section (`related-books-section`) lists the books related to this one (`related-book`: title link,
+  authors, a badge on a book that is not ready for discovery) with a line per reason (`related-reason`, `data-kind`: overlap,
+  shared concepts, a reference either way, the same author, the same category). Before this book is ready for discovery the
+  service says that only author and category relate books (a note), and an empty list carries the note that says why.
+  Data: `GET /api/books/{id}/related`
+  ([../../../personal-library-service/documentation/discovery/overlap-and-related.md](../../../personal-library-service/documentation/discovery/overlap-and-related.md)).
+- The Overlap section (`book-overlap-section`) lists the books that share content with this one (`book-overlap`): the share of
+  each book, the first three pairs of sections with their topic as reader links, and "Compare in detail"
+  (`book-overlap-compare`), which opens `/discovery?tab=overlap&a=<this>&b=<other>`. A book that is not ready for discovery says
+  that the overlap is worked out when it is ready (`overlap-not-ready`) instead of claiming that nothing overlaps; a ready book
+  with none says so (`overlap-none`). Data: `GET /api/books/{id}/overlaps`
+  ([../../../personal-library-service/documentation/knowledge/overlap.md](../../../personal-library-service/documentation/knowledge/overlap.md)).
 
 ## Rules
 
