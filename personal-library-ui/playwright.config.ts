@@ -20,7 +20,7 @@ export default defineConfig({
   timeout: 30_000,
   // The specs share one stack and one library, so they run one after another.
   workers: 1,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [['list'], ['html', { open: 'never', outputFolder: process.env.PL_REPORT_DIR ?? 'playwright-report' }]],
   use: {
     baseURL,
     trace: 'retain-on-failure',
@@ -29,7 +29,12 @@ export default defineConfig({
     // Specs that need the freshly wiped e2e database ("No books yet"). They run first, before any other spec uploads a
     // book, and every other spec depends on this project; see documentation/testing/e2e.md.
     { name: 'fresh-database', testMatch: /fresh-database\/.*\.spec\.ts/ },
-    { name: 'specs', testIgnore: /(fresh-database|recreation)\//, dependencies: ['fresh-database'] },
+    { name: 'specs', testIgnore: /(fresh-database|recreation)\/|requirements-e2e\.spec\.ts/, dependencies: ['fresh-database'] },
+    // The requirements end-to-end check (two phases with a recreation in between, driven by `e2e.ps1 -Scenario
+    // requirements`, which sets PL_E2E_PHASE to 1 and 2 and runs only this project).
+    ...(process.env.PL_E2E_SCENARIO === 'requirements'
+      ? [{ name: 'requirements', testMatch: /requirements-e2e\.spec\.ts/ }]
+      : []),
     // Specs that restart the stack (recreation with an empty cache); they run last, after every other spec.
     ...(underE2eScript
       ? [{ name: 'recreation', testMatch: /recreation\/.*\.spec\.ts/, dependencies: ['specs'] }]

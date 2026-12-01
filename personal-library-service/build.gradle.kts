@@ -107,6 +107,18 @@ val timingTest = tasks.register<Test>("timingTest") {
     outputs.upToDateWhen { false }
 }
 
+// The two synthetic books of the requirements end-to-end check, written to ../../personal-library-data/samples
+// (override with -PsamplesDir=<dir>). On demand only; e2e.ps1 -Scenario requirements runs it first.
+tasks.register<JavaExec>("generateSamplePdfs") {
+    description = "Writes the two sample books of the requirements end-to-end check."
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.personallibrary.SamplePdfs"
+    val target = (findProperty("samplesDir") as String?) ?: layout.projectDirectory.dir("../../personal-library-data/samples").asFile.path
+    args(target)
+    outputs.upToDateWhen { false }
+}
+
 tasks.jar {
     enabled = false // only the executable boot jar is built
 }

@@ -17,6 +17,18 @@
   Overrides the UI port of an instance.
 .PARAMETER PostgresPort
   Overrides the PostgreSQL port of an instance.
+.PARAMETER Scenario
+  "all" (default): every spec except the requirements scenario. "requirements": the requirements end-to-end check
+  (e2e/requirements-e2e.spec.ts): generates the two sample books (gradlew generateSamplePdfs), phase 1 (upload, batch
+  indexing, compare, citations), recreation of the stack with an empty cache (down, remove the project's pl-cache volume,
+  up), phase 2 (the same links again, SHA-256 of the download). The reports are archived under
+  personal-library-ui/playwright-report/requirements-phase1 and requirements-phase2.
+.PARAMETER Live
+  With -Scenario requirements: the real vendors instead of the stub (model profile "default"; keys
+  PL_ANTHROPIC_API_KEY, PL_TYPESAFE_API_KEY and PL_VOYAGE_API_KEY are loaded from the user scope, never printed). Costs
+  money and takes as long as the vendor's batch; for the owner's manual acceptance run, never part of the build.
+.PARAMETER TimeoutMinutes
+  Longest wait for one step of the scenario that depends on a model (indexing, an answer). Default 5 (stub), 180 (-Live).
 .NOTES
   Every run starts from an empty e2e database: the e2e data directory is deleted first. The script refuses to delete
   any directory not named "e2e".
@@ -27,19 +39,23 @@ param(
     [switch]$KeepRunning,
     [string]$Instance,
     [int]$HttpPort,
-    [int]$PostgresPort
+    [int]$PostgresPort,
+    [ValidateSet('all', 'requirements')][string]$Scenario = 'all',
+    [switch]$Live,
+    [int]$TimeoutMinutes = 0
 )
 
 $ErrorActionPreference = 'Stop'
 # The script changes PL_E2E_*, PL_BASE_URL and Path for compose and Playwright; whatever happens (including a failing
 # Node check), they are restored on exit so a second run in the same session starts clean.
 $savedEnv = @{}
-foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE', 'PL_BASE_URL', 'PL_E2E_SCRIPT', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE', 'PL_BASE_URL', 'PL_E2E_SCRIPT', 'PL_E2E_PHASE', 'PL_E2E_TIMEOUT_MINUTES', 'PL_E2E_PROFILE', 'PL_E2E_BATCH_LATENCY', 'PL_E2E_BATCH_POLL', 'PL_E2E_BATCH_MINPOLL', 'PL_E2E_BATCH_MAXPOLL', 'PL_E2E_SCENARIO', 'PL_REPORT_DIR', 'PL_SAMPLES_DIR', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $appDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 $uiDir = Join-Path (Split-Path -Parent $appDir) 'personal-library-ui'
 $exitCode = 1
 $location = $false
+if ($Live -and $Scenario -ne 'requirements') { throw '-Live applies only to -Scenario requirements' }
 
 try {
     $stack = Resolve-E2eStack -AppDir $appDir -Instance $Instance -HttpPort $HttpPort -PostgresPort $PostgresPort
@@ -55,6 +71,34 @@ try {
     if ($nodeVersion -ne 'v26.13.1') { throw "Node v26.13.1 is required but 'node -v' printed $nodeVersion (NodeHome: $NodeHome)" }
 
     $compose = $stack.Compose
+    if ($Scenario -eq 'requirements') {
+        $samplesDir = [IO.Path]::GetFullPath((Join-Path (Get-DataRoot $appDir) 'samples'))
+        if ($Live) {
+            Import-UserScopeVariables
+            foreach ($name in 'PL_ANTHROPIC_API_KEY', 'PL_TYPESAFE_API_KEY', 'PL_VOYAGE_API_KEY') {
+                if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name, 'Process'))) { throw "-Live needs $name (user scope or this shell)" }
+            }
+            # the real vendor's batch is followed at the pace of the real service, not every second
+            $env:PL_E2E_PROFILE = 'default'
+            $env:PL_E2E_BATCH_POLL = '5s'; $env:PL_E2E_BATCH_MINPOLL = '30s'; $env:PL_E2E_BATCH_MAXPOLL = '5m'
+            if (-not $TimeoutMinutes) { $TimeoutMinutes = 180 }
+        }
+        else {
+            $env:PL_E2E_BATCH_LATENCY = '20s'
+            if (-not $TimeoutMinutes) { $TimeoutMinutes = 5 }
+        }
+        $env:PL_E2E_TIMEOUT_MINUTES = "$TimeoutMinutes"
+        $env:PL_E2E_SCENARIO = 'requirements'
+        $env:PL_SAMPLES_DIR = $samplesDir
+        Write-Host "requirements scenario ($(if ($Live) { 'LIVE vendors' } else { 'stub' })), step timeout $TimeoutMinutes min, samples $samplesDir"
+        Push-Location (Join-Path (Split-Path -Parent $appDir) 'personal-library-service')
+        try {
+            if (Test-Path -LiteralPath $samplesDir) { Remove-Item -LiteralPath $samplesDir -Recurse -Force }
+            & .\gradlew.bat generateSamplePdfs "-PsamplesDir=$samplesDir" --console=plain
+            if ($LASTEXITCODE -ne 0) { throw 'generateSamplePdfs failed' }
+        }
+        finally { Pop-Location }
+    }
     Push-Location $appDir
     $location = $true
 
@@ -77,8 +121,35 @@ try {
         $env:PL_BASE_URL = "http://localhost:$httpPortInUse"
         # The marker the Playwright config requires: specs that restart containers run only under this script.
         $env:PL_E2E_SCRIPT = '1'
-        npx playwright test
-        $exitCode = $LASTEXITCODE
+        if ($Scenario -eq 'requirements') {
+            $reports = Join-Path $uiDir 'playwright-report'
+            $env:PL_E2E_PHASE = '1'
+            $env:PL_REPORT_DIR = Join-Path $reports 'requirements-phase1'
+            npx playwright test --project=requirements
+            $exitCode = $LASTEXITCODE
+            if ($exitCode -eq 0) {
+                # Recreation: containers removed, the data directory kept, the disposable cache volume removed.
+                Write-Host "Recreating '$project' with an empty cache"
+                Push-Location $appDir
+                try {
+                    docker @compose down
+                    if ($LASTEXITCODE -ne 0) { throw 'docker compose down failed' }
+                    docker volume rm "${project}_pl-cache"
+                    if ($LASTEXITCODE -ne 0) { throw "removing the cache volume ${project}_pl-cache failed" }
+                    docker @compose up -d --wait
+                    if ($LASTEXITCODE -ne 0) { throw 'docker compose up failed' }
+                }
+                finally { Pop-Location }
+                $env:PL_E2E_PHASE = '2'
+                $env:PL_REPORT_DIR = Join-Path $reports 'requirements-phase2'
+                npx playwright test --project=requirements
+                $exitCode = $LASTEXITCODE
+            }
+        }
+        else {
+            npx playwright test
+            $exitCode = $LASTEXITCODE
+        }
     }
     finally {
         Pop-Location
