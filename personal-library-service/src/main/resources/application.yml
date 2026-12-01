@@ -38,6 +38,10 @@ logging:
     # one book. The extractor reports what matters (pages it could not read) once per book.
     org.apache.pdfbox.pdmodel.font: ERROR
     org.apache.fontbox: ERROR
+    # FontBox logs a malformed table of an embedded TrueType font (for example "GlyphSubstitutionTable: langSysOffsets
+    # ... implausible") at ERROR, then skips the table and goes on. Text, glyph positions and highlights do not depend on
+    # those tables, so the lines are noise; a page that really cannot be read is reported by the extractor.
+    org.apache.fontbox.ttf: OFF
 
 management:
   endpoints:
