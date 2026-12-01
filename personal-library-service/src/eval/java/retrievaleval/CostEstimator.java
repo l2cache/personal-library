@@ -1,36 +1,41 @@
 package retrievaleval;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
+import java.util.Optional;
+
+import com.personallibrary.model.EmbeddingGateway;
+
+import tools.jackson.databind.JsonNode;
 
 /**
  * The dry run: how many calls and tokens each phase needs and what they cost at the prices of the configuration, with no
  * call to any vendor. The corpus is read from the database (the passages decide the size of the index phases); what
  * depends on earlier results (the pool of the judge, the regeneration of paraphrases) uses the assumptions of the
- * configuration. A phase that already has results in the cache is shown with them, and the remainder is what a run would
- * still pay.
+ * configuration. Tokens are estimated by {@link Tokens}, the estimate the spend cap and the report use too.
+ *
+ * <p>A result in the cache counts as already paid only when its key is the one a run would look up now: the index phases
+ * derive their keys from the passages, the prompt files and the models, so a changed prompt, model or passage is not
+ * counted. Phases whose inputs depend on earlier results (questions, validation, judging, rerank, the retriever, the
+ * query embeddings) are shown as still to pay in full: their cached files cannot be matched without running them.
  */
 final class CostEstimator {
 
-    /** One phase: planned calls and tokens, what the cache already holds, the model and the price. */
+    /** One phase: planned calls and tokens, the cached results that match the current inputs, the model and the price. */
     record Row(String phase, String model, long calls, long inputTokens, long outputTokens, long cachedCalls, double usd,
             double usdRemaining) {
     }
 
     private final Corpus corpus;
     private final EvalConfig config;
-    private final Path cacheRoot;
+    private final FileCache cache;
     private final PromptFiles prompts;
 
-    CostEstimator(Corpus corpus, EvalConfig config, Path out) {
+    CostEstimator(Corpus corpus, EvalConfig config, java.nio.file.Path out) {
         this.corpus = corpus;
         this.config = config;
-        this.cacheRoot = out.resolve("cache");
+        this.cache = new FileCache(out.resolve("cache"));
         this.prompts = new PromptFiles(out.resolve("prompts"));
     }
 
@@ -38,8 +43,8 @@ final class CostEstimator {
         prompts.install();
         List<Row> rows = new ArrayList<>();
         long n = corpus.passages.size();
-        double avgPassageTokens = corpus.passages.stream().mapToInt(p -> p.text().length() / 4).average().orElse(200);
-        double avgPrefixTokens = corpus.passages.stream().mapToInt(p -> p.prefix().length() / 4).average().orElse(20);
+        double avgPassageTokens = corpus.passages.stream().mapToLong(p -> Tokens.estimate(p.text())).average().orElse(200);
+        double avgPrefixTokens = corpus.passages.stream().mapToLong(p -> Tokens.estimate(p.prefix())).average().orElse(20);
 
         long generated = 0;
         long regenerated = 0;
@@ -60,80 +65,110 @@ final class CostEstimator {
         }
         long questions = generated;
         double avgSourceTokens = sourceTokens / Math.max(1, generated);
-        long promptQ = tokens(prompts.text("eval/question"));
+        long promptQ = Tokens.estimate(prompts.text("eval/question"));
         rows.add(row("questions", config.questionModel, generated + regenerated, (long) ((promptQ + avgSourceTokens) * (generated + regenerated)),
-                (long) config.questionOutputTokens * (generated + regenerated), config.questionVendor));
-        long promptV = tokens(prompts.text("eval/validate-question"));
+                (long) config.questionOutputTokens * (generated + regenerated), config.questionVendor, 0));
+        long promptV = Tokens.estimate(prompts.text("eval/validate-question"));
         rows.add(row("validate", config.validatorModel, generated, (long) ((promptV + avgSourceTokens + 40) * generated),
-                (long) config.validateOutputTokens * generated, config.validatorVendor));
+                (long) config.validateOutputTokens * generated, config.validatorVendor, 0));
 
-        rows.add(embedRow("v1.embed", n, (long) ((avgPassageTokens + avgPrefixTokens) * n)));
-        long promptC = tokens(prompts.text("eval/context"));
+        List<String> originals = corpus.passages.stream().map(Corpus.Passage::text).toList();
+        rows.add(embedRow("v0.embed", n, (long) (avgPassageTokens * n), matchedEmbeddings("v0.embed", originals)));
+        rows.add(embedRow("v1.embed", n, (long) ((avgPassageTokens + avgPrefixTokens) * n),
+                matchedEmbeddings("v1.embed", corpus.passages.stream().map(IndexBuilder::v1Text).toList())));
+
+        long promptC = Tokens.estimate(prompts.text("eval/context"));
+        List<String> contexts = new ArrayList<>();
+        long contextMatched = 0;
+        for (Corpus.Passage p : corpus.passages) {
+            String key = Llm.key(prompts, "eval/context", IndexBuilder.contextVariables(corpus, config, p), config.indexVendor, config.indexModel);
+            Optional<FileCache.Entry> hit = cache.get("v2.context", key);
+            contextMatched += hit.isPresent() ? 1 : 0;
+            contexts.add(hit.map(e -> Json.tree(e.output()).get("context").asString().strip()).orElse(null));
+        }
         rows.add(row("v2.context", config.indexModel, n, (long) ((promptC + avgPassageTokens + 400) * n),
-                (long) config.contextOutputTokens * n, config.indexVendor));
-        rows.add(embedRow("v2.embed", n, (long) ((avgPassageTokens + avgPrefixTokens + 60) * n)));
-        long promptD = tokens(prompts.text("eval/doc2query"));
-        rows.add(row("v4.questions", config.indexModel, n, (long) ((promptD + avgPassageTokens) * n),
-                (long) config.doc2queryOutputTokens * n, config.indexVendor));
-        long vectors = n * (config.doc2queryMin + config.doc2queryMax) / 2;
-        rows.add(embedRow("v4.embed", vectors, vectors * 25));
-        rows.add(embedRow("query.embed", questions, questions * 20));
+                (long) config.contextOutputTokens * n, config.indexVendor, contextMatched));
+        long v2Matched = 0;
+        for (int i = 0; i < corpus.passages.size(); i++) {
+            // the text a run embeds depends on the context; without a cached context the key cannot be known
+            if (contexts.get(i) != null && !contexts.get(i).isEmpty() && cache.has("v2.embed",
+                    Embedder.key(corpus.vendor, corpus.model, EmbeddingGateway.Purpose.DOCUMENT, IndexBuilder.v2Text(corpus.passages.get(i), contexts.get(i))))) {
+                v2Matched++;
+            }
+        }
+        rows.add(embedRow("v2.embed", n, (long) ((avgPassageTokens + avgPrefixTokens + 60) * n), v2Matched));
 
-        long rerankPairs = questions * config.rerankCandidates * 5;
+        long promptD = Tokens.estimate(prompts.text("eval/doc2query"));
+        long questionMatched = 0;
+        long knownQuestionsEmbedded = 0;
+        for (Corpus.Passage p : corpus.passages) {
+            String key = Llm.key(prompts, "eval/doc2query", IndexBuilder.questionVariables(config, p), config.indexVendor, config.indexModel);
+            Optional<FileCache.Entry> hit = cache.get("v4.questions", key);
+            if (hit.isPresent()) {
+                questionMatched++;
+                java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
+                for (JsonNode q : Json.tree(hit.get().output()).get("questions")) {
+                    String text = q.asString().strip();
+                    if (!text.isEmpty() && unique.size() < config.doc2queryMax) {
+                        unique.add(text);
+                    }
+                }
+                for (String q : unique) {
+                    knownQuestionsEmbedded += cache.has("v4.embed", Embedder.key(corpus.vendor, corpus.model, EmbeddingGateway.Purpose.DOCUMENT, q)) ? 1 : 0;
+                }
+            }
+        }
+        rows.add(row("v4.questions", config.indexModel, n, (long) ((promptD + avgPassageTokens) * n),
+                (long) config.doc2queryOutputTokens * n, config.indexVendor, questionMatched));
+        long vectors = n * (config.doc2queryMin + config.doc2queryMax) / 2;
+        rows.add(embedRow("v4.embed", vectors, vectors * 25, Math.min(vectors, knownQuestionsEmbedded)));
+        rows.add(embedRow("query.embed", questions, questions * 20, 0));
+
+        long rerankPairs = questions * config.rerankCandidates * 6;
         double rerankTokens = rerankPairs * (avgPassageTokens + 20);
-        rows.add(new Row("rerank (worst case: no pair shared between the 5 rerank variants)", config.rerankModel, rerankPairs,
-                (long) rerankTokens, 0, count("rerank"), rerankTokens * config.price(config.rerankModel).input / 1e6,
-                remaining(rerankTokens * config.price(config.rerankModel).input / 1e6, rerankPairs, count("rerank"))));
+        double rerankUsd = rerankTokens * config.price(config.rerankModel).input / 1e6;
+        rows.add(new Row("rerank (worst case: no pair shared between the 6 rerank variants)", config.rerankModel, rerankPairs,
+                (long) rerankTokens, 0, 0, rerankUsd, rerankUsd));
 
         long poolPairs = questions * config.expectedPoolSize;
         long judgeCalls = (long) Math.ceil(poolPairs / (double) config.judgeBatch);
-        long promptJ = tokens(prompts.text("eval/judge"));
+        long promptJ = Tokens.estimate(prompts.text("eval/judge"));
         rows.add(row("judge", config.judgeModel, judgeCalls, (long) (promptJ * judgeCalls + poolPairs * (avgPassageTokens + 30)),
-                poolPairs * config.judgeOutputTokensPerPassage, config.judgeVendor));
+                poolPairs * config.judgeOutputTokensPerPassage, config.judgeVendor, 0));
         long pool2 = Math.round(poolPairs * config.judge2Fraction);
         long calls2 = (long) Math.ceil(pool2 / (double) config.judgeBatch);
         rows.add(row("judge2", config.judge2Model, calls2, (long) (promptJ * calls2 + pool2 * (avgPassageTokens + 30)),
-                pool2 * config.judgeOutputTokensPerPassage, config.judge2Vendor));
+                pool2 * config.judgeOutputTokensPerPassage, config.judge2Vendor, 0));
         long decisions = questions * 3L * config.filterCandidates;
-        double decisionUsd = decisions * config.decisionInputTokens * config.price("gpt-6-luna").input / 1e6;
+        long decisionTokens = Math.round(decisions * Filtering.assumedTokensPerDecision(corpus, config));
+        double decisionUsd = decisionTokens * config.price("gpt-6-luna").input / 1e6;
         rows.add(new Row("filter (relevance decisions: production retriever, B0 port, best-variant port)", "gpt-6-luna", questions * 3,
-                decisions * config.decisionInputTokens, 0, count("filter.production") + count("filter.port"), decisionUsd,
-                remaining(decisionUsd, questions * 3, count("filter.production") + count("filter.port"))));
+                decisionTokens, 0, 0, decisionUsd, decisionUsd));
         return rows;
     }
 
-    private Row embedRow(String phase, long texts, long tokens) {
+    private long matchedEmbeddings(String phase, List<String> texts) {
+        long matched = 0;
+        for (String text : texts) {
+            matched += cache.has(phase, Embedder.key(corpus.vendor, corpus.model, EmbeddingGateway.Purpose.DOCUMENT, text)) ? 1 : 0;
+        }
+        return matched;
+    }
+
+    private Row embedRow(String phase, long texts, long tokens, long matched) {
         String model = corpus.model;
         double usd = tokens * config.price(model).input / 1e6;
-        long cached = count(phase);
-        return new Row(phase, corpus.vendor + "/" + model, texts, tokens, 0, cached, usd, remaining(usd, texts, cached));
+        return new Row(phase, corpus.vendor + "/" + model, texts, tokens, 0, matched, usd, remaining(usd, texts, matched));
     }
 
-    private Row row(String phase, String model, long calls, long in, long out, String vendor) {
+    private Row row(String phase, String model, long calls, long in, long out, String vendor, long matched) {
         EvalConfig.Price price = config.price(model);
         double usd = (in * price.input + out * price.output) / 1e6;
-        long cached = count(phase);
-        return new Row(phase, vendor + "/" + model, calls, in, out, cached, usd, remaining(usd, calls, cached));
+        return new Row(phase, vendor + "/" + model, calls, in, out, matched, usd, remaining(usd, calls, matched));
     }
 
-    private static double remaining(double usd, long calls, long cached) {
-        return calls == 0 ? 0 : usd * Math.max(0, calls - cached) / calls;
-    }
-
-    private static long tokens(String text) {
-        return text.length() / 4;
-    }
-
-    private long count(String phase) {
-        Path dir = cacheRoot.resolve(phase);
-        if (!Files.isDirectory(dir)) {
-            return 0;
-        }
-        try (Stream<Path> walk = Files.walk(dir)) {
-            return walk.filter(p -> p.toString().endsWith(".json")).count();
-        } catch (IOException e) {
-            return 0;
-        }
+    private static double remaining(double usd, long calls, long matched) {
+        return calls == 0 ? 0 : usd * Math.max(0, calls - matched) / calls;
     }
 
     String render(List<Row> rows) {
@@ -149,12 +184,18 @@ final class CostEstimator {
         }
         table.add(new String[] {"TOTAL", "", "", "", "", String.format(Locale.ROOT, "$%.2f", total), String.format(Locale.ROOT, "$%.2f", remaining)});
         StringBuilder md = new StringBuilder();
-        Report.table(md, new String[] {"Phase", "Model", "Calls", "Tokens in / out", "Already cached", "USD (all)", "USD (still to pay)"}, table);
+        Report.table(md, new String[] {"Phase", "Model", "Calls", "Tokens in / out", "Cached and matching", "USD (all)", "USD (still to pay)"}, table);
         text.append(md);
         text.append("\nPrices (USD per million tokens, from the configuration; check them against the vendors' price pages):\n");
         config.prices.forEach((model, p) -> text.append(String.format(Locale.ROOT, "  %-20s in %.3f  out %.3f%n", model, p.input, p.output)));
-        text.append("\nEstimates: tokens are characters / 4; the judge pool is assumed ").append(config.expectedPoolSize)
-                .append(" passages per question, rerank pairs are the worst case; cached = result files already in the output directory.\n");
+        text.append("\nEstimates: tokens are characters / 3 (characters / 2 for text that is mostly not in the Latin script), the estimate the spend cap and the report use too; ")
+                .append("the judge pool is assumed ").append(config.expectedPoolSize).append(" passages per question; rerank pairs are the worst case; ")
+                .append("a relevance decision is assumed ").append(Math.round(Filtering.assumedTokensPerDecision(corpus, config))).append(" input tokens per passage (the run measures it).\n")
+                .append("A cached result counts as paid only when its key matches what a run would look up now (same passage text, prompt file, model); ")
+                .append("questions, validation, judging, rerank, the retriever and the query embeddings depend on earlier results and show 0 until they are run again.\n");
+        if (!corpus.restriction.isEmpty()) {
+            text.append("Restricted: ").append(corpus.restriction).append(" (").append(corpus.passages.size()).append(" passages).\n");
+        }
         for (String model : List.of(config.questionModel, config.indexModel, config.validatorModel, config.judgeModel, config.judge2Model, config.rerankModel, corpus.model)) {
             if (!config.priced(model)) {
                 text.append("WARNING: no price for ").append(model).append(" in the table; the fallback price was used.\n");

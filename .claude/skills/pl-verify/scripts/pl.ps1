@@ -59,10 +59,11 @@ function Invoke-Logged([string]$log, [scriptblock]$body) {
     return $global:LASTEXITCODE
 }
 
-function Write-GradleSummary([string]$log, [datetime]$since, [int]$code) {
+# -Dirs: the result directories of the Gradle task(s) that were run; another task's files, even fresh ones, are not summed
+function Write-GradleSummary([string]$log, [datetime]$since, [int]$code, [string[]]$Dirs = @()) {
     $resultRoot = Join-Path $service 'build\test-results'
     $total = 0; $fail = 0; $err = 0; $skip = 0; $bad = @(); $perTask = @()
-    foreach ($d in Get-ChildItem $resultRoot -Directory -ErrorAction SilentlyContinue) {
+    foreach ($d in Get-ChildItem $resultRoot -Directory -ErrorAction SilentlyContinue | Where-Object { -not $Dirs -or $_.Name -in $Dirs }) {
         $t = 0; $f = 0
         foreach ($x in Get-ChildItem $d.FullName -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since }) {
             $r = ([xml](Get-Content -LiteralPath $x.FullName -Raw)).testsuite
@@ -128,7 +129,7 @@ switch ($Command) {
         Push-Location $service
         try { $code = Invoke-Logged $log { .\gradlew.bat @a } } finally { Pop-Location }
         Write-Result 'check' $code $start
-        Write-GradleSummary $log $start $code
+        Write-GradleSummary $log $start $code @('test', 'largeFileTest')
         exit $code
     }
     'tests' {
@@ -145,7 +146,7 @@ switch ($Command) {
             try { $code = Invoke-Logged $log { .\gradlew.bat @a } } finally { Pop-Location }
             if ($code -ne 0) { $worst = $code }
             "--- run $i of ${Repeat}: exit=$code"
-            Write-GradleSummary $log $runStart $code
+            Write-GradleSummary $log $runStart $code @($Task)
         }
         Write-Result 'tests' $worst $start
         exit $worst
@@ -173,7 +174,7 @@ switch ($Command) {
     'api' {
         $log = Get-Log 'api'; Set-Content -LiteralPath $log -Value "api started $start"
         $code = Invoke-OpenApiExport $log
-        if ($code -ne 0) { Write-Result 'api' $code $start; Write-GradleSummary $log $start $code; exit $code }
+        if ($code -ne 0) { Write-Result 'api' $code $start; Write-GradleSummary $log $start $code @('test'); exit $code }
         Use-Node
         Push-Location $ui
         try { $code = Invoke-Logged $log { npm run api:generate } } finally { Pop-Location }

@@ -63,6 +63,12 @@ final class ResultsJson {
         root.put("judgments", judgments(data.judgments, data.questions, corpus));
         root.put("judgments2", judgments(data.judgments2, data.questions, corpus));
         root.put("fidelity", data.fidelity);
+        root.put("parity", Map.of("vectorLeg", data.parityVector, "textLeg", data.parityText, "control", data.parityControl,
+                "v0MeanCosine", data.v0MeanCosine, "v0MinCosine", data.v0MinCosine));
+        root.put("failures", data.failures);
+        root.put("restriction", data.corpus.restriction);
+        root.put("selectionHalf", data.selectionHalf);
+        root.put("measurementHalf", data.measurementHalf);
         Map<String, Object> summary = new LinkedHashMap<>();
         eval.headline().forEach((variant, row) -> {
             Map<String, Object> metrics = new LinkedHashMap<>();

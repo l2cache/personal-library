@@ -8,7 +8,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.personallibrary.retrieval.Passage;
-import com.personallibrary.retrieval.PassageScope;
 import com.personallibrary.retrieval.PassageSearch;
 import com.personallibrary.retrieval.RetrievalSettings;
 import com.personallibrary.retrieval.SearchOptions;
@@ -27,17 +26,40 @@ final class Variants {
     static final String B0_TEXT = "B0.txt";
     /** The same hybrid built by the harness over the original text and vectors: a self-check of the machinery. */
     static final String CONTROL = "CTRL";
+    /** The original text re-embedded through the gateway path that V1 and V2 use: the baseline of those two. */
+    static final String V0 = "V0";
+    /** The reranker over the harness's own hybrid: the baseline of the rerank combinations. */
+    static final String CONTROL_RERANKED = "CTRL+V3";
     static final String V1 = "V1";
     static final String V2 = "V2";
     static final String V3 = "V3";
     static final String V4 = "V4";
     static final String V4_ONLY = "V4.only";
-    static final List<String> BASIC = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V1, V2, V3, V4, V4_ONLY, "V1+V3", "V2+V3",
-            "V4+V3", "V2+V4", "V2+V4+V3");
-    /** Variants that are diagnostics of the machinery or of one leg, not candidates for production. */
-    static final java.util.Set<String> DIAGNOSTIC = java.util.Set.of(B0_VECTOR, B0_TEXT, CONTROL, V4_ONLY);
+    static final List<String> BASIC = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V0, V1, V2, V3, V4, V4_ONLY, CONTROL_RERANKED,
+            "V1+V3", "V2+V3", "V4+V3", "V2+V4", "V2+V4+V3");
+    /** Variants that are diagnostics of the machinery, of one leg or baselines, not candidates for production. */
+    static final java.util.Set<String> DIAGNOSTIC = java.util.Set.of(B0_VECTOR, B0_TEXT, CONTROL, V0, V4_ONLY, CONTROL_RERANKED);
+
+    /**
+     * A family of paired comparisons: variants against the baseline that differs from them only by the change under test.
+     * The harness's own legs are exact (a sequential scan); production's are approximate above a size (HNSW, halfvec, capped
+     * counts), so a variant built from the harness's legs is compared with the harness's own baseline, never with B0.
+     * Each family is corrected for multiple comparisons on its own.
+     */
+    record Family(String title, String baseline, List<String> variants) {
+    }
+
+    static final List<Family> FAMILIES = List.of(
+            new Family("the reranker over production's candidates, against B0 (both start from production's hybrid)", B0, List.of(V3)),
+            new Family("index-side changes, against CTRL (the harness's own exact hybrid over the original text and stored vectors)", CONTROL,
+                    List.of(V1, V2, V4, "V2+V4")),
+            new Family("index-side changes with the reranker, against CTRL+V3", CONTROL_RERANKED,
+                    List.of("V1+V3", "V2+V3", "V4+V3", "V2+V4+V3")),
+            new Family("prefix and context, against V0 (the original text re-embedded through the same gateway path as V1 and V2)", V0,
+                    List.of(V1, V2)));
 
     static final String ORIGINAL = "orig";
+    static final String REEMBEDDED = "v0";
     static final String PREFIXED = "v1";
     static final String CONTEXTUAL = "v2";
     static final String QUESTIONS = "v4q";
@@ -108,15 +130,18 @@ final class Variants {
         long started = System.nanoTime();
         switch (name) {
             case B0: {
-                List<Fusion.Ranked> list = ranked(search.hybrid(PassageScope.library(), text, vector, options));
+                List<Fusion.Ranked> list = ranked(search.hybrid(corpus.passageScope(), text, vector, options));
                 return new Result(list, millis(started), 0);
             }
             case B0_VECTOR:
-                return new Result(ranked(search.vector(PassageScope.library(), vector, options)), millis(started), 0);
+                return new Result(ranked(search.vector(corpus.passageScope(), vector, options)), millis(started), 0);
             case B0_TEXT:
-                return new Result(ranked(search.fullText(PassageScope.library(), text, options)), millis(started), 0);
+                return new Result(ranked(search.fullText(corpus.passageScope(), text, options)), millis(started), 0);
             case CONTROL:
                 return timed(started, Fusion.rrf(List.of(index.vectorLeg(ORIGINAL, vector, n), index.textLeg(ORIGINAL, text, n)),
+                        RRF_K, n));
+            case V0:
+                return timed(started, Fusion.rrf(List.of(index.vectorLeg(REEMBEDDED, vector, n), index.textLeg(ORIGINAL, text, n)),
                         RRF_K, n));
             case V1:
                 return timed(started, Fusion.rrf(List.of(index.vectorLeg(PREFIXED, vector, n), index.textLeg(ORIGINAL, text, n)),
@@ -134,6 +159,8 @@ final class Variants {
                         questionLeg(vector)), RRF_K, n));
             case V3:
                 return reranked(run(B0, questionId, text, vector, memo), text);
+            case CONTROL_RERANKED:
+                return reranked(run(CONTROL, questionId, text, vector, memo), text);
             case "V1+V3":
                 return reranked(run(V1, questionId, text, vector, memo), text);
             case "V2+V3":

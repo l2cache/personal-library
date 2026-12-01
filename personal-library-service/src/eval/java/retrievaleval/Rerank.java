@@ -179,7 +179,7 @@ final class Rerank {
         }
         if (!missing.isEmpty()) {
             List<String> docs = missing.stream().map(documents::get).toList();
-            long estimated = (query.length() / 3L + 8) * docs.size() + docs.stream().mapToLong(d -> d.length() / 3L + 8).sum();
+            long estimated = (Tokens.estimate(query) + 8) * docs.size() + docs.stream().mapToLong(d -> Tokens.estimate(d) + 8).sum();
             double worst = estimated * config.price(model).input / 1e6;
             budget.reserve(worst);
             Answer answer;

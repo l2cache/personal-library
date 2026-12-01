@@ -43,7 +43,7 @@ final class Embedder {
         List<Integer> missing = new ArrayList<>();
         List<String> keys = new ArrayList<>();
         for (int i = 0; i < texts.size(); i++) {
-            String key = Json.hashOf("embed", vendor, model, purpose, texts.get(i));
+            String key = key(vendor, model, purpose, texts.get(i));
             keys.add(key);
             Optional<FileCache.Entry> hit = cache.get(phase, key);
             if (hit.isPresent()) {
@@ -120,8 +120,13 @@ final class Embedder {
         }
     }
 
+    /** The cache key of one text. */
+    static String key(String vendor, String model, EmbeddingGateway.Purpose purpose, String text) {
+        return Json.hashOf("embed", vendor, model, purpose, text);
+    }
+
     private static long estimate(String text) {
-        return text.length() / 3 + 8;
+        return Tokens.estimate(text) + 8;
     }
 
     static String encode(float[] vector) {

@@ -35,7 +35,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * --config FILE         JSON overrides of EvalConfig                --no-filter skip the end-to-end retriever
  * --rerank-model NAME   Voyage reranker (default rerank-2.5)        --stub      offline stub vendors, no keys
  * --i-know              lift the refusal of the real database (the lead never passes it)
+ * --books ID,ID,...     only these books are indexed and used as sources; B0 searches them through production's book scope
+ * --max-passages N      the same, with whole books chosen by seed until N passages
  * </pre>
+ * {@code --max-spend-usd} is required for a real run (not with {@code --dry-run} or {@code --stub}).
  * The database user and password come from {@code PL_EVAL_DB_USER} and {@code PL_EVAL_DB_PASSWORD}
  * (default {@code personal_library} for both) or {@code --db-user}/{@code --db-password}.
  */
@@ -46,6 +49,7 @@ public final class EvalMain {
     static final int REFUSED = 2;
     static final int SHORTFALL = 3;
     static final int SPEND_CAP = 4;
+    static final int ABORTED = 5;
 
     private EvalMain() {
     }
@@ -67,6 +71,32 @@ public final class EvalMain {
             return ERROR;
         }
         boolean stub = options.containsKey("stub");
+        double cap = 0;
+        if (!stub && !options.containsKey("dry-run")) {
+            if (!options.containsKey("max-spend-usd")) {
+                err.println("--max-spend-usd N is required for a real run (a number of US dollars above 0); nothing was called. "
+                        + "Use --dry-run to see the estimate first.");
+                return ERROR;
+            }
+        }
+        if (options.containsKey("max-spend-usd")) {
+            try {
+                cap = Double.parseDouble(options.get("max-spend-usd"));
+            } catch (NumberFormatException e) {
+                cap = -1;
+            }
+            if (!(cap > 0)) {
+                err.println("--max-spend-usd must be a number of US dollars above 0, not '" + options.get("max-spend-usd") + "'");
+                return ERROR;
+            }
+        }
+        CorpusLoader.Selection selection;
+        try {
+            selection = selection(options);
+        } catch (IllegalArgumentException e) {
+            err.println(e.getMessage());
+            return ERROR;
+        }
         if (!stub) {
             List<String> missing = new ArrayList<>();
             for (String key : List.of("PL_ANTHROPIC_API_KEY", "PL_OPENAI_API_KEY", "PL_VOYAGE_API_KEY")) {
@@ -99,6 +129,12 @@ public final class EvalMain {
         }
         String user = options.getOrDefault("db-user", envOr("PL_EVAL_DB_USER", "personal_library"));
         String password = options.getOrDefault("db-password", envOr("PL_EVAL_DB_PASSWORD", "personal_library"));
+        try {
+            MigrationCheck.verify(options.get("jdbc-url"), user, password, null);
+        } catch (IllegalStateException e) {
+            err.println(e.getMessage());
+            return REFUSED;
+        }
         List<String> arguments = new ArrayList<>(List.of(
                 "--spring.datasource.url=" + options.get("jdbc-url"),
                 "--spring.datasource.username=" + user,
@@ -109,9 +145,13 @@ public final class EvalMain {
                 "--personal-library.processing.workers-enabled=false",
                 "--personal-library.models.batch.poller-enabled=false",
                 "--personal-library.prompts.directory=" + outDir.resolve("prompts"),
+                // the application's own cache of files (PDF copies and the like) goes under the output directory, never to the
+                // directory of the real installation
+                "--personal-library.cache.directory=" + outDir.resolve("appcache"),
                 "--spring.datasource.hikari.maximum-pool-size=" + Math.max(8, config.concurrency * 3)));
         SpringApplicationBuilder builder = new SpringApplicationBuilder(PersonalLibraryApplication.class)
-                .web(WebApplicationType.NONE);
+                .web(WebApplicationType.NONE)
+                .initializers(context -> context.addBeanFactoryPostProcessor(new EvalIsolation()));
         if (stub) {
             builder.sources(EvalStubConfiguration.class).profiles("stub");
         }
@@ -122,18 +162,18 @@ public final class EvalMain {
                     context.getBean(PassageRetriever.class), context.getBean(ScopeResolver.class),
                     context.getBean(PromptRepository.class), stub);
             if (options.containsKey("dry-run")) {
-                Corpus corpus = new CorpusLoader(services.jdbc()).load(services.spaces().active());
+                Corpus corpus = new CorpusLoader(services.jdbc()).load(services.spaces().active(),
+                        new CorpusLoader.Selection(selection.books(), selection.maxPassages(), config.seed));
                 CostEstimator estimator = new CostEstimator(corpus, config, outDir);
                 String text = estimator.render(estimator.estimate());
                 Files.writeString(outDir.resolve("dry-run.txt"), text);
                 out.println(text);
                 return OK;
             }
-            double cap = options.containsKey("max-spend-usd") ? Double.parseDouble(options.get("max-spend-usd")) : 0;
             Rerank.Backend rerank = stub ? new Rerank.Stub()
                     : new Rerank.Voyage(Rerank.Voyage.OFFICIAL, System.getenv("PL_VOYAGE_API_KEY"), config.rerankModel, 2000);
             EvalPipeline pipeline = new EvalPipeline(services, new EvalPipeline.Options(outDir, config, cap, rerank, Map.of(),
-                    !options.containsKey("no-filter")));
+                    !options.containsKey("no-filter"), selection));
             RunData data = pipeline.run();
             out.println("Status: " + data.status + "; report: " + outDir.resolve("report.md"));
             data.warnings.forEach(w -> out.println("WARNING: " + w));
@@ -141,12 +181,39 @@ public final class EvalMain {
             return switch (data.status) {
                 case "COMPLETE", "COMPLETE_BELOW_TARGET" -> OK;
                 case "STOPPED_AT_SPEND_CAP" -> SPEND_CAP;
+                case "ABORTED_TOO_MANY_FAILURES" -> ABORTED;
                 default -> SHORTFALL;
             };
         } catch (IOException e) {
             err.println(e.getMessage());
             return ERROR;
         }
+    }
+
+    /** {@code --books} and {@code --max-passages} as a selection. */
+    static CorpusLoader.Selection selection(Map<String, String> options) {
+        List<java.util.UUID> books = new ArrayList<>();
+        if (options.containsKey("books")) {
+            for (String id : options.get("books").split(",")) {
+                try {
+                    books.add(java.util.UUID.fromString(id.strip()));
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("--books takes book ids (UUIDs) separated by commas, not '" + id + "'");
+                }
+            }
+        }
+        int max = 0;
+        if (options.containsKey("max-passages")) {
+            try {
+                max = Integer.parseInt(options.get("max-passages"));
+            } catch (NumberFormatException e) {
+                max = -1;
+            }
+            if (max <= 0) {
+                throw new IllegalArgumentException("--max-passages must be a whole number above 0, not '" + options.get("max-passages") + "'");
+            }
+        }
+        return new CorpusLoader.Selection(books, max, 0);
     }
 
     private static String envOr(String name, String fallback) {

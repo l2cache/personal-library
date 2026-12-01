@@ -84,6 +84,8 @@ tasks.register<JavaExec>("retrievalEval") {
     group = "verification"
     classpath = eval.runtimeClasspath
     mainClass = "retrievaleval.EvalMain"
+    // the whole corpus, every variant's vectors and the ranked lists are in memory: 4g by default, `-PevalXmx=8g` to change it
+    maxHeapSize = (findProperty("evalXmx") as String?) ?: "4g"
     outputs.upToDateWhen { false }
 }
 

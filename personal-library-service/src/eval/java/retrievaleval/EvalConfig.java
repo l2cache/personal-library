@@ -64,6 +64,11 @@ public class EvalConfig {
     public String judge2Model = "gpt-5.5";
     public String rerankModel = "rerank-2.5";
 
+    /** Share of judgments, contexts or generated questions that may fail before the run is reported as degraded. */
+    public double degradedShare = 0.01;
+    /** Share above which the run stops. */
+    public double abortShare = 0.05;
+
     public int candidates = 60;
     public int rerankCandidates = 60;
     public int poolDepth = 10;
@@ -88,14 +93,14 @@ public class EvalConfig {
     public long extrapolatePassages = 400_000;
 
     // dry-run assumptions for what depends on earlier results
-    public int expectedPoolSize = 30;
+    public int expectedPoolSize = 40;
     public int questionOutputTokens = 80;
     public int validateOutputTokens = 90;
     public int contextOutputTokens = 90;
     public int doc2queryOutputTokens = 160;
     public int judgeOutputTokensPerPassage = 40;
     public double regenerationRate = 0.5;
-    /** Price assumed for one relevance decision question (tokens in, tokens out) of the production filter. */
+    /** Input tokens assumed for one relevance decision of a passage in the dry run and the reservation; the report uses the measured usage. */
     public int decisionInputTokens = 900;
 
     public Map<String, Price> prices = defaultPrices();

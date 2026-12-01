@@ -76,6 +76,8 @@ final class Report {
     private static void header(StringBuilder md, RunData data, EvalConfig config) {
         md.append("# Retrieval evaluation report\n\n");
         md.append("**Status: ").append(data.status).append("**\n\n");
+        failures(md, data, config);
+        parity(md, data);
         for (String w : data.warnings) {
             md.append("- WARNING: ").append(w).append('\n');
         }
@@ -103,6 +105,47 @@ final class Report {
             }
         }
         md.append('\n');
+    }
+
+    /** Failed model outputs, always at the top: a failure is never a silent grade or an empty text. */
+    static void failures(StringBuilder md, RunData data, EvalConfig config) {
+        if (data.failures.isEmpty()) {
+            return;
+        }
+        md.append("**Failed model outputs:** ");
+        List<String> parts = new ArrayList<>();
+        for (Failures.Count c : data.failures) {
+            Failures.Level level = Failures.level(c, config);
+            parts.add(c.what() + " " + c.failed() + " of " + c.total() + " (" + pct(c.share()) + ")"
+                    + (level == Failures.Level.OK ? "" : level == Failures.Level.DEGRADED ? " **DEGRADED**" : " **ABORT**"));
+        }
+        md.append(String.join("; ", parts)).append(".\n\n");
+        md.append("A judgment that could not be graded after three tries is left out of the measures (it is never counted as grade 0); a passage ")
+                .append("without a context is indexed without one and a passage without generated questions has none. Above ")
+                .append((int) (config.degradedShare * 100)).append("% of a kind the run is COMPLETE_DEGRADED, above ")
+                .append((int) (config.abortShare * 100)).append("% it stops.\n\n");
+    }
+
+    /** How far the harness's own legs are from production's, and the effect of re-embedding. */
+    static void parity(StringBuilder md, RunData data) {
+        if (Double.isNaN(data.parityVector)) {
+            return;
+        }
+        md.append("**Parity of the harness's own legs with production's** (share of questions): vector leg ").append(pct(data.parityVector))
+                .append(", text leg ").append(pct(data.parityText)).append(", fused list in the same order (CTRL against B0) ")
+                .append(pct(data.parityControl)).append(".\n\n");
+        if (data.parityVector < 0.98 || data.parityText < 0.98 || data.parityControl < 0.98) {
+            md.append("**WARNING: a parity figure is under 98%.** Production's legs can be approximate (HNSW with relaxed order above 3,000 chunks, ")
+                    .append("halfvec above 2,000 dimensions, capped term counts and a candidate limit above 20,000 chunks) while the harness's are exact, ")
+                    .append("and equal scores may come in another order. Differences between B0 and CTRL are therefore the effect of the retrieval machinery, not ")
+                    .append("of any variant; V1, V2, V4 and V2+V4 are compared with CTRL (the rerank combinations with CTRL+V3) and never with B0.\n\n");
+        }
+        if (!Double.isNaN(data.v0MeanCosine)) {
+            md.append("Re-embedded original text (V0) against the stored vectors: mean cosine ").append(String.format(Locale.ROOT, "%.5f", data.v0MeanCosine))
+                    .append(", minimum ").append(String.format(Locale.ROOT, "%.5f", data.v0MinCosine))
+                    .append(". Below 1 the stored vectors came from another request (batching, truncation) than the gateway path V1 and V2 use; ")
+                    .append("V1 and V2 are therefore also compared with V0.\n\n");
+        }
     }
 
     private static void testSet(StringBuilder md, RunData data, Evaluation eval) {
@@ -186,7 +229,8 @@ final class Report {
                 .append("; Cohen's kappa (3 grades) **").append(f(a.kappa())).append("**; quadratic-weighted kappa ").append(f(a.quadraticKappa()))
                 .append("; kappa of \"answers\" (grade 2 or not) ").append(f(a.kappaAnswers())).append(".\n\n");
         md.append("Pool depth ").append(data.config.poolDepth).append(" per variant. Share of each variant's top 10 and top 20 that carries a judgment ")
-                .append("(an unjudged passage counts as not relevant in the pooled measures, so a variant is penalised where this is low):\n\n");
+                .append("(an unjudged passage counts as not relevant in the pooled measures, so a variant is penalised where this is low). ")
+                .append("A difference between two variants that is smaller than the gap in their judged shares is not a finding:\n\n");
         List<String[]> rows = new ArrayList<>();
         for (String v : data.lists.keySet()) {
             rows.add(new String[] {v, pct(eval.judgedShare(v, 10)), pct(eval.judgedShare(v, 20))});
@@ -197,6 +241,11 @@ final class Report {
 
     private static void results(StringBuilder md, RunData data, Evaluation eval) {
         md.append("## Results on answerable questions\n\n");
+        md.append("**How to read.** *Strict* recall counts only the passage(s) a question was written from: it is exact, but too low whenever another passage ")
+                .append("also answers the question (a variant that finds an equally good passage gets no credit). *Pooled* recall counts every passage the judge graded 2 ")
+                .append("among the pooled passages (the top 10 of every variant plus the sources): it credits such answers, but it only knows passages that some variant ranked ")
+                .append("high, and an unjudged passage counts as not relevant. The judged shares (section on judgments) say how much of each variant's top 10 and top 20 was ")
+                .append("judged: where they differ, pooled measures favour the variant with the higher share. Read both measures; when they disagree, that is the finding.\n\n");
         md.append(eval.answerable.size()).append(" answerable questions. Strict relevance: the source passage(s) of the question. Pooled relevance: every passage the judge graded 2 (")
                 .append(eval.defined(Metric.RECALL10_POOLED)).append(" questions have one). nDCG uses the grades 0, 1, 2 as gains, discount 1/log2(rank+1), ideal ordering from the judged pool. ")
                 .append("Means over questions; intervals are percentile bootstrap over questions.\n\n");
@@ -230,46 +279,38 @@ final class Report {
         }
         table(md, new String[] {"Variant", "Recall@10 strict", "Recall@10 pooled", "nDCG@10", "MRR@10 pooled"}, rows);
 
-        md.append("\n### Paired comparison with B0\n\n");
-        md.append("Same questions, difference variant minus B0. p: two-sided sign-flip randomisation test (").append(data.config.permutations)
+        md.append("\n### Paired comparisons\n\n");
+        md.append("Same questions, difference variant minus baseline. p: two-sided sign-flip randomisation test (").append(data.config.permutations)
                 .append(" permutations, smallest possible p ").append(String.format(Locale.ROOT, "%.5f", 1.0 / (data.config.permutations + 1)))
-                .append("); Holm: corrected over the variants of the family (all variants except the diagnostics and B0); d: Cohen's d of the paired differences.\n\n");
+                .append("); Holm: corrected over the variants of the family and the measure; d: Cohen's d of the paired differences. ")
+                .append("Each family has its own baseline, the one that differs from its variants only by the change under test: the harness's legs are exact and ")
+                .append("production's may be approximate, so a variant built from the harness's legs is never compared with B0.\n\n");
         Metric[] tested = {Metric.NDCG10, Metric.RECALL10_POOLED, Metric.RECALL10_STRICT};
-        List<String> variants = new ArrayList<>();
+        Set<String> inFamily = new HashSet<>();
+        for (Variants.Family family : Variants.FAMILIES) {
+            List<String> members = family.variants().stream().filter(v -> data.lists.containsKey(v)).toList();
+            if (members.isEmpty() || !data.lists.containsKey(family.baseline())) {
+                continue;
+            }
+            inFamily.addAll(members);
+            md.append("**Family: ").append(family.title()).append(".** Baseline `").append(family.baseline()).append("`.\n\n");
+            familyTable(md, eval, members, family.baseline(), tested, true);
+            md.append('\n');
+        }
+        List<String> descriptive = new ArrayList<>();
         for (String v : data.lists.keySet()) {
-            if (!v.equals(Variants.B0)) {
-                variants.add(v);
+            if (!v.equals(Variants.B0) && !v.equals(Variants.V0) && !inFamily.contains(v) && !eval.isSelected(v)) {
+                descriptive.add(v);
             }
         }
-        rows.clear();
-        Map<Metric, Map<String, Stats.Comparison>> comparisons = new LinkedHashMap<>();
-        Map<Metric, Map<String, Double>> holm = new LinkedHashMap<>();
-        for (Metric m : tested) {
-            Map<String, Stats.Comparison> byVariant = new LinkedHashMap<>();
-            for (String v : variants) {
-                byVariant.put(v, eval.compare(m, v, Variants.B0));
-            }
-            comparisons.put(m, byVariant);
-            List<String> family = variants.stream().filter(v -> !Variants.DIAGNOSTIC.contains(v)).toList();
-            double[] adjusted = Stats.holm(family.stream().mapToDouble(v -> byVariant.get(v).pValue()).toArray());
-            Map<String, Double> map = new LinkedHashMap<>();
-            for (int i = 0; i < family.size(); i++) {
-                map.put(family.get(i), adjusted[i]);
-            }
-            holm.put(m, map);
+        md.append("**Not in a family (descriptive, against B0; p values are not corrected).** CTRL against B0 is the effect of exact against production's ")
+                .append("retrieval machinery; V0 against CTRL (below) is the effect of re-embedding; B0+F and its port are the retriever with the relevance filter; V4.only is the question leg alone.\n\n");
+        familyTable(md, eval, descriptive, Variants.B0, tested, false);
+        if (data.lists.containsKey(Variants.V0) && data.lists.containsKey(Variants.CONTROL)) {
+            md.append("\nRe-embedding only (V0 against CTRL):\n\n");
+            familyTable(md, eval, List.of(Variants.V0), Variants.CONTROL, tested, false);
         }
-        for (String v : variants) {
-            List<String> row = new ArrayList<>();
-            row.add(v + (Variants.DIAGNOSTIC.contains(v) ? " (diagnostic)" : ""));
-            for (Metric m : tested) {
-                Stats.Comparison c = comparisons.get(m).get(v);
-                Double h = holm.get(m).get(v);
-                row.add(String.format(Locale.ROOT, "%+.3f [%+.3f, %+.3f]; p %s; Holm %s; d %.2f", c.meanDifference(), c.low(), c.high(),
-                        p(c.pValue()), h == null ? "-" : p(h), c.effectSize()));
-            }
-            rows.add(row.toArray(new String[0]));
-        }
-        table(md, new String[] {"Variant", "nDCG@10", "Recall@10 pooled", "Recall@10 strict"}, rows);
+        heldOut(md, data, eval, tested);
 
         md.append("\n### By question type, book and lexical overlap\n\n");
         md.append("nDCG@10 with 95% interval; pooled Recall@10 in brackets. A group is small: read intervals, not point values.\n\n");
@@ -287,6 +328,88 @@ final class Report {
             table(md, new String[] {"Variant", "nDCG@10", "Recall@10 pooled"}, rows);
             md.append('\n');
         }
+    }
+
+    private static void familyTable(StringBuilder md, Evaluation eval, List<String> members, String baseline, Metric[] tested, boolean holm) {
+        Map<Metric, Map<String, Stats.Comparison>> comparisons = new LinkedHashMap<>();
+        Map<Metric, Map<String, Double>> adjusted = new LinkedHashMap<>();
+        for (Metric m : tested) {
+            Map<String, Stats.Comparison> byVariant = new LinkedHashMap<>();
+            for (String v : members) {
+                byVariant.put(v, eval.compare(m, v, baseline));
+            }
+            comparisons.put(m, byVariant);
+            Map<String, Double> map = new LinkedHashMap<>();
+            if (holm && !members.isEmpty()) {
+                double[] corrected = Stats.holm(members.stream().mapToDouble(v -> byVariant.get(v).pValue()).toArray());
+                for (int i = 0; i < members.size(); i++) {
+                    map.put(members.get(i), corrected[i]);
+                }
+            }
+            adjusted.put(m, map);
+        }
+        List<String[]> rows = new ArrayList<>();
+        for (String v : members) {
+            List<String> row = new ArrayList<>();
+            row.add(v);
+            for (Metric m : tested) {
+                Stats.Comparison c = comparisons.get(m).get(v);
+                Double h = adjusted.get(m).get(v);
+                row.add(String.format(Locale.ROOT, "%+.3f [%+.3f, %+.3f]; p %s; Holm %s; d %.2f", c.meanDifference(), c.low(), c.high(),
+                        p(c.pValue()), h == null ? "-" : p(h), c.effectSize()));
+            }
+            rows.add(row.toArray(new String[0]));
+        }
+        table(md, new String[] {"Variant minus " + baseline, "nDCG@10", "Recall@10 pooled", "Recall@10 strict"}, rows);
+    }
+
+    /** The retriever with the relevance filter: the variant chosen on one half of the questions, measured on the other. */
+    private static void heldOut(StringBuilder md, RunData data, Evaluation eval, Metric[] tested) {
+        String chosen = data.variantOfFilter;
+        if (chosen == null) {
+            return;
+        }
+        md.append("\n### The retriever with the relevance filter, on a held-out half\n\n");
+        md.append("The answerable questions were split by seed into a selection half (").append(data.selectionHalf.size())
+                .append(" questions) and a measurement half (").append(data.measurementHalf.size()).append("). The variant that gets the filter measured next to B0 was chosen on the selection half by the strict ")
+                .append("measures (Recall@10, then MRR@10): `").append(chosen).append("`. Everything below is on the measurement half, which took no part in the choice. ")
+                .append("The production retriever (B0+F) is measured as it is; the port is this harness's copy of its selection and filter, applied to another candidate list.\n\n");
+        List<String> lists = new ArrayList<>();
+        lists.add("B0+F");
+        lists.add("B0+F(port)");
+        String selected = eval.selectedName();
+        if (selected != null && data.lists.containsKey(selected)) {
+            lists.add(selected);
+        } else {
+            md.append("B0 was the best variant on the selection half, so no other variant has the filter measured.\n\n");
+        }
+        List<String[]> rows = new ArrayList<>();
+        Metric[] shown = {Metric.RECALL10_STRICT, Metric.RECALL10_POOLED, Metric.NDCG10, Metric.MRR10_POOLED};
+        for (String v : lists) {
+            if (!data.lists.containsKey(v)) {
+                continue;
+            }
+            List<String> row = new ArrayList<>();
+            row.add(v);
+            for (Metric m : shown) {
+                row.add(ci(eval.intervalHeldOut(m, v)));
+            }
+            rows.add(row.toArray(new String[0]));
+        }
+        table(md, new String[] {"List (measurement half)", "Recall@10 strict", "Recall@10 pooled", "nDCG@10", "MRR@10 pooled"}, rows);
+        if (selected != null && data.lists.containsKey(selected) && data.lists.containsKey("B0+F(port)")) {
+            md.append("\n`").append(selected).append("` minus `B0+F(port)` on the measurement half:\n\n");
+            rows.clear();
+            List<String> row = new ArrayList<>();
+            row.add(selected);
+            for (Metric m : tested) {
+                Stats.Comparison c = eval.compareHeldOut(m, selected, "B0+F(port)");
+                row.add(String.format(Locale.ROOT, "%+.3f [%+.3f, %+.3f]; p %s; d %.2f", c.meanDifference(), c.low(), c.high(), p(c.pValue()), c.effectSize()));
+            }
+            rows.add(row.toArray(new String[0]));
+            table(md, new String[] {"List", "nDCG@10", "Recall@10 pooled", "Recall@10 strict"}, rows);
+        }
+        md.append('\n');
     }
 
     private static void unanswerable(StringBuilder md, RunData data, Evaluation eval) {
@@ -309,9 +432,13 @@ final class Report {
 
     private static void latency(StringBuilder md, RunData data, Evaluation eval) {
         md.append("## Latency per query\n\n");
+        md.append("**The latency of the harness's legs is not comparable with B0's.** B0, B0.vec and B0.txt are production's search (HNSW index, the planner's choice, a ")
+                .append("connection pool); CTRL, V0, V1, V2, V4 and their combinations read the evaluation's own tables with an exact sequential scan. A difference between a ")
+                .append("harness variant and B0 is the difference between the two machineries and says nothing about a variant. Only the rerank call time is meaningful: it is what a reranker adds ")
+                .append("to a query, whatever the legs.\n\n");
         md.append("Measured one query at a time on the first ").append(data.config.latencyQuestions)
-                .append(" questions (query embedding excluded: it is the same for every variant). \"Own\" is the time of the variant's legs; rerank variants add the time of the rerank call, ")
-                .append("taken from the call that produced the scores.\n\n");
+                .append(" questions (query embedding excluded: it is the same for every variant). \"Own\" is the time of the variant's legs; rerank variants show the time of the rerank call ")
+                .append("separately, taken from the call that produced the scores.\n\n");
         List<String[]> rows = new ArrayList<>();
         for (String v : data.millis.keySet()) {
             double[] own = data.millis.get(v).values().stream().mapToDouble(Long::doubleValue).toArray();
@@ -319,10 +446,9 @@ final class Report {
             if (own.length == 0) {
                 continue;
             }
-            rows.add(new String[] {v, f1(Stats.quantile(own, 0.5)), f1(Stats.quantile(own, 0.95)), f1(Stats.quantile(rr, 0.5)),
-                    f1(Stats.quantile(own, 0.5) - Stats.quantile(data.millis.get(Variants.B0).values().stream().mapToDouble(Long::doubleValue).toArray(), 0.5))});
+            rows.add(new String[] {v, f1(Stats.quantile(own, 0.5)), f1(Stats.quantile(own, 0.95)), f1(Stats.quantile(rr, 0.5))});
         }
-        table(md, new String[] {"Variant", "Own median ms", "Own p95 ms", "Rerank call median ms", "Added vs B0 (median ms, own only)"}, rows);
+        table(md, new String[] {"Variant", "Own median ms (not comparable between machineries)", "Own p95 ms", "Rerank call median ms"}, rows);
         md.append('\n');
     }
 
@@ -340,6 +466,7 @@ final class Report {
                 .append(" bytes (").append(data.corpus.dimensions).append(" float32 plus the pgvector header); the HNSW index is not counted.\n\n");
         List<String[]> rows = new ArrayList<>();
         double scale = config.extrapolatePassages / (double) Math.max(1, n);
+        rows.add(costRow("V0 original text re-embedded (baseline of V1 and V2, not a candidate)", phases, List.of("v0.embed"), n, 0, vectorBytes, scale, "-"));
         rows.add(costRow("V1 prefix embedding", phases, List.of("v1.embed"), n, 0, vectorBytes, scale, "-"));
         rows.add(costRow("V2 context + embedding", phases, List.of("v2.context", "v2.embed"), n, 0, vectorBytes, scale,
                 String.format(Locale.ROOT, "%.0f chars/passage", built.contextChars() / (double) Math.max(1, n))));
@@ -355,7 +482,7 @@ final class Report {
     }
 
     private static double avgTokens(RunData data) {
-        return data.corpus.passages.stream().mapToInt(p -> p.text().length() / 4).average().orElse(0);
+        return data.corpus.passages.stream().mapToLong(p -> Tokens.estimate(p.text())).average().orElse(0);
     }
 
     private static String[] costRow(String name, Map<String, Ledger.Phase> phases, List<String> names, long newVectors, long unused,
@@ -392,15 +519,20 @@ final class Report {
         }
         rows.add(new String[] {"**total**", "", "", "", String.format(Locale.ROOT, "$%.4f", total), String.format(Locale.ROOT, "$%.4f", paid)});
         table(md, new String[] {"Phase", "Calls this run", "From cache", "Tokens in / out", "USD all results", "USD paid this run"}, rows);
-        md.append("\nPrices are the table of the configuration (USD per million tokens); the relevance decisions are priced as estimated tokens, not measured.\n\n");
+        md.append("\nPrices are the table of the configuration (USD per million tokens). The tokens of the retriever's own calls (its query embedding and its relevance decisions) ")
+                .append("and of calls that failed or were retried are those of the application's call log for this run, so a phase can include calls that produced no result.\n");
+        if (data.audit != null && !data.audit.unpriced().isEmpty()) {
+            md.append("\nWARNING: no price in the table for the logged model(s) ").append(data.audit.unpriced()).append("; the fallback price was used.\n");
+        }
+        md.append('\n');
     }
 
     private static void checks(StringBuilder md, RunData data, Evaluation eval) {
         md.append("## Checks of the machinery and caveats\n\n");
         data.fidelity.forEach((k, v) -> md.append("- ").append(k).append(": **").append(pct(v)).append("**\n"));
         if (data.variantOfFilter != null) {
-            md.append("- The best variant by the strict measures (Recall@10, then MRR@10) was `").append(data.variantOfFilter)
-                    .append("`; the retriever with the relevance filter is measured for B0 (the real retriever and the port) and for it (the port). ")
+            md.append("- The best variant on the selection half by the strict measures (Recall@10, then MRR@10) was `").append(data.variantOfFilter)
+                    .append("`; the retriever with the relevance filter is measured for B0 (the real retriever and the port) and for it (the port), on the measurement half. ")
                     .append("Results of the +F rows are one chunk per result, neighbour expansion off.\n");
         }
         md.append("- Pooling bias: passages that no variant ranked in its top ").append(data.config.poolDepth)

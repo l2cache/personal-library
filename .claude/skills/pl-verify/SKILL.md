@@ -13,7 +13,7 @@ One script, run in the foreground with the tool timeout set to 600000 ms:
 | Need | Command | Time |
 |---|---|---|
 | Definition-of-done service run: `check --rerun-tasks` (`test` in two forks, then `largeFileTest`) | `pl.ps1 check` (`-Forks 1` for the serial run) | about 3 min |
-| Really re-run test classes (`cleanTest test --tests ... --no-build-cache`), optionally several times | `pl.ps1 tests -Tests "*ScopeResolverIT" -Repeat 3`; `@Tag("large")` classes: add `-Task largeFileTest` | seconds to 1 min per run |
+| Really re-run test classes (`cleanTest test --tests ... --no-build-cache`), optionally several times | `pl.ps1 tests -Tests "*ScopeResolverIT" -Repeat 3`; `@Tag("large")` classes: add `-Task largeFileTest`; the retrieval-evaluation harness tests: `-Task retrievalEvalTest`. The summary counts only the result directory of the task that ran | seconds to 1 min per run |
 | UI with Node 26.13.1: `npm ci`, `npm run check`, `npm test` | `pl.ps1 ui` (`-NoInstall` skips `npm ci` while iterating) | 1-2 min |
 | OpenAPI export, `npm run api:generate`, diff stat of `src/api/schema.ts` | `pl.ps1 api` | about 1 min |
 | Isolated e2e stack, Playwright specs, teardown, then the instance data directory is removed | `pl.ps1 e2e -Instance s16` (`-Keep` keeps the data directory) | 3-5 min with image builds |

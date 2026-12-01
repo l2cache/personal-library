@@ -130,12 +130,21 @@ public class EvalStubConfiguration {
         return Json.write(Map.of("answerable", answerable, "selfContained", true, "leak", false, "reason", "stub"));
     }
 
+    /**
+     * Passages (by their text) whose judgments the stub judge leaves out of its answer, so that they never get a grade: the
+     * tests use it to make a share of the judgments fail. Empty in every other use.
+     */
+    static volatile java.util.function.Predicate<String> omitJudgmentOf = text -> false;
+
     private static String judge(Map<String, Object> vars) {
         String question = String.valueOf(vars.get("question")).toLowerCase(Locale.ROOT);
         List<String> terms = words(question, 8);
         boolean unanswerable = question.contains(UNANSWERABLE_MARK);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> p : passages(vars)) {
+            if (omitJudgmentOf.test(String.valueOf(p.get("text")))) {
+                continue;
+            }
             String text = String.valueOf(p.get("text")).toLowerCase(Locale.ROOT);
             long hit = terms.stream().filter(t -> !t.startsWith("zzqx") && text.contains(t)).count();
             double share = terms.isEmpty() ? 0 : hit / (double) terms.size();

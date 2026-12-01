@@ -1,6 +1,7 @@
 package retrievaleval;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -119,6 +120,7 @@ class EvaluationIT extends AbstractIntegrationTest {
 
     private Services services;
     private int passages;
+    private final List<UUID> books = new ArrayList<>();
 
     @BeforeAll
     void seed() throws Exception {
@@ -128,6 +130,7 @@ class EvaluationIT extends AbstractIntegrationTest {
         String[] titles = {"Domain Models " + suffix, "Bread Science " + suffix, "Night Sky " + suffix};
         for (int b = 0; b < 3; b++) {
             UUID book = lib.upload(titles[b], List.of("Author " + b), List.of());
+            books.add(book);
             List<RetrievalLibrary.Sec> sections = new ArrayList<>();
             sections.add(sec("Contents", Kind.CONTENTS, -1, "contents listing of " + VOCABULARY[b][0] + " " + VOCABULARY[b][1]));
             Random random = new Random(1000 + b);
@@ -212,7 +215,7 @@ class EvaluationIT extends AbstractIntegrationTest {
         for (String file : List.of("report.md", "results.json", "questions.json", "spotcheck.md")) {
             assertThat(OUT.resolve(file)).exists().isNotEmptyFile();
         }
-        for (String phase : List.of("questions", "validate", "v1.embed", "v2.context", "v2.embed", "v4.questions", "v4.embed", "query.embed",
+        for (String phase : List.of("questions", "validate", "v0.embed", "v1.embed", "v2.context", "v2.embed", "v4.questions", "v4.embed", "query.embed",
                 "rerank", "judge", "judge2", "filter.production", "filter.port")) {
             assertThat(data.ledger.snapshot().keySet()).as(phase).contains(phase);
             assertThat(data.ledger.phase(phase).total()).as(phase).isPositive();
@@ -243,7 +246,9 @@ class EvaluationIT extends AbstractIntegrationTest {
                 .isGreaterThanOrEqualTo(0.9);
 
         String report = Files.readString(OUT.resolve("report.md"));
-        assertThat(report).contains("## Test set", "## Relevance judgments", "## Results on answerable questions", "Paired comparison with B0",
+        assertThat(report).contains("## Test set", "## Relevance judgments", "## Results on answerable questions", "### Paired comparisons",
+                "**How to read.**", "Parity of the harness's own legs", "Failed model outputs", "not comparable with B0's",
+                "held-out half",
                 "Unanswerable questions (h)", "## Latency per query", "## Index-time cost", "## Calls and spend by phase", "kappa");
         assertThat(Files.readString(OUT.resolve("spotcheck.md"))).contains("**Your grade:**");
         var results = Json.tree(Files.readString(OUT.resolve("results.json")));
@@ -339,6 +344,295 @@ class EvaluationIT extends AbstractIntegrationTest {
         } finally {
             Files.writeString(rubric, original);
         }
+    }
+
+
+    private static String between(String text, String from, String to) {
+        int a = text.indexOf(from);
+        assertThat(a).as(from).isNotNegative();
+        int b = text.indexOf(to, a + from.length());
+        return text.substring(a, b < 0 ? text.length() : b);
+    }
+
+    /** The first cells of the rows of the first table in the text (a table ends at the first line that is not a row). */
+    private static List<String> firstCells(String block) {
+        List<String> cells = new ArrayList<>();
+        boolean inTable = false;
+        for (String line : block.split("\n")) {
+            if (!line.startsWith("|")) {
+                if (inTable) {
+                    break;
+                }
+                continue;
+            }
+            inTable = true;
+            if (!line.startsWith("| Variant") && !line.startsWith("| List") && !line.startsWith("|---")) {
+                cells.add(line.substring(2, line.indexOf(" |", 2)));
+            }
+        }
+        return cells;
+    }
+
+    @Test
+    void indexSideVariantsAreComparedWithCtrlTheRerankCombinationsWithCtrlPlusV3AndV1V2AlsoWithV0() throws Exception {
+        fresh();
+        RunData data = pipeline(config(), 0, Map.of()).run();
+        String report = Files.readString(OUT.resolve("report.md"));
+        String families = between(report, "### Paired comparisons", "### The retriever with the relevance filter");
+
+        String[] blocks = families.split("\\*\\*Family: ");
+        Map<String, List<String>> byBaseline = new HashMap<>();
+        for (String block : blocks) {
+            int at = block.indexOf("Baseline `");
+            if (at >= 0 && block.contains("Holm")) {
+                String baseline = block.substring(at + "Baseline `".length(), block.indexOf('`', at + "Baseline `".length()));
+                byBaseline.put(baseline, firstCells(block.substring(block.indexOf("| Variant minus"))));
+            }
+        }
+        assertThat(byBaseline.get("B0")).containsExactly("V3");
+        assertThat(byBaseline.get("CTRL")).containsExactly("V1", "V2", "V4", "V2+V4");
+        assertThat(byBaseline.get("CTRL+V3")).containsExactly("V1+V3", "V2+V3", "V4+V3", "V2+V4+V3");
+        assertThat(byBaseline.get("V0")).containsExactly("V1", "V2");
+
+        String descriptive = between(families, "**Not in a family", "Re-embedding only");
+        assertThat(firstCells(descriptive)).as("what is compared with B0 outside a family").doesNotContain("V1", "V2", "V4", "V2+V4", "V1+V3",
+                "V2+V3", "V4+V3", "V2+V4+V3", "V3").contains("CTRL");
+    }
+
+    @Test
+    void ctrlPlusV3IsTheRerankedCtrlListAndV0IsTheOriginalReEmbedded() throws Exception {
+        fresh();
+        RunData data = pipeline(config(), 0, Map.of()).run();
+
+        for (Question q : data.questions) {
+            List<Fusion.Ranked> ctrl = data.lists.get(Variants.CONTROL).get(q.id());
+            List<Fusion.Ranked> reranked = data.lists.get(Variants.CONTROL_RERANKED).get(q.id());
+            assertThat(reranked.stream().map(Fusion.Ranked::chunkId)).as(q.id()).containsExactlyInAnyOrderElementsOf(
+                    ctrl.stream().limit(60).map(Fusion.Ranked::chunkId).toList());
+            for (int i = 1; i < reranked.size(); i++) {
+                assertThat(reranked.get(i).score()).isLessThanOrEqualTo(reranked.get(i - 1).score());
+            }
+            // the stub embeds a text the same way whoever asks, so the re-embedded originals are the stored vectors
+            assertThat(data.lists.get(Variants.V0).get(q.id()).stream().map(Fusion.Ranked::chunkId).toList()).as(q.id())
+                    .isEqualTo(ctrl.stream().map(Fusion.Ranked::chunkId).toList());
+        }
+        assertThat(data.v0MeanCosine).isCloseTo(1.0, org.assertj.core.api.Assertions.within(1e-6));
+        assertThat(data.v0MinCosine).isCloseTo(1.0, org.assertj.core.api.Assertions.within(1e-6));
+        assertThat(Files.readString(OUT.resolve("report.md"))).contains("Re-embedded original text (V0) against the stored vectors");
+    }
+
+    @Test
+    void failedJudgmentsAboveFivePercentAbortTheRunAndTheReportSaysSo() throws Exception {
+        fresh();
+        EvalStubConfiguration.omitJudgmentOf = text -> true;
+        RunData data;
+        try {
+            data = pipeline(config(), 0, Map.of()).run();
+        } finally {
+            EvalStubConfiguration.omitJudgmentOf = text -> false;
+        }
+
+        assertThat(data.status).isEqualTo("ABORTED_TOO_MANY_FAILURES");
+        Failures.Count judgments = data.failures.stream().filter(c -> c.what().equals("judgments")).findFirst().orElseThrow();
+        assertThat(judgments.failed()).isEqualTo(judgments.total()).isPositive();
+        assertThat(data.warnings).anyMatch(w -> w.contains("aborted"));
+        String report = Files.readString(OUT.resolve("report.md"));
+        assertThat(report).contains("ABORTED_TOO_MANY_FAILURES", "Failed model outputs", "**ABORT**");
+        assertThat(OUT.resolve("results.json")).as("no results from a run that failed").doesNotExist();
+    }
+
+    @Test
+    void aSmallShareOfFailedJudgmentsMakesTheRunDegradedNotAbortedAndNothingBecomesGradeZero() throws Exception {
+        fresh();
+        RunData first = pipeline(config(), 0, Map.of()).run();
+        Map<UUID, Long> pairs = new HashMap<>();
+        long total = 0;
+        for (Map<UUID, Judging.Judgment> perQuestion : first.judgments.values()) {
+            for (UUID id : perQuestion.keySet()) {
+                pairs.merge(id, 1L, Long::sum);
+                total++;
+            }
+        }
+        long all = total;
+        UUID chosen = pairs.entrySet().stream().filter(e -> e.getValue() / (double) all >= 0.015 && e.getValue() / (double) all <= 0.04)
+                .map(Map.Entry::getKey).findFirst().orElseThrow(() -> new AssertionError("no passage with 1.5 to 4 percent of the pairs: " + pairs));
+        String silent = first.corpus.byId.get(chosen).text();
+
+        fresh();
+        EvalStubConfiguration.omitJudgmentOf = silent::equals;
+        RunData data;
+        try {
+            data = pipeline(config(), 0, Map.of()).run();
+        } finally {
+            EvalStubConfiguration.omitJudgmentOf = text -> false;
+        }
+
+        Failures.Count judgments = data.failures.stream().filter(c -> c.what().equals("judgments")).findFirst().orElseThrow();
+        assertThat(judgments.share()).isBetween(0.01, 0.05).as(judgments.toString());
+        assertThat(data.status).isEqualTo("COMPLETE_DEGRADED");
+        String report = Files.readString(OUT.resolve("report.md"));
+        assertThat(report).contains("COMPLETE_DEGRADED", "**DEGRADED**");
+        assertThat(OUT.resolve("results.json")).exists();
+        // the failed pairs have grade -1 and are not in any pooled or graded measure
+        Evaluation eval = new Evaluation(data);
+        for (Question q : data.questions) {
+            Judging.Judgment j = data.judgments.get(q.id()).get(chosen);
+            if (j != null) {
+                assertThat(j.grade()).isEqualTo(-1);
+                assertThat(eval.grades(q)).doesNotContainKey(chosen);
+                assertThat(eval.pooledRelevant(q)).doesNotContain(chosen);
+            }
+        }
+    }
+
+    private void insertCall(String purpose, String model, int in, int out, String status) {
+        jdbc.update("""
+                INSERT INTO llm_call (id, trace_id, purpose, role, vendor_requested, model_requested, vendor, model, mode, status,
+                    input_tokens, output_tokens, started_at)
+                VALUES (?, ?, ?, 'test', 'v', ?, 'v', ?, 'ONLINE', ?, ?, ?, ?)""", UUID.randomUUID(), UUID.randomUUID(), purpose,
+                model, model, status, in, out, java.sql.Timestamp.from(java.time.Instant.now()));
+    }
+
+    @Test
+    void theCallLogAddsFailedCallsAndReplacesTheEstimateOfTheRetrieversDecisions() {
+        EvalConfig config = new EvalConfig();
+        Ledger ledger = new Ledger();
+        Budget budget = new Budget(10);
+        UsageAudit audit = new UsageAudit(jdbcClient, config, ledger, budget);
+        audit.begin();
+
+        // what the accounting saw: one good call of a phase, an estimate for the retriever's decisions, a cheap embedding phase
+        ledger.record("v2.context", false, 1000, 100, 0.0015);
+        ledger.record("filter.production", false, 9000, 0, 0.0045);
+        ledger.record("v2.embed", false, 500, 0, 0.5);
+        budget.reserve(0.0060);
+        budget.settle(0.0060, 0.0060);
+        // what the log holds: the good call and a failed one the vendor billed; two relevance decisions and the query embedding
+        insertCall("eval.v2.context", "claude-haiku-5-5", 1000, 100, "SUCCEEDED");
+        insertCall("eval.v2.context", "claude-haiku-5-5", 1000, 100, "FAILED");
+        insertCall("SEARCH_RELEVANCE", "gpt-6-luna", 3000, 0, "SUCCEEDED");
+        insertCall("SEARCH_RELEVANCE", "gpt-6-luna", 3000, 0, "SUCCEEDED");
+        insertCall("SEARCH_QUERY", "voyage-4", 100, 0, "SUCCEEDED");
+        insertCall("eval.v2.embed", "voyage-4", 10, 0, "SUCCEEDED");
+
+        Map<String, UsageAudit.Measured> adjusted = audit.reconcile();
+
+        assertThat(adjusted).containsOnlyKeys("v2.context", "filter.production");
+        assertThat(ledger.phase("v2.context").usdPaidNow()).as("the failed call is paid for").isCloseTo(0.003, org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(ledger.phase("filter.production").usdPaidNow()).as("the measurement replaces the estimate")
+                .isCloseTo(3000 * 2 * 0.5e-6 + 100 * 0.06e-6, org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(ledger.phase("filter.production").paidInputTokens.get()).isEqualTo(6100);
+        assertThat(ledger.phase("v2.embed").usdPaidNow()).as("a phase is never lowered below what the vendor reported").isEqualTo(0.5);
+        assertThat(budget.spent()).isCloseTo(0.0060 + 0.0015 - (0.0045 - (0.003 + 0.000006)), org.assertj.core.api.Assertions.within(1e-9));
+        double spent = budget.spent();
+
+        assertThat(audit.reconcile()).as("nothing new, nothing more to charge").isEmpty();
+        assertThat(budget.spent()).isEqualTo(spent);
+    }
+
+    @Test
+    void unseenCostsThatTakeTheSpendPastTheCapStopTheRun() {
+        UsageAudit audit = new UsageAudit(jdbcClient, new EvalConfig(), new Ledger(), new Budget(0.0001));
+        audit.begin();
+        insertCall("eval.v1.embed", "voyage-4", 50_000, 0, "FAILED");
+        insertCall("eval.judge", "claude-sonnet-5-5", 1000, 100, "FAILED");
+        assertThatThrownBy(audit::reconcile).isInstanceOf(SpendCapReached.class);
+    }
+
+    @Test
+    void aModelWithoutAPriceIsNamedAndPricedAtTheFallback() {
+        EvalConfig config = new EvalConfig();
+        UsageAudit audit = new UsageAudit(jdbcClient, config, new Ledger(), new Budget(0));
+        audit.begin();
+        insertCall("eval.judge", "a-model-nobody-priced", 1_000_000, 0, "SUCCEEDED");
+        Map<String, UsageAudit.Measured> measured = audit.measure();
+        assertThat(audit.unpriced()).contains("a-model-nobody-priced");
+        assertThat(measured.get("judge").usd()).isCloseTo(config.fallbackPrice.input, org.assertj.core.api.Assertions.within(1e-9));
+    }
+
+    @Test
+    void restrictingToBooksScopesTheCorpusTheSourcesAndB0ThroughProductionsBookScope() throws Exception {
+        fresh();
+        UUID only = books.get(1);
+        EvalPipeline.Options options = new EvalPipeline.Options(OUT, config(), 0, new Rerank.Stub(), Map.of(), true,
+                new CorpusLoader.Selection(List.of(only), 0, 0));
+
+        RunData data = new EvalPipeline(services, options).run();
+
+        assertThat(data.corpus.passages).hasSize(18).allSatisfy(p -> assertThat(p.bookId()).isEqualTo(only));
+        assertThat(data.corpus.restrictedBooks).containsExactly(only);
+        assertThat(data.warnings).anyMatch(w -> w.startsWith("RESTRICTED"));
+        assertThat(data.questions).allSatisfy(q -> assertThat(q.sources()).allSatisfy(id -> assertThat(data.corpus.byId.get(id).bookId()).isEqualTo(only)));
+        assertThat(data.reports.get(QuestionType.CROSS).delivered()).as("one book cannot make cross-book questions").isZero();
+        assertThat(data.status).isEqualTo("COMPLETE_WITH_SHORTFALL");
+        SearchOptions searchOptions = new SearchOptions(spaces.active().key(), 60, 60, RetrievalSettings.defaults().kinds());
+        for (Question q : data.questions) {
+            List<UUID> expected = search.hybrid(PassageScope.books(List.of(only)), q.text(), queryVector(q.text()), searchOptions).stream()
+                    .map(com.personallibrary.retrieval.Passage::chunkId).toList();
+            assertThat(data.lists.get(Variants.B0).get(q.id()).stream().map(Fusion.Ranked::chunkId).toList()).as(q.id()).containsExactlyInAnyOrderElementsOf(expected);
+            for (String list : List.of(Variants.B0, "B0+F", Variants.CONTROL)) {
+                assertThat(data.lists.get(list).get(q.id())).as(list).allSatisfy(r -> assertThat(data.corpus.byId.get(r.chunkId()).bookId()).isEqualTo(only));
+            }
+        }
+        assertThat(Files.readString(OUT.resolve("report.md"))).contains("RESTRICTED to 1 book(s)");
+    }
+
+    @Test
+    void maxPassagesTakesWholeBooksAndBooksMustBeOnesWithPassages() {
+        CorpusLoader loader = new CorpusLoader(jdbcClient);
+        EmbeddingSpace space = spaces.active();
+
+        Corpus one = loader.load(space, new CorpusLoader.Selection(List.of(), 20, 7));
+        assertThat(one.passages).hasSize(18);
+        assertThat(one.restrictedBooks).hasSize(1);
+        assertThat(one.restriction).contains("--max-passages 20").contains("1 whole book(s), 18 passages");
+        assertThat(loader.load(space, new CorpusLoader.Selection(List.of(), 20, 7)).restrictedBooks).as("the same seed, the same book")
+                .isEqualTo(one.restrictedBooks);
+
+        Corpus two = loader.load(space, new CorpusLoader.Selection(List.of(), 40, 7));
+        assertThat(two.passages).hasSize(36);
+        assertThat(two.restrictedBooks).hasSize(2);
+
+        Corpus tooSmall = loader.load(space, new CorpusLoader.Selection(List.of(), 5, 7));
+        assertThat(tooSmall.passages).as("no whole book fits: the smallest is used and it is said").hasSize(18);
+        assertThat(tooSmall.restriction).contains("no whole book fits");
+
+        Corpus listed = loader.load(space, new CorpusLoader.Selection(List.of(books.get(0), books.get(2)), 0, 7));
+        assertThat(listed.restrictedBooks).containsExactlyInAnyOrder(books.get(0), books.get(2));
+        assertThat(listed.passages).hasSize(36);
+        assertThat(listed.vectors.keySet()).containsAll(listed.passages.stream().map(Corpus.Passage::id).toList());
+
+        assertThatThrownBy(() -> loader.load(space, new CorpusLoader.Selection(List.of(UUID.randomUUID()), 0, 7)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("without retrievable passages");
+        assertThat(loader.load(space).restrictedBooks).as("no restriction: the whole library").isNull();
+    }
+
+    @Test
+    void theCopyMustBeAtTheCodesFlywayVersion() {
+        String url = POSTGRES.getJdbcUrl();
+        String user = POSTGRES.getUsername();
+        String password = POSTGRES.getPassword();
+
+        MigrationCheck.verify(url, user, password, null);
+        assertThat(MigrationCheck.applied(url, user, password)).isEqualTo(MigrationCheck.highestMigration());
+        assertThatThrownBy(() -> MigrationCheck.verify(url, user, password, "999")).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("999").hasMessageContaining(MigrationCheck.highestMigration());
+        assertThatThrownBy(() -> MigrationCheck.verify(url, user, password, "1")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> MigrationCheck.verify(url, user, "nobody", null)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot read flyway_schema_history");
+    }
+
+    @Test
+    void aCommandLineRunThatCannotReadTheCopyIsRefusedBeforeTheApplicationStarts(@org.junit.jupiter.api.io.TempDir Path dir) {
+        // the production code of this run is at the version of the container, so the refusal is shown on the check itself:
+        // the command line calls it before the application context starts, with the same arguments
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        int code = EvalMain.run(new String[] {"--stub", "--jdbc-url", POSTGRES.getJdbcUrl(), "--db-user", POSTGRES.getUsername(),
+                "--db-password", "wrong-password", "--out", dir.resolve("out").toString()}, new PrintStream(new ByteArrayOutputStream()),
+                new PrintStream(stderr));
+        assertThat(code).isEqualTo(EvalMain.REFUSED);
+        assertThat(stderr.toString()).contains("flyway_schema_history");
+        assertThat(dir.resolve("out/cache")).doesNotExist();
     }
 
     @Test

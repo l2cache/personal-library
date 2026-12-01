@@ -27,6 +27,19 @@ final class Budget {
         spent += actual;
     }
 
+    /**
+     * Adds (or, when negative, takes back) spending that was found after the fact: calls the call log shows that the
+     * caller's own accounting did not see (failed and retried calls), or an estimate replaced by the measured usage.
+     */
+    synchronized void charge(double usd) {
+        spent = Math.max(0, spent + usd);
+    }
+
+    /** Stops the run when the spend, with what is in flight, is already past the cap. */
+    synchronized void checkCap() {
+        reserve(0);
+    }
+
     synchronized void release(double worstCase) {
         inFlight = Math.max(0, inFlight - worstCase);
     }

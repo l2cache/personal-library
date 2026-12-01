@@ -37,8 +37,23 @@ final class RunData {
     Map<String, Double> fidelity = new LinkedHashMap<>();
     List<String> editedPrompts = new ArrayList<>();
     Ledger ledger;
+    UsageAudit audit;
     double spent;
     String variantOfFilter;
+    /** Question ids the best variant for the retriever was chosen on, and those it is measured on (the other half). */
+    java.util.Set<String> selectionHalf = new java.util.LinkedHashSet<>();
+    java.util.Set<String> measurementHalf = new java.util.LinkedHashSet<>();
+
+    /** Failed model outputs by kind (judgments, contexts, generated questions). */
+    List<Failures.Count> failures = new ArrayList<>();
+
+    /** Parity of the harness's own legs with production's: share of questions (NaN: not measured). */
+    double parityVector = Double.NaN;
+    double parityText = Double.NaN;
+    double parityControl = Double.NaN;
+    /** Cosine of the re-embedded original text (V0) with the stored vectors: mean and minimum. */
+    double v0MeanCosine = Double.NaN;
+    double v0MinCosine = Double.NaN;
 
     Map<String, List<Fusion.Ranked>> listsOf(String questionId) {
         Map<String, List<Fusion.Ranked>> result = new LinkedHashMap<>();

@@ -21,7 +21,7 @@ final class IndexBuilder {
 
     /** What was built, for the cost table. */
     record Summary(int passages, int contexts, int contextsMissing, int questions, int questionsMissing, long contextChars,
-            long vectorBytesPerVector, List<String> warnings) {
+            long vectorBytesPerVector, double v0MeanCosine, double v0MinCosine, List<String> warnings) {
     }
 
     private final Corpus corpus;
@@ -48,8 +48,25 @@ final class IndexBuilder {
                 .map(p -> new EvalIndex.Doc(p.id().toString(), p.id(), p.bookId(), p.ordinal(), p.text(), corpus.vectors.get(p.id())))
                 .toList());
 
+        // V0: the original text embedded through the same gateway path as V1 and V2 (the stored vectors were made by the
+        // processing pipeline: another batching, another request, possibly another truncation)
+        List<String> v0Texts = passages.stream().map(Corpus.Passage::text).toList();
+        List<float[]> v0 = embedder.embed("v0.embed", v0Texts, EmbeddingGateway.Purpose.DOCUMENT);
+        List<EvalIndex.Doc> v0Docs = new ArrayList<>();
+        double cosineSum = 0;
+        double cosineMin = 1;
+        for (int i = 0; i < passages.size(); i++) {
+            Corpus.Passage p = passages.get(i);
+            v0Docs.add(new EvalIndex.Doc(p.id().toString(), p.id(), p.bookId(), p.ordinal(), null, v0.get(i)));
+            double cosine = Corpus.cosine(v0.get(i), corpus.vectors.get(p.id()));
+            cosineSum += cosine;
+            cosineMin = Math.min(cosineMin, cosine);
+        }
+        index.load(Variants.REEMBEDDED, Json.hashOf("v0", corpusHash, v0Texts), v0Docs);
+        double cosineMean = passages.isEmpty() ? Double.NaN : cosineSum / passages.size();
+
         // V1: the prefix
-        List<String> v1Texts = passages.stream().map(p -> p.prefix() + "\n\n" + p.text()).toList();
+        List<String> v1Texts = passages.stream().map(IndexBuilder::v1Text).toList();
         List<float[]> v1 = embedder.embed("v1.embed", v1Texts, EmbeddingGateway.Purpose.DOCUMENT);
         List<EvalIndex.Doc> v1Docs = new ArrayList<>();
         for (int i = 0; i < passages.size(); i++) {
@@ -70,7 +87,7 @@ final class IndexBuilder {
             String context = contexts.get(i) == null ? "" : contexts.get(i);
             contextChars += context.length();
             Corpus.Passage p = passages.get(i);
-            v2Texts.add((context.isEmpty() ? "" : context + "\n\n") + p.prefix() + "\n\n" + p.text());
+            v2Texts.add(v2Text(p, context));
         }
         List<float[]> v2 = embedder.embed("v2.embed", v2Texts, EmbeddingGateway.Purpose.DOCUMENT);
         List<EvalIndex.Doc> v2Docs = new ArrayList<>();
@@ -104,11 +121,21 @@ final class IndexBuilder {
         }
         index.load(Variants.QUESTIONS, Json.hashOf("v4", corpusHash, flat), qDocs);
         return new Summary(passages.size(), passages.size() - missing, missing, flat.size(), noQuestions, contextChars,
-                (long) corpus.dimensions * 4 + 8, warnings);
+                (long) corpus.dimensions * 4 + 8, cosineMean, cosineMin, warnings);
     }
 
-    /** One or two sentences that situate the passage; null when the model failed. */
-    private String context(Corpus.Passage p) {
+    /** The text V1 embeds: the passage with its book and heading path in front. */
+    static String v1Text(Corpus.Passage p) {
+        return p.prefix() + "\n\n" + p.text();
+    }
+
+    /** The text V2 embeds and indexes: the generated context (when there is one), the prefix and the passage. */
+    static String v2Text(Corpus.Passage p, String context) {
+        return (context == null || context.isEmpty() ? "" : context + "\n\n") + p.prefix() + "\n\n" + p.text();
+    }
+
+    /** The variables of the context prompt for a passage: the key of its cached result is a function of them. */
+    static Map<String, Object> contextVariables(Corpus corpus, EvalConfig config, Corpus.Passage p) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("bookTitle", p.bookTitle());
         vars.put("headingPath", p.headingPath());
@@ -132,8 +159,25 @@ final class IndexBuilder {
                     .append(after).append("\n\n");
         }
         vars.put("situation", situation.toString());
+        return vars;
+    }
+
+    /** The variables of the doc2query prompt for a passage. */
+    static Map<String, Object> questionVariables(EvalConfig config, Corpus.Passage p) {
+        Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("bookTitle", p.bookTitle());
+        vars.put("headingPath", p.headingPath());
+        vars.put("passage", cut(p.text(), config.maxPassageChars));
+        vars.put("minQuestions", config.doc2queryMin);
+        vars.put("maxQuestions", config.doc2queryMax);
+        return vars;
+    }
+
+    /** One or two sentences that situate the passage; null when the model failed. */
+    private String context(Corpus.Passage p) {
         try {
-            JsonNode json = Json.tree(llm.call("v2.context", "eval/context", vars, config.indexVendor, config.indexModel, 300).text());
+            JsonNode json = Json.tree(llm.call("v2.context", "eval/context", contextVariables(corpus, config, p), config.indexVendor,
+                    config.indexModel, 300).text());
             String context = json.get("context").asString().strip();
             return context.isEmpty() ? null : context;
         } catch (com.personallibrary.model.ModelException e) {
@@ -144,14 +188,9 @@ final class IndexBuilder {
 
     /** 3 to 5 questions the passage answers; empty when the model failed. */
     private List<String> questions(Corpus.Passage p) {
-        Map<String, Object> vars = new LinkedHashMap<>();
-        vars.put("bookTitle", p.bookTitle());
-        vars.put("headingPath", p.headingPath());
-        vars.put("passage", cut(p.text(), config.maxPassageChars));
-        vars.put("minQuestions", config.doc2queryMin);
-        vars.put("maxQuestions", config.doc2queryMax);
         try {
-            JsonNode json = Json.tree(llm.call("v4.questions", "eval/doc2query", vars, config.indexVendor, config.indexModel, 600).text());
+            JsonNode json = Json.tree(llm.call("v4.questions", "eval/doc2query", questionVariables(config, p), config.indexVendor,
+                    config.indexModel, 600).text());
             LinkedHashSet<String> unique = new LinkedHashSet<>();
             for (JsonNode q : json.get("questions")) {
                 String text = q.asString().strip();

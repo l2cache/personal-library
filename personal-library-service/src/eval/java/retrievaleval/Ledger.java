@@ -17,6 +17,9 @@ final class Ledger {
         final AtomicLong cached = new AtomicLong();
         final AtomicLong inputTokens = new AtomicLong();
         final AtomicLong outputTokens = new AtomicLong();
+        /** Tokens of the calls this run paid for (cache hits excluded). */
+        final AtomicLong paidInputTokens = new AtomicLong();
+        final AtomicLong paidOutputTokens = new AtomicLong();
         final AtomicLong micros = new AtomicLong();
         final AtomicLong paidMicros = new AtomicLong();
 
@@ -44,7 +47,21 @@ final class Ledger {
         p.micros.addAndGet(micro);
         if (!fromCache) {
             p.paidMicros.addAndGet(micro);
+            p.paidInputTokens.addAndGet(inTokens);
+            p.paidOutputTokens.addAndGet(outTokens);
         }
+    }
+
+    /** Corrects a phase to what the call log measured: tokens and USD of calls this run paid for (may be negative). */
+    void adjust(String phase, long inTokens, long outTokens, double usd) {
+        Phase p = phases.computeIfAbsent(phase, k -> new Phase());
+        p.inputTokens.addAndGet(inTokens);
+        p.outputTokens.addAndGet(outTokens);
+        p.paidInputTokens.addAndGet(inTokens);
+        p.paidOutputTokens.addAndGet(outTokens);
+        long micro = Math.round(usd * 1e6);
+        p.micros.addAndGet(micro);
+        p.paidMicros.addAndGet(micro);
     }
 
     Phase phase(String name) {

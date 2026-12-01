@@ -27,9 +27,15 @@ final class EvalPipeline {
      * @param maxSpendUsd   0 or less: no cap
      * @param extras        variants added to the built-in ones (the tests plant an oracle and a random ranking)
      * @param filter        also measure the end-to-end retriever with the relevance filter
+     * @param selection     the books the evaluation is restricted to (all of them by default)
      */
     record Options(Path out, EvalConfig config, double maxSpendUsd, Rerank.Backend rerankBackend,
-            Map<String, Variants.Extra> extras, boolean filter) {
+            Map<String, Variants.Extra> extras, boolean filter, CorpusLoader.Selection selection) {
+
+        Options(Path out, EvalConfig config, double maxSpendUsd, Rerank.Backend rerankBackend, Map<String, Variants.Extra> extras,
+                boolean filter) {
+            this(out, config, maxSpendUsd, rerankBackend, extras, filter, CorpusLoader.Selection.ALL);
+        }
     }
 
     private final Services services;
@@ -57,8 +63,14 @@ final class EvalPipeline {
         Budget budget = new Budget(options.maxSpendUsd());
         data.ledger = ledger;
         EmbeddingSpace space = services.spaces().active();
-        Corpus corpus = new CorpusLoader(services.jdbc()).load(space);
+        CorpusLoader.Selection selection = options.selection();
+        Corpus corpus = new CorpusLoader(services.jdbc()).load(space, new CorpusLoader.Selection(selection.books(),
+                selection.maxPassages(), config.seed));
         data.corpus = corpus;
+        if (!corpus.restriction.isEmpty()) {
+            data.warnings.add("RESTRICTED to " + corpus.restrictedBooks.size() + " book(s) (" + corpus.restriction
+                    + "): passages are indexed and used as sources only there, and B0 searches the same books through production's book scope");
+        }
         if (corpus.passages.isEmpty()) {
             throw new IllegalStateException("The library has no retrievable passages in the active embedding space " + space.key());
         }
@@ -74,6 +86,9 @@ final class EvalPipeline {
         Embedder embedder = new Embedder(services.embeddings(), cache, ledger, budget, config, space.vendor(), space.model(), services.stubProfile());
         Rerank rerank = new Rerank(options.rerankBackend(), cache, ledger, budget, config, config.rerankModel);
         EvalIndex index = new EvalIndex(services.jdbc());
+        UsageAudit audit = new UsageAudit(services.jdbc(), config, ledger, budget);
+        audit.begin();
+        data.audit = audit;
         IndexBuilder.Summary built = null;
         try {
             QuestionFactory factory = new QuestionFactory(corpus, llm, config);
@@ -84,8 +99,16 @@ final class EvalPipeline {
                     "reports", testSet.reports().values().stream().map(Report.TypeRow::of).toList(),
                     "candidates", testSet.all().stream().map(Report.CandidateRow::of).toList())));
 
+            audit.reconcile();
+
             built = new IndexBuilder(corpus, llm, embedder, index, config).build();
             data.warnings.addAll(built.warnings());
+            data.v0MeanCosine = built.v0MeanCosine();
+            data.v0MinCosine = built.v0MinCosine();
+            data.failures.add(new Failures.Count("contexts (V2)", built.contextsMissing(), built.passages()));
+            data.failures.add(new Failures.Count("doc2query outputs (V4)", built.questionsMissing(), built.passages()));
+            audit.reconcile();
+            Failures.abortIfNeeded(data.failures, config);
 
             List<float[]> queryVectors = embedder.embed("query.embed", data.questions.stream().map(Question::text).toList(),
                     EmbeddingGateway.Purpose.QUERY);
@@ -98,14 +121,23 @@ final class EvalPipeline {
                 vectors.put(data.questions.get(i).id(), queryVectors.get(i));
             }
             retrieve(data, variants, queryVectors);
+            audit.reconcile();
+            split(data);
             if (options.filter()) {
-                filter(data, cache, ledger, budget);
+                filter(data, cache, ledger, budget, audit);
             }
             judge(data, llm);
+            audit.reconcile();
             timeVariants(data, variants, vectors);
         } catch (SpendCapReached stop) {
             data.status = "STOPPED_AT_SPEND_CAP";
             data.warnings.add(stop.getMessage());
+            data.spent = budget.spent();
+            Report.writePartial(out, data, built, config);
+            return data;
+        } catch (Failures.RunAborted aborted) {
+            data.status = "ABORTED_TOO_MANY_FAILURES";
+            data.warnings.add(aborted.getMessage());
             data.spent = budget.spent();
             Report.writePartial(out, data, built, config);
             return data;
@@ -117,11 +149,16 @@ final class EvalPipeline {
                         + " of the target " + r.target() + " (minimum " + r.minimum() + ", " + r.status() + ")");
             }
         }
-        if (data.reports.values().stream().anyMatch(r -> r.delivered() < r.minimum())) {
-            data.status = "COMPLETE_WITH_SHORTFALL";
-        } else if (data.reports.values().stream().anyMatch(r -> r.delivered() < r.target())) {
-            data.status = "COMPLETE_BELOW_TARGET";
+        boolean degraded = Failures.worst(data.failures, config) != Failures.Level.OK;
+        for (Failures.Count c : data.failures) {
+            if (Failures.level(c, config) != Failures.Level.OK) {
+                data.warnings.add("DEGRADED: " + c.failed() + " of " + c.total() + " " + c.what() + " failed ("
+                        + String.format(java.util.Locale.ROOT, "%.1f%%", c.share() * 100) + ", more than "
+                        + String.format(java.util.Locale.ROOT, "%.0f%%", config.degradedShare * 100) + "); results that depend on them are weaker");
+            }
         }
+        data.status = Failures.statusOf(data.reports.values().stream().anyMatch(r -> r.delivered() < r.minimum()),
+                data.reports.values().stream().anyMatch(r -> r.delivered() < r.target()), degraded);
         Report.write(out, data, built, config);
         return data;
     }
@@ -161,6 +198,9 @@ final class EvalPipeline {
             }
         }
         double n = data.questions.size();
+        data.parityVector = vectorLegs / n;
+        data.parityText = textLegs / n;
+        data.parityControl = identical / n;
         data.fidelity.put("Vector leg: the harness's own exact scan has the same cosine scores in the same order as production's, share of "
                 + "questions (equal scores may swap places: production leaves their order to the planner)", vectorLegs / n);
         data.fidelity.put("Text leg: the harness's own full-text leg returns production's passages in production's order, share of questions",
@@ -189,13 +229,34 @@ final class EvalPipeline {
 
     // ----- the end-to-end retriever
 
-    private void filter(RunData data, FileCache cache, Ledger ledger, Budget budget) {
+    /**
+     * The answerable questions in two seeded halves: the variant that gets the retriever measured is chosen on the first,
+     * and the comparison of that choice with the baseline is made on the second, which played no part in the choice.
+     */
+    static void split(RunData data) {
+        List<Question> answerable = new ArrayList<>(data.questions.stream().filter(q -> q.type().answerable).toList());
+        answerable.sort(java.util.Comparator.comparing(Question::id));
+        java.util.Collections.shuffle(answerable, new java.util.Random(data.config.seed ^ 0x4E1DL));
+        int half = answerable.size() / 2;
+        data.selectionHalf.clear();
+        data.measurementHalf.clear();
+        for (int i = 0; i < answerable.size(); i++) {
+            (i < half ? data.selectionHalf : data.measurementHalf).add(answerable.get(i).id());
+        }
+    }
+
+    private void filter(RunData data, FileCache cache, Ledger ledger, Budget budget, UsageAudit audit) {
         Corpus corpus = data.corpus;
         Filtering filtering = new Filtering(services.retriever(), services.resolver(), services.classification(),
                 services.promptRepository(), corpus, cache, ledger, budget, data.config);
         String best = bestVariant(data);
         List<Question> questions = data.questions;
         List<List<Fusion.Ranked>> production = Par.map(questions, data.config.concurrency, q -> filtering.production(q.text()));
+        Map<String, UsageAudit.Measured> measuredRetriever = audit.reconcile();
+        UsageAudit.Measured retrieverUsage = measuredRetriever.get(UsageAudit.RETRIEVER_PHASE);
+        if (retrieverUsage != null) {
+            filtering.restate(UsageAudit.RETRIEVER_PHASE, retrieverUsage.usd(), retrieverUsage.inputTokens());
+        }
         List<List<Fusion.Ranked>> port = Par.map(questions, data.config.concurrency,
                 q -> filtering.port(q.text(), data.lists.get(Variants.B0).get(q.id()), true));
         data.lists.put("B0+F", new LinkedHashMap<>());
@@ -221,10 +282,12 @@ final class EvalPipeline {
 
     /**
      * The variant that gets the retriever measured next to the baseline: the best by the strict measures (source
-     * passages, no judge needed: the choice cannot depend on the judgments that come after it), Recall@10 first, then MRR@10.
+     * passages, no judge needed: the choice cannot depend on the judgments that come after it), Recall@10 first, then MRR@10,
+     * over the selection half of the questions only (the other half is where the choice is measured).
      */
     static String bestVariant(RunData data) {
         String best = Variants.B0;
+        boolean split = !data.selectionHalf.isEmpty();
         double bestRecall = -1;
         double bestMrr = -1;
         for (String variant : data.lists.keySet()) {
@@ -235,7 +298,7 @@ final class EvalPipeline {
             double mrr = 0;
             int n = 0;
             for (Question q : data.questions) {
-                if (!q.type().answerable) {
+                if (!q.type().answerable || (split && !data.selectionHalf.contains(q.id()))) {
                     continue;
                 }
                 List<UUID> ranked = ids(data.lists.get(variant).get(q.id()));
@@ -315,6 +378,18 @@ final class EvalPipeline {
         for (int i = 0; i < sample.size(); i++) {
             data.judgments2.put(sample.get(i).id(), second.get(i));
         }
+        long failed = 0;
+        long total = 0;
+        for (Map<String, Map<UUID, Judging.Judgment>> all2 : List.of(data.judgments, data.judgments2)) {
+            for (Map<UUID, Judging.Judgment> m : all2.values()) {
+                for (Judging.Judgment j : m.values()) {
+                    total++;
+                    failed += j.grade() < 0 ? 1 : 0;
+                }
+            }
+        }
+        data.failures.add(new Failures.Count("judgments", failed, total));
+        Failures.abortIfNeeded(data.failures, config);
     }
 
     // ----- latency

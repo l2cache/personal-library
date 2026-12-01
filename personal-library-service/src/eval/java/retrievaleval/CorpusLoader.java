@@ -3,6 +3,8 @@ package retrievaleval;
 import java.sql.Array;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -24,7 +26,23 @@ final class CorpusLoader {
         this.jdbc = jdbc;
     }
 
+    /**
+     * Which books are read: all, the listed ones, or whole books chosen by a seeded shuffle until the next would take the
+     * total past {@code maxPassages} (a library cannot be cut inside a book: B0 is restricted by production's book scope).
+     */
+    record Selection(List<UUID> books, int maxPassages, long seed) {
+        static final Selection ALL = new Selection(List.of(), 0, 0);
+
+        boolean restricts() {
+            return !books.isEmpty() || maxPassages > 0;
+        }
+    }
+
     Corpus load(EmbeddingSpace space) {
+        return load(space, Selection.ALL);
+    }
+
+    Corpus load(EmbeddingSpace space, Selection selection) {
         List<String> kinds = RetrievalSettings.defaults().kinds().stream().map(Enum::name).toList();
         record Row(UUID id, UUID book, String title, int ordinal, UUID section, String kind, String path, String text,
                 long generation) {
@@ -44,6 +62,46 @@ final class CorpusLoader {
                         rs.getString("section_kind"), rs.getString("heading_path"), rs.getString("text"),
                         rs.getLong("text_generation")))
                 .list();
+        String restriction = "";
+        List<UUID> chosen = null;
+        if (selection.restricts()) {
+            Map<UUID, Integer> sizes = new java.util.LinkedHashMap<>();
+            rows.forEach(r -> sizes.merge(r.book(), 1, Integer::sum));
+            List<UUID> candidates = new ArrayList<>(sizes.keySet());
+            if (!selection.books().isEmpty()) {
+                List<UUID> unknown = selection.books().stream().filter(b -> !sizes.containsKey(b)).toList();
+                if (!unknown.isEmpty()) {
+                    throw new IllegalArgumentException("Books without retrievable passages in the active space " + space.key() + ": " + unknown);
+                }
+                candidates = new ArrayList<>(selection.books());
+                restriction = "--books: " + candidates.size() + " book(s)";
+            }
+            if (selection.maxPassages() > 0) {
+                candidates.sort(java.util.Comparator.comparing(UUID::toString));
+                java.util.Collections.shuffle(candidates, new java.util.Random(selection.seed() ^ 0x5C09EL));
+                List<UUID> fit = new ArrayList<>();
+                int total = 0;
+                for (UUID book : candidates) {
+                    if (total + sizes.get(book) <= selection.maxPassages()) {
+                        fit.add(book);
+                        total += sizes.get(book);
+                    }
+                }
+                if (fit.isEmpty()) {
+                    UUID smallest = candidates.stream().min(java.util.Comparator.comparingInt(sizes::get)).orElseThrow();
+                    fit.add(smallest);
+                    restriction += (restriction.isEmpty() ? "" : "; ") + "--max-passages " + selection.maxPassages()
+                            + ": no whole book fits, the smallest book (" + sizes.get(smallest) + " passages) is used";
+                } else {
+                    restriction += (restriction.isEmpty() ? "" : "; ") + "--max-passages " + selection.maxPassages() + ": "
+                            + fit.size() + " whole book(s), " + total + " passages";
+                }
+                candidates = fit;
+            }
+            chosen = candidates;
+            Set<UUID> keep = new HashSet<>(chosen);
+            rows = rows.stream().filter(r -> keep.contains(r.book())).toList();
+        }
         Map<UUID, Integer> lastOrdinal = new HashMap<>();
         rows.forEach(r -> lastOrdinal.merge(r.book(), r.ordinal(), Math::max));
         Map<String, String> summaries = new HashMap<>();
@@ -65,8 +123,10 @@ final class CorpusLoader {
         Map<UUID, float[]> vectors = new HashMap<>();
         jdbc.sql("""
                 SELECT ce.chunk_id, ce.embedding::real[] AS v FROM chunk_embedding ce
-                WHERE ce.space_id = :space AND ce.chunk_id IN (SELECT c.id FROM chunk c WHERE c.section_kind IN (:kinds))""")
+                WHERE ce.space_id = :space AND ce.book_id IN (:books)
+                  AND ce.chunk_id IN (SELECT c.id FROM chunk c WHERE c.section_kind IN (:kinds))""")
                 .param("space", space.id()).param("kinds", kinds)
+                .param("books", rows.stream().map(Row::book).distinct().toList())
                 .query((rs, n) -> {
                     Array array = rs.getArray("v");
                     Object[] boxed = (Object[]) array.getArray();
@@ -78,6 +138,12 @@ final class CorpusLoader {
                     return 0;
                 }).list();
         List<Corpus.Passage> withVectors = passages.stream().filter(p -> vectors.containsKey(p.id())).toList();
-        return new Corpus(space.key(), space.vendor(), space.model(), space.dimensions(), withVectors, vectors);
+        Corpus corpus = new Corpus(space.key(), space.vendor(), space.model(), space.dimensions(), withVectors, vectors);
+        if (chosen != null) {
+            Set<UUID> present = new java.util.LinkedHashSet<>(corpus.books());
+            corpus.restrictedBooks = chosen.stream().filter(present::contains).toList();
+            corpus.restriction = restriction;
+        }
+        return corpus;
     }
 }

@@ -48,6 +48,23 @@ final class Filtering {
     private final Ledger ledger;
     private final Budget budget;
     private final EvalConfig config;
+    /** Input tokens one relevance decision of a passage is assumed to use; replaced by the measured figure after the retriever phase. */
+    private volatile double tokensPerDecision;
+    private final java.util.concurrent.atomic.AtomicLong judgedTotal = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.ConcurrentLinkedQueue<Written> written = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    private record Written(String phase, String key, FileCache.Entry entry) {
+    }
+
+    /**
+     * The tokens one decision is assumed to use before any is measured: the configured figure, or more when the library's
+     * passages are longer (a decision carries the passage text, up to 4,000 characters).
+     */
+    static double assumedTokensPerDecision(Corpus corpus, EvalConfig config) {
+        double average = corpus.passages.stream().mapToLong(p -> Tokens.estimate(p.text().length() > 4000 ? p.text().substring(0, 4000)
+                : p.text())).average().orElse(0);
+        return Math.max(config.decisionInputTokens, average + 60);
+    }
 
     Filtering(PassageRetriever retriever, ScopeResolver resolver, ClassificationGateway classification,
             PromptRepository promptRepository, Corpus corpus, FileCache cache, Ledger ledger, Budget budget,
@@ -61,6 +78,34 @@ final class Filtering {
         this.ledger = ledger;
         this.budget = budget;
         this.config = config;
+        this.tokensPerDecision = assumedTokensPerDecision(corpus, config);
+    }
+
+    /** Production's own query embedding, priced at the embedding model of the library. */
+    private double queryCost(String text) {
+        return Tokens.estimate(text) * config.price(corpus.model).input / 1e6;
+    }
+
+    /**
+     * Replaces the estimate of the retriever's decisions by what the call log measured: the figure for the next estimates,
+     * and the cached results of this run restated, so a later run reports what the decisions really cost.
+     */
+    void restate(String phase, double measuredUsd, long measuredInputTokens) {
+        long judged = judgedTotal.get();
+        if (judged > 0 && measuredInputTokens > 0) {
+            tokensPerDecision = measuredInputTokens / (double) judged;
+        }
+        double estimated = written.stream().filter(w -> w.phase().equals(phase)).mapToDouble(w -> w.entry().usd()).sum();
+        if (estimated <= 0 || measuredUsd <= 0) {
+            return;
+        }
+        for (Written w : written) {
+            if (w.phase().equals(phase)) {
+                FileCache.Entry e = w.entry();
+                cache.put(phase, w.key(), new FileCache.Entry(e.output(), Math.round(e.inputTokens() * measuredUsd / estimated), e.outputTokens(),
+                        e.usd() * measuredUsd / estimated, e.model(), e.latencyMs()));
+            }
+        }
     }
 
     private RetrievalSettings settings() {
@@ -80,11 +125,11 @@ final class Filtering {
             ledger.record("filter.production", true, hit.get().inputTokens(), hit.get().outputTokens(), hit.get().usd());
             return decode(hit.get().output());
         }
-        double worst = decisionCost(config.filterCandidates * (long) config.decisionInputTokens);
+        double worst = decisionCost(Math.round(config.filterCandidates * tokensPerDecision)) + queryCost(text);
         budget.reserve(worst);
         RetrievalResult result;
         try {
-            ScopeResolution resolution = resolver.resolve(new SourceScope.Library());
+            ScopeResolution resolution = resolver.resolve(corpus.sourceScope());
             result = retriever.retrieve(text, resolution, settings(), CallContext.of("eval.filter.production"));
         } catch (RuntimeException e) {
             budget.release(worst);
@@ -100,10 +145,13 @@ final class Filtering {
             list.add(new Fusion.Ranked(p.chunkId(), p.score()));
         }
         long judged = result.stats().judged();
-        long tokens = judged * config.decisionInputTokens;
-        double usd = decisionCost(tokens);
+        judgedTotal.addAndGet(judged);
+        long tokens = Math.round(judged * tokensPerDecision);
+        double usd = decisionCost(tokens) + queryCost(text);
         budget.settle(worst, usd);
-        cache.put("filter.production", key, new FileCache.Entry(encode(list), tokens, 0, usd, "production-retriever", 0));
+        FileCache.Entry entry = new FileCache.Entry(encode(list), tokens, 0, usd, "production-retriever", 0);
+        cache.put("filter.production", key, entry);
+        written.add(new Written("filter.production", key, entry));
         ledger.record("filter.production", false, tokens, 0, usd);
         return list;
     }
@@ -216,7 +264,7 @@ final class Filtering {
         if (passages.isEmpty()) {
             return Map.of();
         }
-        long estimated = passages.size() * (long) config.decisionInputTokens;
+        long estimated = Math.round(passages.size() * tokensPerDecision);
         double worst = decisionCost(estimated);
         budget.reserve(worst);
         DecisionOutcome outcome;

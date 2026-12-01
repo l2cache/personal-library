@@ -169,6 +169,38 @@ final class Evaluation {
                 data.config.permutations, seedFor("compare", metric.name(), variant), data.config.confidence);
     }
 
+    /** The variant the retriever with the relevance filter was measured for, as a list name; null when it was B0 or not measured. */
+    String selectedName() {
+        String chosen = data.variantOfFilter;
+        return chosen == null || chosen.equals(Variants.B0) ? null : chosen + "+F(port)";
+    }
+
+    /** True for the list of the variant that was chosen on the selection half: it is only reported on the other half. */
+    boolean isSelected(String variant) {
+        return variant.equals(selectedName());
+    }
+
+    /** The values of the answerable questions of the measurement half only (the half the choice of the variant did not see). */
+    double[] heldOut(double[] values) {
+        List<Integer> keep = new ArrayList<>();
+        for (int i = 0; i < answerable.size(); i++) {
+            if (data.measurementHalf.contains(answerable.get(i).id())) {
+                keep.add(i);
+            }
+        }
+        return select(values, keep.stream().mapToInt(Integer::intValue).toArray());
+    }
+
+    Stats.Interval intervalHeldOut(Metric metric, String variant) {
+        return Stats.bootstrap(heldOut(values(metric, variant)), data.config.bootstrapResamples,
+                seedFor(metric.name(), variant, "held-out"), data.config.confidence);
+    }
+
+    Stats.Comparison compareHeldOut(Metric metric, String variant, String baseline) {
+        return Stats.compare(heldOut(values(metric, variant)), heldOut(values(metric, baseline)), data.config.bootstrapResamples,
+                data.config.permutations, seedFor("compare-held-out", metric.name(), variant), data.config.confidence);
+    }
+
     /** How many answerable questions have the metric defined (something relevant). */
     int defined(Metric metric) {
         String any = data.lists.keySet().iterator().next();
@@ -241,6 +273,9 @@ final class Evaluation {
     Map<String, Map<Metric, Stats.Interval>> headline() {
         Map<String, Map<Metric, Stats.Interval>> table = new LinkedHashMap<>();
         for (String variant : data.lists.keySet()) {
+            if (isSelected(variant)) {
+                continue; // reported on the held-out half only
+            }
             Map<Metric, Stats.Interval> row = new LinkedHashMap<>();
             for (Metric m : Metric.values()) {
                 row.put(m, interval(m, variant));

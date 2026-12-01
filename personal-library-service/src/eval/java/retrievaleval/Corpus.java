@@ -33,6 +33,10 @@ final class Corpus {
     final Map<UUID, List<Passage>> byBook = new LinkedHashMap<>();
     final Map<UUID, float[]> vectors;
     final Map<UUID, Integer> index = new HashMap<>();
+    /** The books the evaluation was restricted to ({@code --books}, {@code --max-passages}); null: the whole library. */
+    List<UUID> restrictedBooks;
+    /** What the restriction was and how it was resolved, for the report; empty without one. */
+    String restriction = "";
 
     Corpus(String spaceKey, String vendor, String model, int dimensions, List<Passage> passages, Map<UUID, float[]> vectors) {
         this.spaceKey = spaceKey;
@@ -47,6 +51,18 @@ final class Corpus {
             index.put(p.id(), i);
             byBook.computeIfAbsent(p.bookId(), b -> new ArrayList<>()).add(p);
         }
+    }
+
+    /** The production scope that B0 searches: the whole library, or the books of the restriction. */
+    com.personallibrary.retrieval.PassageScope passageScope() {
+        return restrictedBooks == null ? com.personallibrary.retrieval.PassageScope.library()
+                : com.personallibrary.retrieval.PassageScope.books(restrictedBooks);
+    }
+
+    /** The same as a source scope, for the production retriever. */
+    com.personallibrary.retrieval.SourceScope sourceScope() {
+        return restrictedBooks == null ? new com.personallibrary.retrieval.SourceScope.Library()
+                : new com.personallibrary.retrieval.SourceScope.SelectedBooks(restrictedBooks);
     }
 
     List<UUID> books() {

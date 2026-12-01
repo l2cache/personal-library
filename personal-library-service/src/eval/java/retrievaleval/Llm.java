@@ -46,17 +46,15 @@ class Llm {
      * @throws SpendCapReached before the call when it could take the spend over the cap
      */
     Result call(String phase, String promptId, Map<String, Object> variables, String vendor, String model, int maxOutTokens) {
-        Map<String, Object> vars = new HashMap<>(variables);
-        vars.put("boundary", "b" + Json.hashOf(variables).substring(0, 12));
-        String promptSha = prompts.sha(promptId);
-        String key = Json.hashOf(promptId, promptSha, vendor, model, vars);
+        Map<String, Object> vars = withBoundary(variables);
+        String key = key(prompts, promptId, variables, vendor, model);
         Optional<FileCache.Entry> hit = cache.get(phase, key);
         if (hit.isPresent()) {
             FileCache.Entry e = hit.get();
             ledger.record(phase, true, e.inputTokens(), e.outputTokens(), e.usd());
             return new Result(e.output(), true, e.inputTokens(), e.outputTokens(), e.usd(), e.model());
         }
-        long estIn = (prompts.text(promptId).length() + Json.canonical(vars).length()) / 3 + 50;
+        long estIn = Tokens.estimate(prompts.text(promptId)) + Tokens.estimate(Json.canonical(vars)) + 50;
         double worst = usd(model, estIn, maxOutTokens);
         budget.reserve(worst);
         long started = System.nanoTime();
@@ -77,13 +75,24 @@ class Llm {
         }
         long in = result.usage() != null && result.usage().input() != null ? result.usage().input() : estIn;
         long out = result.usage() != null && result.usage().output() != null ? result.usage().output()
-                : result.text().length() / 3;
+                : Tokens.estimate(result.text());
         double usd = usd(model, in, out);
         budget.settle(worst, usd);
         String text = result.structuredJson() != null ? result.structuredJson() : result.text();
         cache.put(phase, key, new FileCache.Entry(text, in, out, usd, vendor + "/" + model, ms));
         ledger.record(phase, false, in, out, usd);
         return new Result(text, false, in, out, usd, vendor + "/" + model);
+    }
+
+    private static Map<String, Object> withBoundary(Map<String, Object> variables) {
+        Map<String, Object> vars = new HashMap<>(variables);
+        vars.put("boundary", "b" + Json.hashOf(variables).substring(0, 12));
+        return vars;
+    }
+
+    /** The cache key of a call: what a run would look up. The dry run uses it to count only results that still match. */
+    static String key(PromptFiles prompts, String promptId, Map<String, Object> variables, String vendor, String model) {
+        return Json.hashOf(promptId, prompts.sha(promptId), vendor, model, withBoundary(variables));
     }
 
     double usd(String model, long inputTokens, long outputTokens) {
