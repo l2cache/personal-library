@@ -168,6 +168,37 @@ public class BookIndex {
                         rs.getInt("page_end"), "", rs.getString("text_hash"))).list();
     }
 
+    /**
+     * A chunk of {@link #contentOutlineSized} and the length of its own text.
+     *
+     * @param textLength length of the chunk's text without the overlap in UTF-16 units, exactly the
+     *                   {@code String.length()} of {@link PlacedChunk#text} as {@link #chunksByIds} gives it
+     */
+    public record SizedChunk(PlacedChunk chunk, int textLength) {
+    }
+
+    /**
+     * {@link #contentOutline} with the length of each chunk's own text, worked out in the database (no text is read):
+     * the code points of the text after the overlap, plus one for each code point outside the Basic Multilingual Plane
+     * (a surrogate pair in Java).
+     */
+    public List<SizedChunk> contentOutlineSized(BookId bookId) {
+        return jdbc.sql("""
+                SELECT id, section_id, section_kind, section_title, heading_path, ordinal, core_start, char_end,
+                       page_start, page_end, text_hash,
+                       2 * char_length(own) - char_length(regexp_replace(own, '[\\U00010000-\\U0010FFFF]', '', 'g'))
+                FROM (SELECT id, section_id, section_kind, section_title, heading_path, ordinal, core_start, char_end,
+                             page_start, page_end, text_hash,
+                             substr(text, greatest(0, least(core_start - char_start, char_length(text)))::int + 1) AS own
+                      FROM chunk WHERE book_id = :id AND section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX')) c
+                ORDER BY ordinal""").param("id", bookId.value())
+                .query((rs, n) -> new SizedChunk(new PlacedChunk(rs.getObject("id", UUID.class),
+                        rs.getObject("section_id", UUID.class), rs.getString("section_kind"),
+                        rs.getString("section_title"), rs.getString("heading_path"), rs.getInt("ordinal"),
+                        rs.getLong("core_start"), rs.getLong("char_end"), rs.getInt("page_start"),
+                        rs.getInt("page_end"), "", rs.getString("text_hash")), rs.getInt(12))).list();
+    }
+
     /** The chunks with these ids (those the book still has), in reading order. */
     public List<PlacedChunk> chunksByIds(BookId bookId, java.util.Collection<UUID> chunkIds) {
         if (chunkIds.isEmpty()) {

@@ -81,11 +81,15 @@ class ExtractKnowledgeStage implements Stage {
     }
 
     /** A stored row, as far as the stage needs it. */
-    private record Row(UUID id, String status, int attempts, String hash, String result, String reason) {
+    private record Row(UUID id, String status, int attempts, String hash, String reason) {
     }
 
-    /** One part to read: what to ask and how to find the chunk of a label. */
-    private record Work(Part part, String hash, PromptCall call, Map<String, PlacedChunk> labels) {
+    /** One part to read: the part (outline chunks, no text) and the hash of everything its call is given. */
+    private record Work(Part part, String hash) {
+    }
+
+    /** What to ask for a part and how to find the chunk of a label; holds the text of the part's chunks. */
+    private record Request(PromptCall call, Map<String, PlacedChunk> labels) {
     }
 
     private record Inputs(BookId bookId, String title, String authors, long generation, List<Part> parts) {
@@ -186,7 +190,7 @@ class ExtractKnowledgeStage implements Stage {
             }
             Work w = work(in, part);
             if (!done(rows, w) && !closed(rows, w)) {
-                work.add(new BatchGateway.GenerationWork(w.hash(), w.call()));
+                work.add(new BatchGateway.GenerationWork(w.hash(), request(in, w).call()));
             }
         }
         return work;
@@ -214,7 +218,7 @@ class ExtractKnowledgeStage implements Stage {
             }
             boolean answered = item.status() == BatchGateway.ItemStatus.SUCCEEDED && item.generation() != null
                     && item.generation().structuredJson() != null;
-            String result = answered ? parse(item.generation().structuredJson(), w) : null;
+            String result = answered ? parse(item.generation().structuredJson(), request(in, w).labels()) : null;
             if (result != null) {
                 store(context, in, w, result, item.generation().callId(), item.model());
             } else if (answered || item.status() == BatchGateway.ItemStatus.INVALID
@@ -301,13 +305,15 @@ class ExtractKnowledgeStage implements Stage {
                     + " request covers it (the text changed after the request); the next round asks for it in a batch",
                     null);
         }
+        Request request = request(in, work); // the text of this part only; freed when the part is done
         while (true) {
             context.checkActive();
             String reason;
             try {
-                GenerationResult result = StageVendor.call("reading the book", () -> generation.complete(work.call()));
+                GenerationResult result = StageVendor.call("reading the book",
+                        () -> generation.complete(request.call()));
                 run.calls++;
-                String parsed = parse(result.structuredJson(), work);
+                String parsed = parse(result.structuredJson(), request.labels());
                 if (parsed != null) {
                     store(context, in, work, parsed, result.callId(), result.model().model());
                     return true;
@@ -381,7 +387,7 @@ class ExtractKnowledgeStage implements Stage {
                     result = NULL, updated_at = now()""", id, in.bookId().value(), p.ordinal(), reason, p.title(),
                 p.headingPath(), p.firstChunkOrdinal(), p.lastChunkOrdinal(), p.chunks().size(), p.chars(),
                 in.generation(), work.hash(), attempts));
-        rows.put(work.hash(), new Row(id, "GAP", attempts, work.hash(), null, reason));
+        rows.put(work.hash(), new Row(id, "GAP", attempts, work.hash(), reason));
     }
 
     private void store(StageContext context, Inputs in, Work work, String result, UUID callId, String model) {
@@ -438,18 +444,21 @@ class ExtractKnowledgeStage implements Stage {
 
     private Map<String, Row> rows(BookId bookId) {
         Map<String, Row> rows = new LinkedHashMap<>();
-        jdbc.sql("SELECT id, status, attempts, input_hash, result::text, reason FROM knowledge_extraction WHERE book_id = :id"
+        jdbc.sql("SELECT id, status, attempts, input_hash, reason FROM knowledge_extraction WHERE book_id = :id"
                 + " AND status <> 'SKIPPED'").param("id", bookId.value())
                 .query((rs, n) -> new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getString(4),
-                        rs.getString(5), rs.getString(6))).list().forEach(r -> rows.put(r.hash(), r));
+                        rs.getString(5))).list().forEach(r -> rows.put(r.hash(), r));
         return rows;
     }
 
     // ---------------------------------------------------------------------------------------------------- inputs
 
-    /** The book's parts, null when it has no text of its own in chunks. */
+    /**
+     * The book's parts, null when it has no text of its own in chunks. The plan is made from the outline of the chunks
+     * and the length of each chunk's text, so no chunk text is in memory; {@link #request} reads the text of one part.
+     */
     private Inputs load(BookId bookId) {
-        List<PlacedChunk> chunks = index.contentChunks(bookId);
+        List<BookIndex.SizedChunk> chunks = index.contentOutlineSized(bookId);
         java.util.Optional<Long> generation = index.chunkGeneration(bookId);
         if (chunks.isEmpty() || generation.isEmpty()) {
             return null;
@@ -457,20 +466,33 @@ class ExtractKnowledgeStage implements Stage {
         BookService.BookView view = books.view(bookId);
         String authors = String.join(", ", view.authors().stream().map(Author::displayName).toList());
         return new Inputs(bookId, view.book().identification().title(), authors.isBlank() ? "unknown" : authors,
-                generation.get(), ExtractionPlan.of(chunks, properties.getMaxParts()));
+                generation.get(), ExtractionPlan.ofSized(chunks, properties.getMaxParts()));
     }
 
+    /** The part and its input hash, from the outline alone (no chunk text is read). */
     private Work work(Inputs in, Part part) {
+        return new Work(part, StageMemo.hash("PART", Integer.toString(KnowledgeRules.EXTRACT_VERSION),
+                Integer.toString(prompts.get(PROMPT).version()), in.title(), in.authors(), part.title(),
+                part.headingPath(), hashes(part.chunks())));
+    }
+
+    /**
+     * The call for a part: reads the text of the part's chunks (about {@link KnowledgeRules#PART_CHARS} characters), the
+     * only chunk text in memory while the part is handled.
+     */
+    private Request request(Inputs in, Work work) {
+        Part part = work.part();
+        List<PlacedChunk> texts = index.chunksByIds(in.bookId(), part.chunks().stream().map(PlacedChunk::id).toList());
+        if (texts.size() != part.chunks().size()) {
+            throw new IllegalStateException("The chunks of the part \"" + part.title() + "\" changed while the stage ran");
+        }
         Map<String, PlacedChunk> labels = new LinkedHashMap<>();
         List<Map<String, Object>> chunkVars = new ArrayList<>();
-        for (int i = 0; i < part.chunks().size(); i++) {
+        for (int i = 0; i < texts.size(); i++) {
             String label = "C" + (i + 1);
-            labels.put(label, part.chunks().get(i));
-            chunkVars.add(Map.of("label", label, "text", part.chunks().get(i).text()));
+            labels.put(label, texts.get(i));
+            chunkVars.add(Map.of("label", label, "text", texts.get(i).text()));
         }
-        String hash = StageMemo.hash("PART", Integer.toString(KnowledgeRules.EXTRACT_VERSION),
-                Integer.toString(prompts.get(PROMPT).version()), in.title(), in.authors(), part.title(),
-                part.headingPath(), hashes(part.chunks()));
         Map<String, Object> variables = new LinkedHashMap<>();
         variables.put("boundary", boundary(part.title() + chunkVars));
         variables.put("bookTitle", in.title());
@@ -480,7 +502,7 @@ class ExtractKnowledgeStage implements Stage {
         variables.put("chunks", chunkVars);
         variables.put("maxConcepts", KnowledgeRules.MAX_CONCEPTS_PER_PART);
         variables.put("maxReferences", KnowledgeRules.MAX_REFERENCES_PER_PART);
-        return new Work(part, hash, PromptCall.of(PROMPT, variables,
+        return new Request(PromptCall.of(PROMPT, variables,
                 CallContext.of("EXTRACT_KNOWLEDGE").forBook(in.bookId().value())), labels);
     }
 
@@ -495,7 +517,7 @@ class ExtractKnowledgeStage implements Stage {
      * cannot be read at all. Every place is a chunk id (resolved from its label) and, for a reference, the position of the
      * quote inside the chunk's own text in code points (null when the quote is not in the chunk).
      */
-    private String parse(String structuredJson, Work work) {
+    private String parse(String structuredJson, Map<String, PlacedChunk> labels) {
         JsonNode node;
         try {
             node = json.readTree(structuredJson);
@@ -518,7 +540,7 @@ class ExtractKnowledgeStage implements Stage {
             List<Map<String, Object>> mentions = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
             for (JsonNode m : c.path("mentions")) {
-                PlacedChunk chunk = work.labels().get(label(m.path("label").asString("")));
+                PlacedChunk chunk = labels.get(label(m.path("label").asString("")));
                 String statement = cut(TextFolding.display(m.path("statement").asString("")),
                         KnowledgeRules.STATEMENT_CHARS);
                 String kind = m.path("kind").asString("").toUpperCase(Locale.ROOT);
@@ -543,7 +565,7 @@ class ExtractKnowledgeStage implements Stage {
             String from = Concepts.normalize(r.path("from").asString(""));
             String to = Concepts.normalize(r.path("to").asString(""));
             String type = r.path("type").asString("").toUpperCase(Locale.ROOT);
-            PlacedChunk chunk = work.labels().get(label(r.path("label").asString("")));
+            PlacedChunk chunk = labels.get(label(r.path("label").asString("")));
             if (!names.contains(from) || !names.contains(to) || from.equals(to) || !RELATIONS.contains(type)
                     || !relationKeys.add(from + "|" + to + "|" + type)
                     || relations.size() >= KnowledgeRules.MAX_RELATIONS_PER_PART) {
@@ -556,7 +578,7 @@ class ExtractKnowledgeStage implements Stage {
         Set<String> referenceKeys = new LinkedHashSet<>();
         for (JsonNode r : node.path("references")) {
             String title = cut(TextFolding.display(r.path("title").asString("")), KnowledgeRules.NAME_CHARS * 2);
-            PlacedChunk chunk = work.labels().get(label(r.path("label").asString("")));
+            PlacedChunk chunk = labels.get(label(r.path("label").asString("")));
             String quote = cut(TextFolding.display(r.path("quote").asString("")), KnowledgeRules.QUOTE_CHARS);
             if (title.isEmpty() || chunk == null || !referenceKeys.add(Concepts.normalize(title) + "|" + chunk.id())
                     || references.size() >= KnowledgeRules.MAX_REFERENCES_PER_PART) {

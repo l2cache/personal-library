@@ -86,8 +86,8 @@ personal-library:
     embed-batch-tokens: 40000     # most estimated tokens in one embedding request
   knowledge:                      # concepts, references and overlap, see documentation/knowledge/concept-graph.md
     # Parts of a book that EXTRACT_KNOWLEDGE reads at most; a part is about 14,000 characters and costs one Haiku-class
-    # call. 120 reads an ordinary book completely. A longer book is read at parts spread evenly over it and says so.
-    max-parts: 120
+    # call. 500 reads the whole text of any book up to the page limit. A longer book is read at parts spread evenly over it.
+    max-parts: 500
   decision:                       # classification decisions, see documentation/model/classification.md
     interactive-slots: 2          # requests per vendor that interactive calls may have in flight at once
     background:

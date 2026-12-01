@@ -111,12 +111,12 @@ documentation topics are under `personal-library-service/documentation/` (writte
 What is missing or only partly met, found by the live checks of the owner's real books (Programming DSLs in Kotlin, Test
 Automation Engineering Handbook, Artificial Intelligence with Power BI) and by this audit.
 
-1. **Knowledge extraction reads at most `personal-library.knowledge.max-parts` parts of a book (default 120, was 40).** An
-   ordinary book is now read completely; a book with more parts is read at parts spread evenly over it and still says
+1. **Knowledge extraction reads at most `personal-library.knowledge.max-parts` parts of a book (default 500, was 120 and 40).** A book
+   up to the 2,000-page limit is read completely in practice (500 parts of about 14,000 characters are about 7 million characters); a book with more parts is read at parts spread evenly over it and still says
    "partly read" and names the unread parts. Cost: one Haiku-class call per part of about 14,000 characters (a 300-page
-   book is 50 to 70 calls). The books read with the old limit (the Power BI book: 50 parts, 10 unread) are read again on
-   the next deploy, asking only for the parts that have no answer. Verified live on 2026-12-01: the Power BI book was
-   read completely with 10 extraction calls; a book above the limit is still read in part.
+   book is 50 to 70 calls, a book of the maximum size up to 500). A book recorded as over a lower limit is read again for
+   its missing parts only. Verified live on 2026-12-01 with the limit of 120: the Power BI book (50 parts) was read
+   completely with 10 extraction calls; a book above the limit is still read in part.
 2. **Concept merging can still merge different concepts, now less often.** The merge decision joined "lambda with receiver" into
    "implicit receiver" at the accept threshold 0.6. The prompt (`prompts/knowledge/merge-concepts.md`, version 2) now says that
    a narrower, a wider or a merely related concept, or one that shares a word, is not the same, and that in doubt the answer

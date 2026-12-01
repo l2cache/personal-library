@@ -16,18 +16,22 @@ only enrich the book (`enrichment()`): they take no part in its indexing status 
 - Migrations `V119_1__knowledge_graph.sql`, `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted) and `V119_3__discovery_skipped.sql` (the skipped and total parts of the readiness).
 - Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
   the decision `prompts/knowledge/merge-concepts`.
-- Tests: `ExtractionPlanTest`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
+- Tests: `ExtractionPlanTest`, `ExtractionPlanEquivalenceIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
 
 ## EXTRACT_KNOWLEDGE
 
 Reads the book's own text (parts, chapters, sections, appendices; never contents, index, bibliography or front and back
-matter) part by part with `BookIndex.contentChunks`.
+matter) part by part. The plan is made from the outline of the chunks (`BookIndex.contentOutlineSized`: ids, sections, pages,
+hashes and the length of each chunk's own text, without the text), and the text of a part's chunks is read
+(`BookIndex.chunksByIds`) just before that part's call, so at most one part's text (about 14,000 characters) is in memory
+whatever the size of the book. A part whose answer is stored is reused without reading its text.
 
 - **Parts** (`ExtractionPlan`): consecutive chunks up to `PART_CHARS` (14,000 characters); a part is closed at a section
   boundary once it is half full. A part with fewer than `MIN_PART_CHARS` (600) characters is not read (`TOO_SMALL`).
-- **Cost bound**: at most `personal-library.knowledge.max-parts` parts are read (`KnowledgeProperties`, default 120, in
+- **Cost bound**: at most `personal-library.knowledge.max-parts` parts are read (`KnowledgeProperties`, default 500, in
   `application.yml`). A part is about 14,000 characters and costs one Haiku-class call, so a 300-page book is about 50 to 70
-  calls and the default reads an ordinary book completely. A longer book is read at parts spread evenly over it, the first and
+  calls, and 500 parts (about 7 million characters) read the whole text of any book up to the 2,000-page limit; a book of
+  that size costs up to 500 calls. A longer book is read at parts spread evenly over it, the first and
   the last included; the others are recorded as skipped (`OVER_LIMIT`, with a reason that names no number) and the result line
   says how many. The limit is read when a book is processed.
 - **Raising the limit reaches the books read before**: `ExtractKnowledgeStage.outdated` is true for a book with parts recorded
@@ -46,6 +50,10 @@ matter) part by part with `BookIndex.contentChunks`.
   (`StageOutcome.degraded`): the engine runs it again with its backoff and attempt budget, and each run asks only for the
   parts that have no answer. The book is usable for discovery whatever its gaps; the gaps are counted in its readiness (see
   [overlap.md](overlap.md)).
+- **Length without text**: the length of a chunk's text is computed in the database as the code points after the overlap plus
+  one for each code point outside the Basic Multilingual Plane, which is `String.length()` (UTF-16 units) of the text
+  `chunksByIds` gives; the part boundaries and the input hashes are the ones the plan made from the full text gave
+  (`ExtractionPlanEquivalenceIT`).
 - **Reuse**: the answer is stored in `knowledge_extraction` (status `DONE`, `GAP`, `SKIPPED`) with the hash of everything the
   call was given, so a run that repeats, and a run after the chunks were made again without a change of text, asks no model
   ("no model call"). Raising `KnowledgeRules.EXTRACT_VERSION` reads every book again.

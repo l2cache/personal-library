@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.personallibrary.processing.BookIndex.PlacedChunk;
+import com.personallibrary.processing.BookIndex.SizedChunk;
 
 /**
  * What the extraction reads, worked out from the chunks of the book's own text (no model, no database): runs of
@@ -40,13 +41,24 @@ final class ExtractionPlan {
     private ExtractionPlan() {
     }
 
+    /** The plan of chunks that carry their text: the length of a chunk is that of its text. */
     static List<Part> of(List<PlacedChunk> chunks, int maxParts) {
-        List<List<PlacedChunk>> runs = new ArrayList<>();
-        List<PlacedChunk> current = new ArrayList<>();
+        return ofSized(chunks.stream().map(c -> new SizedChunk(c, c.text().length())).toList(), maxParts);
+    }
+
+    /**
+     * The plan from the outline of the chunks (no text) and the length of each chunk's own text in UTF-16 units, the
+     * unit of {@code String.length()}: the same parts, in the same order, as {@link #of(List, int)} gives for chunks
+     * with that text. A part holds the outline chunks it was given.
+     */
+    static List<Part> ofSized(List<SizedChunk> chunks, int maxParts) {
+        List<List<SizedChunk>> runs = new ArrayList<>();
+        List<SizedChunk> current = new ArrayList<>();
         int chars = 0;
         UUID section = null;
-        for (PlacedChunk chunk : chunks) {
-            int length = chunk.text().length();
+        for (SizedChunk sized : chunks) {
+            PlacedChunk chunk = sized.chunk();
+            int length = sized.textLength();
             boolean full = !current.isEmpty() && chars + length > KnowledgeRules.PART_CHARS;
             boolean boundary = !current.isEmpty() && !chunk.sectionId().equals(section)
                     && chars >= KnowledgeRules.PART_CHARS * KnowledgeRules.PART_CLOSE_SHARE;
@@ -55,7 +67,7 @@ final class ExtractionPlan {
                 current = new ArrayList<>();
                 chars = 0;
             }
-            current.add(chunk);
+            current.add(sized);
             chars += length;
             section = chunk.sectionId();
         }
@@ -77,21 +89,22 @@ final class ExtractionPlan {
         }
         List<Part> parts = new ArrayList<>();
         for (int i = 0; i < runs.size(); i++) {
-            List<PlacedChunk> run = runs.get(i);
+            List<SizedChunk> run = runs.get(i);
             Skip skip = chars(run) < KnowledgeRules.MIN_PART_CHARS ? Skip.TOO_SMALL
                     : chosen.contains(i) ? Skip.NONE : Skip.OVER_LIMIT;
-            parts.add(new Part(i, title(run), run.get(0).headingPath(), List.copyOf(run), chars(run), skip));
+            parts.add(new Part(i, title(run), run.get(0).chunk().headingPath(),
+                    run.stream().map(SizedChunk::chunk).toList(), chars(run), skip));
         }
         return List.copyOf(parts);
     }
 
-    private static int chars(List<PlacedChunk> run) {
-        return run.stream().mapToInt(c -> c.text().length()).sum();
+    private static int chars(List<SizedChunk> run) {
+        return run.stream().mapToInt(SizedChunk::textLength).sum();
     }
 
-    private static String title(List<PlacedChunk> run) {
-        String first = run.get(0).sectionTitle();
-        String last = run.get(run.size() - 1).sectionTitle();
+    private static String title(List<SizedChunk> run) {
+        String first = run.get(0).chunk().sectionTitle();
+        String last = run.get(run.size() - 1).chunk().sectionTitle();
         return first.equals(last) ? first : first + " … " + last;
     }
 }
