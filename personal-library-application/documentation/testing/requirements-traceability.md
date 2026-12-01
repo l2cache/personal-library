@@ -24,7 +24,7 @@ documentation topics are under `personal-library-service/documentation/` (writte
 | Requirement | Evidence | Topic | Status |
 |---|---|---|---|
 | Library of about 40 GB | `ExactLimitUploadIT` (200 MiB stored and streamed under `largeFileTest`'s 256 MB heap), `PassageSearchTimingIT` (450,000 chunks, `timingTest`), large objects (never in memory) | svc: `storage/pdf-large-objects.md` | Partly (gap 8) |
-| PDF up to 2,000 pages and 200 MB, both inclusive; other formats and larger books refused | `ExactLimitUploadIT` (exactly 200 MiB accepted, one byte over refused without a large object; 2000 pages accepted, 2001 refused), `EligibilityPolicyTest`, `UploadIT`, `RejectedUploadLeavesNoLargeObjectIT` | svc: `catalog/upload-eligibility.md` | Met |
+| PDF up to 2,000 pages and 200 MB, both inclusive; other formats and larger books refused | `ExactLimitUploadIT` (exactly 200 MiB accepted, one byte over refused without a large object; 2000 pages accepted, 2001 refused), `EligibilityPolicyTest`, `UploadIT`, `RejectedUploadLeavesNoLargeObjectIT` | svc: `catalog/upload-eligibility.md` | Met (gap 11) |
 | First PDF page supplies the cover | `CoverEndpointIT`, `CoverBackfillIT`, `catalog.spec.ts` (cover image loaded), `requirements-e2e.spec.ts` | svc: `catalog/book-aggregate.md` | Met |
 | Contents at the front or back let me find the chapters | `TocLocationIT`, `TocParseStageIT`, `SectionTreeForTocAtBackIT`, `TocParserTest`, `toc.spec.ts` (back), `requirements-e2e.spec.ts` (back: page 4 is PDF 6; front: sections from TOC) | svc: `processing/toc-and-sections.md`, `processing/toc-location.md` | Met |
 | Contents guide chunking along chapters and sections; passages keep their place | `SectionBoundedChunkerTest`, `SectionMapperTest`, `PassageRetrieverIT` (hits carry section and pages), `passage-search.spec.ts` | svc: `processing/chunking.md` | Met |
@@ -68,9 +68,9 @@ documentation topics are under `personal-library-service/documentation/` (writte
 | Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts` | svc: `conversation/intents.md` | Partly (gap 4) |
 | Comparison attributes definitions, assumptions, limitations, disagreements per author | `CompareIT`, `CompareRoutingIT`, `DisagreementVerificationIT`, `RealCompareAnswerTest`, `compare.spec.ts`, `requirements-e2e.spec.ts` | svc: `conversation/comparison.md` | Met |
 | Reopen conversations, branch from an exchange, regenerate with other retrieval settings | `ConversationHistoryApiIT`, `BranchIT`, `RegenerateWithDifferentRetrievalIT`, `conversation-tree.spec.ts`, `requirements-e2e.spec.ts` (reopen after recreation) | svc: `conversation/history.md` | Met |
-| Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts` | svc: `discovery/starting-points.md` | Met |
+| Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts`. Live (real models, three real books, 2026-12-01): subject search ranked the right book with cited passages ("flaky tests" gave Test Automation at 96% relevance, "builders" gave the Kotlin book, "Byzantine poetry" found none and listed all books without evidence); prerequisites of "lambda with receiver" gave one step with a SUPPORTED explanation and the other concepts honestly "no prerequisite stated"; next reads gave a reason tied to the question, SUPPORTED, with 2 citations; after the review fix the response shows `withoutEvidence` and `reasonStatus` | svc: `discovery/starting-points.md` | Met |
 | Chapters on the same concept; books an author references, pointing to the mention | `ConceptChaptersIT`, `ReferenceResolutionIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`, `references.spec.ts` | svc: `knowledge/concept-graph.md`, `knowledge/references.md` | Partly (gaps 1, 2) |
-| Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts` | svc: `discovery/compare-approaches.md` | Met |
+| Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts`. Live (real models, 2026-12-01): on "data type" two candidate pairs went through the real stance decision and were rejected as `OTHER_STANCE`; other topics gave `NO_COMPARABLE_STATEMENTS`. The real decision ran, but no confirmed conflict or alternative has been produced on real prose | svc: `discovery/compare-approaches.md` | Partly (gap 10) |
 | Books with substantial shared content; which topics and chapters overlap | `OverlapStageIT`, `OverlapViewIT`, `discovery-compare.spec.ts` | svc: `knowledge/overlap.md` | Partly (gap 3) |
 
 ## From a claim to the original page
@@ -95,7 +95,7 @@ documentation topics are under `personal-library-service/documentation/` (writte
 | Local files outside the volume are disposable caches only | `DownloadWithEmptyCacheIT`, `CacheDirectoryIT`, `CitationLinkAfterCacheWipeIT` | svc: `storage/cache.md` | Met |
 | After recreation a download and a citation URL resolve with an empty cache | `requirements-e2e.spec.ts` phase 2 (cache volume removed; links reopened; download SHA-256), `citation-link.spec.ts`, `CitationLinkAfterCacheWipeIT` | [../compose/recreation.md](../compose/recreation.md) | Met |
 | Anthropic for general processing, "Jev" (TypeSafe) for classification, Voyage for embeddings | `VendorResolutionTest`, `ClassificationVendorResolutionTest`, `TypeSafeDecisionContractTest`, `VoyageEmbeddingVendorTest`; opt-in `liveTest` classes | svc: `model/vendors-and-substitution.md` | Met (gap 9) |
-| Switch to OpenAI for generation and decisions; OpenAI embeddings with additional indexing | `RoleSwitchIT`, `OpenAiDecisionContractTest`, `EmbeddingSpaceSwitchIT` (backfill, switch, halfvec above 2000 dimensions), `EmbeddingSpaceFallbackIT`, `switching.spec.ts` | svc: `processing/embedding-spaces.md` | Met (gap 6) |
+| Switch to OpenAI for generation and decisions; OpenAI embeddings with additional indexing | `RoleSwitchIT`, `OpenAiDecisionContractTest`, `EmbeddingSpaceSwitchIT` (backfill, switch, halfvec above 2000 dimensions), `EmbeddingSpaceFallbackIT`, `switching.spec.ts`. Live (real data, 2026-12-01): embeddings switched voyage to OpenAI `text-embedding-3-small` (27 s) and to `text-embedding-3-large` (3072 dimensions, halfvec, 29 s) and back, with tags and the other stages unchanged; classification switched to OpenAI at runtime, and the route, relevance and claim-support decisions were answered by `gpt-6-luna` in DECISION mode, then switched back. Generation was not switched to OpenAI live (only the stub and `RoleSwitchIT` show it) | svc: `processing/embedding-spaces.md` | Met (gap 6) |
 | Prompts are editable Markdown files in the resources directory | `PromptFilesIT`, `PromptContractTest`, `DecisionFileParserTest` | svc: `model/prompts.md`, `model/decision-files.md` | Met |
 | YAML frontmatter names prompt version, model and vendor | `PromptFrontmatterParserTest`, `PromptYamlCoreSchemaTest` | svc: `model/prompts.md` | Met |
 | A revised prompt or configuration is used without recompiling | `PromptHotReloadIT`, `DecisionHotReloadIT`; the prompts directory is mounted read-only into the container | svc: `model/prompts.md` | Met |
@@ -139,9 +139,16 @@ Automation Engineering Handbook, Artificial Intelligence with Power BI) and by t
    memory. No test stores 40 GB or indexes about 200 books; the long-running cost is the model calls of indexing.
 9. **"Jev" is read as TypeSafe System One.** The requirements name a provider "Jev" for classification; the application
    implements classification decisions through TypeSafe (`PL_TYPESAFE_API_KEY`). The identification is an interpretation.
+10. **No conflict or alternative has been confirmed on real prose.** The conflicts and alternatives views were run on the real
+    books with the real stance decision: two candidate pairs on "data type" were judged and rejected (`OTHER_STANCE`), all
+    other topics had no comparable statements. The three books hold no pair of authors who disagree, so the path that
+    confirms a disagreement and shows both authors' passages ran only against the stub (`ConflictsIT`, `AlternativesIT`).
+11. **"200 MB" is read as 200 MiB.** The upload limit is 209,715,200 bytes (200 x 1024 x 1024), inclusive, and the check is
+    on the byte count (`ExactLimitUploadIT` uploads exactly that size and one byte more). A file of 200,000,000 to
+    209,715,200 bytes is accepted; if the requirement meant 200,000,000 bytes, the limit is about 5% too generous.
 
 ## Counts
 
-Requirement sentences (72 numbered requirements R0.1 to R13): **Met 68**, **Partly met 4** (the sentence on a 40 GB library,
-on foreign-language material, on chapters of the same concept and books that reference one another, and on overlapping
-books), **Not met 0**. The tables above group them into 57 rows (53 met, 4 partly met).
+Requirement sentences (72 numbered requirements R0.1 to R13): **Met 67**, **Partly met 5** (the sentence on a 40 GB library,
+on foreign-language material, on chapters of the same concept and books that reference one another, on alternatives and
+conflicts, and on overlapping books), **Not met 0**. The tables above group them into 57 rows (52 met, 5 partly met).

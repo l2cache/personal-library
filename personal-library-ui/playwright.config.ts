@@ -20,6 +20,7 @@ export default defineConfig({
   timeout: 30_000,
   // The specs share one stack and one library, so they run one after another.
   workers: 1,
+  outputDir: process.env.PL_E2E_OUTPUT_DIR ?? 'test-results',
   reporter: [['list'], ['html', { open: 'never', outputFolder: process.env.PL_REPORT_DIR ?? 'playwright-report' }]],
   use: {
     baseURL,

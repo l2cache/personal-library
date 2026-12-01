@@ -16,7 +16,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 const phase = process.env.PL_E2E_PHASE;
 const samples = process.env.PL_SAMPLES_DIR ?? resolve(process.cwd(), "..", "..", "personal-library-data", "samples");
-const stateFile = resolve(process.cwd(), "e2e", ".state", "urls.json");
+// one state file per stack (the script sets PL_E2E_STATE), so two runs from one checkout do not overwrite each other
+const stateFile = process.env.PL_E2E_STATE ?? resolve(process.cwd(), "e2e", ".state", "urls.json");
+const live = process.env.PL_E2E_LIVE === "1";
 const minutes = Number(process.env.PL_E2E_TIMEOUT_MINUTES ?? "5");
 const wait = minutes * 60_000;
 
@@ -139,6 +141,11 @@ test.describe("phase 1: upload, indexing, comparison, citations", () => {
     await page.goto(`/conversations/new?books=${a.id}&books=${b.id}`);
     await expect(page.getByRole("radio", { name: "Selected books" })).toBeChecked();
     await expect(page.getByRole("radio", { name: /Strict library/ })).toBeChecked();
+    if (live) {
+      // a live run asks with Haiku (the repository rule for live checks)
+      await page.getByTestId("model-select").click();
+      await page.getByRole("option", { name: "anthropic/claude-haiku-5-5" }).click();
+    }
     await page.getByTestId("intent-select").click();
     await page.getByRole("option", { name: "Compare authors" }).click();
     await page.getByTestId("composer-text").fill("The author on the service boundary");
@@ -149,7 +156,15 @@ test.describe("phase 1: upload, indexing, comparison, citations", () => {
     await expect(answer).toHaveAttribute("data-state", "complete", { timeout: wait });
     const view = answer.getByTestId("comparison-view");
     await expect(view).toHaveAttribute("data-outcome", "COMPARED");
-    await expect(answer.getByTestId("unsupported-claims")).toHaveCount(0); // strict: every claim is supported
+    // strict: every claim is supported. The stub guarantees it; a real model may leave a claim marked, which the live run
+    // reports for the owner instead of failing on it.
+    const unsupported = await answer.getByTestId("unsupported-claims").count();
+    if (live) {
+      test.info().annotations.push({ type: "unsupported-claims", description: String(unsupported) });
+      console.log(`live run: ${unsupported} unsupported-claims block(s) in the strict comparison`);
+    } else {
+      expect(unsupported).toBe(0);
+    }
     const columns = view.getByTestId("voice-column");
     await expect(columns).toHaveCount(2);
     await expect(columns.filter({ hasText: bookA.author })).toHaveCount(1);

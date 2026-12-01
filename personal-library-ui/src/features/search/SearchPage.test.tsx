@@ -65,7 +65,7 @@ describe('SearchPage', () => {
 
     expect(await screen.findByTestId('scope-summary')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Search settings' }))
-    await user.click(screen.getByRole('switch', { name: /Judge relevance/ }))
+    await user.click(await screen.findByRole('switch', { name: /Judge relevance/ }))
     await user.type(screen.getByTestId('search-query'), 'zebra')
     await user.click(screen.getByTestId('search-submit'))
 

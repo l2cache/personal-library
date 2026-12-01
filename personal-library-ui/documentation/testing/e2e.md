@@ -16,8 +16,9 @@ it at the same time through instances (`-Instance`, own ports, containers and da
 - `e2e/requirements-e2e.spec.ts` - the requirements end-to-end check in two phases (`PL_E2E_PHASE`), the Playwright project
   `requirements`, which exists only when `PL_E2E_SCENARIO=requirements` and which the project `specs` ignores. It reads the two
   sample books written by `gradlew generateSamplePdfs` (`PL_SAMPLES_DIR`), keeps the links between the phases in
-  `e2e/.state/urls.json` (git-ignored) and writes its reports to `playwright-report/requirements-phase1` and `-phase2`
-  (`PL_REPORT_DIR`). The script, the recreation between the phases and the live variant:
+  `e2e/.state/<project>.json` (`PL_E2E_STATE`, git-ignored, one file per stack) and writes its reports to
+  `playwright-report/<project>/requirements-phase1` and `-phase2` (`PL_REPORT_DIR`) and its traces to
+  `test-results/<project>` (`PL_E2E_OUTPUT_DIR`), so two instances run from one checkout do not overwrite each other. The script, the recreation between the phases and the live variant:
   [the application's end-to-end check](../../../personal-library-application/documentation/testing/end-to-end-check.md).
 - `e2e/recreation/` - specs that restart the stack; the Playwright project `recreation` depends on `specs` and runs last.
   `recreation/citation-link.spec.ts` calls `scripts/recreate.ps1 -E2e [-Instance <name>] -WipeCache` (the instance comes from

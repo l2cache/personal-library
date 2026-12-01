@@ -26,8 +26,11 @@ cd personal-library-application
 .\scripts\e2e.ps1 -Scenario requirements [-Instance <name>]
 ```
 
-1. Wipes the e2e data directory (as every `e2e.ps1` run does), rewrites `../personal-library-data/samples` with
-   `generateSamplePdfs`, starts the stub stack with a stub batch latency of 20 s (`PL_E2E_BATCH_LATENCY`).
+1. Wipes the e2e data directory (as every `e2e.ps1` run does), rewrites the sample books with `generateSamplePdfs` into
+   `samples` next to the e2e data directory (`personal-library-data/e2e-instances/<name>/samples` with `-Instance`, removed
+   with the instance; `personal-library-data/samples` for the shared stack), so parallel runs and worktrees never share
+   books. It starts the stub stack with a stub batch latency of 40 s (`PL_E2E_BATCH_LATENCY`), long enough to see the pending
+   state on a slow machine.
 2. **Phase 1** (`--project=requirements`, `PL_E2E_PHASE=1`): uploads book A with title, author and **batch** indexing; finds
    its card (title, author, cover image loaded) with the badge "Catalogued · indexing pending (batch)"; opens it in the
    reader from the card while the badge says so; checks the contents at the back on the book page (printed page 4 is PDF page
@@ -36,7 +39,7 @@ cd personal-library-application
    column per author; for each author opens the first evidence citation of that author's panel and checks the reader: the
    page rendered, highlight rectangles visible, the line "p. N · PDF M" with M - N equal to the book's offset, the marker
    "Marked on PDF". Saves the conversation path, the two reader paths (with the citation ids), the printed and PDF pages, the
-   number of highlight rectangles and the SHA-256 of the uploaded file A to `personal-library-ui/e2e/.state/urls.json`
+   number of highlight rectangles and the SHA-256 of the uploaded file A to `personal-library-ui/e2e/.state/<project>.json` (`PL_E2E_STATE`, one file per stack)
    (git-ignored).
 3. **Recreation** (in `e2e.ps1`, between the two Playwright runs): `docker compose -p <project> down` (containers removed,
    the data directory kept), `docker volume rm <project>_pl-cache` (the disposable cache), `up -d --wait`. The project is
@@ -46,8 +49,9 @@ cd personal-library-application
    number of highlight rectangles; checks that the database directory of the stack exists on the host; downloads book A
    (`/api/books/{id}/file?download=true`) and compares its SHA-256 with that of the uploaded file.
 
-The Playwright HTML reports are archived under `personal-library-ui/playwright-report/requirements-phase1` and
-`requirements-phase2` (git-ignored). A failure in phase 1 stops the scenario before the recreation.
+The Playwright HTML reports are archived under `personal-library-ui/playwright-report/<project>/requirements-phase1` and
+`requirements-phase2`, the traces under `test-results/<project>` (all git-ignored; `<project>` is `pl-e2e` or
+`pl-e2e-<name>`). A failure in phase 1 stops the scenario before the recreation.
 
 `recreate.ps1 -E2e -WipeCache` and the spec `e2e/recreation/citation-link.spec.ts` are a separate, shorter check of the same
 durability; see [../compose/recreation.md](../compose/recreation.md).
@@ -69,9 +73,12 @@ readiness of book B, the answer. It costs money (two books of 13 and 13 pages, o
 hours; a timeout stops the run, the stack is removed as after any run. After a timeout the stack can be kept with
 `-KeepRunning` and examined.
 
-Expectations in the live variant differ only in what a stub guarantees: the live comparison must still cite both authors
-(the spec asserts one column per author with the author's name and a citation of each book) and the highlight must still be
-located; whether the answer reads well is for the owner to judge.
+The live variant asks with Haiku (the spec picks `anthropic/claude-haiku-5-5` in the composer's model list, as the live
+checks of the repository do; the fixed-model prompts keep their own models). Expectations differ only in what a stub
+guarantees: the live comparison must still cite both authors (the spec asserts one column per author with the author's name
+and a citation of each book) and the highlight must still be located. The stub run asserts that the strict comparison has
+no unsupported claim; the live run does not fail on one, it reports the number of unsupported-claims blocks in the output
+and as a Playwright annotation. Whether the answer reads well is for the owner to judge.
 
 ## The link check
 

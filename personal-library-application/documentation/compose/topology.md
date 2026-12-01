@@ -54,8 +54,8 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 
 `compose.e2e.yaml` is layered over `compose.yaml` (`docker compose -f compose.yaml -f compose.e2e.yaml ...`). It uses
 the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
-port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
-library. The overlay also sets the stub vendor's batch latency to 12 s and a 1-second batch poll so that `batch-indexing.spec.ts` can see a pending batch (`PERSONALLIBRARY_MODELS_STUB_BATCHLATENCY`, `PERSONALLIBRARY_MODELS_BATCH_*`). Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
+port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and, by default, the `stub` profile (no keys, offline), so it never touches the real
+library. Only `e2e.ps1 -Scenario requirements -Live` runs the e2e stack on the `default` profile with real keys. The overlay also sets the stub vendor's batch latency to 12 s and a 1-second batch poll so that `batch-indexing.spec.ts` can see a pending batch (`PERSONALLIBRARY_MODELS_STUB_BATCHLATENCY`, `PERSONALLIBRARY_MODELS_BATCH_*`). Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
 documentation). Parallel instances: [../testing/parallel-e2e.md](../testing/parallel-e2e.md). The overlay reads `PL_E2E_PROFILE` (default `stub`), `PL_E2E_BATCH_LATENCY` (12s) and `PL_E2E_BATCH_POLL`, `PL_E2E_BATCH_MINPOLL`, `PL_E2E_BATCH_MAXPOLL` (1s, 1s, 2s), which the requirements scenario sets; see [../testing/end-to-end-check.md](../testing/end-to-end-check.md).
 
 ## Pitfalls

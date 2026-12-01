@@ -22,7 +22,7 @@
   (e2e/requirements-e2e.spec.ts): generates the two sample books (gradlew generateSamplePdfs), phase 1 (upload, batch
   indexing, compare, citations), recreation of the stack with an empty cache (down, remove the project's pl-cache volume,
   up), phase 2 (the same links again, SHA-256 of the download). The reports are archived under
-  personal-library-ui/playwright-report/requirements-phase1 and requirements-phase2.
+  personal-library-ui/playwright-report/<project>/requirements-phase1 and requirements-phase2 (project: pl-e2e, or pl-e2e-<instance>).
 .PARAMETER Live
   With -Scenario requirements: the real vendors instead of the stub (model profile "default"; keys
   PL_ANTHROPIC_API_KEY, PL_TYPESAFE_API_KEY and PL_VOYAGE_API_KEY are loaded from the user scope, never printed). Costs
@@ -49,7 +49,7 @@ $ErrorActionPreference = 'Stop'
 # The script changes PL_E2E_*, PL_BASE_URL and Path for compose and Playwright; whatever happens (including a failing
 # Node check), they are restored on exit so a second run in the same session starts clean.
 $savedEnv = @{}
-foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE', 'PL_BASE_URL', 'PL_E2E_SCRIPT', 'PL_E2E_PHASE', 'PL_E2E_TIMEOUT_MINUTES', 'PL_E2E_PROFILE', 'PL_E2E_BATCH_LATENCY', 'PL_E2E_BATCH_POLL', 'PL_E2E_BATCH_MINPOLL', 'PL_E2E_BATCH_MAXPOLL', 'PL_E2E_SCENARIO', 'PL_REPORT_DIR', 'PL_SAMPLES_DIR', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+foreach ($name in 'PL_E2E_HTTP_PORT', 'PL_E2E_POSTGRES_PORT', 'PL_E2E_DATA_DIR', 'PL_E2E_INSTANCE', 'PL_BASE_URL', 'PL_E2E_SCRIPT', 'PL_E2E_PHASE', 'PL_E2E_TIMEOUT_MINUTES', 'PL_E2E_PROFILE', 'PL_E2E_BATCH_LATENCY', 'PL_E2E_BATCH_POLL', 'PL_E2E_BATCH_MINPOLL', 'PL_E2E_BATCH_MAXPOLL', 'PL_E2E_SCENARIO', 'PL_REPORT_DIR', 'PL_SAMPLES_DIR', 'PL_E2E_STATE', 'PL_E2E_LIVE', 'PL_E2E_OUTPUT_DIR', 'Path') { $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $appDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'common.ps1')
 $uiDir = Join-Path (Split-Path -Parent $appDir) 'personal-library-ui'
@@ -72,7 +72,9 @@ try {
 
     $compose = $stack.Compose
     if ($Scenario -eq 'requirements') {
-        $samplesDir = [IO.Path]::GetFullPath((Join-Path (Get-DataRoot $appDir) 'samples'))
+        # Next to the e2e data directory: per instance (e2e-instances\<name>\samples, removed with the instance), so parallel
+        # runs and worktrees never rewrite each other's books; the shared stack uses <data root>\samples.
+        $samplesDir = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $e2eDataDir) 'samples'))
         if ($Live) {
             Import-UserScopeVariables
             foreach ($name in 'PL_ANTHROPIC_API_KEY', 'PL_TYPESAFE_API_KEY', 'PL_VOYAGE_API_KEY') {
@@ -84,11 +86,13 @@ try {
             if (-not $TimeoutMinutes) { $TimeoutMinutes = 180 }
         }
         else {
-            $env:PL_E2E_BATCH_LATENCY = '20s'
+            $env:PL_E2E_BATCH_LATENCY = '40s'
             if (-not $TimeoutMinutes) { $TimeoutMinutes = 5 }
         }
         $env:PL_E2E_TIMEOUT_MINUTES = "$TimeoutMinutes"
         $env:PL_E2E_SCENARIO = 'requirements'
+        $env:PL_E2E_LIVE = if ($Live) { '1' } else { '' }
+        $env:PL_E2E_STATE = Join-Path $uiDir "e2e\.state\$($stack.Project).json"
         $env:PL_SAMPLES_DIR = $samplesDir
         Write-Host "requirements scenario ($(if ($Live) { 'LIVE vendors' } else { 'stub' })), step timeout $TimeoutMinutes min, samples $samplesDir"
         Push-Location (Join-Path (Split-Path -Parent $appDir) 'personal-library-service')
@@ -122,7 +126,8 @@ try {
         # The marker the Playwright config requires: specs that restart containers run only under this script.
         $env:PL_E2E_SCRIPT = '1'
         if ($Scenario -eq 'requirements') {
-            $reports = Join-Path $uiDir 'playwright-report'
+            $reports = Join-Path $uiDir "playwright-report\$project"
+            $env:PL_E2E_OUTPUT_DIR = Join-Path $uiDir "test-results\$project"
             $env:PL_E2E_PHASE = '1'
             $env:PL_REPORT_DIR = Join-Path $reports 'requirements-phase1'
             npx playwright test --project=requirements
