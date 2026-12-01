@@ -74,7 +74,7 @@ Every other intent is told the language of the question as data, as the prompt v
 grounding block; the repair prompt has it once): `QuestionLanguage` names the language without a model call, and only when it is sure. It reads the question without
 quoted text and code spans. Latin script (at least 95% of the letters): common function words of English, German, French,
 Spanish, Italian, Portuguese, Dutch, Polish, Czech, Turkish, Swedish, Danish and Norwegian (a word holding a letter only
-Turkish, Polish or Czech uses counts for that language), at least three hits that make up at least a third of the words
+Turkish, Polish or Czech uses counts for that language only beside a function word of it, so names alone never decide), at least three hits that make up at least a third of the words
 (ordinary sentences are full of content words on no list, so the share only guards against a few stray words), and a clear
 margin over the next language; close languages (Danish and Norwegian, Polish and Czech) abstain when no word tells them
 apart. Other scripts are named by their own words, so an English title or phrase inside the question does not count:

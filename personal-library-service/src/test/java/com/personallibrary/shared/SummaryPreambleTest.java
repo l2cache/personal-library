@@ -26,6 +26,14 @@ class SummaryPreambleTest {
         assertThat(SummaryPreamble.strip(plain)).isEqualTo(plain);
         assertThat(SummaryPreamble.strip("From text to code, the chapter shows the compiler."))
                 .isEqualTo("From text to code, the chapter shows the compiler.");
+        for (String t : new String[] {"From context-free grammars to parsers, the book builds a compiler.",
+                "Using information-theoretic measures, the author ranks terms.",
+                "Based on evidence-based practice, the chapter argues for reviews.",
+                "According to the author, tests come first.", "Based on chapter 3, the book explains roots."}) {
+            assertThat(SummaryPreamble.strip(t)).isEqualTo(t);
+        }
+        assertThat(SummaryPreamble.strip("Based on the passages, the book explains roots."))
+                .isEqualTo("The book explains roots.");
         assertThat(SummaryPreamble.strip("")).isEmpty();
         assertThat(SummaryPreamble.strip(null)).isEmpty();
         assertThat(SummaryPreamble.hasPreamble(plain)).isFalse();

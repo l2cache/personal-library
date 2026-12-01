@@ -22,7 +22,6 @@ class ConceptCanonicalisationIT extends AbstractKnowledgeIT {
         UUID first = book("Canon First " + suffix, null, chapter("Builders", prose(900, "builders", "factories")));
         engine.runUntilIdle();
         assertThat(count("SELECT count(*) FROM concept_mention m WHERE m.book_id = ?", first)).isPositive();
-        int before = count("SELECT count(*) FROM concept");
 
         // the second book calls the first one's concept "constructors"; "gardening" is nothing the library has
         knowledge.sameAs.put("constructors", "Builders");
@@ -50,7 +49,8 @@ class ConceptCanonicalisationIT extends AbstractKnowledgeIT {
         assertThat(jdbc.queryForObject("SELECT how FROM book_concept_link WHERE book_id = ? AND normalized_name ="
                 + " 'gardening'", String.class, second)).isEqualTo("NEW");
         assertThat(count("SELECT count(*) FROM concept WHERE normalized_name = 'gardening'")).isEqualTo(1);
-        assertThat(count("SELECT count(*) FROM concept")).isEqualTo(before + 1);
+        assertThat(count("SELECT count(DISTINCT concept_id) FROM book_concept_link WHERE book_id IN (?, ?)", first,
+                second)).as("the concepts of the two books: builders, factories, gardening").isEqualTo(3);
         assertThat(decisionCalls(second, "knowledge/merge-concepts")).isPositive();
 
         // the API tells the same: the concept, its aliases, both books, and the shared concepts of the second book
@@ -151,6 +151,43 @@ class ConceptCanonicalisationIT extends AbstractKnowledgeIT {
                 .isEqualTo(1);
         assertThat(count("SELECT count(*) FROM concept_mention m JOIN concept c ON c.id = m.concept_id WHERE"
                 + " c.normalized_name = 'lambdas' AND m.book_id = ?", second)).isPositive();
+    }
+
+    @Test
+    void anotherBookThatSharedTheRemovedAliasFollowsTheNewDecisionAndTheNameIsNotSplit() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        UUID first = book("Canon Share First " + suffix, null, chapter("Receivers", prose(900, "receivers")));
+        engine.runUntilIdle();
+        knowledge.sameAs.put("lambdas", "Receivers");
+        UUID second = book("Canon Share Second " + suffix, null, chapter("Lambdas", prose(900, "lambdas")));
+        engine.runUntilIdle();
+        // the third book uses the same name and gets the concept through the alias without a question
+        UUID third = book("Canon Share Third " + suffix, null, chapter("Lambdas", prose(900, "lambdas")));
+        engine.runUntilIdle();
+        UUID receivers = jdbc.queryForObject("SELECT id FROM concept WHERE normalized_name = 'receivers'", UUID.class);
+        assertThat(jdbc.queryForObject("SELECT concept_id FROM book_concept_link WHERE book_id = ? AND normalized_name"
+                + " = 'lambdas'", UUID.class, third)).isEqualTo(receivers);
+        assertThat(count("SELECT count(*) FROM concept_mention WHERE book_id = ? AND concept_id = ?", third, receivers))
+                .isPositive();
+
+        // the second book is decided again and the name is no longer the same concept as "receivers"
+        knowledge.sameAs.clear();
+        jdbc.update("UPDATE book_concept_link SET input_hash = 'older version' WHERE book_id = ?", second);
+        start(second);
+        engine.runUntilIdle();
+
+        UUID lambdas = jdbc.queryForObject("SELECT id FROM concept WHERE normalized_name = 'lambdas'", UUID.class);
+        assertThat(count("SELECT count(*) FROM concept_alias WHERE normalized_alias = 'lambdas'")).isZero();
+        assertThat(jdbc.queryForList("SELECT DISTINCT concept_id FROM book_concept_link WHERE normalized_name ="
+                + " 'lambdas' AND book_id IN (?, ?)", UUID.class, second, third)).as("one concept for the name")
+                .containsExactly(lambdas);
+        assertThat(count("SELECT count(*) FROM concept_mention WHERE book_id = ? AND concept_id = ?", third, lambdas))
+                .as("the third book's mentions followed its link").isPositive();
+        assertThat(count("SELECT count(*) FROM concept_mention WHERE book_id = ? AND concept_id = ?", third, receivers))
+                .isZero();
+        assertThat(count("SELECT count(DISTINCT book_id) FROM concept_mention WHERE concept_id = ?", receivers))
+                .as("the concept of the first book is the first book's alone").isEqualTo(1);
+        assertThat(first).isNotNull();
     }
 
     @Test

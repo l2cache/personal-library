@@ -64,8 +64,8 @@ documentation topics are under `personal-library-service/documentation/` (writte
 
 | Requirement | Evidence | Topic | Status |
 |---|---|---|---|
-| Direct answer, plain explanation, summary of section, chapter, book | `AskQuestionIT`, `SummaryIntentIT`, `SummarizeStageIT`, `intents.spec.ts` | svc: `conversation/intents.md`, `knowledge/summaries.md` | Met |
-| Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts`, `QuestionLanguageTest` (the question's language is named for English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Turkish, Swedish, Danish, Norwegian, Russian, Ukrainian, Bulgarian, Greek, Japanese, Chinese, Korean and Hebrew; an English title or phrase in a Cyrillic or Greek question does not change it; a Turkish question with unquoted English phrases is never named English), `SummaryIntentIT` (the default directive for an unnamed language) | svc: `conversation/intents.md` | Partly (gap 4; the new detection is not yet run live) |
+| Direct answer, plain explanation, summary of section, chapter, book | `AskQuestionIT`, `SummaryIntentIT`, `SummarizeStageIT`, `intents.spec.ts` | svc: `conversation/intents.md`, `knowledge/summaries.md` | Partly (closed in code, not yet seen live) |
+| Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts`, `QuestionLanguageTest` (the question's language is named for English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Turkish, Swedish, Russian, Ukrainian, Bulgarian, Greek, Japanese, Chinese, Korean and Hebrew; Danish and Norwegian only when a word tells them apart, otherwise the detector abstains; words with a marking letter count only beside a function word of the language, so a list of Polish or Czech names in an English instruction names nothing; an English title or phrase in a Cyrillic or Greek question does not change it; a Turkish question with unquoted English phrases is never named English), `SummaryIntentIT` (the default directive for an unnamed language) | svc: `conversation/intents.md` | Partly (gap 4; the new detection is not yet run live) |
 | Comparison attributes definitions, assumptions, limitations, disagreements per author | `CompareIT`, `CompareRoutingIT`, `DisagreementVerificationIT`, `RealCompareAnswerTest`, `compare.spec.ts`, `requirements-e2e.spec.ts` | svc: `conversation/comparison.md` | Met |
 | Reopen conversations, branch from an exchange, regenerate with other retrieval settings | `ConversationHistoryApiIT`, `BranchIT`, `RegenerateWithDifferentRetrievalIT`, `conversation-tree.spec.ts`, `requirements-e2e.spec.ts` (reopen after recreation) | svc: `conversation/history.md` | Met |
 | Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts`. Live (real models, three real books, 2026-12-01): subject search ranked the right book with cited passages ("flaky tests" gave Test Automation at 96% relevance, "builders" gave the Kotlin book, "Byzantine poetry" found none and listed all books without evidence); prerequisites of "lambda with receiver" gave one step with a SUPPORTED explanation and the other concepts honestly "no prerequisite stated"; next reads gave a reason tied to the question, SUPPORTED, with 2 citations; after the review fix the response shows `withoutEvidence` and `reasonStatus` | svc: `discovery/starting-points.md` | Met |
@@ -126,8 +126,8 @@ Automation Engineering Handbook, Artificial Intelligence with Power BI) and by t
    chunks of two books is 0.739, below the candidate threshold 0.75), so only the stub exercised confirmation of section
    pairs. The thresholds are untested against real prose.
 4. **A question in a language without a word list can still be answered in the wrong language.** `QuestionLanguage` names
-   the question's language itself for 21 languages (see the table row); for any other language, for Danish and Norwegian
-   or Polish and Czech questions without a word that tells them apart, and for a mixed question where English and the
+   the question's language itself for the languages of the table row (Danish and Norwegian only with a word that tells them
+   apart); for any other language, for Danish and Norwegian or Polish and Czech questions without such a word, and for a mixed question where English and the
    question's language have nearly as many listed words (the Turkish test question "Kitap the aggregate hakkında ne
    söylüyor, how does it work?" is left unnamed), it abstains and the prompt asks for the language of the question's own
    words, ignoring quoted text, foreign phrases and the passages. The live failure (a Turkish question with unquoted
@@ -159,6 +159,6 @@ Automation Engineering Handbook, Artificial Intelligence with Power BI) and by t
 
 ## Counts
 
-Requirement sentences (72 numbered requirements R0.1 to R13): **Met 67**, **Partly met 5** (the sentence on a 40 GB library,
+Requirement sentences (72 numbered requirements R0.1 to R13): **Met 66**, **Partly met 6** (the sentence on a 40 GB library, on summaries (closed in code, not yet seen live),
 on foreign-language material, on chapters of the same concept and books that reference one another, on alternatives and
-conflicts, and on overlapping books), **Not met 0**. The tables above group them into 57 rows (52 met, 5 partly met).
+conflicts, and on overlapping books), **Not met 0**. The tables above group them into 57 rows (51 met, 6 partly met).

@@ -10,7 +10,8 @@ import java.util.regex.Pattern;
  *
  * <p>Only a leading clause is removed: one of the openers below, followed by the inputs (passages, summaries, excerpts,
  * sources, context, material, information, evidence) with at most three qualifiers ("available", "provided", "I was
- * given" ...) and ended by a comma, colon, semicolon or dash. The rest of the text is kept and starts with a capital
+ * given" ...) and ended by a comma, colon, semicolon, em or en dash, or a hyphen with whitespace on both sides (an unspaced hyphen belongs to a compound such as "context-free"). The rest of
+ * the text is kept and starts with a capital
  * letter. A text that would be empty after the removal is returned unchanged. Leading markup (quote marks, emphasis) is
  * kept in place.
  */
@@ -22,7 +23,7 @@ public final class SummaryPreamble {
                     + "(?:only\\s+)?(?:the\\s+|these\\s+|those\\s+|this\\s+)?(?:(?:available|provided|supplied|retrieved|given)\\s+)?"
                     + "(?:passages|summaries|excerpts|sources|context|material|information|evidence)"
                     + "(?:\\s+(?:available|provided|supplied|retrieved|given|shown|above|below|at hand|here|i have|i was given|"
-                    + "i've been given|to me|only)){0,3}\\s*[,:;—–-]\\s*",
+                    + "i've been given|to me|only)){0,3}(?:\\s*[,:;—–]\\s*|\\s+-\\s+)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private SummaryPreamble() {

@@ -15,7 +15,7 @@ import java.util.Set;
  * language is worse than the model's own reading. It reads the question without quoted text and code spans.
  * <ul>
  * <li>Latin script (at least 95% of the letters): at least {@value #MIN_HITS} hits of the frequent function words of one
- * language (or of words holding a letter that only that language uses) that make up at least a third of the words
+ * language (plus words holding a letter that only that language uses, counted only beside a function word of that language) that make up at least a third of the words
  * (ordinary sentences are full of content words on no list, so the share is a floor against a few stray words, not a
  * majority), and a clear margin over the next language. Close languages (Danish and Norwegian) abstain unless words
  * tell them apart.</li>
@@ -148,13 +148,20 @@ public final class QuestionLanguage {
         int second = 0;
         for (Map.Entry<String, Set<String>> language : languages.entrySet()) {
             String letters = exclusive.getOrDefault(language.getKey(), "");
-            int score = 0;
+            int words = 0;
+            int marked = 0;
             for (String token : tokens) {
-                if (token.codePointCount(0, token.length()) >= minLength
-                        && (language.getValue().contains(token) || hasAny(token, letters))) {
-                    score++;
+                if (token.codePointCount(0, token.length()) < minLength) {
+                    continue;
+                }
+                if (language.getValue().contains(token)) {
+                    words++;
+                } else if (hasAny(token, letters)) {
+                    marked++;
                 }
             }
+            // words holding a marking letter count only beside a real function word: names alone never decide
+            int score = words + (words > 0 ? marked : 0);
             if (score > bestScore) {
                 second = bestScore;
                 best = language.getKey();

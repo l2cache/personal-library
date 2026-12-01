@@ -281,8 +281,26 @@ class ConceptLinker {
             Double confidence, String shortlist, UUID callId) {
         context.fenced(t -> {
             // an alias an earlier decision made for this name to another concept is no longer true
-            t.update("DELETE FROM concept_alias WHERE normalized_alias = ? AND concept_id <> ?", p.draft().norm(),
-                    concept);
+            List<UUID> lost = t.queryForList("""
+                    DELETE FROM concept_alias WHERE normalized_alias = ? AND concept_id <> ? RETURNING concept_id""",
+                    UUID.class, p.draft().norm(), concept);
+            // a name is one concept: the other books that were linked to it through that alias follow the new decision
+            // (their mentions too, when the name is all they have in that concept; otherwise their next run of the stage
+            // writes the mentions from the links)
+            for (UUID old : lost) {
+                t.update("""
+                        UPDATE concept_mention SET concept_id = ? WHERE concept_id = ? AND book_id IN (
+                            SELECT l.book_id FROM book_concept_link l WHERE l.concept_id = ? AND l.normalized_name = ?
+                              AND l.book_id <> ? AND NOT EXISTS (SELECT 1 FROM book_concept_link o
+                                  WHERE o.book_id = l.book_id AND o.concept_id = l.concept_id
+                                    AND o.normalized_name <> l.normalized_name))""", concept, old, old,
+                        p.draft().norm(), bookId.value());
+                t.update("""
+                        UPDATE book_concept_link SET concept_id = ?, how = CASE WHEN EXISTS (SELECT 1 FROM concept
+                            WHERE id = ? AND normalized_name = ?) THEN 'EXACT' ELSE 'MERGED' END
+                        WHERE normalized_name = ? AND concept_id = ? AND book_id <> ?""", concept, concept,
+                        p.draft().norm(), p.draft().norm(), old, bookId.value());
+            }
             t.update("""
                     INSERT INTO concept_alias (concept_id, alias, normalized_alias)
                     SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM concept WHERE id = ? AND normalized_name = ?)

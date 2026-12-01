@@ -56,7 +56,7 @@ A book is ready whatever its extraction left unread, and the readiness says how 
 or whose answer was unusable), `skipped` (parts left unread because the book has more parts than the extraction reads, see
 [concept-graph.md](concept-graph.md)) and `parts` (all the parts it was cut into). `partial` is true when `gaps` or `skipped`
 is above zero, so that readiness is not read as full coverage. The book page shows "Ready for discovery · partly read" for such
-a book with the detail "partly read: 10 of 50 parts not read (limit of 40 parts; the UI takes the number from the parts that were read, so it follows the configured limit)" and/or "N parts could not be read", and
+a book with the detail "partly read: 10 of 50 parts not read" (the UI takes the numbers from the parts, so it follows the configured limit) and/or "N parts could not be read", and
 "Discovery pending" while it is ready for questions and not yet ready for discovery. The numbers are written when OVERLAP
 finishes, so a change to `OVERLAP_VERSION` refreshes them for the books already processed.
 

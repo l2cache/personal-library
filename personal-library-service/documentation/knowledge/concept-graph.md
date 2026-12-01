@@ -71,7 +71,9 @@ with the most mentions):
    `knowledge/merge-concepts`, with `NEW` as the option for none of them. A name without a near concept is `NEW` without a
    question.
 3. A choice of a concept at or above the threshold (`accept-at` 0.75 for every vendor) merges the name into it (`MERGED`)
-   and the name becomes its alias; an alias an earlier decision made for the name to another concept is removed. The prompt
+   and the name becomes its alias; an alias an earlier decision made for the name to another concept is removed, and the other books that were linked to the
+   name through that alias follow the new decision (their link, and their mentions when the name is all they have in the
+   old concept; otherwise their next run writes the mentions from the links), so a name is one concept. The prompt
    (version 2) says that a narrower, a wider or a merely related concept, one that shares a word, or one that only appears in
    the same passage is not the same, and that in doubt the answer is `NEW`: a wrong merge puts the chapters of two concepts
    under one name, a missed merge leaves two records. A
@@ -93,7 +95,7 @@ version is part of every stored decision's hash, so each name that was merged as
 again with the stricter decision, about one decision call per 10 such names; a name that is a concept of its own, and every
 extraction answer, is reused. `LINK_VERSION` (part of the hash of the reference decisions too) is unchanged, so the reference
 answers are reused. Tests: `ConceptCanonicalisationIT` (a related concept is not merged; a stale merge is decided again and
-its alias removed), `MergeConceptsPromptTest`.
+its alias removed; another book that shared the alias follows), `MergeConceptsPromptTest`.
 
 ## Tables
 

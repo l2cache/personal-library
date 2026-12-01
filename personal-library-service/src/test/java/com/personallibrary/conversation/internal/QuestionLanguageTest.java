@@ -91,6 +91,12 @@ class QuestionLanguageTest {
     }
 
     @Test
+    void namesWithMarkingLettersDoNotNameALanguageOnTheirOwn() {
+        assertThat(QuestionLanguage.detect("Summarize Łódź Gdańsk Wałęsa Poznań")).isIn("English", null);
+        assertThat(QuestionLanguage.detect("Summarize Příliš žluťoučký kůň úpěl ďábelské ódy")).isIn("English", null);
+    }
+
+    @Test
     void aQuestionWithAnUnquotedEnglishPhraseIsNeverAnsweredInEnglish() {
         // observed live: the model answered a Turkish question in English because of the English phrase in it
         assertThat(QuestionLanguage.detect("Kitap the aggregate hakkında ne söylüyor, how does it work?"))

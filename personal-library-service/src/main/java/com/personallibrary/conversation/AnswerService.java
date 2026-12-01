@@ -740,7 +740,9 @@ public class AnswerService {
                         composer.repairVariables(variables, first, checkedFirst.flagged(), intent), model.override(),
                         context("answer.repair", generationCallId)));
                 repairCall = result.callId();
-                repaired = composer.parse(result.text(), byLabel.keySet(), settings.grounding(),
+                String repairedText = intent == Intent.SUMMARIZE
+                        ? com.personallibrary.shared.SummaryPreamble.strip(result.text()) : result.text();
+                repaired = composer.parse(repairedText, byLabel.keySet(), settings.grounding(),
                         intent == Intent.APPLY);
             } catch (ClientDisconnectedException e) {
                 throw e;
