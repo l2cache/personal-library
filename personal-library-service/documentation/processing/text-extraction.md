@@ -65,7 +65,10 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   word of a line when it is an arabic number or a roman numeral. A footnote line contributes its candidates too; the
   fitter in [printed-pages.md](printed-pages.md) chooses the consistent sequence.
 - **Log noise.** PDFBox's per-page "Using fallback font" warnings are off (`logging.level.org.apache.pdfbox.pdmodel.font`
-  is `ERROR`).
+  is `ERROR`), and so are FontBox's reports of malformed tables in an embedded TrueType font, such as
+  "GlyphSubstitutionTable ... implausible" (`logging.level.org.apache.fontbox.ttf` is `OFF`): FontBox skips such a table and
+  goes on, and neither the text nor the glyph positions of highlights depend on it. A page that cannot be read is still
+  counted and reported by the extractor.
 
 ## Memory
 
