@@ -9,6 +9,8 @@ import com.personallibrary.catalog.IndexingProgress;
 import com.personallibrary.processing.EmbeddingSpace;
 import com.personallibrary.shared.BookId;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -24,7 +26,7 @@ class EmbeddingStates {
     record State(EmbeddingSpace space, int embedded, int total, Instant readyAt) {
     }
 
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(EmbeddingStates.class);
+    private static final Logger log = LoggerFactory.getLogger(EmbeddingStates.class);
 
     private final IndexingProgress catalog;
 

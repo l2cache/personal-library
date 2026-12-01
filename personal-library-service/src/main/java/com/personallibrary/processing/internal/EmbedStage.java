@@ -22,6 +22,7 @@ import com.personallibrary.processing.StageKey;
 import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.shared.BookId;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -51,11 +52,11 @@ class EmbedStage implements Stage {
     private final EmbeddingStates states;
     private final IndexingProperties properties;
     private final JdbcTemplate jdbc;
-    private final org.springframework.beans.factory.ObjectProvider<StageRegistry> registry;
+    private final ObjectProvider<StageRegistry> registry;
 
     EmbedStage(EmbeddingSpaces spaces, EmbeddingGateway gateway, VectorProvider provider, EmbeddingStates states,
             IndexingProperties properties, JdbcTemplate jdbc,
-            org.springframework.beans.factory.ObjectProvider<StageRegistry> registry) {
+            ObjectProvider<StageRegistry> registry) {
         this.spaces = spaces;
         this.gateway = gateway;
         this.provider = provider;
@@ -76,20 +77,22 @@ class EmbedStage implements Stage {
     }
 
     /**
-     * Whether the stages behind EMBED read less than the active space now holds: one of them finished before the
-     * newest vector the book has there was stored. Derived from stored rows, so it survives a rolled back completion,
-     * a restart and a retry. A run that only filled another space finds none (the active vectors are older than the
-     * dependents) and ends {@linkplain StageOutcome#supplementary supplementary}.
+     * Whether the stages behind EMBED must run again: this run (claimed at the job's {@code started_at}) stored vectors
+     * in the active space and a stage behind EMBED has finished, so it may have read without them (it can even have
+     * finished after this run began without seeing vectors stored meanwhile). A run that stored nothing in the active
+     * space only filled another one and ends {@linkplain StageOutcome#supplementary supplementary}. Derived from
+     * stored rows, so a rolled back completion or a restart cannot lose it.
      */
     private boolean dependentsReadLess(JdbcTemplate t, BookId bookId, EmbeddingSpace active) {
         String[] dependents = registry.getObject().softDependents(StageKey.EMBED).stream().map(StageKey::value)
                 .toArray(String[]::new);
         return Boolean.TRUE.equals(t.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM processing_job j
-                               WHERE j.book_id = ? AND j.stage = ANY (?) AND j.status IN ('DONE', 'SKIPPED')
-                                 AND j.finished_at < (SELECT max(e.created_at) FROM chunk_embedding e
-                                                      WHERE e.book_id = ? AND e.space_id = ?))""", Boolean.class,
-                bookId.value(), dependents, bookId.value(), active.id()));
+                SELECT EXISTS (SELECT 1 FROM chunk_embedding e, processing_job me
+                               WHERE e.book_id = ? AND e.space_id = ? AND me.book_id = e.book_id
+                                 AND me.stage = 'EMBED' AND e.created_at >= me.started_at)
+                       AND EXISTS (SELECT 1 FROM processing_job j
+                                   WHERE j.book_id = ? AND j.stage = ANY (?) AND j.status IN ('DONE', 'SKIPPED'))""",
+                Boolean.class, bookId.value(), active.id(), bookId.value(), dependents));
     }
 
     /** An embedding space that lacks vectors is something to fill, not a change of what the stages behind read. */
