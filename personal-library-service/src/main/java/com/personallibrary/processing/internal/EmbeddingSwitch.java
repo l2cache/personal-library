@@ -61,6 +61,7 @@ public class EmbeddingSwitch {
     /**
      * One space the owner can switch to.
      *
+     * @param holdsVectors   an INACTIVE space that holds any vector (the delete is offered for it)
      * @param status        ACTIVE, BACKFILLING, INACTIVE (registered, keeps its vectors) or AVAILABLE (never used)
      * @param callable      the model can be called as itself now; false: {@code unavailableReason} says why
      * @param booksReady    books ready for questions in the space; {@code booksTotal} the books with text
@@ -69,12 +70,12 @@ public class EmbeddingSwitch {
     public record EmbeddingSpaceView(String key, String vendor, String model, int dimensions, String status, boolean callable,
             @Schema(nullable = true) String unavailableReason, int booksReady, int booksTotal,
             @Schema(nullable = true) Instant activatedAt, @Schema(nullable = true) EmbeddingBackfillView backfill,
-            @Schema(nullable = true) EmbeddingHoldings holdings) {
+            boolean holdsVectors) {
     }
 
     /**
-     * What an INACTIVE space holds, so the owner sees what deleting it frees; {@code approxBytes} is an estimate
-     * (vectors plus the chunk index).
+     * What a space holds, so the owner sees what deleting it frees; {@code approxBytes} is an estimate (vectors plus the
+     * chunk index). Counted on request ({@link #holdings}), not with every overview.
      */
     public record EmbeddingHoldings(long chunkVectors, long conceptVectors, long tagVectors, long approxBytes) {
 
@@ -213,6 +214,18 @@ public class EmbeddingSwitch {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * What the registered space {@code vendor/model} holds now, exactly.
+     *
+     * @throws ApiException 404 {@code EMBEDDING_SPACE_UNKNOWN} when the space was never registered
+     */
+    public EmbeddingHoldings holdings(String vendor, String model) {
+        String key = EmbeddingSpace.keyOf(vendor, model);
+        EmbeddingSpace space = spaces.find(key).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                "EMBEDDING_SPACE_UNKNOWN", "No embedding space " + key + " is registered, so it holds no vectors"));
+        return EmbeddingHoldings.of(spaces.holdings(space));
     }
 
     /**
@@ -450,9 +463,9 @@ public class EmbeddingSwitch {
                     return at == null ? null : at.toInstant();
                 }, space.id());
         EmbeddingBackfillView backfill = "BACKFILLING".equals(status) ? backfill(space, totalBooks, ready) : null;
-        EmbeddingHoldings holdings = "INACTIVE".equals(status) ? EmbeddingHoldings.of(spaces.holdings(space)) : null;
+        boolean holds = "INACTIVE".equals(status) && spaces.holdsVectors(space);
         return new EmbeddingSpaceView(space.key(), space.vendor(), space.model(), space.dimensions(), status, callable, reason,
-                ready, totalBooks, activatedAt, backfill, holdings);
+                ready, totalBooks, activatedAt, backfill, holds);
     }
 
     private EmbeddingBackfillView backfill(EmbeddingSpace space, int totalBooks, int ready) {

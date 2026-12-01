@@ -134,7 +134,7 @@ that has a vector in the space, which is the **content-hash memo**: unchanged te
 ## Switching the space
 
 The owner switches in Settings (`GET /api/embedding-spaces`, `POST /api/embedding-spaces/{vendor}/{model}/activate`,
-`POST /api/embedding-spaces/backfill/cancel`, `DELETE /api/embedding-spaces/{vendor}/{model}`; the key `vendor/model` is two path segments). A space has the status
+`POST /api/embedding-spaces/backfill/cancel`, `DELETE /api/embedding-spaces/{vendor}/{model}`, `GET /api/embedding-spaces/{vendor}/{model}/holdings`; the key `vendor/model` is two path segments). A space has the status
 `ACTIVE` (one), `BACKFILLING` (at most one), `INACTIVE` (keeps its vectors); the overview also lists the embedding models
 of the catalog that have no space yet as `AVAILABLE`. The recipe, `EmbeddingSwitch`:
 
@@ -188,28 +188,36 @@ of each part (`concepts`) and `problem`; `costNote` says what a switch costs. Th
 ## Deleting a space
 
 `DELETE /api/embedding-spaces/{vendor}/{model}` frees the storage of a model the owner no longer wants
-(`EmbeddingSwitch.delete`, `EmbeddingSpaces.deleteVectors`). It deletes the chunk, concept and tag vectors, the
-`book_embedding_state` rows and the HNSW index of an `INACTIVE` space, including one left partly filled by a cancelled
-switch, and answers what was deleted plus the new overview. Refused: the ACTIVE space (409 `EMBEDDING_SPACE_ACTIVE`),
-the BACKFILLING one (409 `EMBEDDING_SPACE_BACKFILLING`, cancel the switch first), a space never registered (404
-`EMBEDDING_SPACE_UNKNOWN`), and 409 `EMBEDDING_SWITCH_BUSY` while the switch's lock is held.
+(`EmbeddingSwitch.delete`, `EmbeddingSpaces.deleteVectors`). It deletes the per-book states, the HNSW index and the chunk,
+concept and tag vectors of an `INACTIVE` space, including one left partly filled by a cancelled switch, and answers what
+was deleted plus the new overview. Refused: the ACTIVE space (409 `EMBEDDING_SPACE_ACTIVE`), the BACKFILLING one (409
+`EMBEDDING_SPACE_BACKFILLING`, cancel the switch first), a space never registered (404 `EMBEDDING_SPACE_UNKNOWN`), 409
+`EMBEDDING_SWITCH_BUSY` while the switch's lock is held and 409 `EMBEDDING_SPACE_DELETE_BUSY` when the index cannot be
+dropped within 30 s (a long transaction uses the table).
 
 - **The `embedding_space` row stays.** `book_overlap` rows computed while the space was active refer to it by foreign key,
   and those results belong to the owner and outlive their vectors. A deleted space is an INACTIVE space that holds
-  nothing; `GET /api/embedding-spaces` shows it with zero `holdings` and the UI offers no delete for it. Activating it
-  again finds no state rows, so every book is queued and embedded from scratch, and `EmbeddingSpaces.register` (also the
-  `active()` takeover) re-creates the missing index (`CREATE INDEX IF NOT EXISTS`).
-- **Locking.** `EmbeddingSwitch.delete` holds the switch's lock for the whole deletion (an activate or a swap of any space
-  waits or answers `EMBEDDING_SWITCH_BUSY`), and every batch transaction also takes the advisory lock of the registration
-  (`pg_advisory_xact_lock(hashtext('embedding_space'))`) and re-checks that the space is still INACTIVE.
-- **No long locks.** The index is dropped first with `DROP INDEX CONCURRENTLY` outside a transaction (it blocks neither
-  reads nor writes, and deleting rows with the graph still there is far slower); then the rows go in batches of 5,000
-  rows per transaction, table by table. The active space has its own partial index and its own rows, so its searches and
-  writes are not affected. An interrupted deletion leaves an INACTIVE space with fewer vectors and no index; repeating the
-  delete finishes it, activating it re-creates the index.
-- **What the overview shows.** Per INACTIVE space `holdings`: `chunkVectors`, `conceptVectors`, `tagVectors` (counted on
-  the key index) and `approxBytes`, an estimate (4 bytes per dimension plus row overhead per vector, plus the size of the
-  index), computed without reading vectors.
+  nothing; the UI offers no delete for it. Activating it again queues every book and embeds from scratch;
+  `EmbeddingSpaces.register` (the activate path) re-creates the missing index and `createIndex` rebuilds one left invalid.
+- **Order.** The states go first, then the index, then the vectors. A state that outlived its vectors would claim a book
+  ready and a switch would publish an empty space; vectors without a state are harmless. As a second line of defence
+  `register` calls `reconcileStates`, which recounts the vectors of every state of the space and drops `ready_at` where they
+  differ, so an interrupted deletion, or vectors removed by hand, make the next activate re-embed.
+- **Locking.** `EmbeddingSwitch.delete` holds the switch's lock for the whole deletion (an activate or swap waits or answers
+  `EMBEDDING_SWITCH_BUSY`). Every batch transaction takes the advisory lock of the registration
+  (`pg_advisory_xact_lock(hashtext('embedding_space'))`) and the space's row `FOR UPDATE` and re-checks INACTIVE. The
+  takeover of `EmbeddingSpaces.active()` and `register` refuse a space that is being deleted (409
+  `EMBEDDING_SPACE_BEING_DELETED`, an in-memory set under the registration lock). `EmbedStage.store` reads the space's row
+  `FOR SHARE` and stores nothing in a space that is neither ACTIVE nor BACKFILLING, so a fill job that outlives a cancelled
+  switch cannot refill a deleted space.
+- **No long locks.** The index is dropped with `DROP INDEX CONCURRENTLY` outside a transaction (it blocks neither reads nor
+  writes; `lock_timeout` 30 s), then the rows go in batches of 5,000 rows per transaction. The active space has its own
+  partial index and rows, so its searches and writes are not affected. An interrupted deletion leaves an INACTIVE space; repeat
+  the delete or activate it.
+- **What is shown.** The overview marks an INACTIVE space `holdsVectors` (three key lookups, cheap enough for the 3-second
+  poll). `GET /api/embedding-spaces/{vendor}/{model}/holdings` counts exactly: `chunkVectors`, `conceptVectors`,
+  `tagVectors` and `approxBytes` (4 bytes per dimension plus row overhead per vector, plus the size of the index; nothing is
+  read); the delete dialog asks for it when it opens.
 - The request is synchronous: it answers when everything is deleted.
 
 ## Calls and vendors

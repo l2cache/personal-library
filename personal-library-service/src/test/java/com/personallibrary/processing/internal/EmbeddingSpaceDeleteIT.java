@@ -38,6 +38,16 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
     void backToA() {
         jdbc.update("UPDATE embedding_space SET status = 'INACTIVE' WHERE status <> 'INACTIVE'");
         jdbc.update("UPDATE embedding_space SET status = 'ACTIVE' WHERE key = ?", A);
+        // a test that deleted a space took its index away; the next test starts with both spaces indexed
+        for (String key : List.of(A, B)) {
+            Integer id = jdbc.queryForList("SELECT id FROM embedding_space WHERE key = ?", Integer.class, key).stream()
+                    .findFirst().orElse(null);
+            if (id != null) {
+                int dimensions = key.equals(A) ? 1024 : 1536;
+                jdbc.execute("CREATE INDEX IF NOT EXISTS chunk_embedding_hnsw_" + id + " ON chunk_embedding USING hnsw"
+                        + " ((embedding::vector(" + dimensions + ")) vector_cosine_ops) WHERE space_id = " + id);
+            }
+        }
     }
 
     private UUID book(String marker) throws Exception {
@@ -65,19 +75,17 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
                 "chunk_embedding_hnsw_" + id(key)) == 1;
     }
 
-    private void conceptAndTag(String name) {
+    private void conceptAndTag(String name, String key, int dimensions) {
         UUID concept = UUID.randomUUID();
         UUID tag = UUID.randomUUID();
         jdbc.update("INSERT INTO concept (id, name, normalized_name, description) VALUES (?, ?, ?, 'about it')",
                 concept, name, name.toLowerCase());
         jdbc.update("INSERT INTO tag (id, name, normalized_name, origin) VALUES (?, ?, ?, 'USER')", tag, name,
                 name.toLowerCase());
-        for (String key : List.of(A)) {
-            jdbc.update("INSERT INTO concept_embedding (concept_id, space_id, text_hash, embedding) VALUES (?, ?, 'h',"
-                    + " array_fill(0.5::real, ARRAY[1024])::vector)", concept, id(key));
-            jdbc.update("INSERT INTO tag_embedding (tag_id, space_id, text_hash, embedding) VALUES (?, ?, 'h',"
-                    + " array_fill(0.5::real, ARRAY[1024])::vector)", tag, id(key));
-        }
+        jdbc.update("INSERT INTO concept_embedding (concept_id, space_id, text_hash, embedding) VALUES (?, ?, 'h',"
+                + " array_fill(0.5::real, ARRAY[" + dimensions + "])::vector)", concept, id(key));
+        jdbc.update("INSERT INTO tag_embedding (tag_id, space_id, text_hash, embedding) VALUES (?, ?, 'h',"
+                + " array_fill(0.5::real, ARRAY[" + dimensions + "])::vector)", tag, id(key));
     }
 
     @Test
@@ -85,10 +93,11 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
         book("del-one-" + System.nanoTime());
         book("del-two-" + System.nanoTime());
         engine.runUntilIdle();
-        conceptAndTag("Delete concept " + System.nanoTime());
+        conceptAndTag("Delete concept " + System.nanoTime(), A, 1024);
         mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
         engine.runUntilIdle();
         assertThat(spaces.active().key()).isEqualTo(B);
+        conceptAndTag("Wide concept " + System.nanoTime(), B, 1536);
 
         int chunks = jdbc.queryForObject("SELECT count(*) FROM chunk", Integer.class);
         assertThat(count("chunk_embedding", A)).isEqualTo(chunks);
@@ -100,19 +109,20 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
         int bConcepts = count("concept_embedding", B);
         int bStates = count("book_embedding_state", B);
         mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].holdings.chunkVectors").value(chunks))
-                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].holdings.conceptVectors").value(concepts))
-                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].holdings.tagVectors").value(tags))
-                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].holdings.approxBytes").isNotEmpty())
-                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].holdings").value(org.hamcrest.Matchers.hasItem(
-                        org.hamcrest.Matchers.nullValue())));
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + A + "')].holdsVectors").value(true))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + B + "')].holdsVectors").value(false));
+        mvc.perform(get("/api/embedding-spaces/stub/stub/holdings")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.chunkVectors").value(chunks))
+                .andExpect(jsonPath("$.conceptVectors").value(concepts))
+                .andExpect(jsonPath("$.tagVectors").value(tags)).andExpect(jsonPath("$.approxBytes").isNumber());
+        mvc.perform(get("/api/embedding-spaces/nobody/nothing/holdings")).andExpect(status().isNotFound());
         assertThat(hasIndex(A)).isTrue();
 
         mvc.perform(delete("/api/embedding-spaces/stub/stub")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.key").value(A)).andExpect(jsonPath("$.deleted.chunkVectors").value(chunks))
                 .andExpect(jsonPath("$.deleted.conceptVectors").value(concepts))
                 .andExpect(jsonPath("$.overview.activeKey").value(B))
-                .andExpect(jsonPath("$.overview.spaces[?(@.key=='" + A + "')].holdings.chunkVectors").value(0));
+                .andExpect(jsonPath("$.overview.spaces[?(@.key=='" + A + "')].holdsVectors").value(false));
 
         for (String table : List.of("chunk_embedding", "concept_embedding", "tag_embedding", "book_embedding_state")) {
             assertThat(count(table, A)).as(table).isZero();
@@ -122,6 +132,7 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
         assertThat(count("chunk_embedding", B)).isEqualTo(bChunks);
         assertThat(count("concept_embedding", B)).isEqualTo(bConcepts);
         assertThat(count("book_embedding_state", B)).isEqualTo(bStates);
+        assertThat(count("tag_embedding", B)).isPositive();
         assertThat(hasIndex(B)).isTrue();
         assertThat(search.vector(PassageScope.library(), "service boundaries", SearchOptions.of(3))).isNotEmpty();
 
@@ -159,10 +170,58 @@ class EmbeddingSpaceDeleteIT extends AbstractSectionIT {
         mvc.perform(delete("/api/embedding-spaces/nobody/nothing")).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("EMBEDDING_SPACE_UNKNOWN"));
         assertThat(count("chunk_embedding", A)).isEqualTo(before);
+    }
 
-        // a space left partly filled by a cancelled switch is inactive and can be deleted
+    @Test
+    void aSpaceLeftPartlyFilledByACancelledSwitchCanBeDeleted() throws Exception {
+        book("partial-one-" + System.nanoTime());
+        engine.runUntilIdle();
+        conceptAndTag("Partial concept " + System.nanoTime(), A, 1024);
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+        engine.runUntilIdle();
+        assertThat(spaces.active().key()).isEqualTo(B);
+        conceptAndTag("Partial wide " + System.nanoTime(), B, 1536);
+        // a book added while A is inactive is embedded in B only; a switch back to A is cancelled before it fills
+        book("partial-two-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(post("/api/embedding-spaces/stub/stub/activate")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.backfillingKey").value(A));
         mvc.perform(post("/api/embedding-spaces/backfill/cancel")).andExpect(status().isOk());
-        mvc.perform(delete("/api/embedding-spaces/stub/stub-wide")).andExpect(status().isOk());
-        assertThat(count("chunk_embedding", B)).isZero();
+        int held = count("chunk_embedding", A);
+        assertThat(held).isPositive().isLessThan(count("chunk_embedding", B));
+
+        mvc.perform(delete("/api/embedding-spaces/stub/stub")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted.chunkVectors").value(held));
+        for (String table : List.of("chunk_embedding", "concept_embedding", "tag_embedding", "book_embedding_state")) {
+            assertThat(count(table, A)).as(table).isZero();
+            assertThat(count(table, B)).as(table + " of the active space").isPositive();
+        }
+    }
+
+    @Test
+    void vectorsGoneWhileTheirStatesRemainDoNotMakeTheSpaceLookReady() throws Exception {
+        book("interrupted-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(post("/api/embedding-spaces/stub/stub-wide/activate")).andExpect(status().isOk());
+        engine.runUntilIdle();
+        assertThat(spaces.active().key()).isEqualTo(B);
+        int chunks = jdbc.queryForObject("SELECT count(*) FROM chunk", Integer.class);
+        // a deletion that was interrupted (or vectors removed by hand): the vectors are gone, the ready states are not
+        jdbc.update("DELETE FROM chunk_embedding WHERE space_id = ?", id(A));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM book_embedding_state WHERE space_id = ? AND ready_at IS NOT NULL",
+                Integer.class, id(A))).isPositive();
+
+        mvc.perform(post("/api/embedding-spaces/stub/stub/activate")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeKey").value(B)).andExpect(jsonPath("$.backfillingKey").value(A));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM book_embedding_state WHERE space_id = ? AND ready_at IS NOT NULL",
+                Integer.class, id(A))).isZero();
+        int calls = jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE purpose = 'EMBED_CHUNKS'", Integer.class);
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(A);
+        assertThat(count("chunk_embedding", A)).isEqualTo(chunks);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE purpose = 'EMBED_CHUNKS'", Integer.class))
+                .isGreaterThan(calls);
+        assertThat(search.vector(PassageScope.library(), "service boundaries", SearchOptions.of(3))).isNotEmpty();
     }
 }

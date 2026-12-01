@@ -4,9 +4,12 @@ import java.util.List;
 import java.util.Optional;
 
 import com.personallibrary.model.EmbeddingGateway;
+import com.personallibrary.shared.ApiException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -40,8 +43,13 @@ public class EmbeddingSpaces {
     private final JdbcClient jdbc;
     private final EmbeddingGateway embeddings;
     private final TransactionTemplate transaction;
+    private final JdbcTemplate plain;
+    /** Keys of the spaces whose vectors are being deleted; written and read under the registration lock. */
+    private final java.util.Set<String> deleting = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    EmbeddingSpaces(JdbcClient jdbc, EmbeddingGateway embeddings, PlatformTransactionManager transactionManager) {
+    EmbeddingSpaces(JdbcClient jdbc, EmbeddingGateway embeddings, PlatformTransactionManager transactionManager,
+            JdbcTemplate plain) {
+        this.plain = plain;
         this.jdbc = jdbc;
         this.embeddings = embeddings;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -63,6 +71,15 @@ public class EmbeddingSpaces {
         }
     }
 
+    /** Whether the space holds any vector at all (three key lookups); the exact numbers are {@link #holdings}. */
+    public boolean holdsVectors(EmbeddingSpace space) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM chunk_embedding WHERE space_id = :id)
+                    OR EXISTS (SELECT 1 FROM concept_embedding WHERE space_id = :id)
+                    OR EXISTS (SELECT 1 FROM tag_embedding WHERE space_id = :id)""").param("id", space.id())
+                .query(Boolean.class).single();
+    }
+
     /** What the space holds now: counted on the rows' keys, the vectors themselves are not read. */
     public Holdings holdings(EmbeddingSpace space) {
         long chunks = count("chunk_embedding", space.id());
@@ -80,62 +97,122 @@ public class EmbeddingSpaces {
     }
 
     /**
-     * Deletes everything an INACTIVE space holds: its HNSW index, its chunk, concept and tag vectors and its
-     * per-book states. The {@code embedding_space} row stays, so the model remains a registered space with nothing in
+     * Makes the per-book states of the space agree with the vectors it really holds: a book whose stored count differs
+     * loses (or gains) its {@code ready_at}. A deletion that was interrupted, or vectors removed by hand, can leave
+     * states that claim vectors which are gone; the switch would then publish a space as ready that answers nothing.
+     */
+    @Transactional
+    public void reconcileStates(EmbeddingSpace space) {
+        int n = jdbc.sql("""
+                UPDATE book_embedding_state b SET embedded_chunks = x.n, updated_at = now(),
+                       ready_at = CASE WHEN x.n = b.total_chunks AND b.total_chunks > 0 THEN coalesce(b.ready_at, now())
+                                       ELSE NULL END
+                FROM (SELECT s.book_id, (SELECT count(*) FROM chunk_embedding e
+                                         WHERE e.space_id = s.space_id AND e.book_id = s.book_id)::int AS n
+                      FROM book_embedding_state s WHERE s.space_id = :id) x
+                WHERE b.space_id = :id AND b.book_id = x.book_id AND b.embedded_chunks <> x.n""")
+                .param("id", space.id()).update();
+        if (n > 0) {
+            log.warn("The states of {} books in embedding space {} did not match its vectors; corrected", n,
+                    space.key());
+        }
+    }
+
+    /**
+     * Deletes everything an INACTIVE space holds: its per-book states, its HNSW index and its chunk, concept and tag
+     * vectors. The {@code embedding_space} row stays, so the model remains a registered space with nothing in
      * it; activating it later fills it from scratch and re-creates the index ({@link #register}). The row stays
      * because results computed while the space was active ({@code book_overlap}) refer to it, and those results are the
      * owner's and survive the vectors they came from.
      *
-     * <p>Not one big transaction: the index goes first, {@code DROP INDEX CONCURRENTLY} outside any transaction (it
-     * stops no read or write; deleting rows with the graph still there would be far slower), then the rows go in
-     * batches of {@value #DELETE_BATCH}, each its own transaction that takes the registration lock and checks the
-     * space is still INACTIVE, so a concurrent activate waits for one batch at most and an interrupted deletion can be
-     * repeated. Searches of the active space use another partial index and other rows and are not touched. MUST NOT
-     * be called inside a transaction.
+     * <p>Not one big transaction. The states go first (a state that outlives its vectors would claim a book ready that
+     * has nothing; vectors without a state are harmless, the next fill counts them again), then the index with
+     * {@code DROP INDEX CONCURRENTLY} outside a transaction (it stops no read or write; deleting rows with the graph still
+     * there would be far slower), then the vectors in batches of {@value #DELETE_BATCH} rows. Every batch is its own
+     * transaction that takes the registration lock and the space's row lock and checks the space is still INACTIVE, so a
+     * concurrent activate waits for one batch at most and an interrupted deletion can be repeated. While it runs the
+     * takeover of {@link #active()} cannot make the space active either ({@code EMBEDDING_SPACE_BEING_DELETED}).
+     * Searches of the active space use another partial index and other rows and are not touched. MUST NOT be called
+     * inside a transaction.
      *
      * @return what was held before
-     * @throws com.personallibrary.shared.ApiException 404 {@code EMBEDDING_SPACE_UNKNOWN}, 409
-     *         {@code EMBEDDING_SPACE_ACTIVE} or {@code EMBEDDING_SPACE_BACKFILLING}
+     * @throws ApiException 404 {@code EMBEDDING_SPACE_UNKNOWN}, 409 {@code EMBEDDING_SPACE_ACTIVE},
+     *         {@code EMBEDDING_SPACE_BACKFILLING} or {@code EMBEDDING_SPACE_DELETE_BUSY} (the index could not be dropped
+     *         within 30 s; the states are already deleted, repeat the deletion)
      */
     public Holdings deleteVectors(String key) {
         EmbeddingSpace space = transaction.execute(s -> {
             lock();
-            return requireInactive(key);
+            EmbeddingSpace found = requireInactive(key);
+            deleting.add(key);
+            return found;
         });
-        Holdings held = holdings(space);
-        jdbc.sql("DROP INDEX CONCURRENTLY IF EXISTS " + indexName(space.id())).update();
-        for (String table : List.of("chunk_embedding", "concept_embedding", "tag_embedding", "book_embedding_state")) {
-            int n;
-            do {
-                n = transaction.execute(s -> {
-                    lock();
-                    requireInactive(key);
-                    return jdbc.sql("DELETE FROM " + table + " WHERE ctid IN (SELECT ctid FROM " + table
-                            + " WHERE space_id = :id LIMIT " + DELETE_BATCH + ")").param("id", space.id()).update();
-                });
-            } while (n == DELETE_BATCH);
+        try {
+            Holdings held = holdings(space);
+            deleteRows("book_embedding_state", key, space);
+            dropIndex(space);
+            for (String table : List.of("chunk_embedding", "concept_embedding", "tag_embedding")) {
+                deleteRows(table, key, space);
+            }
+            log.info("Deleted the vectors of embedding space {}: {} chunk, {} concept, {} tag vectors", key,
+                    held.chunkVectors(), held.conceptVectors(), held.tagVectors());
+            return held;
+        } finally {
+            deleting.remove(key);
         }
-        log.info("Deleted the vectors of embedding space {}: {} chunk, {} concept, {} tag vectors", key,
-                held.chunkVectors(), held.conceptVectors(), held.tagVectors());
-        return held;
     }
 
+    private void deleteRows(String table, String key, EmbeddingSpace space) {
+        int n;
+        do {
+            n = transaction.execute(s -> {
+                lock();
+                requireInactive(key);
+                return jdbc.sql("DELETE FROM " + table + " WHERE ctid IN (SELECT ctid FROM " + table
+                        + " WHERE space_id = :id LIMIT " + DELETE_BATCH + ")").param("id", space.id()).update();
+            });
+        } while (n == DELETE_BATCH);
+    }
+
+    private static final String DROP_LOCK_TIMEOUT = "30s";
+
+    /** Drops the index without blocking readers or writers, giving up after {@value #DROP_LOCK_TIMEOUT} of waiting. */
+    private void dropIndex(EmbeddingSpace space) {
+        try {
+            plain.execute((java.sql.Connection c) -> {
+                try (java.sql.Statement st = c.createStatement()) {
+                    st.execute("SET lock_timeout = '" + DROP_LOCK_TIMEOUT + "'");
+                    try {
+                        st.execute("DROP INDEX CONCURRENTLY IF EXISTS " + indexName(space.id()));
+                    } finally {
+                        st.execute("RESET lock_timeout");
+                    }
+                }
+                return null;
+            });
+        } catch (org.springframework.dao.DataAccessException e) {
+            throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_DELETE_BUSY",
+                    "The index of " + space.key() + " could not be dropped within " + DROP_LOCK_TIMEOUT
+                            + " (a long transaction is using the table); try again later.");
+        }
+    }
+
+    /** Checks the space is INACTIVE and holds its row lock to the end of the transaction (stores of vectors share it). */
     private EmbeddingSpace requireInactive(String key) {
         Optional<EmbeddingSpace> found = find(key);
         if (found.isEmpty()) {
-            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.NOT_FOUND,
-                    "EMBEDDING_SPACE_UNKNOWN", "No embedding space " + key + " holds vectors here");
+            throw new ApiException(HttpStatus.NOT_FOUND, "EMBEDDING_SPACE_UNKNOWN",
+                    "No embedding space " + key + " is registered, so it holds no vectors");
         }
-        String status = jdbc.sql("SELECT status FROM embedding_space WHERE id = :id").param("id", found.get().id())
-                .query(String.class).single();
+        String status = jdbc.sql("SELECT status FROM embedding_space WHERE id = :id FOR UPDATE")
+                .param("id", found.get().id()).query(String.class).single();
         if ("ACTIVE".equals(status)) {
-            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.CONFLICT,
-                    "EMBEDDING_SPACE_ACTIVE", key + " is the active space; questions are answered from it. "
-                    + "Switch to another space first.");
+            throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_ACTIVE", key
+                    + " is the active space; questions are answered from it. Switch to another space first.");
         }
         if ("BACKFILLING".equals(status)) {
-            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.CONFLICT,
-                    "EMBEDDING_SPACE_BACKFILLING", key + " is being filled by a switch. Cancel the switch first.");
+            throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_BACKFILLING", key
+                    + " is being filled by a switch. Cancel the switch first.");
         }
         return found.get();
     }
@@ -178,6 +255,7 @@ public class EmbeddingSpaces {
             return current.get();
         }
         Optional<EmbeddingSpace> target = find(key);
+        refuseWhileDeleting(key);
         if (target.isPresent() && target.get().dimensions() != model.dimensions()) {
             throw new IllegalStateException("The embedding space " + key + " has " + target.get().dimensions()
                     + " dimensions but the configuration says " + model.dimensions()
@@ -255,6 +333,7 @@ public class EmbeddingSpaces {
                     "EMBEDDING_SPACE_TOO_LARGE", tooLarge(key, model.dimensions()));
         }
         lock();
+        refuseWhileDeleting(key);
         Optional<EmbeddingSpace> existing = find(key);
         if (existing.isPresent()) {
             if (existing.get().dimensions() != model.dimensions()) {
@@ -262,6 +341,7 @@ public class EmbeddingSpaces {
                         + " dimensions but the catalog says " + model.dimensions());
             }
             createIndex(existing.get().id(), model.dimensions()); // a no-op unless its vectors were deleted
+            reconcileStates(existing.get());
             return existing.get();
         }
         int id = jdbc.sql("""
@@ -357,9 +437,23 @@ public class EmbeddingSpaces {
         return key + " has " + dimensions + " dimensions; the vector index takes at most " + MAX_DIMENSIONS;
     }
 
+    private void refuseWhileDeleting(String key) {
+        if (deleting.contains(key)) {
+            throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_BEING_DELETED",
+                    key + " is being deleted; try again when that is done.");
+        }
+    }
+
     private void createIndex(int id, int dimensions) {
+        // an index left invalid (a DROP INDEX CONCURRENTLY that did not finish) would make IF NOT EXISTS skip it
+        Boolean valid = jdbc.sql("SELECT i.indisvalid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid"
+                + " WHERE c.relname = :n").param("n", indexName(id)).query(Boolean.class).optional().orElse(null);
+        if (valid != null && !valid) {
+            log.warn("The index {} was invalid; it is rebuilt", indexName(id));
+            jdbc.sql("DROP INDEX IF EXISTS " + indexName(id)).update();
+        }
         String type = indexType(dimensions);
-        jdbc.sql("CREATE INDEX IF NOT EXISTS chunk_embedding_hnsw_" + id + " ON chunk_embedding USING hnsw ("
+        jdbc.sql("CREATE INDEX IF NOT EXISTS " + indexName(id) + " ON chunk_embedding USING hnsw ("
                 + "(embedding::" + type + "(" + dimensions + ")) " + type + "_cosine_ops) WHERE space_id = " + id)
                 .update();
     }

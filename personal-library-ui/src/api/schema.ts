@@ -988,9 +988,29 @@ export interface paths {
         };
         /**
          * The embedding spaces
-         * @description Every embedding model of the catalog as a space: ACTIVE (questions are answered from it), BACKFILLING (a switch to it is under way, with its progress and cost), INACTIVE (keeps its vectors) or AVAILABLE (never used); per space how many books are ready for questions in it and whether its model can be called.
+         * @description Every embedding model of the catalog as a space: ACTIVE (questions are answered from it), BACKFILLING (a switch to it is under way, with its progress and cost), INACTIVE (keeps its vectors) or AVAILABLE (never used); per space how many books are ready for questions in it, whether its model can be called and, for an INACTIVE space, whether it holds vectors (holdsVectors).
          */
         get: operations["list_5"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embedding-spaces/{vendor}/{model}/holdings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What an embedding space holds
+         * @description The exact number of chunk, concept and tag vectors of a registered space and the approximate size they and the chunk index take. 404 EMBEDDING_SPACE_UNKNOWN for a space never registered.
+         */
+        get: operations["holdings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2379,16 +2399,6 @@ export interface components {
             parts: components["schemas"]["EmbeddingBackfillPart"][];
             problem?: string | null;
         };
-        EmbeddingHoldings: {
-            /** Format: int64 */
-            chunkVectors: number;
-            /** Format: int64 */
-            conceptVectors: number;
-            /** Format: int64 */
-            tagVectors: number;
-            /** Format: int64 */
-            approxBytes: number;
-        };
         EmbeddingSpaceView: {
             key: string;
             vendor: string;
@@ -2405,7 +2415,7 @@ export interface components {
             /** Format: date-time */
             activatedAt?: string | null;
             backfill?: components["schemas"]["EmbeddingBackfillView"];
-            holdings?: components["schemas"]["EmbeddingHoldings"];
+            holdsVectors: boolean;
         };
         EmbeddingSpacesOverview: {
             activeKey?: string | null;
@@ -3010,6 +3020,16 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             responseText?: string | null;
+        };
+        EmbeddingHoldings: {
+            /** Format: int64 */
+            chunkVectors: number;
+            /** Format: int64 */
+            conceptVectors: number;
+            /** Format: int64 */
+            tagVectors: number;
+            /** Format: int64 */
+            approxBytes: number;
         };
         DiscoveryRunLine: {
             /** Format: uuid */
@@ -5565,6 +5585,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmbeddingSpacesOverview"];
+                };
+            };
+        };
+    };
+    holdings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vendor: string;
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingHoldings"];
                 };
             };
         };

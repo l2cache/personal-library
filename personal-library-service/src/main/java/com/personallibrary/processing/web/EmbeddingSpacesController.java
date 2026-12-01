@@ -25,8 +25,8 @@ class EmbeddingSpacesController {
     @Operation(summary = "The embedding spaces",
             description = "Every embedding model of the catalog as a space: ACTIVE (questions are answered from it), "
                     + "BACKFILLING (a switch to it is under way, with its progress and cost), INACTIVE (keeps its "
-                    + "vectors) or AVAILABLE (never used); per space how many books are ready for questions in it and "
-                    + "whether its model can be called.")
+                    + "vectors) or AVAILABLE (never used); per space how many books are ready for questions in it, "
+                    + "whether its model can be called and, for an INACTIVE space, whether it holds vectors (holdsVectors).")
     @GetMapping
     EmbeddingSwitch.EmbeddingSpacesOverview list() {
         return embeddingSwitch.overview();
@@ -42,6 +42,14 @@ class EmbeddingSpacesController {
     @PostMapping("/{vendor}/{model}/activate")
     EmbeddingSwitch.EmbeddingSpacesOverview activate(@PathVariable String vendor, @PathVariable String model) {
         return embeddingSwitch.activate(vendor, model);
+    }
+
+    @Operation(summary = "What an embedding space holds",
+            description = "The exact number of chunk, concept and tag vectors of a registered space and the approximate "
+                    + "size they and the chunk index take. 404 EMBEDDING_SPACE_UNKNOWN for a space never registered.")
+    @GetMapping("/{vendor}/{model}/holdings")
+    EmbeddingSwitch.EmbeddingHoldings holdings(@PathVariable String vendor, @PathVariable String model) {
+        return embeddingSwitch.holdings(vendor, model);
     }
 
     @Operation(summary = "Deletes the vectors of an inactive embedding space",

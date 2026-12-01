@@ -304,6 +304,7 @@ export const sampleSpaces: EmbeddingSpaces = {
       booksReady: 3,
       booksTotal: 3,
       activatedAt: '2026-11-28T10:00:00Z',
+      holdsVectors: false,
     },
     {
       key: 'openai/text-embedding-3-small',
@@ -316,6 +317,7 @@ export const sampleSpaces: EmbeddingSpaces = {
       booksReady: 0,
       booksTotal: 3,
       activatedAt: null,
+      holdsVectors: false,
     },
   ],
 }

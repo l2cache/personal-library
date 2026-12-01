@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Alert, Anchor, Badge, Button, Center, Group, Loader, Modal, Progress, Stack, Table, Text, Title } from '@mantine/core'
 import { Link } from 'react-router'
 import { ApiProblem, type EmbeddingBackfill, type EmbeddingSpace } from '../../api/client'
-import { useActivateSpace, useCancelSwitch, useDeleteSpace, useEmbeddingSpaces } from './useEmbeddingSpaces'
+import { useActivateSpace, useCancelSwitch, useDeleteSpace, useEmbeddingSpaces, useSpaceHoldings } from './useEmbeddingSpaces'
 
 const STATUS_COLOR: Record<string, string> = { ACTIVE: 'green', BACKFILLING: 'yellow', INACTIVE: 'gray', AVAILABLE: 'blue' }
 
@@ -55,11 +55,6 @@ function megabytes(bytes: number) {
   return bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`
 }
 
-function vectorCount(space: EmbeddingSpace) {
-  const h = space.holdings
-  return h == null ? 0 : h.chunkVectors + h.conceptVectors + h.tagVectors
-}
-
 function Row({
   space,
   anyBackfilling,
@@ -108,24 +103,17 @@ function Row({
             >
               {space.status === 'INACTIVE' ? 'Switch back to this space' : 'Switch to this space'}
             </Button>
-            {space.status === 'INACTIVE' && space.holdings != null && vectorCount(space) > 0 && (
-              <>
-                <Text size="xs" c="dimmed" data-testid={`holdings-${space.key}`}>
-                  Holds {space.holdings.chunkVectors.toLocaleString('en')} chunk and{' '}
-                  {space.holdings.conceptVectors.toLocaleString('en')} concept vectors, about{' '}
-                  {megabytes(space.holdings.approxBytes)}
-                </Text>
-                <Button
-                  size="xs"
-                  variant="light"
-                  color="red"
-                  disabled={busy}
-                  onClick={onDelete}
-                  data-testid={`delete-${space.key}`}
-                >
-                  Delete
-                </Button>
-              </>
+            {space.status === 'INACTIVE' && space.holdsVectors && (
+              <Button
+                size="xs"
+                variant="light"
+                color="red"
+                disabled={busy}
+                onClick={onDelete}
+                data-testid={`delete-${space.key}`}
+              >
+                Delete
+              </Button>
             )}
             {anyBackfilling && space.callable && (
               <Text size="xs" c="dimmed">
@@ -151,6 +139,7 @@ export function EmbeddingSpacesPanel() {
   const cancel = useCancelSwitch()
   const remove = useDeleteSpace()
   const [toDelete, setToDelete] = useState<EmbeddingSpace | null>(null)
+  const holdings = useSpaceHoldings(toDelete?.vendor, toDelete?.model)
 
   if (spaces.isPending) {
     return (
@@ -203,12 +192,20 @@ export function EmbeddingSpacesPanel() {
       >
         {toDelete != null && (
           <Stack>
-            <Text>
-              This deletes {toDelete.holdings?.chunkVectors.toLocaleString('en')} chunk vectors and{' '}
-              {toDelete.holdings?.conceptVectors.toLocaleString('en')} concept vectors of{' '}
-              <strong>{toDelete.key}</strong> (about {megabytes(toDelete.holdings?.approxBytes ?? 0)}). Questions are not
-              affected: they are answered from the active space.
-            </Text>
+            {holdings.isPending && <Loader size="sm" data-testid="holdings-loading" />}
+            {holdings.isError && (
+              <Alert color="red" data-testid="holdings-error">
+                What the space holds could not be counted.
+              </Alert>
+            )}
+            {holdings.data != null && (
+              <Text data-testid="delete-counts">
+                This deletes {holdings.data.chunkVectors.toLocaleString('en')} chunk vectors and{' '}
+                {holdings.data.conceptVectors.toLocaleString('en')} concept vectors of <strong>{toDelete.key}</strong> (about{' '}
+                {megabytes(holdings.data.approxBytes)}). Questions are not affected: they are answered from the active
+                space.
+              </Text>
+            )}
             <Text size="sm">
               Switching back to it later means embedding the whole library again, at the vendor's cost.
             </Text>
@@ -225,6 +222,7 @@ export function EmbeddingSpacesPanel() {
               <Button
                 color="red"
                 loading={remove.isPending}
+                disabled={holdings.data == null}
                 data-testid="confirm-delete"
                 onClick={() =>
                   remove.mutate(

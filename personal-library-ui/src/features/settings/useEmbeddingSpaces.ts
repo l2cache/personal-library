@@ -28,6 +28,16 @@ export function useCancelSwitch() {
   })
 }
 
+/** What a space holds, counted when the delete dialog opens (the overview only says whether it holds any). */
+export function useSpaceHoldings(vendor: string | undefined, model: string | undefined) {
+  return useQuery({
+    queryKey: [...key, 'holdings', vendor, model],
+    queryFn: () => api.embeddingSpaceHoldings(vendor!, model!),
+    enabled: vendor != null && model != null,
+    gcTime: 0,
+  })
+}
+
 /** Deletes the vectors of an inactive space; the answer carries the overview after the deletion. */
 export function useDeleteSpace() {
   const queryClient = useQueryClient()

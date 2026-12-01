@@ -178,7 +178,7 @@ describe('Embedding spaces', () => {
           ...sampleSpaces.spaces[1]!,
           status: 'INACTIVE',
           booksReady: 3,
-          holdings: { chunkVectors: 625, conceptVectors: 397, tagVectors: 4, approxBytes: 12_000_000 },
+          holdsVectors: true,
         },
       ],
     }
@@ -186,10 +186,12 @@ describe('Embedding spaces', () => {
       ...holding,
       spaces: [
         holding.spaces[0]!,
-        { ...holding.spaces[1]!, booksReady: 0, holdings: { chunkVectors: 0, conceptVectors: 0, tagVectors: 0, approxBytes: 0 } },
+        { ...holding.spaces[1]!, booksReady: 0, holdsVectors: false },
       ],
     }
     const key = 'openai/text-embedding-3-small'
+    const held = { chunkVectors: 625, conceptVectors: 397, tagVectors: 4, approxBytes: 12_000_000 }
+    const holdingsHandler = http.get('/api/embedding-spaces/:vendor/:model/holdings', () => HttpResponse.json(held))
 
     it('offers Delete only for an inactive space that holds vectors', async () => {
       server.use(modelsHandler(), promptsHandler(), ...userSettingsHandlers(null), embeddingSpacesHandler(emptied))
@@ -207,11 +209,12 @@ describe('Embedding spaces', () => {
         promptsHandler(),
         ...userSettingsHandlers(null),
         embeddingSpacesHandler(holding),
+        holdingsHandler,
         http.delete('/api/embedding-spaces/:vendor/:model', ({ params }) => {
           deleted.push(`${String(params.vendor)}/${String(params.model)}`)
           return HttpResponse.json({
             key,
-            deleted: holding.spaces[1]!.holdings,
+            deleted: held,
             overview: emptied,
           })
         }),
@@ -219,10 +222,9 @@ describe('Embedding spaces', () => {
       renderSettings()
       const user = userEvent.setup()
 
-      expect(await screen.findByTestId(`holdings-${key}`)).toHaveTextContent('625 chunk and 397 concept vectors')
-      await user.click(screen.getByTestId(`delete-${key}`))
+      await user.click(await screen.findByTestId(`delete-${key}`))
       const dialog = await screen.findByRole('dialog')
-      expect(dialog).toHaveTextContent('625 chunk vectors and 397 concept vectors')
+      expect(await screen.findByTestId('delete-counts')).toHaveTextContent('625 chunk vectors and 397 concept vectors')
       expect(dialog).toHaveTextContent(key)
       expect(dialog).toHaveTextContent("embedding the whole library again, at the vendor's cost")
       expect(deleted).toEqual([])
@@ -239,6 +241,7 @@ describe('Embedding spaces', () => {
         promptsHandler(),
         ...userSettingsHandlers(null),
         embeddingSpacesHandler(holding),
+        holdingsHandler,
         http.delete('/api/embedding-spaces/:vendor/:model', () =>
           HttpResponse.json(
             { code: 'EMBEDDING_SPACE_BACKFILLING', detail: 'It is being filled by a switch. Cancel the switch first.' },
@@ -250,6 +253,7 @@ describe('Embedding spaces', () => {
       const user = userEvent.setup()
 
       await user.click(await screen.findByTestId(`delete-${key}`))
+      await screen.findByTestId('delete-counts')
       await user.click(await screen.findByTestId('confirm-delete'))
 
       expect(await screen.findByTestId('delete-error')).toHaveTextContent('Cancel the switch first')
@@ -262,6 +266,7 @@ describe('Embedding spaces', () => {
         promptsHandler(),
         ...userSettingsHandlers(null),
         embeddingSpacesHandler(holding),
+        holdingsHandler,
         http.delete('/api/embedding-spaces/:vendor/:model', () => {
           calls += 1
           return HttpResponse.json({}, { status: 500 })

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { unique, uploadIndexedBook } from './books'
 
 // The stub profile has two embedding spaces: stub/stub (1,024 dimensions) and stub/stub-wide (1,536). The spec leaves
 // the stack on the first one and with no role switch, as other specs expect.
@@ -39,20 +40,18 @@ test('switches classification to OpenAI and back and sees the requested and the 
 })
 
 test('deletes the vectors of an inactive space and fills it again on the next switch', async ({ page }) => {
+  await uploadIndexedBook(page, unique('Delete space book'))
   await page.goto('/settings')
   await page.getByTestId('activate-stub/stub-wide').click()
   await expect(page.getByTestId('space-status-stub/stub-wide')).toHaveText('active', { timeout: 90_000 })
   await expect(page.getByTestId('delete-stub/stub-wide')).toHaveCount(0)
 
-  // the earlier specs of the run leave books behind; with none, the space holds nothing and there is nothing to delete
-  const remove = page.getByTestId('delete-stub/stub')
-  if ((await remove.count()) > 0) {
-    await remove.click()
-    await expect(page.getByRole('dialog')).toContainText("embedding the whole library again, at the vendor's cost")
-    await page.getByTestId('confirm-delete').click()
-    await expect(page.getByTestId('delete-result')).toContainText('Deleted stub/stub')
-    await expect(page.getByTestId('delete-stub/stub')).toHaveCount(0)
-  }
+  await page.getByTestId('delete-stub/stub').click()
+  await expect(page.getByTestId('delete-counts')).toContainText('chunk vectors')
+  await expect(page.getByRole('dialog')).toContainText("embedding the whole library again, at the vendor's cost")
+  await page.getByTestId('confirm-delete').click()
+  await expect(page.getByTestId('delete-result')).toContainText('Deleted stub/stub')
+  await expect(page.getByTestId('delete-stub/stub')).toHaveCount(0)
 
   await page.getByTestId('activate-stub/stub').click()
   await expect(page.getByTestId('space-status-stub/stub')).toHaveText('active', { timeout: 90_000 })

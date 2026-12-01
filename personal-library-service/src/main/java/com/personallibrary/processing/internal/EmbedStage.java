@@ -312,6 +312,13 @@ class EmbedStage implements Stage {
      */
     private int store(JdbcTemplate t, BookId bookId, EmbeddingSpace space, List<VectorProvider.Item> items,
             List<float[]> vectors) {
+        // A space that is neither ACTIVE nor BACKFILLING (a switch was just cancelled, its vectors are being deleted)
+        // gets nothing: the share lock on its row also makes a deletion wait for this transaction.
+        String status = t.queryForObject("SELECT status FROM embedding_space WHERE id = ? FOR SHARE", String.class,
+                space.id());
+        if (!"ACTIVE".equals(status) && !"BACKFILLING".equals(status)) {
+            return 0;
+        }
         int[] counts = t.batchUpdate("""
                 INSERT INTO chunk_embedding (chunk_id, space_id, book_id, embedding)
                 SELECT c.id, ?, c.book_id, CAST(? AS vector) FROM chunk c WHERE c.id = ?
