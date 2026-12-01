@@ -198,7 +198,7 @@ dropped within 30 s (a long transaction uses the table).
 - **The `embedding_space` row stays.** `book_overlap` rows computed while the space was active refer to it by foreign key,
   and those results belong to the owner and outlive their vectors. A deleted space is an INACTIVE space that holds
   nothing; the UI offers no delete for it. Activating it again queues every book and embeds from scratch;
-  `EmbeddingSpaces.register` (the activate path) re-creates the missing index and `createIndex` rebuilds one left invalid.
+  `EmbeddingSpaces.register` (the activate path) re-creates the missing index and `createIndex` rebuilds one left invalid. The end of a deletion and the takeover of `active()` also call `reconcileStates`, because a store running meanwhile may have written a state row.
 - **Order.** The states go first, then the index, then the vectors. A state that outlived its vectors would claim a book
   ready and a switch would publish an empty space; vectors without a state are harmless. As a second line of defence
   `register` calls `reconcileStates`, which recounts the vectors of every state of the space and drops `ready_at` where they
@@ -207,7 +207,7 @@ dropped within 30 s (a long transaction uses the table).
   `EMBEDDING_SWITCH_BUSY`). Every batch transaction takes the advisory lock of the registration
   (`pg_advisory_xact_lock(hashtext('embedding_space'))`) and the space's row `FOR UPDATE` and re-checks INACTIVE. The
   takeover of `EmbeddingSpaces.active()` and `register` refuse a space that is being deleted (409
-  `EMBEDDING_SPACE_BEING_DELETED`, an in-memory set under the registration lock). `EmbedStage.store` reads the space's row
+  `EMBEDDING_SPACE_BEING_DELETED`, an in-memory set under the registration lock, so it assumes a single service process). `EmbedStage.store` reads the space's row
   `FOR SHARE` and stores nothing in a space that is neither ACTIVE nor BACKFILLING, so a fill job that outlives a cancelled
   switch cannot refill a deleted space.
 - **No long locks.** The index is dropped with `DROP INDEX CONCURRENTLY` outside a transaction (it blocks neither reads nor

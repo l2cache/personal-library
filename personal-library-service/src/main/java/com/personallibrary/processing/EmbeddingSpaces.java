@@ -141,19 +141,25 @@ public class EmbeddingSpaces {
      *         within 30 s; the states are already deleted, repeat the deletion)
      */
     public Holdings deleteVectors(String key) {
-        EmbeddingSpace space = transaction.execute(s -> {
-            lock();
-            EmbeddingSpace found = requireInactive(key);
-            deleting.add(key);
-            return found;
-        });
         try {
+            EmbeddingSpace space = transaction.execute(s -> {
+                lock();
+                EmbeddingSpace found = requireInactive(key);
+                deleting.add(key);
+                return found;
+            });
             Holdings held = holdings(space);
             deleteRows("book_embedding_state", key, space);
             dropIndex(space);
             for (String table : List.of("chunk_embedding", "concept_embedding", "tag_embedding")) {
                 deleteRows(table, key, space);
             }
+            // a store that ran during the deletion may have written a state row for the emptied space
+            transaction.executeWithoutResult(s -> {
+                lock();
+                requireInactive(key);
+                reconcileStates(space);
+            });
             log.info("Deleted the vectors of embedding space {}: {} chunk, {} concept, {} tag vectors", key,
                     held.chunkVectors(), held.conceptVectors(), held.tagVectors());
             return held;
@@ -279,6 +285,7 @@ public class EmbeddingSpaces {
                     + " backfill_problem = NULL, fell_back_from = :from WHERE key = :key").param("key", key)
                     .param("from", fellBackFrom).update();
             createIndex(target.get().id(), model.dimensions()); // a no-op unless its vectors were deleted
+            reconcileStates(target.get());
         }
         if (fellBackFrom != null) {
             log.warn("EMBEDDING SPACE FALLBACK: {} cannot be called as itself (its API key is missing), so {} is now "
