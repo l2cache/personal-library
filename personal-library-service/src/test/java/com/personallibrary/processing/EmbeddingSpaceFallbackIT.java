@@ -9,6 +9,7 @@ import com.personallibrary.AbstractIntegrationTest;
 import com.personallibrary.model.EmbeddingGateway;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -40,10 +41,16 @@ class EmbeddingSpaceFallbackIT extends AbstractIntegrationTest {
     @Autowired
     EmbeddingSpaces spaces;
 
+    private EmbeddingSpaceSnapshot snapshot;
+
+    @BeforeEach
+    void remember() {
+        snapshot = new EmbeddingSpaceSnapshot(jdbc);
+    }
+
     @AfterEach
-    void backToTheStub() {
-        jdbc.update("UPDATE embedding_space SET status = 'INACTIVE', fell_back_from = NULL WHERE status <> 'INACTIVE'");
-        jdbc.update("UPDATE embedding_space SET status = 'ACTIVE' WHERE key = 'stub/stub'");
+    void restore() {
+        snapshot.restore();
     }
 
     private void voyageIsActive() {

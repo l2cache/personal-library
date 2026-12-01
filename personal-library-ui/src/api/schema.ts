@@ -25,6 +25,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/roles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switches the vendor of a role at runtime
+         * @description Role generation or classification. Stored in the owner's settings, it overrides the configuration and the vendor each prompt file requests until it is cleared. 400 ROLE_SWITCH_INVALID. Returns the models overview with the effect per role.
+         */
+        put: operations["switchRole"];
+        post?: never;
+        /**
+         * Clears the runtime switch of a role
+         * @description The configuration (or the vendor each file requests) decides again.
+         */
+        delete: operations["clearRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations/{id}/active-leaf": {
         parameters: {
             query?: never;
@@ -261,6 +285,46 @@ export interface paths {
          * @description Favourite, reading status, tags and categories of the cards are derived from reading_state, book_tag and book_category. Idempotent: on a consistent library nothing changes. Rebuilds the card of one book with bookId, otherwise every card.
          */
         post: operations["rebuild"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embedding-spaces/{vendor}/{model}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switches to an embedding space
+         * @description The space is {vendor}/{model} of the catalog. It becomes BACKFILLING: every book is embedded there too and the concepts of the knowledge graph as well, while questions are still answered from the active space; when everything is complete the spaces swap and this one is ACTIVE. Activating the active space ends a switch under way; activating a space that holds all the vectors swaps at once. 404 EMBEDDING_SPACE_UNKNOWN, 409 EMBEDDING_SPACE_UNAVAILABLE (no API key).
+         */
+        post: operations["activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embedding-spaces/backfill/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ends a switch under way
+         * @description The filling space becomes INACTIVE and keeps what it holds; the active space is unchanged.
+         */
+        post: operations["cancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -875,6 +939,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/embedding-spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The embedding spaces
+         * @description Every embedding model of the catalog as a space: ACTIVE (questions are answered from it), BACKFILLING (a switch to it is under way, with its progress and cost), INACTIVE (keeps its vectors) or AVAILABLE (never used); per space how many books are ready for questions in it and whether its model can be called.
+         */
+        get: operations["list_5"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discovery/runs": {
         parameters: {
             query?: never;
@@ -1067,7 +1151,7 @@ export interface paths {
          * Lists the categories the model proposed
          * @description Newest first. status narrows to OPEN, ACCEPTED or DISMISSED; bookId to one book.
          */
-        get: operations["list_5"];
+        get: operations["list_6"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1325,7 +1409,7 @@ export interface paths {
          * Authors of catalog-ready books with their book counts, by sort name
          * @description q narrows by name. With id, the authors with those ids (at most 50) are returned instead, without paging: how a client shows the names of ids it holds.
          */
-        get: operations["list_6"];
+        get: operations["list_7"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1376,6 +1460,79 @@ export interface components {
     schemas: {
         UserSettings: {
             language?: string | null;
+        };
+        RoleSwitchRequest: {
+            vendor: string;
+            model?: string | null;
+        };
+        CatalogModelInfo: {
+            vendor: string;
+            model: string;
+            roles: string[];
+            supportsEffort: boolean;
+            effortLevels: string[];
+            supportsTemperature: boolean;
+            /** Format: int32 */
+            contextWindow?: number | null;
+            structuredOutput: boolean;
+            tools: boolean;
+            /** Format: int32 */
+            dimensions?: number | null;
+        };
+        ClassificationInfo: {
+            vendorRequested?: string | null;
+            modelRequested?: string | null;
+            vendor?: string | null;
+            model?: string | null;
+            substituted: boolean;
+            source?: string | null;
+            problem?: string | null;
+        };
+        ModelsOverview: {
+            profile: string;
+            strictVendors: boolean;
+            vendors: components["schemas"]["VendorInfo"][];
+            roleSwitches: components["schemas"]["RoleSwitchInfo"][];
+            substitutions: components["schemas"]["SubstitutionInfo"][];
+            models: components["schemas"]["CatalogModelInfo"][];
+            classification: components["schemas"]["ClassificationInfo"];
+            roleEffects: components["schemas"]["RoleEffect"][];
+        };
+        RoleAvailability: {
+            role: string;
+            available: boolean;
+        };
+        RoleEffect: {
+            role: string;
+            fileVendor?: string | null;
+            fileModel?: string | null;
+            switchVendor?: string | null;
+            switchModel?: string | null;
+            switchSource?: string | null;
+            requestedVendor?: string | null;
+            requestedModel?: string | null;
+            vendor?: string | null;
+            model?: string | null;
+            substituted: boolean;
+            substitutionReason?: string | null;
+            problem?: string | null;
+        };
+        RoleSwitchInfo: {
+            role: string;
+            vendor: string;
+            model: string;
+            source: string;
+        };
+        SubstitutionInfo: {
+            vendor: string;
+            substituteVendor: string;
+            substituteModel: string;
+            active: boolean;
+        };
+        VendorInfo: {
+            key: string;
+            credentialsPresent: boolean;
+            roles: components["schemas"]["RoleAvailability"][];
         };
         SelectPath: {
             /** Format: uuid */
@@ -2094,6 +2251,59 @@ export interface components {
             /** Format: int32 */
             rebuilt: number;
         };
+        EmbeddingBackfillPart: {
+            name: string;
+            /** Format: int64 */
+            done: number;
+            /** Format: int64 */
+            total: number;
+        };
+        EmbeddingBackfillView: {
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: int32 */
+            booksTotal: number;
+            /** Format: int32 */
+            booksReady: number;
+            /** Format: int32 */
+            booksFailed: number;
+            failedBookIds: string[];
+            /** Format: int64 */
+            chunksTotal: number;
+            /** Format: int64 */
+            chunksEmbedded: number;
+            /** Format: int64 */
+            tokensToEmbed: number;
+            /** Format: int64 */
+            tokensSpent: number;
+            parts: components["schemas"]["EmbeddingBackfillPart"][];
+            problem?: string | null;
+        };
+        EmbeddingSpaceView: {
+            key: string;
+            vendor: string;
+            model: string;
+            /** Format: int32 */
+            dimensions: number;
+            status: string;
+            callable: boolean;
+            unavailableReason?: string | null;
+            /** Format: int32 */
+            booksReady: number;
+            /** Format: int32 */
+            booksTotal: number;
+            /** Format: date-time */
+            activatedAt?: string | null;
+            backfill?: components["schemas"]["EmbeddingBackfillView"];
+        };
+        EmbeddingSpacesOverview: {
+            activeKey?: string | null;
+            backfillingKey?: string | null;
+            spaces: components["schemas"]["EmbeddingSpaceView"][];
+            costNote: string;
+            fellBackFrom?: string | null;
+            problem?: string | null;
+        };
         SubjectBooksRequest: {
             subject: string;
             /** Format: int32 */
@@ -2529,58 +2739,6 @@ export interface components {
             /** Format: date-time */
             lastActivatedAt: string;
             active: boolean;
-        };
-        CatalogModelInfo: {
-            vendor: string;
-            model: string;
-            roles: string[];
-            supportsEffort: boolean;
-            effortLevels: string[];
-            supportsTemperature: boolean;
-            /** Format: int32 */
-            contextWindow?: number | null;
-            structuredOutput: boolean;
-            tools: boolean;
-            /** Format: int32 */
-            dimensions?: number | null;
-        };
-        ClassificationInfo: {
-            vendorRequested?: string | null;
-            modelRequested?: string | null;
-            vendor?: string | null;
-            model?: string | null;
-            substituted: boolean;
-            source?: string | null;
-            problem?: string | null;
-        };
-        ModelsOverview: {
-            profile: string;
-            strictVendors: boolean;
-            vendors: components["schemas"]["VendorInfo"][];
-            roleSwitches: components["schemas"]["RoleSwitchInfo"][];
-            substitutions: components["schemas"]["SubstitutionInfo"][];
-            models: components["schemas"]["CatalogModelInfo"][];
-            classification: components["schemas"]["ClassificationInfo"];
-        };
-        RoleAvailability: {
-            role: string;
-            available: boolean;
-        };
-        RoleSwitchInfo: {
-            role: string;
-            vendor: string;
-            model: string;
-        };
-        SubstitutionInfo: {
-            vendor: string;
-            substituteVendor: string;
-            substituteModel: string;
-            active: boolean;
-        };
-        VendorInfo: {
-            key: string;
-            credentialsPresent: boolean;
-            roles: components["schemas"]["RoleAvailability"][];
         };
         LlmCallPage: {
             items: components["schemas"]["LlmCallSummary"][];
@@ -3477,6 +3635,54 @@ export interface operations {
             };
         };
     };
+    switchRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleSwitchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsOverview"];
+                };
+            };
+        };
+    };
+    clearRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsOverview"];
+                };
+            };
+        };
+    };
     selectPath: {
         parameters: {
             query?: never;
@@ -3886,6 +4092,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RebuildResponse"];
+                };
+            };
+        };
+    };
+    activate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vendor: string;
+                model: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingSpacesOverview"];
+                };
+            };
+        };
+    };
+    cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingSpacesOverview"];
                 };
             };
         };
@@ -4993,6 +5242,26 @@ export interface operations {
             };
         };
     };
+    list_5: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingSpacesOverview"];
+                };
+            };
+        };
+    };
     runs: {
         parameters: {
             query?: {
@@ -5213,7 +5482,7 @@ export interface operations {
             };
         };
     };
-    list_5: {
+    list_6: {
         parameters: {
             query?: {
                 status?: "OPEN" | "ACCEPTED" | "DISMISSED";
@@ -5531,7 +5800,7 @@ export interface operations {
             };
         };
     };
-    list_6: {
+    list_7: {
         parameters: {
             query?: {
                 q?: string;
