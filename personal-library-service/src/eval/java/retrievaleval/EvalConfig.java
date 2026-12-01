@@ -64,14 +64,13 @@ public class EvalConfig {
     public double paraphraseOverlapMax = 0.25;
     public int regenerateAttempts = 2;
 
-    // models: test questions and their validation from Haiku (the owner's cost choice), generated index text from Haiku,
-    // judging from Sonnet. Haiku questions favour V4 (doc2query, also Haiku): use --question-model for an unbiased V4 test.
-    public String questionVendor = "anthropic";
-    public String questionModel = "claude-haiku-5-5";
+    // models: test questions from OpenAI, generated index text from Haiku, validation and judging from Sonnet
+    public String questionVendor = "openai";
+    public String questionModel = "gpt-5.5";
     public String indexVendor = "anthropic";
     public String indexModel = "claude-haiku-5-5";
     public String validatorVendor = "anthropic";
-    public String validatorModel = "claude-haiku-5-5";
+    public String validatorModel = "claude-sonnet-5-5";
     public String judgeVendor = "anthropic";
     public String judgeModel = "claude-sonnet-5-5";
     public String judge2Vendor = "openai";
