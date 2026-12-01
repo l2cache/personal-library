@@ -61,13 +61,19 @@ for every summary: they are given for as many as fit.
 ### TRANSLATE_EXPLAIN
 
 Every other intent is told the language of the question as data, as the prompt variable `answerLanguage` (rendered under the
-grounding block; the repair prompt has it once): `QuestionLanguage` names the language from common function words of English,
-German, French, Spanish, Italian, Portuguese and Dutch, without a model call, and only when it is sure. It reads the question without
-quoted text and code spans, needs almost only Latin letters (a Cyrillic or Greek question is never named from English words in it),
-at least three hits that make up at least a third of the words (ordinary sentences are full of content words on no list, so
-the share only guards against a few stray words), and a clear margin over the next language. In every other case it abstains
-and the variable holds the plain rule "write in the language the question itself is written in (an English question gets an
-English answer), not the language of quoted titles, names or passages": a wrong forced language is worse than the model's
+grounding block; the repair prompt has it once): `QuestionLanguage` names the language without a model call, and only when it is sure. It reads the question without
+quoted text and code spans. Latin script (at least 95% of the letters): common function words of English, German, French,
+Spanish, Italian, Portuguese, Dutch, Polish, Czech, Turkish, Swedish, Danish and Norwegian (a word holding a letter only
+Turkish, Polish or Czech uses counts for that language), at least three hits that make up at least a third of the words
+(ordinary sentences are full of content words on no list, so the share only guards against a few stray words), and a clear
+margin over the next language; close languages (Danish and Norwegian, Polish and Czech) abstain when no word tells them
+apart. Other scripts are named by their own words, so an English title or phrase inside the question does not count:
+Cyrillic by the function words of Russian, Ukrainian and Bulgarian (two hits among the Cyrillic words and a lead over the
+next language), Greek by two Greek function words, Japanese (kana), Chinese (Han), Korean and Hebrew when the script is at
+least half of the letters. A Cyrillic or Greek title inside an English sentence names nothing. In every other case it
+abstains and the variable holds the plain rule "write in the language of the question's own words, ignoring quoted text,
+titles, names, code, foreign phrases inside the question and the language of the passages (an English question gets an
+English answer)": a wrong forced language is worse than the model's
 own reading. An explanation names its language itself
 (`language`); its repair says "Write the answer in <language>".
 

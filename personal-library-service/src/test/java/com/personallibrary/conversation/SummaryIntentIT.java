@@ -200,15 +200,15 @@ class SummaryIntentIT extends AbstractIntentIT {
     }
 
     @Test
-    void aQuestionInAnotherScriptIsNotToldALanguageButToWriteInTheLanguageItIsWrittenIn() {
+    void aQuestionInAnUnlistedLanguageIsNotToldALanguageButToWriteInTheLanguageOfItsOwnWords() {
         summarise(0, "Roots.", chunksOf(0));
 
         Asked asked = ask(conversation(new SourceScope.OneBook(builders)).id(),
-                "Резюмируй эту книгу \"Domain-Driven Design and the aggregate\".", Intent.SUMMARIZE, null, false);
+                "لخص هذا الكتاب \"Domain-Driven Design and the aggregate\".", Intent.SUMMARIZE, null, false);
 
         String system = jdbc.queryForObject("SELECT request->>'system' FROM llm_call WHERE message_id = ? AND"
                 + " prompt_id = 'answer/summarize' ORDER BY started_at DESC LIMIT 1", String.class, asked.answer().id());
-        assertThat(system).contains("the language the question itself is written in").contains("not the language of quoted titles")
+        assertThat(system).contains("the language of the question's own words").contains("Ignore quoted text")
                 .doesNotContain("Language of the answer:");
     }
 

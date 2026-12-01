@@ -52,19 +52,57 @@ class QuestionLanguageTest {
     }
 
     @Test
-    void aQuestionInAnotherScriptIsNeverNamedFromTheEnglishWordsInIt() {
+    void aQuestionInAnotherScriptIsNamedByItsOwnWordsNotByTheEnglishInIt() {
         assertThat(QuestionLanguage.detect("Что говорит книга \"How to Win Friends and Influence People\" о критике?"))
-                .isNull();
+                .isEqualTo("Russian");
         assertThat(QuestionLanguage.detect("Как книга объясняет Domain-Driven Design and the aggregate in the model?"))
-                .isNull();
-        assertThat(QuestionLanguage.detect("Τι λέει το βιβλίο για the aggregate and the repository?")).isNull();
+                .isEqualTo("Russian");
+        assertThat(QuestionLanguage.detect("Що говорить книга про the aggregate and the repository?")).isEqualTo("Ukrainian");
+        assertThat(QuestionLanguage.detect("Какво казва книгата за the aggregate and the repository?")).isEqualTo("Bulgarian");
+        assertThat(QuestionLanguage.detect("Τι λέει το βιβλίο για the aggregate and the repository?")).isEqualTo("Greek");
+        assertThat(QuestionLanguage.detect("この本は the aggregate についてどう説明していますか")).isEqualTo("Japanese");
+        assertThat(QuestionLanguage.detect("这本书如何解释聚合根和仓储的关系")).isEqualTo("Chinese");
+        assertThat(QuestionLanguage.detect("이 책은 집합체를 어떻게 설명합니까")).isEqualTo("Korean");
+        assertThat(QuestionLanguage.detect("מה הספר אומר על ביקורת")).isEqualTo("Hebrew");
     }
 
     @Test
-    void aQuestionInALanguageWithoutAListIsNotNamedFromStrayWords() {
-        assertThat(QuestionLanguage.detect("Jak działa the aggregate w Domain-Driven Design?")).isNull();
-        assertThat(QuestionLanguage.detect("Jak kniha vysvětluje how to win friends a kritiku?")).isNull();
-        assertThat(QuestionLanguage.detect("Kitap the aggregate hakkında ne söylüyor, how does it work?")).isNull();
+    void anEnglishQuestionWithAForeignTitleStaysUnnamedOrEnglish() {
+        assertThat(QuestionLanguage.detect("What does the book Война и мир say about war and peace in the novel?"))
+                .isIn("English", null);
+        assertThat(QuestionLanguage.detect("What does Что делать say about the author?")).isIn("English", null);
+        assertThat(QuestionLanguage.detect("Explain the chapter on 聚合 in the book and the rest of the ideas"))
+                .isNotIn("Chinese", "Japanese");
+    }
+
+    @Test
+    void oneRealQuestionPerNewLatinLanguageIsNamed() {
+        assertThat(QuestionLanguage.detect("Co mówi książka o krytyce innych ludzi i jak jej unikać?"))
+                .isEqualTo("Polish");
+        assertThat(QuestionLanguage.detect("Jak kniha vysvětluje kořenový agregát a jeho kritiku?")).isEqualTo("Czech");
+        assertThat(QuestionLanguage.detect("Kitap agregat kalıbını nasıl açıklıyor ve neden önemli olduğunu söylüyor?"))
+                .isEqualTo("Turkish");
+        assertThat(QuestionLanguage.detect("Vad säger boken om kritik av andra människor och hur man undviker den?"))
+                .isEqualTo("Swedish");
+        assertThat(QuestionLanguage.detect("Hvad siger bogen om kritik af andre mennesker, og hvordan undgår man den?"))
+                .isEqualTo("Danish");
+        assertThat(QuestionLanguage.detect("Hva sier boken om kritikk av andre mennesker, og hvordan unngår man den?"))
+                .isEqualTo("Norwegian");
+    }
+
+    @Test
+    void aQuestionWithAnUnquotedEnglishPhraseIsNeverAnsweredInEnglish() {
+        // observed live: the model answered a Turkish question in English because of the English phrase in it
+        assertThat(QuestionLanguage.detect("Kitap the aggregate hakkında ne söylüyor, how does it work?"))
+                .isNotEqualTo("English").isIn("Turkish", null);
+        assertThat(QuestionLanguage.detect("Jak działa the aggregate w Domain-Driven Design?")).isIn("Polish", null);
+        assertThat(QuestionLanguage.detect("Jak kniha vysvětluje how to win friends a kritiku?")).isIn("Czech", null);
+    }
+
+    @Test
+    void closeLanguagesAbstainWhenNoWordTellsThemApart() {
+        // Danish and Norwegian words only
+        assertThat(QuestionLanguage.detect("Hvordan forklarer forfatteren det, og hvorfor er det ikke det samme?")).isNull();
     }
 
     @Test
@@ -93,7 +131,7 @@ class QuestionLanguageTest {
     void theDirectiveNamesTheLanguageOrLeavesTheReadingToTheModel() {
         assertThat(QuestionLanguage.directive("English")).contains("Language of the answer: English")
                 .contains("also when the passages are in another language");
-        assertThat(QuestionLanguage.directive(null)).contains("the language the question itself is written in")
-                .contains("not the language of quoted titles").doesNotContain("Language of the answer");
+        assertThat(QuestionLanguage.directive(null)).contains("the language of the question's own words")
+                .contains("Ignore quoted text").contains("language of the passages").doesNotContain("Language of the answer");
     }
 }
