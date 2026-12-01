@@ -51,11 +51,15 @@ public record ModelProperties(
      * @param reconcileHorizon  how long after the intent a batch that never shows at the vendor is declared lost
      * @param expiryGrace       time after the vendor's expiry the batch is still polled before it is expired locally
      * @param anthropicVersion  value of the {@code anthropic-version} header
+     * @param maxResultMb       most megabytes of a results file read into memory (also capped at an eighth of the heap)
+     * @param resultsGiveUp     how long after its expiry a batch the vendor ended may keep failing to deliver readable
+     *                          results before it is settled as failed
      */
     public record Batch(@DefaultValue("true") boolean pollerEnabled, @DefaultValue("5s") Duration pollInterval,
             @DefaultValue("30s") Duration minPoll, @DefaultValue("10m") Duration maxPoll,
             @DefaultValue("2m") Duration preparedGrace, @DefaultValue("26h") Duration reconcileHorizon,
-            @DefaultValue("1h") Duration expiryGrace, @DefaultValue("2023-06-01") String anthropicVersion) {
+            @DefaultValue("1h") Duration expiryGrace, @DefaultValue("2023-06-01") String anthropicVersion,
+            @DefaultValue("64") int maxResultMb, @DefaultValue("3d") Duration resultsGiveUp) {
     }
 
     public record CatalogEntry(

@@ -19,20 +19,21 @@ class BatchVendors {
     private final Map<String, BatchVendor> vendors = new LinkedHashMap<>();
 
     BatchVendors(VendorProperties properties, ModelProperties models, StubBatchVendor stub) {
+        long cap = models.batch().maxResultMb() * 1024L * 1024L;
         VendorProperties.Vendor anthropic = properties.anthropic();
         VendorProperties.Vendor openai = properties.openai();
         VendorProperties.Vendor voyage = properties.voyage();
         if (anthropic.hasKey()) {
             vendors.put(AnthropicBatchVendor.KEY, new AnthropicBatchVendor(anthropic.apiKey(), anthropic.baseUrl(),
-                    anthropic.timeout(), models.batch().anthropicVersion()));
+                    anthropic.timeout(), models.batch().anthropicVersion(), cap));
         }
         if (openai.hasKey()) {
             vendors.put(FileBatchVendor.OPENAI.key(), new FileBatchVendor(FileBatchVendor.OPENAI, openai.apiKey(),
-                    openai.baseUrl(), openai.timeout()));
+                    openai.baseUrl(), openai.timeout(), cap));
         }
         if (voyage.hasKey()) {
             vendors.put(FileBatchVendor.VOYAGE.key(), new FileBatchVendor(FileBatchVendor.VOYAGE, voyage.apiKey(),
-                    voyage.baseUrl(), voyage.timeout()));
+                    voyage.baseUrl(), voyage.timeout(), cap));
         }
         vendors.put(StubVendor.KEY, stub);
     }

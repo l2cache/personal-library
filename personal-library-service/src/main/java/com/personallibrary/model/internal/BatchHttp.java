@@ -33,18 +33,31 @@ final class BatchHttp {
     private final String baseUrl;
     private final Map<String, String> headers;
     private final Duration timeout;
-    /** The largest answer body read into memory; a larger one is {@code BATCH_RESPONSE_TOO_LARGE}. */
-    static final long DEFAULT_MAX_BODY_BYTES = 512L * 1024 * 1024;
+    /**
+     * The largest answer body read into memory by default; a larger one is {@code BATCH_RESPONSE_TOO_LARGE}. The
+     * limit in force is also at most an eighth of the heap, so reading (and parsing, which copies) cannot exhaust it.
+     */
+    static final long DEFAULT_MAX_BODY_BYTES = 64L * 1024 * 1024;
 
-    private long maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
+    private long maxBodyBytes;
     private boolean plainHttpHops; // tests only: lets a followed redirect go to a plain-http address
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     BatchHttp(String vendor, String baseUrl, Map<String, String> headers, Duration timeout) {
+        this(vendor, baseUrl, headers, timeout, DEFAULT_MAX_BODY_BYTES);
+    }
+
+    BatchHttp(String vendor, String baseUrl, Map<String, String> headers, Duration timeout, long maxBodyBytes) {
+        this.maxBodyBytes = safeCap(maxBodyBytes, Runtime.getRuntime().maxMemory());
         this.vendor = vendor;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.headers = headers;
         this.timeout = timeout;
+    }
+
+    /** The configured cap, never more than an eighth of the heap. */
+    static long safeCap(long configured, long maxMemory) {
+        return Math.max(1, Math.min(configured, maxMemory / 8));
     }
 
     /** Tests only. */

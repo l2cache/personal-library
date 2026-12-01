@@ -43,9 +43,13 @@ final class FileBatchVendor implements BatchVendor {
     private final BatchHttp http;
 
     FileBatchVendor(Dialect dialect, String apiKey, String baseUrl, Duration timeout) {
+        this(dialect, apiKey, baseUrl, timeout, BatchHttp.DEFAULT_MAX_BODY_BYTES);
+    }
+
+    FileBatchVendor(Dialect dialect, String apiKey, String baseUrl, Duration timeout, long maxBodyBytes) {
         this.dialect = dialect;
         this.http = new BatchHttp(dialect.key(), baseUrl == null || baseUrl.isBlank() ? dialect.defaultBaseUrl()
-                : baseUrl, Map.of("Authorization", "Bearer " + apiKey), timeout);
+                : baseUrl, Map.of("Authorization", "Bearer " + apiKey), timeout, maxBodyBytes);
     }
 
     @Override

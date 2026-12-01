@@ -547,6 +547,25 @@ class BatchLifecycleIT extends AbstractBatchIT {
     }
 
     @Test
+    void aBatchWhoseResultsStayUnreadableForDaysAfterItsExpiryFailsWithTheLastError() throws Exception {
+        UUID id = uploadBatch(TocBooks.contentsAtBack("giveup-" + System.nanoTime(), true));
+        stub.hold();
+        engine.runUntilIdle();
+        stub.release();
+        stub.failNextResults(1000);
+
+        jdbc.update("UPDATE model_batch SET expires_at = now() - interval '4 days', next_poll_at = now() WHERE book_id = ?",
+                id);
+        batches.pollDue();
+
+        assertThat(batchStatuses(id, "TOC_PARSE")).containsExactly("FAILED");
+        assertThat(batches.hasUnsettled(id, "TOC_PARSE")).isFalse();
+        assertThat(jdbc.queryForObject("SELECT i.error FROM model_batch_item i JOIN model_batch b ON b.id = i.batch_id"
+                + " WHERE b.book_id = ?", String.class, id)).contains("ended the batch but its results could not be read for 3 days")
+                .contains("MODEL_CALL_FAILED").contains("stub results download failed");
+    }
+
+    @Test
     void theModeChangeIsVisibleToClientsHoldingAnETag() throws Exception {
         UUID id = outlineBook(false);
         String before = mvc.perform(get("/api/books/" + id)).andReturn().getResponse().getHeader("ETag");

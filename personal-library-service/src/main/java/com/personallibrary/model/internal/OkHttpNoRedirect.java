@@ -7,10 +7,12 @@ import org.springframework.http.HttpStatus;
 
 import com.personallibrary.model.ModelException;
 
+import okhttp3.Call;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /**
  * The OkHttp interceptor of the OpenAI and Anthropic SDK clients that makes them refuse every redirect: a key goes only
@@ -35,26 +37,84 @@ final class OkHttpNoRedirect implements Interceptor {
         this.vendor = vendor;
     }
 
+    /** Watches the outer calls: a cancel of the outer call (the async SDK client's future cancel) cancels the inner one. */
+    private static final java.util.concurrent.ScheduledExecutorService WATCHER = java.util.concurrent.Executors
+            .newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "pl-okhttp-cancel-watch");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private static final long WATCH_MILLIS = 20;
+
     @Override
     public Response intercept(Chain chain) throws IOException {
         Request request = chain.request();
+        Call outer = chain.call();
         OkHttpClient client = BASE.newBuilder()
                 .connectTimeout(chain.connectTimeoutMillis(), TimeUnit.MILLISECONDS)
                 .readTimeout(chain.readTimeoutMillis(), TimeUnit.MILLISECONDS)
                 .writeTimeout(chain.writeTimeoutMillis(), TimeUnit.MILLISECONDS)
-                .callTimeout(chain.call().timeout().timeoutNanos(), TimeUnit.NANOSECONDS).build();
-        if (chain.call().isCanceled()) {
+                .callTimeout(outer.timeout().timeoutNanos(), TimeUnit.NANOSECONDS).build();
+        if (outer.isCanceled()) {
             throw new IOException("Canceled");
         }
-        Response response = client.newCall(request).execute();
+        Call inner = client.newCall(request);
+        // Whoever stops an answer cancels the outer call (async client) or closes the response body (the sync client
+        // and Spring AI's stream disposal); the body close reaches the inner response directly, the cancel is relayed.
+        java.util.concurrent.ScheduledFuture<?> watch = WATCHER.scheduleWithFixedDelay(() -> {
+            if (outer.isCanceled()) {
+                inner.cancel();
+            }
+        }, WATCH_MILLIS, WATCH_MILLIS, TimeUnit.MILLISECONDS);
+        Response response;
+        try {
+            response = inner.execute();
+        } catch (IOException | RuntimeException e) {
+            watch.cancel(false);
+            throw e;
+        }
         if (response.code() / 100 == 3) {
+            watch.cancel(false);
             String location = response.header("Location");
+            int code = response.code();
             response.close();
             throw new ModelException(HttpStatus.BAD_GATEWAY, "VENDOR_REDIRECT_REFUSED", vendor + " answered HTTP "
-                    + response.code() + " redirecting " + where(request, location)
+                    + code + " redirecting " + where(request, location)
                     + "; not followed (the API key goes only to the vendor's own https host)");
         }
-        return response;
+        if (outer.isCanceled()) {
+            watch.cancel(false);
+            response.close();
+            throw new IOException("Canceled");
+        }
+        ResponseBody body = response.body();
+        if (body == null) {
+            watch.cancel(false);
+            return response;
+        }
+        okio.BufferedSource source = okio.Okio.buffer(new okio.ForwardingSource(body.source()) {
+            @Override
+            public void close() throws IOException {
+                watch.cancel(false);
+                super.close();
+            }
+        });
+        return response.newBuilder().body(new ResponseBody() {
+            @Override
+            public okhttp3.MediaType contentType() {
+                return body.contentType();
+            }
+
+            @Override
+            public long contentLength() {
+                return body.contentLength();
+            }
+
+            @Override
+            public okio.BufferedSource source() {
+                return source;
+            }
+        }).build();
     }
 
     private static String where(Request request, String location) {

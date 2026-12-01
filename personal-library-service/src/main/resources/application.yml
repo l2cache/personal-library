@@ -132,6 +132,8 @@ personal-library:
       reconcile-horizon: 26h        # an unconfirmed submit not found at the vendor by then is lost
       expiry-grace: 1h              # a batch still running this long after its expiry is cancelled
       anthropic-version: "2023-06-01"
+      max-result-mb: 64             # largest results file read into memory (also at most 1/8 of the heap)
+      results-give-up: 3d           # an ended batch whose results stay unreadable this long after its expiry fails
     catalog:
       - { vendor: anthropic, model: claude-haiku-5-5, roles: [generation], supports-effort: true,
           effort-levels: [low, medium, high, xhigh, max], supports-temperature: false, context-window: 1000000,

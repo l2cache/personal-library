@@ -521,6 +521,17 @@ class BatchService implements BatchGateway {
                 log.warn("Collecting the results of ended batch {} ({}) failed: {}", batch.id(), batch.vendor(),
                         e.toString());
                 String message = e instanceof ModelException m ? m.code() + ": " + m.getMessage() : e.toString();
+                if (batch.expiresAt() != null
+                        && Instant.now().isAfter(batch.expiresAt().plus(settings.resultsGiveUp()))) {
+                    // The batch ended no later than its expiry, so its results have been unreadable for at least this
+                    // long: it is not polled for ever. It fails with the last error and the stage asks again.
+                    log.warn("Batch {} ended but its results stayed unreadable {} past its expiry; failing it",
+                            batch.id(), settings.resultsGiveUp());
+                    settleWholly(batch, "FAILED", "ERRORED", "results_unreadable",
+                            "The vendor ended the batch but its results could not be read for " + settings.resultsGiveUp().toDays()
+                                    + " days after its expiry. Last error: " + message, "results unreadable");
+                    return;
+                }
                 store.recordPollError(batch.id(), RESULTS_ERROR + message, delay(batch.pollCount() + 1));
                 return;
             }

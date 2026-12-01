@@ -32,8 +32,12 @@ final class AnthropicBatchVendor implements BatchVendor {
     private final BatchHttp http;
 
     AnthropicBatchVendor(String apiKey, String baseUrl, Duration timeout, String version) {
+        this(apiKey, baseUrl, timeout, version, BatchHttp.DEFAULT_MAX_BODY_BYTES);
+    }
+
+    AnthropicBatchVendor(String apiKey, String baseUrl, Duration timeout, String version, long maxBodyBytes) {
         this.http = new BatchHttp(KEY, baseUrl == null || baseUrl.isBlank() ? DEFAULT_BASE_URL : baseUrl,
-                Map.of("x-api-key", apiKey, "anthropic-version", version), timeout);
+                Map.of("x-api-key", apiKey, "anthropic-version", version), timeout, maxBodyBytes);
     }
 
     @Override

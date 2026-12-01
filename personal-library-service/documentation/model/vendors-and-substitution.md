@@ -160,7 +160,9 @@ text delivered so far and the sink's exception is rethrown unchanged; if the ven
   follows redirects by default and strips only `Authorization` on another host, not `x-api-key`, and the Spring AI builders
   have no setting for it. `OkHttpNoRedirect` (the last interceptor of the Anthropic and OpenAI generation, embedding and
   decision clients) therefore sends each request through a client with `followRedirects(false)` and `followSslRedirects(false)`
-  that takes its connect, read, write and call timeouts from the calling client, and turns a 3xx into `VENDOR_REDIRECT_REFUSED`
+  that takes its connect, read, write and call timeouts from the calling client, relays a cancel of the calling call to its own
+  call (a watcher polls every 20 ms; closing the response body, which is how the sync client and Spring AI stop a stream, reaches
+  the upstream connection directly), and turns a 3xx into `VENDOR_REDIRECT_REFUSED`
   ("<vendor> answered HTTP 307 redirecting to <scheme>://<host>; not followed"; never the path, query or key; not retried).
   The Voyage embedding client and the TypeSafe decision client use the JDK `HttpClient` (default `Redirect.NEVER`); Voyage maps
   a 3xx the same way, `BatchHttp` follows only a batch file download (see `batch.md`). `NoRedirectContractTest` and

@@ -385,7 +385,10 @@ class BatchVendorWireTest {
         });
         assertThat(new BatchHttp("voyage", server.baseUrl(), Map.of(), Duration.ofSeconds(5)).limitBody(5000)
                 .bytes("/big")).hasSize(5000); // exactly at the cap is fine
-        assertThat(BatchHttp.DEFAULT_MAX_BODY_BYTES).isGreaterThanOrEqualTo(512L * 1024 * 1024);
+        // the cap in force never exceeds an eighth of the heap, whatever is configured
+        assertThat(BatchHttp.safeCap(512L << 20, 512L << 20)).isEqualTo(64L << 20);
+        assertThat(BatchHttp.safeCap(64L << 20, 4096L << 20)).isEqualTo(64L << 20);
+        assertThat(BatchHttp.DEFAULT_MAX_BODY_BYTES).isEqualTo(64L << 20);
     }
 
     @Test

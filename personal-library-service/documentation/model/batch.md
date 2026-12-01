@@ -89,7 +89,9 @@ kept with its finish reason so the stage can decide, for example split a content
    status checks still fail (the vendor never reported the batch ended), it is settled as expired (the last error is in the item
    errors) so the stage goes on or asks the owner. A batch the vendor reported as ended is never settled as expired: when its
    results cannot be collected (download, an unreadable line, a database error) the poll is repeated with the same backoff and the
-   card shows "The results of the finished batch could not be collected, trying again: <code>: <message>" until it works.
+   card shows "The results of the finished batch could not be collected, trying again: <code>: <message>" until it works. The
+vendor ends a batch no later than its expiry, so once the results have stayed unreadable `results-give-up` (3 days) past the
+expiry, the batch is settled `FAILED` (code `results_unreadable`, the last error in the item errors) and the stage asks again.
    `BatchStore.claimDue` reserves a batch for five minutes before it is asked, so `next_poll_at` shortly after the last poll with no
    later poll means the process stopped, not that the poller gave up. `FOR UPDATE SKIP LOCKED` reserves a batch, so two
    processes never poll the same one.
@@ -160,8 +162,9 @@ must go only to the vendor's own https host. A redirect answer is the error `VEN
 redirecting to <scheme>://<host>; not followed"; never the path, query or key). Only a file download follows a redirect (at most
 three), and only to an https address or the same origin; the key is sent only while every hop stayed on the vendor's origin (a hop
 to another origin, and any later hop even back to the vendor, carries no `Authorization` or `x-api-key`). A body is read with a
-cap (`BatchHttp.DEFAULT_MAX_BODY_BYTES`, 512 MB, far above the few MB a book's batch returns); a larger answer is the error
-`BATCH_RESPONSE_TOO_LARGE` and is not read to the end. `VENDOR_REDIRECT_REFUSED` is treated like `MODEL_REQUEST_REJECTED` where
+cap (`max-result-mb`, default 64 MB, far above the few MB a book's batch returns, and never more than an eighth of the JVM's
+maximum heap, because the file is parsed after it is read); a larger answer is the error `BATCH_RESPONSE_TOO_LARGE` and is not
+read to the end. `VENDOR_REDIRECT_REFUSED` is treated like `MODEL_REQUEST_REJECTED` where
 a vendor's refusal is handled (the submit, the stage's `BATCH_INCOMPLETE` decision).
 
 A batch whose vendor has no client any more (the key was removed) is not polled in silence: its poll error says "The key for
