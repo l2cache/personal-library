@@ -63,12 +63,18 @@ concepts and their aliases are kept between runs.
 `ConceptLinker` decides which concept of the library each concept name of the book is (the `MAX_BOOK_CONCEPTS` = 250 names
 with the most mentions):
 
-1. A name that is the normalised name or an alias of a concept is that concept (`EXACT`, no model).
+1. A name that is the normalised name or an alias of a concept is that concept (`EXACT`, no model). A name whose stored
+   decision is stale (the hash below differs: another prompt version or another text) is decided again, so only a concept of
+   that very name counts as exact for it, not an alias an earlier decision made.
 2. Otherwise the concepts nearest in the embedding space (vector of "name - description", `concept_embedding`, at most
-   `SHORTLIST` = 20 with cosine similarity of at least `SHORTLIST_FLOOR` = 0.25) are the options of the decision
+   `SHORTLIST` = 20 with cosine similarity of at least `SHORTLIST_FLOOR` = 0.5: a concept that is not near in meaning is never asked about) are the options of the decision
    `knowledge/merge-concepts`, with `NEW` as the option for none of them. A name without a near concept is `NEW` without a
    question.
-3. A choice of a concept at or above the threshold merges the name into it (`MERGED`) and the name becomes its alias. A
+3. A choice of a concept at or above the threshold (`accept-at` 0.75 for every vendor) merges the name into it (`MERGED`)
+   and the name becomes its alias; an alias an earlier decision made for the name to another concept is removed. The prompt
+   (version 2) says that a narrower, a wider or a merely related concept, one that shares a word, or one that only appears in
+   the same passage is not the same, and that in doubt the answer is `NEW`: a wrong merge puts the chapters of two concepts
+   under one name, a missed merge leaves two records. A
    choice below the threshold leaves a new concept (`NEW_UNSURE`; the result line counts "not sure enough to merge"); that
    is an answer and is remembered. A refusal or an invalid answer is not an answer: nothing is remembered, no concept is made
    for the name (a concept made now would be found by its name and never asked about), and the stage ends degraded so that
@@ -80,6 +86,14 @@ with the most mentions):
 
 What was decided for a name is kept in `book_concept_link` with a hash of the name and description, so a run that repeats asks
 nothing. The decision runs online in both indexing modes.
+
+**Changed decisions reach the books linked before.** `LINK_STAGE_VERSION` (2) is the version of the stage: a book linked by
+an earlier version is linked again the next time its jobs are queued (startup, upload), with OVERLAP behind it. The prompt
+version is part of every stored decision's hash, so each name that was merged as an alias (or reached by an alias) is asked
+again with the stricter decision, about one decision call per 10 such names; a name that is a concept of its own, and every
+extraction answer, is reused. `LINK_VERSION` (part of the hash of the reference decisions too) is unchanged, so the reference
+answers are reused. Tests: `ConceptCanonicalisationIT` (a related concept is not merged; a stale merge is decided again and
+its alias removed), `MergeConceptsPromptTest`.
 
 ## Tables
 

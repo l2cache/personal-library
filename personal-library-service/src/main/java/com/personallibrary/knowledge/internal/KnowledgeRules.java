@@ -5,8 +5,15 @@ final class KnowledgeRules {
 
     /** Raise when what EXTRACT_KNOWLEDGE writes changes: the books read earlier are read again. */
     static final int EXTRACT_VERSION = 1;
-    /** Raise when what LINK_KNOWLEDGE writes changes. */
+    /** Part of the hash of the stored decisions of LINK_KNOWLEDGE (concepts and references); raise to ask them all again. */
     static final int LINK_VERSION = 1;
+    /**
+     * The version of the LINK_KNOWLEDGE stage: raise when what it writes changes, so the books linked earlier are linked
+     * again (the stored answers whose input did not change are reused). 2: a stricter merge decision (prompt version 2,
+     * accept-at 0.75, similarity floor {@link #SHORTLIST_FLOOR}); a name that an earlier version merged as an alias is
+     * decided again.
+     */
+    static final int LINK_STAGE_VERSION = 2;
     /** Raise when what OVERLAP writes changes. */
     static final int OVERLAP_VERSION = 2;
 
@@ -48,8 +55,11 @@ final class KnowledgeRules {
     static final int MAX_BOOK_CONCEPTS = 250;
     /** Existing concepts offered as the other options of a merge decision. */
     static final int SHORTLIST = 20;
-    /** Cosine similarity below which an existing concept is not worth asking about. */
-    static final double SHORTLIST_FLOOR = 0.25;
+    /**
+     * Cosine similarity (of "name - description" vectors) below which an existing concept is not asked about: a concept
+     * that is not even near in meaning is never the same concept, so the question is not put.
+     */
+    static final double SHORTLIST_FLOOR = 0.5;
     /** New concepts decided in one call (the concepts made by one group are candidates of the next). */
     static final int MERGE_GROUP = 10;
     /** Owned books offered as the options of a reference decision, and references decided in one call. */

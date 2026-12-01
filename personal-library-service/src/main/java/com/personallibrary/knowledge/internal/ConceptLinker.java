@@ -34,6 +34,11 @@ import tools.jackson.databind.json.JsonMapper;
  * name of a book is kept in {@code book_concept_link} with a hash of the name and description, so a run that repeats asks
  * nothing. Names are decided in groups of {@link KnowledgeRules#MERGE_GROUP}; the concepts a group creates are among the
  * candidates of the next, so two names of one book that mean the same are found out.
+ *
+ * <p>Only concepts with a cosine similarity of at least {@link KnowledgeRules#SHORTLIST_FLOOR} are asked about, and the
+ * decision accepts a merge at 0.75 (the decision file): a narrower, wider or merely related concept is not the same. A
+ * name whose stored decision is stale (another prompt version or another text) is decided again, and an alias an earlier
+ * decision made for it is removed when the new decision differs.
  */
 @Component
 class ConceptLinker {
@@ -106,12 +111,15 @@ class ConceptLinker {
             String hash = StageMemo.hash("LINK", Integer.toString(KnowledgeRules.LINK_VERSION), promptVersion,
                     draft.name(), draft.description());
             Existing known = links.get(draft.norm());
-            if (known != null && known.hash().equals(hash)) {
+            boolean stale = known != null && !known.hash().equals(hash);
+            if (known != null && !stale) {
                 result.concepts.put(draft.norm(), known.conceptId());
                 result.reused++;
                 continue;
             }
-            UUID exact = exact(draft.norm());
+            // a name decided before under another prompt or text is decided again: an alias an earlier decision made is not
+            // taken as the answer (only a concept of that very name is)
+            UUID exact = exact(draft.norm(), stale);
             if (exact != null) {
                 context.checkActive();
                 saveLink(context, bookId, draft, exact, "EXACT", null, hash, List.of(), null);
@@ -129,14 +137,15 @@ class ConceptLinker {
         return result;
     }
 
-    private UUID exact(String norm) {
+    /** The concept that has the name, or an alias of that name (not when {@code ownNameOnly}); the oldest one. */
+    private UUID exact(String norm, boolean ownNameOnly) {
         return jdbc.sql("""
                 SELECT id FROM (
                     SELECT id, created_at FROM concept WHERE normalized_name = :n
                     UNION ALL
                     SELECT c.id, c.created_at FROM concept_alias a JOIN concept c ON c.id = a.concept_id
-                    WHERE a.normalized_alias = :n) m ORDER BY created_at, id LIMIT 1""").param("n", norm)
-                .query(UUID.class).optional().orElse(null);
+                    WHERE a.normalized_alias = :n AND NOT :ownNameOnly) m ORDER BY created_at, id LIMIT 1""")
+                .param("n", norm).param("ownNameOnly", ownNameOnly).query(UUID.class).optional().orElse(null);
     }
 
     private void decide(StageContext context, EmbeddingSpace space, BookId bookId, String bookTitle, String authors,
@@ -271,6 +280,9 @@ class ConceptLinker {
     private void saveLinkAndAlias(StageContext context, BookId bookId, Pending p, UUID concept, String how,
             Double confidence, String shortlist, UUID callId) {
         context.fenced(t -> {
+            // an alias an earlier decision made for this name to another concept is no longer true
+            t.update("DELETE FROM concept_alias WHERE normalized_alias = ? AND concept_id <> ?", p.draft().norm(),
+                    concept);
             t.update("""
                     INSERT INTO concept_alias (concept_id, alias, normalized_alias)
                     SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM concept WHERE id = ? AND normalized_name = ?)

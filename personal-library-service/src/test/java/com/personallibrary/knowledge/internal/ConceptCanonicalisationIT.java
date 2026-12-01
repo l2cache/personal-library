@@ -98,6 +98,62 @@ class ConceptCanonicalisationIT extends AbstractKnowledgeIT {
     }
 
     @Test
+    void aRelatedConceptThatTheDecisionLeansToWithoutBeingSureIsNotMerged() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        UUID first = book("Canon Related First " + suffix, null, chapter("Receivers", prose(900, "receivers")));
+        engine.runUntilIdle();
+        // "lambda with receiver" is related to "receivers" but not the same: a model leans to it at 0.7, and the
+        // decision file accepts a merge at 0.75 only
+        knowledge.sameAs.put("lambdas", "Receivers");
+        knowledge.related.add("lambdas");
+        UUID second = book("Canon Related Second " + suffix, null, chapter("Lambdas", prose(900, "lambdas")));
+
+        engine.runUntilIdle();
+
+        assertThat(jdbc.queryForObject("SELECT how FROM book_concept_link WHERE book_id = ? AND normalized_name ="
+                + " 'lambdas'", String.class, second)).isEqualTo("NEW_UNSURE");
+        assertThat(count("SELECT count(*) FROM concept WHERE normalized_name = 'lambdas'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM concept_alias a JOIN concept c ON c.id = a.concept_id WHERE"
+                + " c.normalized_name = 'receivers'")).isZero();
+        assertThat(count("SELECT count(DISTINCT book_id) FROM concept_mention m JOIN concept c ON c.id = m.concept_id"
+                + " WHERE c.normalized_name = 'receivers'")).as("the first book's concept stays its own").isEqualTo(1);
+        assertThat(first).isNotNull();
+    }
+
+    @Test
+    void aNameMergedByAnEarlierDecisionIsDecidedAgainAndTheAliasIsRemovedWhenTheAnswerChanges() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        UUID first = book("Canon Stale First " + suffix, null, chapter("Receivers", prose(900, "receivers")));
+        engine.runUntilIdle();
+        knowledge.sameAs.put("lambdas", "Receivers");
+        UUID second = book("Canon Stale Second " + suffix, null, chapter("Lambdas", prose(900, "lambdas")));
+        engine.runUntilIdle();
+        assertThat(jdbc.queryForObject("SELECT how FROM book_concept_link WHERE book_id = ? AND normalized_name ="
+                + " 'lambdas'", String.class, second)).isEqualTo("MERGED");
+        assertThat(count("SELECT count(*) FROM concept_alias WHERE normalized_alias = 'lambdas'")).isEqualTo(1);
+        assertThat(first).isNotNull();
+
+        // the wrong merge of an earlier version: its stored decision has another input (an older prompt version), and
+        // the decision now says the name is not the same concept
+        knowledge.sameAs.clear();
+        jdbc.update("UPDATE book_concept_link SET input_hash = 'older version' WHERE book_id = ?", second);
+        int asked = knowledge.mergeQuestions.get();
+        start(second);
+        engine.runUntilIdle();
+
+        assertThat(knowledge.mergeQuestions.get()).as("the name was asked about again, once").isEqualTo(asked + 1);
+        assertThat(jdbc.queryForObject("SELECT how FROM book_concept_link WHERE book_id = ? AND normalized_name ="
+                + " 'lambdas'", String.class, second)).isEqualTo("NEW");
+        assertThat(count("SELECT count(*) FROM concept_alias WHERE normalized_alias = 'lambdas'")).isZero();
+        assertThat(count("SELECT count(*) FROM concept WHERE normalized_name = 'lambdas'")).isEqualTo(1);
+        assertThat(count("SELECT count(DISTINCT m.book_id) FROM concept_mention m JOIN concept c ON c.id = m.concept_id"
+                + " WHERE c.normalized_name = 'receivers'")).as("the concept of the first book lost the second book")
+                .isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM concept_mention m JOIN concept c ON c.id = m.concept_id WHERE"
+                + " c.normalized_name = 'lambdas' AND m.book_id = ?", second)).isPositive();
+    }
+
+    @Test
     void aConceptOfABookThatNoLongerNamesItIsRemovedWithItsLastMention() throws Exception {
         String suffix = Long.toString(System.nanoTime());
         UUID book = book("Canon Gone " + suffix, null, chapter("Things", prose(900, "builders", "factories")));

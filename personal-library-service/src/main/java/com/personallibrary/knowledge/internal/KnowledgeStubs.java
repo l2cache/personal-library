@@ -60,6 +60,12 @@ class KnowledgeStubs {
         final Map<String, String> sameAs = new ConcurrentHashMap<>();
         /** Folded names whose merge answer is below the threshold (0.55, above half of the options but below the threshold). */
         final Set<String> unsure = ConcurrentHashMap.newKeySet();
+        /**
+         * Folded names whose candidate is a related concept, not the same one ("lambda with receiver" and "implicit
+         * receiver"): the answer leans to it at 0.7, what a model that is not sure gives, which the threshold of the
+         * decision file (0.75) does not accept.
+         */
+        final Set<String> related = ConcurrentHashMap.newKeySet();
         /** Titles (lower case) of references the resolve decision finds in no book. */
         final Set<String> unresolved = ConcurrentHashMap.newKeySet();
         /** The overlap decision names no topic. */
@@ -78,6 +84,7 @@ class KnowledgeStubs {
             invalidFor = null;
             sameAs.clear();
             unsure.clear();
+            related.clear();
             unresolved.clear();
             noTopic = false;
             overlapLevel = null;
@@ -238,7 +245,7 @@ class KnowledgeStubs {
                     String item = question.key().substring(question.key().indexOf('#') + 1);
                     String target = controls.sameAs.get(item);
                     String option = target == null ? null : optionNamed(question.text(), target);
-                    double p = controls.unsure.contains(item) ? 0.55 : 0.9;
+                    double p = controls.unsure.contains(item) ? 0.55 : controls.related.contains(item) ? 0.7 : 0.9;
                     verdicts.put(question.key(), StubDecider.choose(question.options(), option == null ? "NEW"
                             : option, p));
                 }

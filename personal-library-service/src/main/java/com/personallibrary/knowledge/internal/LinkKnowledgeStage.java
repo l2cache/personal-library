@@ -116,7 +116,7 @@ class LinkKnowledgeStage implements Stage {
 
     @Override
     public int version() {
-        return KnowledgeRules.LINK_VERSION;
+        return KnowledgeRules.LINK_STAGE_VERSION;
     }
 
     @Override
