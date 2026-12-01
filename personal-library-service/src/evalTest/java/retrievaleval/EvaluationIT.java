@@ -11,9 +11,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -633,6 +635,189 @@ class EvaluationIT extends AbstractIntegrationTest {
         assertThat(code).isEqualTo(EvalMain.REFUSED);
         assertThat(stderr.toString()).contains("flyway_schema_history");
         assertThat(dir.resolve("out/cache")).doesNotExist();
+    }
+
+
+    private long judgeCalls() {
+        return jdbc.queryForObject("SELECT count(*) FROM llm_call WHERE purpose IN ('eval.judge', 'eval.judge2')", Long.class);
+    }
+
+    private EvalConfig pilot(int passages) {
+        EvalConfig config = config();
+        config.strictOnly = true;
+        config.sourcePassages = passages;
+        config.quotas = EvalConfig.pilotQuotas(passages);
+        config.overgenerate = 1.0;
+        return config;
+    }
+
+    @Test
+    void strictOnlyMakesNoJudgeCallAndTheReportHasOnlyStrictColumns() throws Exception {
+        fresh();
+        long before = judgeCalls();
+        EvalConfig config = config();
+        config.strictOnly = true;
+        RunData data = pipeline(config, 0, Map.of()).run();
+
+        assertThat(judgeCalls()).as("no call of the judge or the second judge").isEqualTo(before);
+        assertThat(data.ledger.phase("judge").calls.get() + data.ledger.phase("judge2").calls.get()).isZero();
+        assertThat(data.judgments).isEmpty();
+        assertThat(data.reports.get(QuestionType.UNANSWERABLE).target()).as("no unanswerable question without a judge").isZero();
+        assertThat(data.questions).noneMatch(q -> !q.type().answerable);
+        String report = Files.readString(OUT.resolve("report.md"));
+        assertThat(report).contains("**STRICT-ONLY mode.** Left out:", "Recall@5 strict", "Recall@10 strict", "Recall@20 strict", "MRR@10 strict", "hit@1 strict",
+                "### Paired comparisons", "**Family: ", "Holm");
+        assertThat(report.replace(Report.STRICT_ONLY_LEFT_OUT, "")).as("apart from the sentence that says what is left out")
+                .doesNotContain("pooled", "nDCG", "kappa", "## Relevance judgments", "Top 10 judged", "## Unanswerable questions", "AUC",
+                "judged share", "second judge");
+        assertThat(OUT.resolve("spotcheck.md")).doesNotExist();
+        assertThat(OUT.resolve("results.json")).exists();
+        assertThat(Files.readString(OUT.resolve("results.json"))).doesNotContain("judgeAgreement");
+        assertThat(data.status).startsWith("COMPLETE");
+    }
+
+    @Test
+    void sourcePassagesAskEveryTypeOfTheSameFewPassagesAndTheReportListsThem() throws Exception {
+        fresh();
+        EvalConfig config = pilot(3);
+        RunData data = pipeline(config, 0, Map.of()).run();
+
+        assertThat(data.sourcePassages).hasSize(3);
+        assertThat(data.candidates).as("3 passages x 5 types").hasSize(15);
+        Set<UUID> sources = new HashSet<>();
+        data.candidates.forEach(c -> sources.add(c.sources().get(0).id()));
+        assertThat(sources).containsExactlyInAnyOrderElementsOf(data.sourcePassages.stream().map(Corpus.Passage::id).toList());
+        for (Corpus.Passage p : data.sourcePassages) {
+            List<QuestionType> types = data.candidates.stream().filter(c -> c.sources().get(0).id().equals(p.id())).map(QuestionFactory.Candidate::type).toList();
+            assertThat(types).as(p.headingPath()).containsExactlyInAnyOrder(QuestionType.FACTUAL, QuestionType.CONCEPTUAL, QuestionType.HOWTO,
+                    QuestionType.PARAPHRASE, QuestionType.KEYWORD);
+        }
+        assertThat(data.questions).allSatisfy(q -> assertThat(data.sourcePassages.stream().map(Corpus.Passage::id)).contains(q.sources().get(0)));
+        assertThat(data.corpus.passages).as("the library that is indexed and searched stays whole").hasSize(passages);
+        assertThat(data.lists.get(Variants.B0).values().stream().flatMap(List::stream).map(Fusion.Ranked::chunkId).distinct().count())
+                .as("retrieval still finds passages beyond the sources").isGreaterThan(3);
+        String report = Files.readString(OUT.resolve("report.md"));
+        assertThat(report).contains("**Source passages: 3.**", "### Source passages and their questions", "not independent");
+        for (Corpus.Passage p : data.sourcePassages) {
+            assertThat(report).contains(p.headingPath());
+        }
+        assertThat(Files.readString(OUT.resolve("questions.json"))).contains("\"candidates\"");
+    }
+
+    @Test
+    void aPassageThatLosesACandidateLeavesRoomForAnotherPassageButNoPassageGetsTwoOfAType() throws Exception {
+        fresh();
+        EvalConfig config = pilot(3);
+        config.overgenerate = 2.0; // 6 candidates per type: 2 per passage
+        RunData data = pipeline(config, 0, Map.of()).run();
+
+        assertThat(data.candidates).hasSize(30);
+        for (QuestionType t : List.of(QuestionType.FACTUAL, QuestionType.CONCEPTUAL, QuestionType.HOWTO, QuestionType.PARAPHRASE, QuestionType.KEYWORD)) {
+            List<Question> delivered = data.questions.stream().filter(q -> q.type() == t).toList();
+            assertThat(delivered.size()).as(t.letter).isLessThanOrEqualTo(3);
+            assertThat(delivered.stream().map(q -> q.sources().get(0)).distinct().count()).as(t.letter + " one per passage").isEqualTo(delivered.size());
+        }
+    }
+
+    @Test
+    void theDryRunReflectsStrictOnlyAndTheSourcePassages() {
+        Corpus corpus = new CorpusLoader(jdbcClient).load(spaces.active());
+        long before = llmCalls();
+
+        EvalConfig full = config();
+        List<CostEstimator.Row> everything = new CostEstimator(corpus, full, OUT).estimate();
+        assertThat(everything).extracting(CostEstimator.Row::phase).contains("judge", "judge2");
+
+        EvalConfig config = pilot(3);
+        config.overgenerate = 1.6; // 5 candidates per type for 3 passages: 2 each, 6 in all
+        CostEstimator estimator = new CostEstimator(corpus, config, OUT).withFilter(false);
+        List<CostEstimator.Row> rows = estimator.estimate();
+        String text = estimator.render(rows);
+
+        assertThat(llmCalls()).isEqualTo(before);
+        assertThat(rows).extracting(CostEstimator.Row::phase).doesNotContain("judge", "judge2").noneMatch(p -> p.startsWith("filter"));
+        CostEstimator.Row questions = rows.stream().filter(r -> r.phase().equals("questions")).findFirst().orElseThrow();
+        CostEstimator.Row validate = rows.stream().filter(r -> r.phase().equals("validate")).findFirst().orElseThrow();
+        assertThat(validate.calls()).as("5 types x 3 passages x 2 candidates").isEqualTo(30);
+        assertThat(questions.calls()).as("the same plus the regeneration of half the paraphrases").isEqualTo(30 + 3);
+        CostEstimator.Row context = rows.stream().filter(r -> r.phase().equals("v2.context")).findFirst().orElseThrow();
+        assertThat(context.calls()).as("the whole library is indexed, not the source passages").isEqualTo(passages);
+        assertThat(text).contains("STRICT-ONLY mode is on", "no unanswerable question (h) is generated", "SOURCE PASSAGES", "first 3 passages",
+                "--no-filter");
+        assertThat(everything.stream().mapToDouble(CostEstimator.Row::usd).sum()).isGreaterThan(rows.stream().mapToDouble(CostEstimator.Row::usd).sum());
+
+        EvalConfig withFilter = pilot(3);
+        assertThat(new CostEstimator(corpus, withFilter, OUT).estimate()).extracting(CostEstimator.Row::phase).anyMatch(p -> p.startsWith("filter"));
+    }
+
+    @Test
+    void aRunInAnotherDirectoryReusesTheIndexResultsOfAnEarlierCacheAndPaysOnlyForTheQuestions() throws Exception {
+        fresh();
+        pipeline(config(), 0, Map.of()).run();
+        Path other = Files.createTempDirectory("pl-eval-pilot");
+        try {
+            EvalConfig config = pilot(3);
+            config.cacheDirectory = OUT.resolve("cache").toString();
+            Corpus corpus = new CorpusLoader(jdbcClient).load(spaces.active());
+            CostEstimator estimator = new CostEstimator(corpus, config, other);
+            List<CostEstimator.Row> rows = estimator.estimate();
+            for (String phase : List.of("v0.embed", "v1.embed", "v2.context", "v2.embed", "v4.questions")) {
+                CostEstimator.Row row = rows.stream().filter(r -> r.phase().equals(phase)).findFirst().orElseThrow();
+                assertThat(row.cachedCalls()).as("dry run " + phase).isEqualTo(row.calls());
+                assertThat(row.usdRemaining()).as(phase).isZero();
+            }
+            assertThat(other.resolve("cache")).doesNotExist();
+
+            RunData data = new EvalPipeline(services, new EvalPipeline.Options(other, config, 0, new Rerank.Stub(), Map.of(), false)).run();
+            for (String phase : List.of("v0.embed", "v1.embed", "v2.context", "v2.embed", "v4.questions", "v4.embed")) {
+                assertThat(data.ledger.phase(phase).calls.get()).as(phase + " paid again").isZero();
+                assertThat(data.ledger.phase(phase).cached.get()).as(phase + " from the earlier cache").isPositive();
+            }
+            assertThat(data.ledger.phase("questions").calls.get()).as("the new questions are paid").isPositive();
+            assertThat(other.resolve("cache")).as("nothing was written to the cache of the run's own directory").doesNotExist();
+        } finally {
+            try (Stream<Path> walk = Files.walk(other)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
+    }
+
+    @Test
+    void theCommandLineTakesTheModeOptionsAndRefusesBadValues(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        String[] common = {"--stub", "--dry-run", "--jdbc-url", POSTGRES.getJdbcUrl(), "--db-user", POSTGRES.getUsername(), "--db-password",
+                POSTGRES.getPassword(), "--out", dir.resolve("out").toString()};
+        List<String> args = new ArrayList<>(List.of(common));
+        args.addAll(List.of("--strict-only", "--source-passages", "10", "--no-filter", "--question-model", "anthropic/claude-haiku-5-5"));
+        assertThat(EvalMain.run(args.toArray(new String[0]), new PrintStream(stdout), new PrintStream(stderr))).isEqualTo(EvalMain.OK);
+        assertThat(stderr.toString()).isEmpty();
+        String text = stdout.toString();
+        assertThat(text).contains("STRICT-ONLY mode is on", "SOURCE PASSAGES", "first 10 passages", "--no-filter", "anthropic/claude-haiku-5-5")
+                .doesNotContain("| judge ");
+
+        for (String[] bad : new String[][] {{"--source-passages", "0"}, {"--source-passages", "many"}, {"--question-model", "haiku"}}) {
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            List<String> more = new ArrayList<>(List.of(common));
+            more.addAll(List.of(bad));
+            assertThat(EvalMain.run(more.toArray(new String[0]), new PrintStream(new ByteArrayOutputStream()), new PrintStream(err)))
+                    .as(String.join(" ", bad)).isEqualTo(EvalMain.ERROR);
+            assertThat(err.toString()).contains(bad[0]);
+        }
+
+        // quotas in the configuration file win over the pilot quotas
+        EvalConfig custom = new EvalConfig();
+        custom.quotas = new java.util.LinkedHashMap<>(Map.of("a", new EvalConfig.Quota(7, 1)));
+        Path file = dir.resolve("config.json");
+        Files.writeString(file, Json.write(custom));
+        EvalConfig applied = new EvalConfig();
+        EvalMain.applyModeOptions(Map.of("source-passages", "4", "config", file.toString()), applied);
+        assertThat(applied.sourcePassages).isEqualTo(4);
+        assertThat(applied.quota(QuestionType.FACTUAL).target).as("the pilot quotas are not applied over a file with quotas").isEqualTo(60);
+        EvalConfig piloted = new EvalConfig();
+        EvalMain.applyModeOptions(Map.of("source-passages", "4"), piloted);
+        assertThat(piloted.quota(QuestionType.FACTUAL).target).isEqualTo(4);
+        assertThat(piloted.quota(QuestionType.MULTI).target).isZero();
     }
 
     @Test

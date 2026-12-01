@@ -39,6 +39,19 @@ public class EvalConfig {
     }
 
     public long seed = 20260601L;
+
+    /**
+     * Only the strict measures (the source passage of each question): no judge, no second judge, no pooled measures, no
+     * unanswerable questions. Set by {@code --strict-only}.
+     */
+    public boolean strictOnly = false;
+    /**
+     * Above 0: the questions of every type are written from the first N passages of the stratified order, and nothing else
+     * is a source. The library that is indexed and searched stays whole. Set by {@code --source-passages}.
+     */
+    public int sourcePassages = 0;
+    /** Where the cache of model results lives; null: {@code cache} under the output directory. Set by {@code --cache-dir}. */
+    public String cacheDirectory = null;
     public int concurrency = 6;
 
     /** Quotas by type letter: 400 answerable questions in all (a-g), at least 40 per type a-e and 30 per f, g, h. */
@@ -132,7 +145,26 @@ public class EvalConfig {
     }
 
     Quota quota(QuestionType type) {
+        if (strictOnly && !type.answerable) {
+            return new Quota(0, 0); // an unanswerable question has no source passage to find
+        }
         return quotas.getOrDefault(type.letter, new Quota(0, 0));
+    }
+
+    /** The quotas of the pilot with N source passages: one question of each type a to e per passage, none of f, g, h. */
+    static Map<String, Quota> pilotQuotas(int sourcePassages) {
+        Map<String, Quota> q = new LinkedHashMap<>();
+        for (String letter : new String[] {"a", "b", "c", "d", "e"}) {
+            q.put(letter, new Quota(sourcePassages, Math.max(1, (int) Math.ceil(sourcePassages * 0.8))));
+        }
+        for (String letter : new String[] {"f", "g", "h"}) {
+            q.put(letter, new Quota(0, 0));
+        }
+        return q;
+    }
+
+    java.nio.file.Path cacheDir(java.nio.file.Path out) {
+        return cacheDirectory == null || cacheDirectory.isBlank() ? out.resolve("cache") : java.nio.file.Path.of(cacheDirectory);
     }
 
     Price price(String model) {

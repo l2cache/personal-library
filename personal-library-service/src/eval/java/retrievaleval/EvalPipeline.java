@@ -58,7 +58,7 @@ final class EvalPipeline {
         RunData data = new RunData();
         data.config = config;
         data.editedPrompts = prompts.install();
-        FileCache cache = new FileCache(out.resolve("cache"));
+        FileCache cache = new FileCache(config.cacheDir(out));
         Ledger ledger = new Ledger();
         Budget budget = new Budget(options.maxSpendUsd());
         data.ledger = ledger;
@@ -95,6 +95,8 @@ final class EvalPipeline {
             QuestionFactory.Result testSet = factory.build();
             data.reports.putAll(testSet.reports());
             data.questions = new ArrayList<>(testSet.questions());
+            data.candidates = testSet.all();
+            data.sourcePassages = new ArrayList<>(factory.sourcePassages());
             write(out.resolve("questions.json"), Json.pretty(Map.of("questions", testSet.questions(),
                     "reports", testSet.reports().values().stream().map(Report.TypeRow::of).toList(),
                     "candidates", testSet.all().stream().map(Report.CandidateRow::of).toList())));
@@ -126,7 +128,9 @@ final class EvalPipeline {
             if (options.filter()) {
                 filter(data, cache, ledger, budget, audit);
             }
-            judge(data, llm);
+            if (!config.strictOnly) {
+                judge(data, llm);
+            }
             audit.reconcile();
             timeVariants(data, variants, vectors);
         } catch (SpendCapReached stop) {

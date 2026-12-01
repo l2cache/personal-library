@@ -76,9 +76,13 @@ final class ResultsJson {
             summary.put(variant, metrics);
         });
         root.put("summary", summary);
-        Evaluation.Agreement a = eval.agreement();
-        root.put("judgeAgreement", Map.of("pairs", a.pairs(), "questions", a.questions(), "kappa", a.kappa(),
-                "quadraticKappa", a.quadraticKappa(), "kappaAnswers", a.kappaAnswers(), "exact", a.exact()));
+        if (!data.config.strictOnly) {
+            Evaluation.Agreement a = eval.agreement();
+            root.put("judgeAgreement", Map.of("pairs", a.pairs(), "questions", a.questions(), "kappa", a.kappa(),
+                    "quadraticKappa", a.quadraticKappa(), "kappaAnswers", a.kappaAnswers(), "exact", a.exact()));
+        }
+        root.put("strictOnly", data.config.strictOnly);
+        root.put("sourcePassages", data.sourcePassages.stream().map(p -> corpus.index.get(p.id())).toList());
         Map<String, Object> phases = new LinkedHashMap<>();
         data.ledger.snapshot().forEach((name, p) -> phases.put(name, Map.of("calls", p.calls.get(), "cached", p.cached.get(),
                 "inputTokens", p.inputTokens.get(), "outputTokens", p.outputTokens.get(), "usdAll", p.usdTotal(), "usdPaidNow", p.usdPaidNow())));

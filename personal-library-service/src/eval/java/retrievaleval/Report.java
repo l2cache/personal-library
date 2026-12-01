@@ -34,7 +34,25 @@ final class Report {
         }
     }
 
+    /** What strict-only mode leaves out, for the report and the dry run. */
+    static final String STRICT_ONLY_LEFT_OUT = "the judge and the second judge, every measure that needs a judgment (pooled recall, pooled MRR and hit, nDCG, "
+            + "the judged shares, Cohen's kappa), the spot-check sheet and the AUC of unanswerable questions (type h is not generated). "
+            + "Only the strict measures are reported: whether a variant retrieves the source passage of the question.";
+
     private Report() {
+    }
+
+    private static String shortTitle(Metric m) {
+        return m == Metric.NDCG10 ? "nDCG@10" : m.title;
+    }
+
+    private static String[] titles(String first, Metric[] metrics) {
+        String[] titles = new String[metrics.length + 1];
+        titles[0] = first;
+        for (int i = 0; i < metrics.length; i++) {
+            titles[i + 1] = shortTitle(metrics[i]);
+        }
+        return titles;
     }
 
     static void write(Path out, RunData data, IndexBuilder.Summary built, EvalConfig config) {
@@ -42,16 +60,23 @@ final class Report {
         StringBuilder md = new StringBuilder();
         header(md, data, config);
         testSet(md, data, eval);
-        judgments(md, data, eval);
+        sourcePassages(md, data);
+        if (!config.strictOnly) {
+            judgments(md, data, eval);
+        }
         results(md, data, eval);
-        unanswerable(md, data, eval);
+        if (!config.strictOnly) {
+            unanswerable(md, data, eval);
+        }
         latency(md, data, eval);
         indexCost(md, data, built, config);
         spend(md, data);
         checks(md, data, eval);
         write(out.resolve("report.md"), md.toString());
         write(out.resolve("results.json"), ResultsJson.build(data, eval, built));
-        write(out.resolve("spotcheck.md"), spotCheck(data, config));
+        if (!config.strictOnly) {
+            write(out.resolve("spotcheck.md"), spotCheck(data, config));
+        }
     }
 
     /** A run that stopped before the statistics: what was spent, what the test set looked like, why it stopped. */
@@ -76,6 +101,14 @@ final class Report {
     private static void header(StringBuilder md, RunData data, EvalConfig config) {
         md.append("# Retrieval evaluation report\n\n");
         md.append("**Status: ").append(data.status).append("**\n\n");
+        if (config.strictOnly) {
+            md.append("**STRICT-ONLY mode.** Left out: ").append(STRICT_ONLY_LEFT_OUT).append("\n\n");
+        }
+        if (config.sourcePassages > 0) {
+            md.append("**Source passages: ").append(data.sourcePassages.size()).append(".** The questions of every type were written from the first ")
+                    .append(data.sourcePassages.size()).append(" passages of the stratified order (seed ").append(config.seed)
+                    .append("); the library that is indexed and searched is the whole library, not these passages. Questions that share a source passage are not independent.\n\n");
+        }
         failures(md, data, config);
         parity(md, data);
         for (String w : data.warnings) {
@@ -89,8 +122,9 @@ final class Report {
                 .append(", permutations ").append(config.permutations).append(", confidence ").append((int) (config.confidence * 100)).append("%.\n");
         md.append("- Test questions by `").append(config.questionVendor).append('/').append(config.questionModel)
                 .append("`; validation by `").append(config.validatorVendor).append('/').append(config.validatorModel)
-                .append("`; judge `").append(config.judgeVendor).append('/').append(config.judgeModel).append("`, second judge `")
-                .append(config.judge2Vendor).append('/').append(config.judge2Model).append("`; index text (V2 context, V4 questions) by `")
+                .append(config.strictOnly ? "`; no judge (strict-only)" : "`; judge `" + config.judgeVendor + '/' + config.judgeModel + "`, second judge `"
+                        + config.judge2Vendor + '/' + config.judge2Model)
+                .append("`; index text (V2 context, V4 questions) by `")
                 .append(config.indexVendor).append('/').append(config.indexModel).append("`; reranker `").append(config.rerankModel).append("`.\n");
         md.append("- Prompt files (sha-256, first 12): ");
         data.promptHashes.forEach((k, v) -> md.append('`').append(k).append("` ").append(v, 0, 12).append("; "));
@@ -98,8 +132,10 @@ final class Report {
         if (!data.editedPrompts.isEmpty()) {
             md.append("- Prompt files edited by hand since they were installed: ").append(String.join(", ", data.editedPrompts)).append('\n');
         }
-        for (String model : List.of(config.questionModel, config.indexModel, config.validatorModel, config.judgeModel, config.judge2Model,
-                config.rerankModel, data.corpus.model)) {
+        for (String model : config.strictOnly
+                ? List.of(config.questionModel, config.indexModel, config.validatorModel, config.rerankModel, data.corpus.model)
+                : List.of(config.questionModel, config.indexModel, config.validatorModel, config.judgeModel, config.judge2Model,
+                        config.rerankModel, data.corpus.model)) {
             if (!config.priced(model)) {
                 md.append("- WARNING: no price for `").append(model).append("` in the price table; the fallback price was used.\n");
             }
@@ -120,7 +156,7 @@ final class Report {
                     + (level == Failures.Level.OK ? "" : level == Failures.Level.DEGRADED ? " **DEGRADED**" : " **ABORT**"));
         }
         md.append(String.join("; ", parts)).append(".\n\n");
-        md.append("A judgment that could not be graded after three tries is never counted as grade 0 or as not relevant: it is removed from the lists of every variant before the pooled measures and nDCG are computed, and an unanswerable question whose pool holds one is left out of the AUC (strict measures need no judgment); a passage ")
+        md.append(config.strictOnly ? "A passage " : "A judgment that could not be graded after three tries is never counted as grade 0 or as not relevant: it is removed from the lists of every variant before the pooled measures and nDCG are computed, and an unanswerable question whose pool holds one is left out of the AUC (strict measures need no judgment); a passage ")
                 .append("without a context is indexed without one and a passage without generated questions has none. Above ")
                 .append((int) (config.degradedShare * 100)).append("% of a kind the run is COMPLETE_DEGRADED, above ")
                 .append((int) (config.abortShare * 100)).append("% it stops.\n\n");
@@ -194,6 +230,35 @@ final class Report {
         md.append('\n');
     }
 
+    /** With {@code --source-passages}: each source passage with the questions that were written from it and what happened to the others. */
+    private static void sourcePassages(StringBuilder md, RunData data) {
+        if (data.sourcePassages.isEmpty()) {
+            return;
+        }
+        md.append("### Source passages and their questions\n\n");
+        md.append("Each passage was asked for one question of every type; a candidate that was dropped is shown with its reason.\n\n");
+        Set<String> delivered = new HashSet<>();
+        data.questions.forEach(q -> delivered.add(q.id()));
+        int number = 0;
+        for (Corpus.Passage p : data.sourcePassages) {
+            md.append("**").append(++number).append(". ").append(data.corpus.bookLabel(p.bookId())).append(", ")
+                    .append(p.headingPath().isEmpty() ? "(no heading)" : p.headingPath()).append("** (passage ").append(p.ordinal())
+                    .append(", ").append(p.kind().toLowerCase(Locale.ROOT)).append(", ").append(p.text().length()).append(" characters)\n\n");
+            for (QuestionType t : QuestionType.values()) {
+                List<QuestionFactory.Candidate> mine = data.candidates.stream()
+                        .filter(c -> c.type() == t && c.sources().get(0).id().equals(p.id())).toList();
+                for (QuestionFactory.Candidate c : mine) {
+                    String text = c.text() == null ? "(no text)" : c.text().replace('\n', ' ');
+                    md.append("- ").append(t.letter).append(": ")
+                            .append(c.dropped() == null ? (delivered.contains(c.id()) ? "`" + c.id() + "` " + text : "not delivered (over quota): " + text)
+                                    : "dropped " + c.dropped() + (c.text() == null ? "" : ": " + text))
+                            .append('\n');
+                }
+            }
+            md.append('\n');
+        }
+    }
+
     private static void judgments(StringBuilder md, RunData data, Evaluation eval) {
         md.append("## Relevance judgments\n\n");
         int[] grades = new int[4];
@@ -240,8 +305,15 @@ final class Report {
     }
 
     private static void results(StringBuilder md, RunData data, Evaluation eval) {
+        boolean strict = data.config.strictOnly;
+        Metric[] metrics = eval.metrics();
         md.append("## Results on answerable questions\n\n");
-        md.append("**How to read.** *Strict* recall counts only the passage(s) a question was written from: it is exact, but too low whenever another passage ")
+        if (strict) {
+            md.append("**How to read.** Every measure counts only the passage(s) a question was written from (*strict*): exact, but too low whenever another passage ")
+                    .append("also answers the question, since a variant that finds an equally good passage gets no credit. There is no judge in this run, so nothing credits such answers. ")
+                    .append(eval.answerable.size()).append(" answerable questions; means over questions, intervals are percentile bootstrap over questions.\n\n");
+        } else {
+            md.append("**How to read.** *Strict* recall counts only the passage(s) a question was written from: it is exact, but too low whenever another passage ")
                 .append("also answers the question (a variant that finds an equally good passage gets no credit). *Pooled* recall counts every passage the judge graded 2 ")
                 .append("among the pooled passages (the top 10 of every variant plus the sources): it credits such answers, but it only knows passages that some variant ranked ")
                 .append("high, and an unjudged passage counts as not relevant. The judged shares (section on judgments) say how much of each variant's top 10 and top 20 was ")
@@ -249,26 +321,27 @@ final class Report {
         md.append(eval.answerable.size()).append(" answerable questions. Strict relevance: the source passage(s) of the question. Pooled relevance: every passage the judge graded 2 (")
                 .append(eval.defined(Metric.RECALL10_POOLED)).append(" questions have one). nDCG uses the grades 0, 1, 2 as gains, discount 1/log2(rank+1), ideal ordering from the judged pool. ")
                 .append("Means over questions; intervals are percentile bootstrap over questions.\n\n");
+        }
         Map<String, Map<Metric, Stats.Interval>> headline = eval.headline();
         List<String[]> rows = new ArrayList<>();
         for (Map.Entry<String, Map<Metric, Stats.Interval>> e : headline.entrySet()) {
             List<String> row = new ArrayList<>();
             row.add(e.getKey());
-            for (Metric m : Metric.values()) {
+            for (Metric m : metrics) {
                 row.add(f(e.getValue().get(m).mean()));
             }
             rows.add(row.toArray(new String[0]));
         }
         List<String> head = new ArrayList<>();
         head.add("Variant");
-        for (Metric m : Metric.values()) {
+        for (Metric m : metrics) {
             head.add(m.title);
         }
         table(md, head.toArray(new String[0]), rows);
 
         md.append("\n### With 95% confidence intervals\n\n");
         rows.clear();
-        Metric[] key = {Metric.RECALL10_STRICT, Metric.RECALL10_POOLED, Metric.NDCG10, Metric.MRR10_POOLED};
+        Metric[] key = strict ? Evaluation.STRICT : new Metric[] {Metric.RECALL10_STRICT, Metric.RECALL10_POOLED, Metric.NDCG10, Metric.MRR10_POOLED};
         for (Map.Entry<String, Map<Metric, Stats.Interval>> e : headline.entrySet()) {
             List<String> row = new ArrayList<>();
             row.add(e.getKey());
@@ -277,7 +350,7 @@ final class Report {
             }
             rows.add(row.toArray(new String[0]));
         }
-        table(md, new String[] {"Variant", "Recall@10 strict", "Recall@10 pooled", "nDCG@10", "MRR@10 pooled"}, rows);
+        table(md, titles("Variant", key), rows);
 
         md.append("\n### Paired comparisons\n\n");
         md.append("Same questions, difference variant minus baseline. p: two-sided sign-flip randomisation test (").append(data.config.permutations)
@@ -285,7 +358,7 @@ final class Report {
                 .append("); Holm: corrected over the variants of the family and the measure; d: Cohen's d of the paired differences. ")
                 .append("Each family has its own baseline, the one that differs from its variants only by the change under test: the harness's legs are exact and ")
                 .append("production's may be approximate, so a variant built from the harness's legs is never compared with B0.\n\n");
-        Metric[] tested = {Metric.NDCG10, Metric.RECALL10_POOLED, Metric.RECALL10_STRICT};
+        Metric[] tested = strict ? Evaluation.STRICT : new Metric[] {Metric.NDCG10, Metric.RECALL10_POOLED, Metric.RECALL10_STRICT};
         Set<String> inFamily = new HashSet<>();
         for (Variants.Family family : Variants.FAMILIES) {
             List<String> members = family.variants().stream().filter(v -> data.lists.containsKey(v)).toList();
@@ -313,7 +386,8 @@ final class Report {
         heldOut(md, data, eval, tested);
 
         md.append("\n### By question type, book and lexical overlap\n\n");
-        md.append("nDCG@10 with 95% interval; pooled Recall@10 in brackets. A group is small: read intervals, not point values.\n\n");
+        md.append(strict ? "Recall@10 strict with 95% interval; MRR@10 strict next to it. A group is small: read intervals, not point values.\n\n"
+                : "nDCG@10 with 95% interval; pooled Recall@10 in brackets. A group is small: read intervals, not point values.\n\n");
         for (Evaluation.Group g : eval.groups()) {
             md.append("**").append(g.kind()).append(": ").append(g.label()).append("** (").append(g.indices().length).append(" questions)\n\n");
             rows.clear();
@@ -321,11 +395,16 @@ final class Report {
                 if (v.contains("+F")) {
                     continue;
                 }
+                if (strict) {
+                    rows.add(new String[] {v, ci(eval.interval(Metric.RECALL10_STRICT, v, g)),
+                            f(Stats.mean(Stats.defined(Evaluation.select(eval.values(Metric.MRR10_STRICT, v), g.indices()))))});
+                    continue;
+                }
                 Stats.Interval nd = eval.interval(Metric.NDCG10, v, g);
                 double recall = Stats.mean(Stats.defined(Evaluation.select(eval.values(Metric.RECALL10_POOLED, v), g.indices())));
                 rows.add(new String[] {v, ci(nd), f(recall)});
             }
-            table(md, new String[] {"Variant", "nDCG@10", "Recall@10 pooled"}, rows);
+            table(md, strict ? new String[] {"Variant", "Recall@10 strict", "MRR@10 strict"} : new String[] {"Variant", "nDCG@10", "Recall@10 pooled"}, rows);
             md.append('\n');
         }
     }
@@ -360,7 +439,7 @@ final class Report {
             }
             rows.add(row.toArray(new String[0]));
         }
-        table(md, new String[] {"Variant minus " + baseline, "nDCG@10", "Recall@10 pooled", "Recall@10 strict"}, rows);
+        table(md, titles("Variant minus " + baseline, tested), rows);
     }
 
     /** The retriever with the relevance filter: the variant chosen on one half of the questions, measured on the other. */
@@ -384,7 +463,8 @@ final class Report {
             md.append("B0 was the best variant on the selection half, so no other variant has the filter measured.\n\n");
         }
         List<String[]> rows = new ArrayList<>();
-        Metric[] shown = {Metric.RECALL10_STRICT, Metric.RECALL10_POOLED, Metric.NDCG10, Metric.MRR10_POOLED};
+        Metric[] shown = data.config.strictOnly ? new Metric[] {Metric.RECALL10_STRICT, Metric.MRR10_STRICT, Metric.HIT1_STRICT}
+                : new Metric[] {Metric.RECALL10_STRICT, Metric.RECALL10_POOLED, Metric.NDCG10, Metric.MRR10_POOLED};
         for (String v : lists) {
             if (!data.lists.containsKey(v)) {
                 continue;
@@ -396,7 +476,7 @@ final class Report {
             }
             rows.add(row.toArray(new String[0]));
         }
-        table(md, new String[] {"List (measurement half)", "Recall@10 strict", "Recall@10 pooled", "nDCG@10", "MRR@10 pooled"}, rows);
+        table(md, titles("List (measurement half)", shown), rows);
         if (selected != null && data.lists.containsKey(selected) && data.lists.containsKey("B0+F(port)")) {
             md.append("\n`").append(selected).append("` minus `B0+F(port)` on the measurement half:\n\n");
             rows.clear();
@@ -407,7 +487,7 @@ final class Report {
                 row.add(String.format(Locale.ROOT, "%+.3f [%+.3f, %+.3f]; p %s; d %.2f", c.meanDifference(), c.low(), c.high(), p(c.pValue()), c.effectSize()));
             }
             rows.add(row.toArray(new String[0]));
-            table(md, new String[] {"List", "nDCG@10", "Recall@10 pooled", "Recall@10 strict"}, rows);
+            table(md, titles("List", tested), rows);
         }
         md.append('\n');
     }
@@ -536,10 +616,14 @@ final class Report {
                     .append("`; the retriever with the relevance filter is measured for B0 (the real retriever and the port) and for it (the port), on the measurement half. ")
                     .append("Results of the +F rows are one chunk per result, neighbour expansion off.\n");
         }
-        md.append("- Pooling bias: passages that no variant ranked in its top ").append(data.config.poolDepth)
-                .append(" were never judged; the pooled Recall@20 and the nDCG treat them as not relevant.\n");
-        md.append("- Test questions are written by a different model family from the index questions (V4) and from the judges; the judge of the pooled relevance is Anthropic, as is the V2/V4 text generator: ")
-                .append("read the second-judge kappa before trusting differences between V2/V4 and the others.\n");
+        if (data.config.strictOnly) {
+            md.append("- Strict-only: nothing was judged. A variant that retrieves another passage that answers the question just as well scores 0 for it.\n");
+        } else {
+            md.append("- Pooling bias: passages that no variant ranked in its top ").append(data.config.poolDepth)
+                    .append(" were never judged; the pooled Recall@20 and the nDCG treat them as not relevant.\n");
+            md.append("- Test questions are written by a different model family from the index questions (V4) and from the judges; the judge of the pooled relevance is Anthropic, as is the V2/V4 text generator: ")
+                    .append("read the second-judge kappa before trusting differences between V2/V4 and the others.\n");
+        }
         md.append("- A reranker scores each (query, passage) pair on its own; scores are cached per pair and reused across variants.\n");
         md.append("- Multiple comparisons: p-values are corrected over the variants of one measure only (Holm), not over measures or groups.\n\n");
     }

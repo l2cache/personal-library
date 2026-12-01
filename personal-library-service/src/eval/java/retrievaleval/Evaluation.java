@@ -34,6 +34,10 @@ final class Evaluation {
     record Group(String kind, String label, int[] indices) {
     }
 
+    /** The measures that need no judgment: the source passage of the question is the only relevant passage. */
+    static final Metric[] STRICT = {Metric.RECALL5_STRICT, Metric.RECALL10_STRICT, Metric.RECALL20_STRICT, Metric.MRR10_STRICT,
+            Metric.HIT1_STRICT};
+
     final RunData data;
     final List<Question> answerable;
     final List<Question> unanswerable;
@@ -312,6 +316,11 @@ final class Evaluation {
                 Stats.kappa(bx, by, 2), x.length == 0 ? Double.NaN : same / (double) x.length);
     }
 
+    /** The measures of this run: all of them, or only the strict ones without a judge. */
+    Metric[] metrics() {
+        return data.config.strictOnly ? STRICT : Metric.values();
+    }
+
     /** Variant -> metric -> interval of the headline table. */
     Map<String, Map<Metric, Stats.Interval>> headline() {
         Map<String, Map<Metric, Stats.Interval>> table = new LinkedHashMap<>();
@@ -320,7 +329,7 @@ final class Evaluation {
                 continue; // reported on the held-out half only
             }
             Map<Metric, Stats.Interval> row = new LinkedHashMap<>();
-            for (Metric m : Metric.values()) {
+            for (Metric m : metrics()) {
                 row.put(m, interval(m, variant));
             }
             table.put(variant, row);

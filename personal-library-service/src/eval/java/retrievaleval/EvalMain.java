@@ -37,6 +37,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * --i-know              lift the refusal of the real database (the lead never passes it)
  * --books ID,ID,...     only these books are indexed and used as sources; B0 searches them through production's book scope
  * --max-passages N      the same, with whole books chosen by seed until N passages
+ * --strict-only         no judge: only the strict measures (the source passage of each question), no unanswerable questions
+ * --source-passages N   the questions of every type are written from the first N passages of the stratified order; the
+ *                       library that is indexed and searched stays whole (quotas of the pilot unless --config has quotas)
+ * --question-model V/M  vendor and model that write the questions, e.g. anthropic/claude-haiku-5-5
+ * --cache-dir DIR       cache of model results (default: cache under --out); index results found there are reused
  * </pre>
  * {@code --max-spend-usd} is required for a real run (not with {@code --dry-run} or {@code --stub}).
  * The database user and password come from {@code PL_EVAL_DB_USER} and {@code PL_EVAL_DB_PASSWORD}
@@ -121,6 +126,7 @@ public final class EvalMain {
             if (options.containsKey("concurrency")) {
                 config.concurrency = Integer.parseInt(options.get("concurrency"));
             }
+            applyModeOptions(options, config);
             Files.createDirectories(outDir);
             new PromptFiles(outDir.resolve("prompts")).install();
         } catch (IOException | RuntimeException e) {
@@ -164,7 +170,7 @@ public final class EvalMain {
             if (options.containsKey("dry-run")) {
                 Corpus corpus = new CorpusLoader(services.jdbc()).load(services.spaces().active(),
                         new CorpusLoader.Selection(selection.books(), selection.maxPassages(), config.seed));
-                CostEstimator estimator = new CostEstimator(corpus, config, outDir);
+                CostEstimator estimator = new CostEstimator(corpus, config, outDir).withFilter(!options.containsKey("no-filter"));
                 String text = estimator.render(estimator.estimate());
                 Files.writeString(outDir.resolve("dry-run.txt"), text);
                 out.println(text);
@@ -187,6 +193,38 @@ public final class EvalMain {
         } catch (IOException e) {
             err.println(e.getMessage());
             return ERROR;
+        }
+    }
+
+    /** {@code --strict-only}, {@code --source-passages}, {@code --question-model} and {@code --cache-dir} onto the configuration. */
+    static void applyModeOptions(Map<String, String> options, EvalConfig config) throws IOException {
+        config.strictOnly = config.strictOnly || options.containsKey("strict-only");
+        if (options.containsKey("source-passages")) {
+            int n;
+            try {
+                n = Integer.parseInt(options.get("source-passages"));
+            } catch (NumberFormatException e) {
+                n = -1;
+            }
+            if (n <= 0) {
+                throw new IllegalArgumentException("--source-passages must be a whole number above 0, not '" + options.get("source-passages") + "'");
+            }
+            config.sourcePassages = n;
+            boolean quotasInFile = options.containsKey("config") && Json.tree(Files.readString(Path.of(options.get("config")))).has("quotas");
+            if (!quotasInFile) {
+                config.quotas = EvalConfig.pilotQuotas(n);
+            }
+        }
+        if (options.containsKey("question-model")) {
+            String[] parts = options.get("question-model").split("/", 2);
+            if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+                throw new IllegalArgumentException("--question-model takes vendor/model, e.g. anthropic/claude-haiku-5-5");
+            }
+            config.questionVendor = parts[0];
+            config.questionModel = parts[1];
+        }
+        if (options.containsKey("cache-dir")) {
+            config.cacheDirectory = Path.of(options.get("cache-dir")).toAbsolutePath().toString();
         }
     }
 

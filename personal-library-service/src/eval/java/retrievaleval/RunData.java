@@ -16,6 +16,10 @@ final class RunData {
 
     /** The test set: every answerable question and the unanswerable ones that survived the judge. */
     List<Question> questions = new ArrayList<>();
+    /** The passages the questions were written from when {@code --source-passages} is set, in order; empty otherwise. */
+    List<Corpus.Passage> sourcePassages = new ArrayList<>();
+    /** Every candidate of the test set with what happened to it (for the list of source passages). */
+    List<QuestionFactory.Candidate> candidates = new ArrayList<>();
     /** Per type: what was generated, dropped and delivered (unanswerable: after the judge's purge). */
     Map<QuestionType, Question.TypeReport> reports = new LinkedHashMap<>();
     /** Unanswerable candidates the judge found an answer for, with the passage that answers them. */

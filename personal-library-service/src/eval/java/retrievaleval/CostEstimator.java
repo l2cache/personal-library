@@ -35,8 +35,16 @@ final class CostEstimator {
     CostEstimator(Corpus corpus, EvalConfig config, java.nio.file.Path out) {
         this.corpus = corpus;
         this.config = config;
-        this.cache = new FileCache(out.resolve("cache"));
+        this.cache = new FileCache(config.cacheDir(out));
         this.prompts = new PromptFiles(out.resolve("prompts"));
+    }
+
+    private boolean filter = true;
+
+    /** Whether the retriever with the relevance filter is part of the run ({@code --no-filter} leaves it out). */
+    CostEstimator withFilter(boolean filter) {
+        this.filter = filter;
+        return this;
     }
 
     List<Row> estimate() {
@@ -49,9 +57,9 @@ final class CostEstimator {
         long generated = 0;
         long regenerated = 0;
         double sourceTokens = 0;
+        int available = Sampler.order(corpus, config.seed).size();
         for (QuestionType t : QuestionType.values()) {
-            double factor = t.answerable ? config.overgenerate : config.overgenerateUnanswerable;
-            long count = (long) Math.ceil(config.quota(t).target * factor);
+            long count = QuestionFactory.candidates(config, t, available);
             generated += count;
             if (t == QuestionType.PARAPHRASE) {
                 regenerated += Math.round(count * config.regenerationRate);
@@ -130,6 +138,20 @@ final class CostEstimator {
         rows.add(new Row("rerank (worst case: no pair shared between the 6 rerank variants)", config.rerankModel, rerankPairs,
                 (long) rerankTokens, 0, 0, rerankUsd, rerankUsd));
 
+        if (!config.strictOnly) {
+            judgeRows(rows, questions, avgPassageTokens);
+        }
+        if (filter) {
+            long decisions = questions * 3L * config.filterCandidates;
+            long decisionTokens = Math.round(decisions * Filtering.assumedTokensPerDecision(corpus, config));
+            double decisionUsd = decisionTokens * config.price("gpt-6-luna").input / 1e6;
+            rows.add(new Row("filter (relevance decisions: production retriever, B0 port, best-variant port)", "gpt-6-luna", questions * 3,
+                    decisionTokens, 0, 0, decisionUsd, decisionUsd));
+        }
+        return rows;
+    }
+
+    private void judgeRows(List<Row> rows, long questions, double avgPassageTokens) {
         long poolPairs = questions * config.expectedPoolSize;
         long judgeCalls = (long) Math.ceil(poolPairs / (double) config.judgeBatch);
         long promptJ = Tokens.estimate(prompts.text("eval/judge"));
@@ -139,12 +161,6 @@ final class CostEstimator {
         long calls2 = (long) Math.ceil(pool2 / (double) config.judgeBatch);
         rows.add(row("judge2", config.judge2Model, calls2, (long) (promptJ * calls2 + pool2 * (avgPassageTokens + 30)),
                 pool2 * config.judgeOutputTokensPerPassage, config.judge2Vendor, 0));
-        long decisions = questions * 3L * config.filterCandidates;
-        long decisionTokens = Math.round(decisions * Filtering.assumedTokensPerDecision(corpus, config));
-        double decisionUsd = decisionTokens * config.price("gpt-6-luna").input / 1e6;
-        rows.add(new Row("filter (relevance decisions: production retriever, B0 port, best-variant port)", "gpt-6-luna", questions * 3,
-                decisionTokens, 0, 0, decisionUsd, decisionUsd));
-        return rows;
     }
 
     private long matchedEmbeddings(String phase, List<String> texts) {
@@ -193,6 +209,23 @@ final class CostEstimator {
                 .append("a relevance decision is assumed ").append(Math.round(Filtering.assumedTokensPerDecision(corpus, config))).append(" input tokens per passage (the run measures it).\n")
                 .append("A cached result counts as paid only when its key matches what a run would look up now (same passage text, prompt file, model); ")
                 .append("questions, validation, judging, rerank, the retriever and the query embeddings depend on earlier results and show 0 until they are run again.\n");
+        if (config.strictOnly) {
+            text.append("STRICT-ONLY mode is on: ").append(Report.STRICT_ONLY_LEFT_OUT).append(" Their phases (judge, judge2) are not in the table")
+                    .append(" and no unanswerable question (h) is generated.\n");
+        }
+        if (config.sourcePassages > 0) {
+            text.append("SOURCE PASSAGES: the questions of every type are written from the first ")
+                    .append(QuestionFactory.sourcePassageCount(config, Sampler.order(corpus, config.seed).size()))
+                    .append(" passages of the stratified order (candidates per type: a ")
+                    .append(QuestionFactory.candidates(config, QuestionType.FACTUAL, Sampler.order(corpus, config.seed).size()))
+                    .append("); the library that is indexed and searched stays whole (").append(corpus.passages.size()).append(" passages).\n");
+        }
+        if (!filter) {
+            text.append("--no-filter: the retriever with the relevance filter is not part of the run and not in the table.\n");
+        }
+        if (config.cacheDirectory != null) {
+            text.append("Cache: ").append(config.cacheDirectory).append(" (index results found there are counted as already paid when their key matches).\n");
+        }
         if (!corpus.restriction.isEmpty()) {
             text.append("Restricted: ").append(corpus.restriction).append(" (").append(corpus.passages.size()).append(" passages).\n");
         }

@@ -46,11 +46,44 @@ copy (plus the `llm_call` and `prompt_revision` rows that the production gateway
    A second call with the same `--out` repeats no paid call (see cache). Use forward slashes in `--out`: Gradle splits
    `--args` itself and can treat a backslash as an escape.
 
-Options: `--max-spend-usd N` (required for a real run; not with `--dry-run` or `--stub`), `--books ID,ID` or `--max-passages N`
+Options: `--max-spend-usd N` (required for a real run; not with `--dry-run` or `--stub`), `--strict-only`, `--source-passages N`, `--question-model`, `--cache-dir` (see the pilot), `--books ID,ID` or `--max-passages N`
 (see restriction), `--config FILE` (JSON overrides of `EvalConfig`: quotas, models, prices, resamples, seed, failure limits),
 `--no-filter` (skip the end-to-end retriever), `--rerank-model NAME`, `--concurrency N`, `--stub` (offline stub vendors, no
 keys), `--db-user`, `--db-password`. Exit codes: 0 complete (or below target), 1 error, 2 refused, 3 shortfall or degraded,
 4 stopped at the spend cap, 5 aborted for failed outputs.
+
+### Pilot: strict measures and fixed source passages
+
+A small, cheap run that asks only whether each variant retrieves the passage a question was written from:
+
+- `--strict-only` skips the judge and the second judge and everything that needs a judgment: pooled recall, pooled MRR and hit,
+  nDCG, the judged shares, kappa, the spot-check sheet (not written) and the AUC of unanswerable questions (type h is not
+  generated). The report reports Recall@5, @10 and @20, MRR@10 and hit@1 against the source passage, with the same intervals,
+  paired comparisons, families and Holm correction, and states at the top that the mode is on and what it leaves out. The
+  dry run says the same and has no judge rows. The variant for the retriever with the filter is chosen by strict measures in
+  every mode (`--no-filter` skips that phase).
+- `--source-passages N` takes the first N passages of the stratified order (`Sampler`: spread over books, kinds of section and
+  positions, fixed seed) and writes the questions of every type from those passages. The library that is indexed and
+  searched stays whole; this is not `--max-passages`. Without `--config` quotas it sets a to e to N each (minimum 80% of N)
+  and f, g, h to 0; quotas in the file win, and the types f, g, h then use the same passages as seeds. Candidates and
+  regeneration work per (passage, type): the overgeneration of a type is spread evenly over the passages, at least one
+  candidate each, and a passage's first kept candidate is delivered before a second one of another passage. The report lists
+  each source passage with its delivered question or the reason a candidate was dropped, per type; questions that share a
+  passage are not independent. The dry run counts candidates for N passages.
+- `--question-model vendor/model` sets the model that writes the questions (the validator stays `--config`'s).
+- `--cache-dir DIR` reads and writes the cache of model results there instead of `<out>/cache`. The keys of the index phases
+  (V0, V1, V2, V4 and their embeddings) depend on the passage, the prompt file and the model only, so a pilot started with
+  the cache of an earlier run pays for the questions only; the dry run counts matching index entries there as paid. The
+  prompt files of the new `--out` are the installed ones: an earlier run whose prompts were edited by hand has other keys.
+
+Dry run of the pilot with 10 passages, 5 types, Haiku questions, Sonnet validation, strict-only, without the filter, reusing the
+cache of an earlier run:
+
+```powershell
+.\gradlew.bat retrievalEval --args="--jdbc-url jdbc:postgresql://localhost:55433/<copy> --out D:/eval/run-pilot --cache-dir D:/eval/run-p20/cache --strict-only --source-passages 10 --question-model anthropic/claude-haiku-5-5 --no-filter --dry-run"
+```
+
+The real run is the same line without `--dry-run` and with `--max-spend-usd`.
 
 ### Guards
 
@@ -155,10 +188,10 @@ All in `--out`:
 | `report.md` | Status, failed outputs, parity, test set and drop rates, judgments and agreement, results with intervals, paired comparisons by family, the held-out half, unanswerable questions, latency, index-time cost, calls and spend by phase, consistency checks |
 | `results.json` | The same numbers plus raw ranked lists per variant and question, all judgments, the passages, the parity, the failure counts and the two halves |
 | `questions.json` | The test set with sources, overlap and the dropped candidates |
-| `spotcheck.md` | 50 question and passage pairs with the judge's grade, a line for yours |
+| `spotcheck.md` | 50 question and passage pairs with the judge's grade, a line for yours (not with `--strict-only`) |
 | `dry-run.txt` | Calls, tokens and USD per phase (with `--dry-run`) |
 | `prompts/` | The prompt files used, installed from the harness resources; edit them here to change a phase |
-| `cache/` | One JSON file per model result under `cache/<phase>/`, named by a hash of the prompt text, model and variables |
+| `cache/` | (or `--cache-dir`) One JSON file per model result under `cache/<phase>/`, named by a hash of the prompt text, model and variables |
 | `appcache/` | The application's own file cache (instead of the installation's) |
 
 ## Cache and dry run

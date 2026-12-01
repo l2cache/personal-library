@@ -55,32 +55,75 @@ final class QuestionFactory {
         return lexical;
     }
 
-    Result build() {
+    /**
+     * Candidates generated for a type. With source passages every passage gets the same number (the overgeneration of the
+     * type spread over the passages, at least one each), otherwise the quota times the overgeneration.
+     */
+    static int candidates(EvalConfig config, QuestionType type, int availablePassages) {
+        EvalConfig.Quota quota = config.quota(type);
+        if (quota.target <= 0) {
+            return 0;
+        }
+        double factor = type.answerable ? config.overgenerate : config.overgenerateUnanswerable;
+        int wanted = (int) Math.ceil(quota.target * factor);
+        int n = sourcePassageCount(config, availablePassages);
+        return n > 0 ? Math.max(1, (int) Math.ceil(wanted / (double) n)) * n : wanted;
+    }
+
+    /** How many passages are the sources: 0 when the sources are the whole stratified order. */
+    static int sourcePassageCount(EvalConfig config, int availablePassages) {
+        return config.sourcePassages > 0 ? Math.min(config.sourcePassages, availablePassages) : 0;
+    }
+
+    /** The passages the questions are written from, in order, when {@code sourcePassages} is set; empty otherwise. */
+    List<Corpus.Passage> sourcePassages() {
         List<Corpus.Passage> order = Sampler.order(corpus, config.seed);
+        int n = sourcePassageCount(config, order.size());
+        return n > 0 ? List.copyOf(order.subList(0, n)) : List.of();
+    }
+
+    Result build() {
+        List<Corpus.Passage> fullOrder = Sampler.order(corpus, config.seed);
+        List<Corpus.Passage> pilot = sourcePassages();
+        List<Corpus.Passage> order = pilot.isEmpty() ? fullOrder : pilot;
         Map<QuestionType, Question.TypeReport> reports = new LinkedHashMap<>();
         List<Question> questions = new ArrayList<>();
         List<Candidate> all = new ArrayList<>();
         int cursor = 0;
         for (QuestionType type : QuestionType.values()) {
             EvalConfig.Quota quota = config.quota(type);
-            double factor = type.answerable ? config.overgenerate : config.overgenerateUnanswerable;
-            int wanted = (int) Math.ceil(quota.target * factor);
+            int wanted = candidates(config, type, fullOrder.size());
             Map<String, Integer> dropped = new LinkedHashMap<>();
             List<List<Corpus.Passage>> groups = new ArrayList<>();
             List<Integer> rounds = new ArrayList<>();
             Random random = new Random(config.seed ^ type.letter.hashCode());
             int scanned = 0;
-            while (groups.size() < wanted && !order.isEmpty() && scanned < order.size() * 3) {
-                int round = cursor / order.size();
-                Corpus.Passage seed = order.get((cursor++) % order.size());
-                scanned++;
-                List<Corpus.Passage> group = sources(type, seed, random);
-                if (group == null) {
-                    dropped.merge("NO_PARTNER_PASSAGE", 1, Integer::sum);
-                    continue;
+            if (!pilot.isEmpty()) {
+                // every passage is asked the same number of times for the type, one round after the other
+                for (int round = 0; wanted > 0 && round < wanted / pilot.size(); round++) {
+                    for (Corpus.Passage seed : pilot) {
+                        List<Corpus.Passage> group = sources(type, seed, random);
+                        if (group == null) {
+                            dropped.merge("NO_PARTNER_PASSAGE", 1, Integer::sum);
+                            continue;
+                        }
+                        groups.add(group);
+                        rounds.add(round);
+                    }
                 }
-                groups.add(group);
-                rounds.add(round);
+            } else {
+                while (groups.size() < wanted && !order.isEmpty() && scanned < order.size() * 3) {
+                    int round = cursor / order.size();
+                    Corpus.Passage seed = order.get((cursor++) % order.size());
+                    scanned++;
+                    List<Corpus.Passage> group = sources(type, seed, random);
+                    if (group == null) {
+                        dropped.merge("NO_PARTNER_PASSAGE", 1, Integer::sum);
+                        continue;
+                    }
+                    groups.add(group);
+                    rounds.add(round);
+                }
             }
             int[] counter = {0};
             List<Integer> indices = new ArrayList<>();
@@ -110,9 +153,9 @@ final class QuestionFactory {
             }
             // an unanswerable candidate may still turn out to be answerable once judged: keep a reserve for it
             int deliver = type.answerable ? quota.target : (int) Math.ceil(quota.target * 1.5);
-            int delivered = Math.min(deliver, kept.size());
-            for (int i = 0; i < delivered; i++) {
-                Candidate c = kept.get(i);
+            List<Candidate> chosen = pilot.isEmpty() ? kept.subList(0, Math.min(deliver, kept.size())) : onePerPassage(kept, deliver);
+            int delivered = chosen.size();
+            for (Candidate c : chosen) {
                 questions.add(new Question(c.id(), type, c.text(), c.sources().stream().map(Corpus.Passage::id).toList(),
                         c.overlap(), c.overlapPlain(), c.attempts()));
             }
@@ -123,6 +166,27 @@ final class QuestionFactory {
                     dropped, kept.size(), delivered));
         }
         return new Result(questions, reports, all);
+    }
+
+    /**
+     * With source passages each passage gets a question of the type first (its first kept candidate), and only a passage
+     * whose candidates were all dropped leaves room for a second question of another passage.
+     */
+    private static List<Candidate> onePerPassage(List<Candidate> kept, int deliver) {
+        List<Candidate> picked = new ArrayList<>();
+        Set<UUID> covered = new HashSet<>();
+        for (Candidate c : kept) {
+            if (picked.size() < deliver && covered.add(c.sources().get(0).id())) {
+                picked.add(c);
+            }
+        }
+        for (Candidate c : kept) {
+            if (picked.size() < deliver && !picked.contains(c)) {
+                picked.add(c);
+            }
+        }
+        picked.sort(java.util.Comparator.comparingInt(kept::indexOf));
+        return picked;
     }
 
     private static int countNoPartner(Map<String, Integer> dropped) {
