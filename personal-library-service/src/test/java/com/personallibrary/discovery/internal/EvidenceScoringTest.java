@@ -1,0 +1,40 @@
+package com.personallibrary.discovery.internal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+/** The arithmetic of the ranking: bounded to 0..1, best passage first, concepts add a bounded share. */
+class EvidenceScoringTest {
+
+    @Test
+    void aBooksPassageScoreIsItsBestPassageAndLessTheNextTwo() {
+        assertThat(Evidence.passageScore(List.of())).isZero();
+        assertThat(Evidence.passageScore(List.of(0.9))).isCloseTo(0.63, within(1e-9));
+        assertThat(Evidence.passageScore(List.of(0.9, 0.8, 0.6))).isCloseTo(0.63 + 0.3 * 0.7, within(1e-9));
+        assertThat(Evidence.passageScore(List.of(1.0, 1.0, 1.0))).isCloseTo(1.0, within(1e-9));
+    }
+
+    @Test
+    void moreMentionsOfAConceptScoreHigherUpToFullCoverage() {
+        double one = Evidence.conceptScore(1.0, 1);
+        double five = Evidence.conceptScore(1.0, 5);
+        double full = Evidence.conceptScore(1.0, Evidence.FULL_COVERAGE_MENTIONS);
+        assertThat(one).isLessThan(five);
+        assertThat(five).isLessThan(full);
+        assertThat(full).isCloseTo(1.0, within(1e-9));
+        assertThat(Evidence.conceptScore(1.0, 1000)).isEqualTo(1.0);
+        assertThat(Evidence.conceptScore(0.5, 1000)).isEqualTo(0.5);
+    }
+
+    @Test
+    void theCombinedScoreStaysBetweenZeroAndOne() {
+        assertThat(Evidence.combine(0, 0)).isZero();
+        assertThat(Evidence.combine(1, 1)).isCloseTo(1.0, within(1e-9));
+        assertThat(Evidence.combine(1, 0)).isCloseTo(0.7, within(1e-9));
+        assertThat(Evidence.combine(0, 1)).isCloseTo(0.3, within(1e-9));
+    }
+}

@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * A claim of an answer tied to the place that supports it, as a snapshot: everything is copied when the answer is made,
  * so a citation stays readable after the book is processed again and does not depend on the cache.
  *
+ * @param messageId     the message the citation belongs to; null for a citation of a discovery run
  * @param ordinal       1-based position among the citations of the message; the n-th valid {@code [Pn]} marker of the
  *                      answer text is citation n
  * @param label         the passage label the answer cited ({@code P3})
@@ -28,7 +29,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                      stored, never sent
  * @param readerPath    the route that opens the book at the cited page with the span marked (see {@link #readerPath})
  */
-public record Citation(UUID id, UUID messageId, int ordinal, String label, int markerStart,
+public record Citation(UUID id, @Schema(nullable = true) UUID messageId, int ordinal, String label, int markerStart,
         @Schema(nullable = true) UUID chunkId,
         UUID bookId, @Schema(nullable = true) UUID sectionId, String title, List<String> authors,
         @Schema(nullable = true) String edition, @Schema(nullable = true) String chapterTitle,

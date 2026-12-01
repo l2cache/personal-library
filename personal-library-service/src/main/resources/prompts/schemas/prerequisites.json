@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["overview", "overviewLabels", "steps"],
+  "properties": {
+    "overview": { "type": ["string", "null"] },
+    "overviewLabels": { "type": "array", "items": { "type": "string" } },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "explanation", "labels"],
+        "properties": {
+          "id": { "type": "string" },
+          "explanation": { "type": "string" },
+          "labels": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

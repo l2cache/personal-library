@@ -396,17 +396,22 @@ public class ConversationStore {
     // ----- citations
 
     public void insertCitations(List<Citation> citations) {
+        insertCitations(null, citations);
+    }
+
+    /** Stores citations that belong to a discovery run ({@code discoveryRunId}) or, when it is null, to their message. */
+    public void insertCitations(UUID discoveryRunId, List<Citation> citations) {
         for (Citation c : citations) {
             jdbc.sql("""
-                    INSERT INTO citation (id, message_id, ordinal, label, marker_start, chunk_id, book_id, section_id, title, authors,
+                    INSERT INTO citation (id, message_id, discovery_run_id, ordinal, label, marker_start, chunk_id, book_id, section_id, title, authors,
                         edition, chapter_title, section_title, heading_path, printed_page_label, printed_page_end,
                         pdf_page, pdf_page_end, text_generation, char_start, char_end, claim, excerpt, gaps, highlight,
                         anchor, created_at)
-                    VALUES (:id, :message, :ordinal, :label, :markerStart, (SELECT id FROM chunk WHERE id = :chunk), :book, :section, :title,
+                    VALUES (:id, :message, :run, :ordinal, :label, :markerStart, (SELECT id FROM chunk WHERE id = :chunk), :book, :section, :title,
                         CAST(:authors AS text[]), :edition, :chapter, :sectionTitle, :path, :printed, :printedEnd,
                         :page, :pageEnd, :generation, :charStart, :charEnd, :claim, :excerpt,
                         CAST(:gaps AS text[]), CAST(:highlight AS jsonb), CAST(:anchor AS jsonb), :createdAt)""")
-                    .param("id", c.id()).param("message", c.messageId()).param("ordinal", c.ordinal())
+                    .param("id", c.id()).param("message", c.messageId()).param("run", discoveryRunId).param("ordinal", c.ordinal())
                     .param("label", c.label()).param("markerStart", c.markerStart()).param("chunk", c.chunkId()).param("book", c.bookId())
                     .param("section", c.sectionId()).param("title", c.title())
                     .param("authors", SqlArrays.texts(c.authors())).param("edition", c.edition())
@@ -466,6 +471,12 @@ public class ConversationStore {
                 .param("ids", SqlArrays.uuids(messageIds)).query(this::citation).list()
                 .forEach(c -> found.computeIfAbsent(c.messageId(), k -> new ArrayList<>()).add(c));
         return found;
+    }
+
+    /** The citations of a discovery run in ordinal order. */
+    public List<Citation> runCitations(UUID discoveryRunId) {
+        return jdbc.sql(CITATION_SELECT + " WHERE discovery_run_id = :run ORDER BY ordinal").param("run", discoveryRunId)
+                .query(this::citation).list();
     }
 
     private static final String CITATION_SELECT = """

@@ -267,6 +267,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discovery/subject-books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find a starting point: the books that cover a subject
+         * @description Ranks the books ready for discovery by how much their passages bear on the subject (passage search and relevance decision) and how much they speak of the concepts it is about (knowledge graph); each book carries its best passages as citations and the places of the concepts. No generation call. The result lists the books without evidence and says why it is empty or partial. The run is stored. 400 DISCOVERY_INPUT_INVALID.
+         */
+        post: operations["subjectBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discovery/prerequisites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What to understand before a topic
+         * @description The prerequisites the authors of the ready books state for the concepts the topic matches (up to three levels), each with where books explain it and, from the passages the relation rests on, a short explanation checked against them. Without a stated prerequisite the result says so and lists where the topic is explained. The optional model selects the generation model of the explanations. The run is stored. 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.
+         */
+        post: operations["prerequisites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discovery/next-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What should I read next?
+         * @description Ranks the ready books the owner has not finished for the question (passages, concepts, books that the owner's finished or current books refer to; less when much overlaps a finished book) and gives a reason for each, tied to the question and checked against the passages it cites. Finished books are listed apart. The optional model selects the generation model of the reasons. The run is stored. 400 DISCOVERY_INPUT_INVALID, MODEL_SELECTION_INVALID, MODEL_NOT_IN_CATALOG.
+         */
+        post: operations["nextReads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations": {
         parameters: {
             query?: never;
@@ -815,6 +875,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discovery/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The newest discovery runs */
+        get: operations["runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discovery/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A stored discovery run with its citations
+         * @description 404 DISCOVERY_RUN_NOT_FOUND.
+         */
+        get: operations["run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discovery/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What discovery can use now
+         * @description The books ready for discovery (the only ones a query uses) with how completely each was read, the books that are not ready with the reason, and how many concepts the ready books speak of and share. A screen shows it to explain an empty result before a question is asked.
+         */
+        get: operations["overview_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversation-defaults": {
         parameters: {
             query?: never;
@@ -847,6 +964,26 @@ export interface paths {
          * @description The concepts spoken of in most books first; shared=true: only those of at least two books; q: names or aliases that contain the text. At most 200.
          */
         get: operations["concepts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/concepts/{id}/chapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the books speak of a concept: its sections, book by book
+         * @description Sections of the books ready for discovery that mention the concept, in reading order, with what the author says there and a reader link; books that speak of it but are not ready are listed apart. Says when only one book speaks of it. 404 CONCEPT_NOT_FOUND.
+         */
+        get: operations["chapters"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1775,7 +1912,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            messageId: string;
+            messageId?: string | null;
             /** Format: int32 */
             ordinal: number;
             label: string;
@@ -1952,6 +2089,163 @@ export interface components {
         RebuildResponse: {
             /** Format: int32 */
             rebuilt: number;
+        };
+        SubjectBooksRequest: {
+            subject: string;
+            /** Format: int32 */
+            limit: number;
+        };
+        ConceptPlace: {
+            book: components["schemas"]["DiscoveryBook"];
+            sectionTitle: string;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPage: number;
+            kind: string;
+            statement: string;
+            readerPath?: string | null;
+        };
+        DiscoveryBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            partial: boolean;
+            /** Format: int32 */
+            gaps: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
+            parts: number;
+            readingStatus: string;
+        };
+        DiscoveryCoverage: {
+            /** Format: int32 */
+            libraryBooks: number;
+            /** Format: int32 */
+            readyBooks: number;
+            /** Format: int32 */
+            partialBooks: number;
+            /** Format: int32 */
+            notReadyCount: number;
+            notReady: components["schemas"]["UnusableBook"][];
+        };
+        DiscoveryNote: {
+            code: string;
+            message: string;
+        };
+        DiscoveryRun: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            question: string;
+            /** Format: date-time */
+            createdAt: string;
+            coverage: components["schemas"]["DiscoveryCoverage"];
+            notes: components["schemas"]["DiscoveryNote"][];
+            subjectBooks?: components["schemas"]["SubjectBooksResult"];
+            prerequisites?: components["schemas"]["PrerequisitesResult"];
+            nextReads?: components["schemas"]["NextReadsResult"];
+            citations: components["schemas"]["Citation"][];
+            promptVersions: {
+                [key: string]: number;
+            };
+            /** Format: uuid */
+            traceId?: string | null;
+        };
+        MatchedConcept: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            how: string;
+            /** Format: double */
+            similarity: number;
+            /** Format: int32 */
+            books: number;
+            /** Format: int32 */
+            mentions: number;
+        };
+        NextRead: {
+            book: components["schemas"]["DiscoveryBook"];
+            /** Format: int32 */
+            rank: number;
+            /** Format: double */
+            score: number;
+            reason?: string | null;
+            basis: string[];
+            cautions: string[];
+            citations: number[];
+            support: string;
+        };
+        NextReadsResult: {
+            question: string;
+            reads: components["schemas"]["NextRead"][];
+            excluded: components["schemas"]["DiscoveryBook"][];
+            /** Format: int32 */
+            candidates: number;
+        };
+        PrerequisiteStep: {
+            /** Format: uuid */
+            conceptId: string;
+            concept: string;
+            /** Format: int32 */
+            depth: number;
+            requiredFor: string;
+            statedBy: components["schemas"]["DiscoveryBook"][];
+            readIn: components["schemas"]["ConceptPlace"][];
+            explanation?: string | null;
+            citations: number[];
+            support: string;
+        };
+        PrerequisitesResult: {
+            topic: string;
+            targets: components["schemas"]["MatchedConcept"][];
+            steps: components["schemas"]["PrerequisiteStep"][];
+            targetPlaces: components["schemas"]["ConceptPlace"][];
+            overview?: string | null;
+            overviewCitations: number[];
+            overviewSupport: string;
+            synthesis: string;
+            synthesisProblem?: string | null;
+        };
+        SubjectBook: {
+            book: components["schemas"]["DiscoveryBook"];
+            /** Format: int32 */
+            rank: number;
+            /** Format: double */
+            score: number;
+            /** Format: int32 */
+            passages: number;
+            /** Format: double */
+            bestRelevance?: number | null;
+            /** Format: int32 */
+            conceptMentions: number;
+            matchedConcepts: string[];
+            citations: number[];
+            places: components["schemas"]["ConceptPlace"][];
+        };
+        SubjectBooksResult: {
+            subject: string;
+            concepts: components["schemas"]["MatchedConcept"][];
+            books: components["schemas"]["SubjectBook"][];
+            withoutEvidence: components["schemas"]["DiscoveryBook"][];
+        };
+        UnusableBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            reason: string;
+        };
+        PrerequisitesRequest: {
+            topic: string;
+            model: components["schemas"]["ModelSelection"];
+        };
+        NextReadsRequest: {
+            question: string;
+            /** Format: int32 */
+            limit: number;
+            model: components["schemas"]["ModelSelection"];
         };
         CreateConversation: {
             title?: string | null;
@@ -2378,6 +2672,26 @@ export interface components {
             } | null;
             responseText?: string | null;
         };
+        DiscoveryRunLine: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            question: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RunsResponse: {
+            runs: components["schemas"]["DiscoveryRunLine"][];
+        };
+        DiscoveryOverview: {
+            coverage: components["schemas"]["DiscoveryCoverage"];
+            notes: components["schemas"]["DiscoveryNote"][];
+            readyBooks: components["schemas"]["DiscoveryBook"][];
+            /** Format: int32 */
+            concepts: number;
+            /** Format: int32 */
+            sharedConcepts: number;
+        };
         ConversationList: {
             items: components["schemas"]["ConversationListItem"][];
             more: boolean;
@@ -2667,6 +2981,35 @@ export interface components {
         };
         ConceptsResponse: {
             concepts: components["schemas"]["ConceptLine"][];
+        };
+        ChapterMention: {
+            /** Format: uuid */
+            sectionId?: string | null;
+            title: string;
+            headingPath: string;
+            /** Format: int32 */
+            pdfPage: number;
+            /** Format: int32 */
+            mentions: number;
+            kinds: string[];
+            statement: string;
+            readerPath?: string | null;
+        };
+        ChaptersOfBook: {
+            book: components["schemas"]["DiscoveryBook"];
+            /** Format: int32 */
+            mentions: number;
+            chapters: components["schemas"]["ChapterMention"][];
+        };
+        ConceptChapters: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description?: string | null;
+            aliases: string[];
+            books: components["schemas"]["ChaptersOfBook"][];
+            notReady: components["schemas"]["UnusableBook"][];
+            notes: components["schemas"]["DiscoveryNote"][];
         };
         ConceptBook: {
             book: components["schemas"]["KnowledgeBook"];
@@ -3539,6 +3882,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RebuildResponse"];
+                };
+            };
+        };
+    };
+    subjectBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubjectBooksRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
+                };
+            };
+        };
+    };
+    prerequisites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrerequisitesRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
+                };
+            };
+        };
+    };
+    nextReads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NextReadsRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
                 };
             };
         };
@@ -4574,6 +4989,70 @@ export interface operations {
             };
         };
     };
+    runs: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsResponse"];
+                };
+            };
+        };
+    };
+    run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryRun"];
+                };
+            };
+        };
+    };
+    overview_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoveryOverview"];
+                };
+            };
+        };
+    };
     defaults_1: {
         parameters: {
             query?: never;
@@ -4614,6 +5093,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConceptsResponse"];
+                };
+            };
+        };
+    };
+    chapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConceptChapters"];
                 };
             };
         };
