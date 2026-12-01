@@ -16,7 +16,7 @@ only enrich the book (`enrichment()`): they take no part in its indexing status 
 - Migrations `V119_1__knowledge_graph.sql`, `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted) and `V119_3__discovery_skipped.sql` (the skipped and total parts of the readiness).
 - Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
   the decision `prompts/knowledge/merge-concepts`.
-- Tests: `ExtractionPlanTest`, `ExtractionPlanEquivalenceIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
+- Tests: `ExtractionPlanTest`, `ExtractionPlanEquivalenceIT`, `ExtractionMemoryIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
 
 ## EXTRACT_KNOWLEDGE
 
@@ -30,7 +30,7 @@ whatever the size of the book. A part whose answer is stored is reused without r
   boundary once it is half full. A part with fewer than `MIN_PART_CHARS` (600) characters is not read (`TOO_SMALL`).
 - **Cost bound**: at most `personal-library.knowledge.max-parts` parts are read (`KnowledgeProperties`, default 500, in
   `application.yml`). A part is about 14,000 characters and costs one Haiku-class call, so a 300-page book is about 50 to 70
-  calls, and 500 parts (about 7 million characters) read the whole text of any book up to the 2,000-page limit; a book of
+  calls, and 500 parts (about 7 million characters) read the whole text of practically any book up to the 2,000-page limit (a very dense one can still have more parts); a book of
   that size costs up to 500 calls. A longer book is read at parts spread evenly over it, the first and
   the last included; the others are recorded as skipped (`OVER_LIMIT`, with a reason that names no number) and the result line
   says how many. The limit is read when a book is processed.

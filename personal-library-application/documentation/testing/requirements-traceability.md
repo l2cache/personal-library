@@ -111,8 +111,9 @@ documentation topics are under `personal-library-service/documentation/` (writte
 What is missing or only partly met, found by the live checks of the owner's real books (Programming DSLs in Kotlin, Test
 Automation Engineering Handbook, Artificial Intelligence with Power BI) and by this audit.
 
-1. **Knowledge extraction reads at most `personal-library.knowledge.max-parts` parts of a book (default 500, was 120 and 40).** A book
-   up to the 2,000-page limit is read completely in practice (500 parts of about 14,000 characters are about 7 million characters); a book with more parts is read at parts spread evenly over it and still says
+1. **Knowledge extraction reads at most `personal-library.knowledge.max-parts` parts of a book (default 500, was 120
+   and 40).** A book up to the 2,000-page limit is read completely in practice (500 parts of about 14,000 characters are
+   about 7 million characters); a book with more parts is read at parts spread evenly over it and still says
    "partly read" and names the unread parts. Cost: one Haiku-class call per part of about 14,000 characters (a 300-page
    book is 50 to 70 calls, a book of the maximum size up to 500). A book recorded as over a lower limit is read again for
    its missing parts only. Verified live on 2026-12-01 with the limit of 120: the Power BI book (50 parts) was read
