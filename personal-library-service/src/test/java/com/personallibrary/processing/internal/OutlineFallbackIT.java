@@ -53,6 +53,30 @@ class OutlineFallbackIT extends AbstractSectionIT {
     }
 
     @Test
+    void controlCharactersInOutlineTitlesNeverReachTheDatabase() throws Exception {
+        List<List<TocBooks.Line>> pages = new ArrayList<>();
+        for (int p = 1; p <= 24; p++) {
+            pages.add(TocBooks.prose(p));
+        }
+        pages.set(4, TocBooks.chapter(5, 18, "Chapter 1 Memory"));
+        pages.set(11, TocBooks.chapter(12, 18, "Chapter 2 Attention"));
+        pages.set(21, TocBooks.chapter(22, 18, "Index"));
+        byte[] pdf = TocBooks.build("nul-" + System.nanoTime(), pages, List.of(
+                new TocBooks.Bookmark("Chap\u0000ter 1 M\u0001emory\u001f", 1, 5),
+                // UTF-16 read as single bytes
+                new TocBooks.Bookmark("C\u0000h\u0000a\u0000p\u0000t\u0000e\u0000r\u0000 \u00002\u0000 "
+                        + "\u0000A\u0000t\u0000t\u0000e\u0000n\u0000t\u0000i\u0000o\u0000n\u0000", 1, 12),
+                new TocBooks.Bookmark("\u0000Index\u0000", 1, 22)), List.of());
+        UUID id = upload(pdf);
+        engine.runUntilIdle();
+
+        assertThat(stageStatus(id, "SECTION_MAP")).isEqualTo("DONE");
+        SectionTree tree = tree(id);
+        assertThat(titles(tree)).containsExactly("Front matter", "Chapter 1 Memory", "Chapter 2 Attention", "Index");
+        assertThat(section(tree, "Chapter 1 Memory").pdfPageStart()).isEqualTo(5);
+    }
+
+    @Test
     void headingsByFontSizeAreTheNextFallback() throws Exception {
         List<List<TocBooks.Line>> pages = new ArrayList<>();
         for (int p = 1; p <= 16; p++) {

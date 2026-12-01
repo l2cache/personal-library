@@ -11,6 +11,7 @@ import javax.imageio.ImageIO;
 import com.personallibrary.catalog.LocalExtraction.Image;
 import com.personallibrary.catalog.LocalExtraction.PdfProperties;
 
+import com.personallibrary.shared.PdfText;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.io.IOUtils;
@@ -51,8 +52,10 @@ class PdfExtractor {
                 IOUtils.createTempFileOnlyStreamCache())) {
             int pages = document.getNumberOfPages();
             PDDocumentInformation info = document.getDocumentInformation();
-            PdfProperties properties = new PdfProperties(info.getTitle(), info.getAuthor(), info.getSubject(),
-                    info.getKeywords(), info.getCreator(), info.getProducer());
+            PdfProperties properties = new PdfProperties(PdfText.sanitise(info.getTitle()),
+                    PdfText.sanitise(info.getAuthor()), PdfText.sanitise(info.getSubject()),
+                    PdfText.sanitise(info.getKeywords()), PdfText.sanitise(info.getCreator()),
+                    PdfText.sanitise(info.getProducer()));
             PDDocumentCatalog catalog = document.getDocumentCatalog();
             boolean labels = catalog.getCOSObject().containsKey(COSName.PAGE_LABELS);
             boolean outline = catalog.getDocumentOutline() != null
@@ -97,7 +100,7 @@ class PdfExtractor {
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setStartPage(from);
             stripper.setEndPage(to);
-            String text = stripper.getText(document).strip();
+            String text = PdfText.sanitise(stripper.getText(document)).strip();
             return text.length() > MAX_TEXT_CHARS ? text.substring(0, MAX_TEXT_CHARS) : text;
         } catch (IOException | RuntimeException e) {
             log.warn("The text of pages {}-{} could not be read: {}", from, to, e.toString());

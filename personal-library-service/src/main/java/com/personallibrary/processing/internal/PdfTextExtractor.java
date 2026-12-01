@@ -377,26 +377,7 @@ public class PdfTextExtractor {
      * page is removed.
      */
     static String normalise(String raw) {
-        StringBuilder out = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (c == '\r') {
-                if (i + 1 < raw.length() && raw.charAt(i + 1) == '\n') {
-                    continue;
-                }
-                out.append('\n');
-            } else if (Character.isHighSurrogate(c)) {
-                if (i + 1 < raw.length() && Character.isLowSurrogate(raw.charAt(i + 1))) {
-                    out.append(c).append(raw.charAt(++i));
-                } else {
-                    out.append('�');
-                }
-            } else if (Character.isLowSurrogate(c)) {
-                out.append('�');
-            } else if (c == '\n' || c == '\t' || !Character.isISOControl(c)) {
-                out.append(c);
-            }
-        }
+        String out = com.personallibrary.shared.PdfText.sanitise(raw);
         int end = out.length();
         while (end > 0 && Character.isWhitespace(out.charAt(end - 1))) {
             end--;

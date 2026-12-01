@@ -44,6 +44,14 @@ the `COVER` backfill stage. Module `processing`. Job mechanics are in [pipeline-
   text and offsets. `book_text.extractor_version` records `pdfbox-<version>/<n>`; it changes when PDFBox, the settings,
   the layout, the de-hyphenation or the normalisation change, which signals that stored text may differ from a fresh
   extraction.
+- **Strings from a PDF.** `shared/PdfText.sanitise` is the one gate for every string that comes out of a PDF; `normalise`
+  is it plus the trailing-whitespace rule. It drops NUL and every other control character except tab and newline, so
+  a UTF-16 string read as single bytes (`T\0i\0t\0l\0e`, either byte order) arrives as `Title`; it makes line
+  endings `\n` and replaces unpaired surrogates. It is applied where the strings enter the domain: page text
+  (`PdfTextExtractor`), the document properties and the first/last pages text of identification (`PdfExtractor`),
+  outline titles, heading lines and outline anchors (`PdfStructure`) and page labels (`PageLabelService.read`). PostgreSQL
+  text cannot hold U+0000; a NUL in an outline title once failed `SECTION_MAP` of a book on every attempt.
+  Tests: `PdfTextTest`, `PdfStringsTest`, `OutlineFallbackIT`.
 - **Generations.** Every run writes its pages under a new `generation` number (`book_text_generation_seq`) in
   transactions of 25 pages (`StageContext.fenced`, each verifying the lease). Nothing reads a generation until the final
   transaction (`StageContext.complete`) sets `book_text.generation` to it, deletes the other generations of the book and
@@ -91,6 +99,8 @@ them after an upgrade.
   `PdfTextExtractor.OUTPUT_VERSION`. Reason: it is part of `EXTRACTOR_VERSION` (stored text and offsets are attributable
   to the algorithm that produced them) and it is the stage version of `EXTRACT_TEXT`, which makes books extracted
   earlier get the new text, and the stages behind it run again, on the next start.
+- A string read from a PDF MUST pass `PdfText.sanitise` before it is stored, compared or sent to a model. Reason: NUL
+  cannot be stored in PostgreSQL text and fails the whole stage.
 - Offsets MUST be counted in code points. Reason: SQL and Java must slice the same characters.
 - Readers of page text MUST read `book_page_active`, never `book_page` directly. Reason: other generations are staging
   or garbage.

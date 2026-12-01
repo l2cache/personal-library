@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 
 import com.personallibrary.shared.BookId;
+import com.personallibrary.shared.PdfText;
 import com.personallibrary.storage.CacheDirectory;
 import com.personallibrary.storage.PdfLocalCopy;
 
@@ -95,11 +96,13 @@ public class PageLabelService {
             return none(pageCount);
         }
         List<String> result = new ArrayList<>(Arrays.asList(Arrays.copyOf(byIndex, pageCount)));
-        boolean any = result.stream().anyMatch(label -> label != null && !label.isEmpty());
-        if (!any) {
+        result.replaceAll(label -> {
+            String clean = PdfText.sanitise(label);
+            return clean == null || clean.isEmpty() ? null : clean;
+        });
+        if (result.stream().allMatch(java.util.Objects::isNull)) {
             return none(pageCount);
         }
-        result.replaceAll(label -> label == null || label.isEmpty() ? null : label);
         return new PageLabels(PageLabelSource.PDF_PAGE_LABELS, Collections.unmodifiableList(result));
     }
 

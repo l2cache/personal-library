@@ -23,6 +23,7 @@ import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlin
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
+import com.personallibrary.shared.PdfText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -76,7 +77,7 @@ class PdfStructure {
             if (into.size() >= MAX_ENTRIES) {
                 return;
             }
-            String title = item.getTitle() == null ? "" : item.getTitle().strip();
+            String title = item.getTitle() == null ? "" : PdfText.sanitise(item.getTitle()).strip();
             Integer page = null;
             Float top = null;
             try {
@@ -194,7 +195,7 @@ class PdfStructure {
         @Override
         protected void writeString(String string, List<TextPosition> positions) {
             if (!positions.isEmpty() && !string.isBlank()) {
-                lines.add(new At(positions.get(0).getYDirAdj(), string.strip()));
+                lines.add(new At(positions.get(0).getYDirAdj(), PdfText.sanitise(string).strip()));
             }
         }
     }
@@ -232,7 +233,7 @@ class PdfStructure {
             if (text.length() > 0) {
                 text.append(' ');
             }
-            text.append(string);
+            text.append(PdfText.sanitise(string));
             for (TextPosition p : positions) {
                 size = Math.max(size, p.getFontSizeInPt());
             }
