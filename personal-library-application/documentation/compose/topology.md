@@ -15,16 +15,20 @@ Services, ports, health checks and the scripts that operate them.
 |---|---|---|---|
 | `postgres` | `pgvector/pgvector:0.8.7-pg18` | `127.0.0.1:55432` (host), `postgres:5432` (network) | `pg_isready` succeeds |
 | `service` | built from `../personal-library-service` | `service:8081` (network only) | `/actuator/health/readiness` returns 200 |
-| `ui` | built from `../personal-library-ui` (nginx) | `http://localhost:8080` (bound to `127.0.0.1`) | nginx answers on `/` |
+| `ui` | built from `../personal-library-ui` (nginx) | `http://localhost:8080` (bound to `PL_HTTP_BIND`, default `127.0.0.1`) | nginx answers on `/` |
 
 `service` starts after `postgres` is healthy and `ui` after `service` is healthy. nginx proxies `/api/` and `/v3/` to
-the service, so the browser only talks to `localhost:8080`. There is no authentication; the published ports are bound
-to `127.0.0.1` only.
+the service, so the browser only talks to the UI port. There is no authentication. PostgreSQL is always bound to
+`127.0.0.1`. The UI is bound to `PL_HTTP_BIND`: `127.0.0.1` keeps it on this computer, `0.0.0.0` opens it to the
+local network, where everyone can then read, change and delete the library and run model calls on the configured keys.
+`up.ps1` prints the local-network addresses when the UI is not bound to `127.0.0.1`. The e2e overlay always binds to
+`127.0.0.1`. On Windows the firewall must allow inbound TCP on the UI port for other devices to connect.
 
 ## Environment variables
 
 | Variable | Default | Effect |
 |---|---|---|
+| `PL_HTTP_BIND` | `127.0.0.1` | Host address the UI port is bound to; `0.0.0.0` for the local network |
 | `PL_HTTP_PORT` | `8080` | Host port of the UI |
 | `PL_POSTGRES_PORT` | `55432` | Host port of PostgreSQL (development access) |
 | `PL_DATA_DIR` | `../../personal-library-data` | Host directory that holds `postgres/` (see data-and-volumes) |
