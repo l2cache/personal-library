@@ -275,4 +275,43 @@ class EmbeddingSpaceSwitchIT extends AbstractSectionIT {
                         .value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.not("ACTIVE"))));
         assertThat(spaces.backfilling()).isEmpty();
     }
+
+    @Test
+    void aSpaceAbove2000DimensionsIsSwitchedToWithAHalfvecIndexAndSearchedThroughIt() throws Exception {
+        String huge = "stub/stub-huge";
+        UUID one = book("huge-one-" + System.nanoTime());
+        engine.runUntilIdle();
+        mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + huge + "')].callable").value(true))
+                .andExpect(jsonPath("$.spaces[?(@.key=='" + huge + "')].dimensions").value(3072));
+
+        mvc.perform(post("/api/embedding-spaces/stub/stub-huge/activate")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.backfillingKey").value(huge));
+        engine.runUntilIdle();
+
+        assertThat(spaces.active().key()).isEqualTo(huge);
+        int id = jdbc.queryForObject("SELECT id FROM embedding_space WHERE key = ?", Integer.class, huge);
+        assertThat(jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE indexname = ?", String.class,
+                "chunk_embedding_hnsw_" + id)).contains("halfvec(3072)").contains("halfvec_cosine_ops");
+        assertThat(jdbc.queryForObject("SELECT vector_dims(embedding) FROM chunk_embedding WHERE space_id = ? LIMIT 1",
+                Integer.class, id)).isEqualTo(3072);
+        // approximate (index) and exact search both answer in the new space
+        assertThat(search.vector(PassageScope.library(), "service boundaries", SearchOptions.of(3))).isNotEmpty();
+        assertThat(lastQueryModel()).isEqualTo("stub-huge");
+        assertThat(jdbc.queryForObject("SELECT questions_space FROM book_card WHERE book_id = ?", String.class, one))
+                .isEqualTo(huge);
+    }
+
+    @Test
+    void aModelBeyondTheIndexLimitIsRefusedWith400AndNeverA500() throws Exception {
+        mvc.perform(get("/api/embedding-spaces")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.spaces[?(@.key=='stub/stub-colossal')].callable").value(false))
+                .andExpect(jsonPath("$.spaces[?(@.key=='stub/stub-colossal')].unavailableReason")
+                        .value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("5000"))));
+        mvc.perform(post("/api/embedding-spaces/stub/stub-colossal/activate")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("EMBEDDING_SPACE_TOO_LARGE"));
+        assertThat(spaces.backfilling()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM embedding_space WHERE key = 'stub/stub-colossal'",
+                Integer.class)).isZero();
+    }
 }

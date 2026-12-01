@@ -27,7 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@link PassageSearch} over the {@code chunk} tables. Every statement carries the scope, the space and the readiness
  * condition itself; nothing is filtered after the fact except the order of an index scan.
  *
- * <p>The vector leg orders by {@code embedding::vector(N) <=> query} with the space id written into the statement as a
+ * <p>The vector leg orders by {@code embedding::vector(N) <=> query} ({@code halfvec} above 2000 dimensions) with the space id written into the statement as a
  * literal, which is what the space's partial HNSW index matches ({@link EmbeddingSpaces}); with
  * {@code hnsw.iterative_scan = relaxed_order} the index keeps scanning until the filters (scope, kind, readiness)
  * leave enough rows, and the result is sorted by distance afterwards because that mode may deliver slightly out of
@@ -253,8 +253,8 @@ class JdbcPassageSearch implements PassageSearch {
     }
 
     private static String distance(EmbeddingSpace space) {
-        return "(ce.embedding::vector(" + space.dimensions() + ")) <=> CAST(:q_vector AS vector(" + space.dimensions()
-                + "))";
+        return EmbeddingSpaces.vectorExpression(space) + " <=> CAST(:q_vector AS " + EmbeddingSpaces.sqlType(space)
+                + ")";
     }
 
     /**

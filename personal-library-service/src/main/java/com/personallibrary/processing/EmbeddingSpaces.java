@@ -28,6 +28,11 @@ public class EmbeddingSpaces {
 
     private static final Logger log = LoggerFactory.getLogger(EmbeddingSpaces.class);
 
+    /** The most dimensions pgvector's HNSW index takes on {@code vector}; larger spaces are indexed as {@code halfvec}. */
+    public static final int VECTOR_INDEX_MAX = 2000;
+    /** The most dimensions pgvector's HNSW index takes on {@code halfvec}; no space can be larger. */
+    public static final int MAX_DIMENSIONS = 4000;
+
     private static final String SELECT = "SELECT id, key, vendor, model, dimensions, status FROM embedding_space";
 
     private final JdbcClient jdbc;
@@ -143,6 +148,10 @@ public class EmbeddingSpaces {
     @Transactional
     public EmbeddingSpace register(EmbeddingGateway.ModelInfo model) {
         String key = EmbeddingSpace.keyOf(model.vendor(), model.model());
+        if (model.dimensions() > MAX_DIMENSIONS) {
+            throw new com.personallibrary.shared.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "EMBEDDING_SPACE_TOO_LARGE", tooLarge(key, model.dimensions()));
+        }
         lock();
         Optional<EmbeddingSpace> existing = find(key);
         if (existing.isPresent()) {
@@ -217,16 +226,39 @@ public class EmbeddingSpaces {
     }
 
     /**
+     * The pgvector type the space's distances are computed in and its HNSW index is built on: {@code vector} up to
+     * {@link #VECTOR_INDEX_MAX} dimensions, {@code halfvec} (16-bit floats, indexable up to {@link #MAX_DIMENSIONS})
+     * above. The stored column is {@code vector} (32-bit) either way; only the index and the compared values are
+     * halfvec, so a space that grows past 2000 dimensions needs no other change.
+     */
+    public static String indexType(int dimensions) {
+        return dimensions > VECTOR_INDEX_MAX ? "halfvec" : "vector";
+    }
+
+    /** {@code type(d)} for the space, for example {@code vector(1024)} or {@code halfvec(3072)}. */
+    public static String sqlType(EmbeddingSpace space) {
+        return indexType(space.dimensions()) + "(" + space.dimensions() + ")";
+    }
+
+    /**
      * The SQL expression of the vector column in the space's own size, the one its HNSW index is built on:
-     * {@code (embedding::vector(1024))}. Distances computed on it can use the index.
+     * {@code (ce.embedding::vector(1024))}, {@code (ce.embedding::halfvec(3072))} above 2000 dimensions. Distances
+     * computed on it can use the index; the query vector must be cast with {@link #sqlType}.
      */
     public static String vectorExpression(EmbeddingSpace space) {
-        return "(ce.embedding::vector(" + space.dimensions() + "))";
+        return "(ce.embedding::" + sqlType(space) + ")";
+    }
+
+    /** Why a model of this size cannot be a space. */
+    public static String tooLarge(String key, int dimensions) {
+        return key + " has " + dimensions + " dimensions; the vector index takes at most " + MAX_DIMENSIONS;
     }
 
     private void createIndex(int id, int dimensions) {
+        String type = indexType(dimensions);
         jdbc.sql("CREATE INDEX IF NOT EXISTS chunk_embedding_hnsw_" + id + " ON chunk_embedding USING hnsw ("
-                + "(embedding::vector(" + dimensions + ")) vector_cosine_ops) WHERE space_id = " + id).update();
+                + "(embedding::" + type + "(" + dimensions + ")) " + type + "_cosine_ops) WHERE space_id = " + id)
+                .update();
     }
 
     private static EmbeddingSpace row(java.sql.ResultSet rs) throws java.sql.SQLException {

@@ -177,6 +177,12 @@ public class EmbeddingSwitch {
             log.info("Switching the embedding space from {} to {}: every book is embedded there", active.key(), key);
             advance(true, false); // queues the books and swaps at once when all is there; embeds nothing in this request
             return overview();
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            // a database rule the checks above did not foresee must still be a clear answer, never a 500
+            log.warn("The database refused the embedding space {}/{}: {}", vendor, model, e.getMostSpecificCause()
+                    .getMessage());
+            throw new ApiException(HttpStatus.BAD_REQUEST, "EMBEDDING_SPACE_INVALID",
+                    vendor + "/" + model + " cannot be registered as an embedding space");
         } finally {
             lock.unlock();
         }
@@ -218,6 +224,10 @@ public class EmbeddingSwitch {
         } catch (ModelException e) {
             throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_UNAVAILABLE",
                     vendor + "/" + model + " cannot be called: " + e.getMessage());
+        }
+        if (info.dimensions() > EmbeddingSpaces.MAX_DIMENSIONS) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "EMBEDDING_SPACE_TOO_LARGE",
+                    EmbeddingSpaces.tooLarge(vendor + "/" + model, info.dimensions()));
         }
         if (info.substituted()) {
             throw new ApiException(HttpStatus.CONFLICT, "EMBEDDING_SPACE_UNAVAILABLE", vendor + "/" + model
@@ -380,7 +390,10 @@ public class EmbeddingSwitch {
         boolean callable = true;
         try {
             EmbeddingGateway.ModelInfo info = gateway.resolve(space.vendor(), space.model());
-            if (info.substituted()) {
+            if (space.dimensions() > EmbeddingSpaces.MAX_DIMENSIONS) {
+                callable = false;
+                reason = EmbeddingSpaces.tooLarge(space.key(), space.dimensions());
+            } else if (info.substituted()) {
                 callable = false;
                 reason = "No API key for " + space.vendor() + "; " + info.vendor() + "/" + info.model()
                         + " would answer";

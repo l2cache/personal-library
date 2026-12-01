@@ -40,7 +40,7 @@ becomes the active space and every book is embedded there at the next job run wi
 vendor). The service logs a WARN "EMBEDDING SPACE FALLBACK", and Settings, "Embedding spaces" shows that the space fell back and
 from which one; once the key is back the owner switches back there (the old space still holds its vectors, so only what was
 added meanwhile is embedded). The space does not return by itself. `personal-library.models.roles.<role>` is the configured default of a role switch;
-the owner's switch in Settings overrides it. The e2e stack has a second stub space (`stub/stub-wide`, 1,536 dimensions).
+the owner's switch in Settings overrides it. The e2e stack has a second stub space (`stub/stub-wide`, 1,536 dimensions), a 3,072-dimension one (`stub/stub-huge`, halfvec index) and one beyond any index (`stub/stub-colossal`, 5,000, refused).
 
 ## Prompts mount
 

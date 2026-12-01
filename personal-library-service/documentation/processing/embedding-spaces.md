@@ -15,7 +15,7 @@ readiness of a book for questions, and how embedding is structured so that anoth
   readiness).
 - `processing/internal/EmbeddingSwitch` (the switch and its view), `processing/web/EmbeddingSpacesController`,
   `processing.SpaceBackfill` (the port parts such as the concepts implement; `knowledge/internal/ConceptBackfill`).
-- Tables `embedding_space`, `chunk_embedding`, `book_embedding_state`, `book_question_readiness` (`V112_1`; `V121_1` adds
+- Tables `embedding_space`, `chunk_embedding`, `book_embedding_state`, `book_question_readiness` (`V112_1`; `V122_1` allows 2 to 4,000 dimensions; `V121_1` adds
   the status BACKFILLING and `backfill_started_at`, `activated_at`, `backfill_problem`).
 - Tests: `SyncIndexingIT`, `EmbeddingPlannerTest`, `PassageSearchIT`, `PassageSearchTimingIT`.
 
@@ -52,10 +52,21 @@ CREATE INDEX chunk_embedding_hnsw_<id> ON chunk_embedding USING hnsw ((embedding
     WHERE space_id = <id>
 ```
 
+Above 2,000 dimensions (pgvector's HNSW limit on `vector`), for example `openai/text-embedding-3-large` (3,072), the
+index and every distance on `chunk_embedding` use `halfvec` instead: `((embedding::halfvec(<N>)) halfvec_cosine_ops)`
+and `CAST(:q AS halfvec(<N>))`, up to 4,000 dimensions (`EmbeddingSpaces.MAX_DIMENSIONS`, the table check since
+`V122_1`; `EmbeddingSpaces.indexType`, `sqlType` and `vectorExpression` choose the type, and `JdbcPassageSearch`
+uses them). The stored column stays 32-bit `vector`; only the index and the compared values are 16-bit, which for
+normalised embeddings changes the cosine distance by about 1e-3, far below the gap that orders passages (this is the
+vendor-neutral expectation, not measured here; the exact scan of a small scope uses the same halfvec expression, so both
+paths rank alike). Distances on concepts, tags and the overlap stage have no index and stay `vector(N)`. A model
+above 4,000 dimensions is not a space: the catalog view marks it `callable: false` with an `unavailableReason`, and
+`activate` answers 400 `EMBEDDING_SPACE_TOO_LARGE`; any other database refusal while registering a space answers 400
+`EMBEDDING_SPACE_INVALID`, never 500.
+
 A partial index: each space has its own graph, and a query that restricts `space_id` uses exactly that index. The
 space id is written into the statement as a literal because a generic plan cannot match a parameter against a partial
-index. (HNSW supports up to 2,000 dimensions on `vector`; the table check enforces it. A space above that needs
-`halfvec`, not built here.) The index is created at registration and not by Flyway, because spaces are configuration,
+index. The index is created at registration and not by Flyway, because spaces are configuration,
 not schema. `chunk_embedding.book_id` repeats the chunk's book so that a scope is a condition of the index scan itself.
 
 Full text: `chunk.tsv` is a generated column `to_tsvector('simple', chunk_unaccent(text))` with a GIN index
