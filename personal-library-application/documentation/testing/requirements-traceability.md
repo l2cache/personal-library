@@ -1,0 +1,147 @@
+# Requirements traceability
+
+Each requirement of `personal-library-requirements.md` against the automated evidence that proves it and the topic that
+describes it. Status: **Met** (an automated test exercises it end to end, in the stub stack or the service tests),
+**Partly** (works, with a limit named in [Gaps](#gaps)), **Not met** (none). Counts at the end.
+
+How the evidence runs: service tests (`ITs`/unit tests) with `gradlew check`; UI unit tests with `npm test`; Playwright specs
+(`e2e/`) with `e2e.ps1`; the requirements scenario with `e2e.ps1 -Scenario requirements`
+([end-to-end-check.md](end-to-end-check.md)). The stub vendor guarantees the shape of answers, not their quality; quality
+and the real vendors are what the owner's live checks cover, listed per row where they changed the status. Service
+documentation topics are under `personal-library-service/documentation/` (written `svc:`), UI topics under
+`personal-library-ui/documentation/` (`ui:`).
+
+## Overview and stack
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Ask about my books, see how authors answer, open the passage behind each claim | `requirements-e2e.spec.ts` (compare, citations, reader) | [end-to-end-check.md](end-to-end-check.md) | Met |
+| Local, one reader, opens into the library without sign-in, accounts or roles | `catalog.spec.ts` (the first page is the grid); no security dependency in `build.gradle.kts` | svc: `build/build-and-run.md` | Met (see gap 7) |
+| TypeScript, React; Java 25, Gradle Kotlin DSL, Spring Boot, Spring AI, PostgreSQL, Docker, Compose | the build itself (`check`, `docker compose up` in every e2e run); `ModularityTest` | [compose/topology.md](../compose/topology.md) | Met |
+
+## Adding a book and when it becomes available
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Library of about 40 GB | `ExactLimitUploadIT` (200 MiB stored and streamed under `largeFileTest`'s 256 MB heap), `PassageSearchTimingIT` (450,000 chunks, `timingTest`), large objects (never in memory) | svc: `storage/pdf-large-objects.md` | Partly (gap 8) |
+| PDF up to 2,000 pages and 200 MB, both inclusive; other formats and larger books refused | `ExactLimitUploadIT` (exactly 200 MiB accepted, one byte over refused without a large object; 2000 pages accepted, 2001 refused), `EligibilityPolicyTest`, `UploadIT`, `RejectedUploadLeavesNoLargeObjectIT` | svc: `catalog/upload-eligibility.md` | Met |
+| First PDF page supplies the cover | `CoverEndpointIT`, `CoverBackfillIT`, `catalog.spec.ts` (cover image loaded), `requirements-e2e.spec.ts` | svc: `catalog/book-aggregate.md` | Met |
+| Contents at the front or back let me find the chapters | `TocLocationIT`, `TocParseStageIT`, `SectionTreeForTocAtBackIT`, `TocParserTest`, `toc.spec.ts` (back), `requirements-e2e.spec.ts` (back: page 4 is PDF 6; front: sections from TOC) | svc: `processing/toc-and-sections.md`, `processing/toc-location.md` | Met |
+| Contents guide chunking along chapters and sections; passages keep their place | `SectionBoundedChunkerTest`, `SectionMapperTest`, `PassageRetrieverIT` (hits carry section and pages), `passage-search.spec.ts` | svc: `processing/chunking.md` | Met |
+| Supply title, author, contents pages at upload; used instead of model discovery | `UserSuppliedMetadataSkipsModelIT`, `catalog.spec.ts`, `upload.spec.ts`, `requirements-e2e.spec.ts` (title and author given) | svc: `catalog/upload-eligibility.md` | Met |
+| Custom tags next to model tags | `TagsAndCategoriesIT`, `ClassifyStageIT`, `classify.spec.ts`, `catalog.spec.ts` (tag at upload) | svc: `organization/tags-categories.md` | Met |
+| Processing starts at once and extracts everything without a model | `PipelineRunsLocalStagesIT`, `NoTextLayerIT`, `TextExtractionDeterminismTest` | svc: `processing/pipeline-and-jobs.md` | Met |
+| Catalog-ready processing runs synchronously | `CatalogReadyUploadIT`, `IdentificationFallbackIT`, `NoTransactionDuringModelCallIT` | svc: `catalog/catalog-ready-processing.md` | Met |
+| Recognise the book by cover and details | `CoverImageIdentificationIT`, `catalog.spec.ts`, `requirements-e2e.spec.ts` (card: title, author, cover) | svc: `catalog/catalog-ready-processing.md` | Met |
+| Open it in the reader; download the original | `reader.spec.ts`, `upload.spec.ts` (identical bytes), `DownloadRangeIT`, `requirements-e2e.spec.ts` (SHA-256 after recreation) | ui: `features/reader.md` | Met |
+| Choose synchronous or batch indexing | `SyncIndexingIT`, `BatchIndexingIT`, `BatchLifecycleIT`, `batch-indexing.spec.ts`, `requirements-e2e.spec.ts` (A batch, B sync) | svc: `model/batch.md` | Met |
+| Book in the catalog while indexing is pending | `batch-indexing.spec.ts`, `requirements-e2e.spec.ts` (badge "Catalogued · indexing pending (batch)", reader opened meanwhile) | ui: `features/library-grid.md` | Met |
+| I can tell when content is available for chat and discovery | `batch-indexing.spec.ts` ("Ready for questions"), `DiscoveryReadyIT`, `ReadinessBadge.test.tsx`, `processing.spec.ts`; a partly read book says which parts were not read | ui: `features/book-processing.md` | Met (gap 1 limits what "discovery" covers for large books) |
+
+## Organizing the library
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Browse covers, search the catalog, browse by author | `CatalogSearchIT`, `CatalogSearchRobustnessIT`, `AuthorBrowseIT`, `catalog.spec.ts` | svc: `catalog/catalog-search.md` | Met |
+| Find related books | `RelatedBooksIT`, `discovery-start.spec.ts` | svc: `discovery/overlap-and-related.md` | Met |
+| Favourites, reading status, tags | `BookPatchIT`, `organize.spec.ts` | svc: `organization/reading-state.md` | Met |
+| Subjects in categories and subcategories | `CategoryDepthTest`, `TagsAndCategoriesIT`, `CategoryAssignmentIT`, `organize.spec.ts` | svc: `organization/tags-categories.md` | Met |
+| One book in several collections | `ManualCollectionsIT`, `collections.spec.ts` | svc: `organization/collections.md` | Met |
+| Smart collection follows the matching books | `SmartCollectionFollowsBooksIT`, `collections.spec.ts` | svc: `organization/collections.md` | Met |
+
+## Conversations and source selection
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Books and general-knowledge use chosen independently per conversation | `ScopeAndModeIndependenceIT`, `ConversationSettingsTest` | svc: `conversation/answering-and-grounding.md` | Met |
+| Scopes: chapter or section, one book, selected books, collection, entire library | `ScopeResolverIT`, `LargeScopeIT`, `ScopeAndSettingsValueTest`, `ask.spec.ts` (one book, selected), `requirements-e2e.spec.ts` (selected books) | svc: `retrieval/scopes.md` | Met |
+| Strict library: every claim supported; says where the evidence ends | `StrictModeRepairIT`, `StrictModeCheckTest`, `RelevanceHonestyIT`, `AnswerFinalityIT`, `requirements-e2e.spec.ts` (no unsupported claims in the strict comparison) | svc: `conversation/answering-and-grounding.md` | Met |
+| Library-first marks general knowledge; general assistant attributes book claims | `ScopeAndModeIndependenceIT` (library-first, general), `AskQuestionIT` | svc: `conversation/answering-and-grounding.md` | Met |
+| Model, effort, temperature in each mode | `EffortAndTemperatureMappingTest`, `UnsupportedTemperatureIT`, `Composer.test.tsx`, `model-layer.spec.ts` | ui: `features/conversations.md` | Met |
+| Follow-ups keep context and respect the scope | `FollowUpCondensingIT`, `FollowUpRespectsScopeIT` | svc: `conversation/history.md` | Met |
+
+## Research and evidence
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Direct answer, plain explanation, summary of section, chapter, book | `AskQuestionIT`, `SummaryIntentIT`, `SummarizeStageIT`, `intents.spec.ts` | svc: `conversation/intents.md`, `knowledge/summaries.md` | Met (gap 5) |
+| Explain foreign-language material in my language; apply an idea; multi-step research | `TranslateExplainIT`, `ApplyIntentIT`, `ResearchToolLoopIT`, `intents.spec.ts` | svc: `conversation/intents.md` | Partly (gap 4) |
+| Comparison attributes definitions, assumptions, limitations, disagreements per author | `CompareIT`, `CompareRoutingIT`, `DisagreementVerificationIT`, `RealCompareAnswerTest`, `compare.spec.ts`, `requirements-e2e.spec.ts` | svc: `conversation/comparison.md` | Met |
+| Reopen conversations, branch from an exchange, regenerate with other retrieval settings | `ConversationHistoryApiIT`, `BranchIT`, `RegenerateWithDifferentRetrievalIT`, `conversation-tree.spec.ts`, `requirements-e2e.spec.ts` (reopen after recreation) | svc: `conversation/history.md` | Met |
+| Books covering a subject; prerequisites; what to read next with a reason | `SubjectBooksIT`, `PrerequisitesIT`, `NextReadsIT`, `discovery-start.spec.ts` | svc: `discovery/starting-points.md` | Met |
+| Chapters on the same concept; books an author references, pointing to the mention | `ConceptChaptersIT`, `ReferenceResolutionIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`, `references.spec.ts` | svc: `knowledge/concept-graph.md`, `knowledge/references.md` | Partly (gaps 1, 2) |
+| Alternative solutions and conflicting opinions with each author's passages | `AlternativesIT`, `ConflictsIT`, `StanceStubs` contract, `discovery-compare.spec.ts` | svc: `discovery/compare-approaches.md` | Met |
+| Books with substantial shared content; which topics and chapters overlap | `OverlapStageIT`, `OverlapViewIT`, `discovery-compare.spec.ts` | svc: `knowledge/overlap.md` | Partly (gap 3) |
+
+## From a claim to the original page
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| Every substantive book-based claim links to supporting passages | `CitationMarkerParserTest`, `UnsourcedSentencesTest`, `StrictModeRepairIT`, `AskQuestionIT` | svc: `conversation/citations.md` | Met |
+| Citation: title, author, edition, chapter, section, printed page, book page | `CitationFurnitureIT`, `CitationSnapshotIT`, `ask.spec.ts` (card with both numbers) | svc: `conversation/citations.md` | Met |
+| Supporting excerpt where permitted | `ExcerptPolicyTest`, `ExcerptPolicyControl.test.tsx`, `CitationFurnitureIT` | svc: `conversation/citations.md` | Met |
+| A missing detail is named as a gap | `CitationGapTest`, `CitationFurnitureIT` | svc: `conversation/citations.md` | Met |
+| A citation opens the book page and highlights the passage | `CitationHighlightIT`, `HighlightGeometryTest`, `citation-highlight.spec.ts` (rectangles measured over the text layer), `requirements-e2e.spec.ts` | svc: `processing/highlight.md` | Met |
+| Printed and book page shown; the link opens the book page (printed 23 on page 41) | `PrintedPageFitterTest`, `PageLabelsEndpointIT`, `ask.spec.ts` (offset 2), `requirements-e2e.spec.ts` (offsets 2 and 3) | svc: `processing/printed-pages.md` | Met |
+| Comparison lets me inspect each author's evidence separately | `CompareIT`, `compare.spec.ts` (evidence tab per author), `requirements-e2e.spec.ts` | ui: `features/conversations.md` | Met |
+
+## Storage, durability and models
+
+| Requirement | Evidence | Topic | Status |
+|---|---|---|---|
+| PostgreSQL holds the PDF as a large object plus what processing and download need | `PdfBlobStoreIT`, `DownloadRangeIT`, `RejectedUploadLeavesNoLargeObjectIT` | svc: `storage/pdf-large-objects.md` | Met |
+| All durable data in PostgreSQL (covers, text, chunks, embeddings, graph, denormalised records, organisation, conversations) | the schema (`db/migration`), `CatalogReadyMigrationIT`, `OrganizationMigrationIT`; every feature test reads it back from the database | svc: `architecture/aggregates.md` | Met |
+| Database volume on the host; data survives recreation | `requirements-e2e.spec.ts` phase 2 (conversation and citations after `down` and `up`; the stack's database directory on the host), `citation-link.spec.ts` | [../compose/data-and-volumes.md](../compose/data-and-volumes.md) | Met |
+| Local files outside the volume are disposable caches only | `DownloadWithEmptyCacheIT`, `CacheDirectoryIT`, `CitationLinkAfterCacheWipeIT` | svc: `storage/cache.md` | Met |
+| After recreation a download and a citation URL resolve with an empty cache | `requirements-e2e.spec.ts` phase 2 (cache volume removed; links reopened; download SHA-256), `citation-link.spec.ts`, `CitationLinkAfterCacheWipeIT` | [../compose/recreation.md](../compose/recreation.md) | Met |
+| Anthropic for general processing, "Jev" (TypeSafe) for classification, Voyage for embeddings | `VendorResolutionTest`, `ClassificationVendorResolutionTest`, `TypeSafeDecisionContractTest`, `VoyageEmbeddingVendorTest`; opt-in `liveTest` classes | svc: `model/vendors-and-substitution.md` | Met (gap 9) |
+| Switch to OpenAI for generation and decisions; OpenAI embeddings with additional indexing | `RoleSwitchIT`, `OpenAiDecisionContractTest`, `EmbeddingSpaceSwitchIT` (backfill, switch, halfvec above 2000 dimensions), `EmbeddingSpaceFallbackIT`, `switching.spec.ts` | svc: `processing/embedding-spaces.md` | Met (gap 6) |
+| Prompts are editable Markdown files in the resources directory | `PromptFilesIT`, `PromptContractTest`, `DecisionFileParserTest` | svc: `model/prompts.md`, `model/decision-files.md` | Met |
+| YAML frontmatter names prompt version, model and vendor | `PromptFrontmatterParserTest`, `PromptYamlCoreSchemaTest` | svc: `model/prompts.md` | Met |
+| A revised prompt or configuration is used without recompiling | `PromptHotReloadIT`, `DecisionHotReloadIT`; the prompts directory is mounted read-only into the container | svc: `model/prompts.md` | Met |
+| A dedicated table records every request and response, tokens, trace | `LlmCallLogIT`, `LlmCallQueriesIT`, `DecisionCallLogIT`, `model-layer.spec.ts` | svc: `model/llm-call-log.md` | Met |
+| An individual result shows the prompt version and model | `LlmCallLogIT`, `PromptRevisionTransactionIT`, `model-layer.spec.ts` | svc: `model/llm-call-log.md` | Met |
+| The example end-to-end check | `requirements-e2e.spec.ts` through `e2e.ps1 -Scenario requirements` | [end-to-end-check.md](end-to-end-check.md) | Met (stub); live run is the owner's |
+
+## Gaps
+
+What is missing or only partly met, found by the live checks of the owner's real books (Programming DSLs in Kotlin, Test
+Automation Engineering Handbook, Artificial Intelligence with Power BI) and by this audit.
+
+1. **Knowledge extraction reads at most 40 parts of a book.** A longer book (50 parts in the Power BI book) leaves the rest
+   unread; the book page and the badge say "partly read" and name the unread parts, and the book is still ready for
+   discovery, so concepts, references and overlap of that book cover only what was read. Chat and passage search are not
+   affected (they use chunks, not the graph). Raising the limit costs one model call per part.
+2. **Concept merging can merge different concepts.** The merge decision joined "lambda with receiver" into "implicit
+   receiver" at the accept threshold 0.6. A wrong merge puts chapters of two concepts under one name in the concept views.
+   The threshold is in `prompts/knowledge/merge-concepts.md` (editable without a rebuild); no review screen undoes a merge.
+3. **The overlap decision has never run on real data.** The three books do not overlap (the largest similarity between
+   chunks of two books is 0.739, below the candidate threshold 0.75), so only the stub exercised confirmation of section
+   pairs. The thresholds are untested against real prose.
+4. **A question in an unsupported language with unquoted English phrases is answered in English.** The service names the
+   language of a question itself only for English, German, French, Spanish, Italian, Portuguese and Dutch
+   (`QuestionLanguage`); for any other language (a Turkish question was tried) it abstains and the prompt asks the model to
+   answer in the language of the question, which the model did not follow when the question held English phrases. "Explain
+   foreign-language material in my language" is therefore guaranteed for the seven languages only.
+5. **Whole-book summaries sometimes open with "using only the passages available".** The wording is the model's reading of
+   the strict-library instruction; the summary is correct but reads like a disclaimer. The wording is steered by
+   `prompts/answer/summarize.md`.
+6. **Recall of the vector indexes is not measured on real embeddings, and not for halfvec.** Spaces above 2000
+   dimensions (for example OpenAI `text-embedding-3-large`, 3072) are indexed as `halfvec` and searched through it;
+   `EmbeddingSpaceSwitchIT` proves that the index is built and the search answers in that space. `PassageSearchRecallIT`
+   checks the filtered (iterative) scan on synthetic 8-dimensional vectors. The other callers (concept, tag and overlap
+   matching) compare with an exact, unindexed cast to `vector(N)`, correct at any size.
+7. **No authentication, and the UI can be bound to the local network.** By requirement there is no sign-in. With
+   `PL_HTTP_BIND` set to a LAN address anyone on that network can read the library, upload PDFs, delete books and spend the
+   model keys. The default binds to `127.0.0.1`.
+8. **A 40 GB library has not been loaded.** Evidence is per part: a 200 MiB file streams under a 256 MB heap, passage search
+   on 450,000 chunks answers within its measured bound (`timingTest`, on demand), PDFs are large objects and never held in
+   memory. No test stores 40 GB or indexes about 200 books; the long-running cost is the model calls of indexing.
+9. **"Jev" is read as TypeSafe System One.** The requirements name a provider "Jev" for classification; the application
+   implements classification decisions through TypeSafe (`PL_TYPESAFE_API_KEY`). The identification is an interpretation.
+
+## Counts
+
+Requirement sentences (72 numbered requirements R0.1 to R13): **Met 68**, **Partly met 4** (the sentence on a 40 GB library,
+on foreign-language material, on chapters of the same concept and books that reference one another, and on overlapping
+books), **Not met 0**. The tables above group them into 57 rows (53 met, 4 partly met).

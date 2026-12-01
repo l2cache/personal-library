@@ -48,7 +48,7 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 |---|---|
 | `.\scripts\up.ps1 [-AllowNonMaster]` | Refuses off `master`; loads missing key variables from user scope, `docker compose up -d --build --wait`, prints the status and the URL |
 | `.\scripts\recreate.ps1 [-WipeCache] [-AllowNonMaster]` | Refuses off `master`; `docker compose down` (with `-WipeCache` also removes the `pl-cache` volume), then up again; the database is kept |
-| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning] [-Instance <name>]` | Stops any previous e2e stack, deletes the e2e data directory (only a directory named `e2e` is ever deleted), starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
+| `.\scripts\e2e.ps1 [-NodeHome <dir>] [-KeepRunning] [-Instance <name>] [-Scenario requirements [-Live] [-TimeoutMinutes n]]` | Stops any previous e2e stack, deletes the e2e data directory (only a directory named `e2e` is ever deleted), starts the e2e stack, installs Chromium if needed, runs the Playwright specs from `personal-library-ui/e2e`, tears the stack down |
 
 ## End-to-end stack
 
@@ -56,7 +56,7 @@ variable from user scope via `[Environment]::GetEnvironmentVariable(name, 'User'
 the project name `pl-e2e`, its own data directory (`PL_E2E_DATA_DIR`, default `../../personal-library-data/e2e`), UI
 port `18080` (`PL_E2E_HTTP_PORT`), PostgreSQL port `55433` and the `stub` profile, so it never touches the real
 library. The overlay also sets the stub vendor's batch latency to 12 s and a 1-second batch poll so that `batch-indexing.spec.ts` can see a pending batch (`PERSONALLIBRARY_MODELS_STUB_BATCHLATENCY`, `PERSONALLIBRARY_MODELS_BATCH_*`). Every `e2e.ps1` run starts from an empty e2e database. `e2e.ps1` sets `PL_BASE_URL` for Playwright accordingly and requires Node 26.13.1 (see the UI toolchain
-documentation). Parallel instances: [../testing/parallel-e2e.md](../testing/parallel-e2e.md).
+documentation). Parallel instances: [../testing/parallel-e2e.md](../testing/parallel-e2e.md). The overlay reads `PL_E2E_PROFILE` (default `stub`), `PL_E2E_BATCH_LATENCY` (12s) and `PL_E2E_BATCH_POLL`, `PL_E2E_BATCH_MINPOLL`, `PL_E2E_BATCH_MAXPOLL` (1s, 1s, 2s), which the requirements scenario sets; see [../testing/end-to-end-check.md](../testing/end-to-end-check.md).
 
 ## Pitfalls
 
