@@ -979,6 +979,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/graph/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The library as a graph of books
+         * @description The books ready for discovery (optionally only those in a collection and a category with its subcategories), each with its categories, manual collections, concept count and whether it was read only in part, and the edges between them: OVERLAP (book overlap score), SHARED_CONCEPTS (concepts both speak of, Jaccard strength), CITES (directed, resolved references) and BUILDS_ON (directed; the source needs concepts the target teaches). Cut to what can be drawn: at most perBook edges of each undirected kind per book; the response says what was cut. kinds is a comma separated list. Reads stored data only. 400 DISCOVERY_INPUT_INVALID, 404 COLLECTION_NOT_FOUND, CATEGORY_NOT_FOUND.
+         */
+        get: operations["libraryMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/embedding-spaces": {
         parameters: {
             query?: never;
@@ -1132,6 +1152,26 @@ export interface paths {
          * @description The concepts spoken of in most books first; shared=true: only those of at least two books; q: names or aliases that contain the text. At most 200.
          */
         get: operations["concepts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/concepts/{id}/neighbourhood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A concept and its neighbours in the library's graph
+         * @description The concepts related to it in the ready books by type and direction with how many books state each relation, and the ready books that speak of it with their strongest mention; types is a comma separated list. Says what was cut. 400 DISCOVERY_INPUT_INVALID, 404 CONCEPT_NOT_FOUND.
+         */
+        get: operations["conceptNeighbourhood"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1417,6 +1457,46 @@ export interface paths {
          * @description Readiness for discovery (ready is true only for the text the book has now), counts of concepts (and how many the book shares with other books), mentions, relations, references, overlaps, what the extraction read and could not read (gaps, parts skipped on purpose with the reason), the model calls it cost by purpose, and the concepts of the book with an example mention each and the other books that have the concept.
          */
         get: operations["knowledge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Books a book builds on, and books that build on it
+         * @description Layered for drawing: layer -1 are the books that teach concepts this book needs (prerequisites of the concepts it works with that it does not teach itself), layer 1 the books that need what this book teaches; depth 2 adds one more layer each way. Each BUILDS_ON edge carries the strongest prerequisite concepts with a reader link to where the foundation teaches them and where the book needs them; CITES edges name the cited works. Not ready for discovery: only the book, with a note. 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.
+         */
+        get: operations["dependencies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/concept-graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The concept map of a book
+         * @description The concepts the book speaks of most (default 60) with mentions, strongest kind of mention, the number of other ready books that share each and a reader link, and the relations the book states between them (PREREQUISITE_OF from before to, PART_OF from part to whole, ALTERNATIVE_TO and CONTRASTS_WITH as stored). Says what was left out. 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.
+         */
+        get: operations["bookConceptGraph"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3039,6 +3119,76 @@ export interface components {
             } | null;
             responseText?: string | null;
         };
+        EdgeCut: {
+            kind: string;
+            /** Format: int32 */
+            candidates: number;
+            /** Format: int32 */
+            kept: number;
+        };
+        GraphBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            categories: components["schemas"]["GraphCategory"][];
+            collections: components["schemas"]["GraphCollection"][];
+            partial: boolean;
+            /** Format: int32 */
+            gaps: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
+            parts: number;
+            /** Format: int32 */
+            concepts: number;
+            readingStatus: string;
+        };
+        GraphCategory: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        GraphCollection: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        GraphEdge: {
+            /** Format: uuid */
+            source: string;
+            /** Format: uuid */
+            target: string;
+            kind: string;
+            directed: boolean;
+            /** Format: double */
+            strength: number;
+            evidence: {
+                [key: string]: number;
+            };
+        };
+        LibraryMap: {
+            coverage: components["schemas"]["DiscoveryCoverage"];
+            /** Format: int32 */
+            inScope: number;
+            nodes: components["schemas"]["GraphBook"][];
+            edges: components["schemas"]["GraphEdge"][];
+            cut: components["schemas"]["MapCut"];
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        MapCut: {
+            /** Format: int32 */
+            perBook: number;
+            /** Format: int32 */
+            minSharedConcepts: number;
+            /** Format: int32 */
+            minPrerequisites: number;
+            /** Format: int32 */
+            maxDirected: number;
+            /** Format: int32 */
+            hubBooks: number;
+            kinds: components["schemas"]["EdgeCut"][];
+        };
         EmbeddingHoldings: {
             /** Format: int64 */
             chunkVectors: number;
@@ -3424,6 +3574,56 @@ export interface components {
         ConceptsResponse: {
             concepts: components["schemas"]["ConceptLine"][];
         };
+        ConceptNeighbourhood: {
+            concept: components["schemas"]["ConceptNode"];
+            aliases: string[];
+            neighbours: components["schemas"]["ConceptNode"][];
+            relations: components["schemas"]["NeighbourRelation"][];
+            /** Format: int32 */
+            relationsTotal: number;
+            books: components["schemas"]["SpeakingBook"][];
+            /** Format: int32 */
+            booksTotal: number;
+            /** Format: int32 */
+            booksNotReady: number;
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        ConceptNode: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description?: string | null;
+            /** Format: int32 */
+            books: number;
+            /** Format: int32 */
+            mentions: number;
+        };
+        GraphPlace: {
+            kind: string;
+            statement: string;
+            /** Format: int32 */
+            pdfPage: number;
+            sectionTitle?: string | null;
+            readerPath: string;
+        };
+        NeighbourRelation: {
+            /** Format: uuid */
+            source: string;
+            /** Format: uuid */
+            target: string;
+            type: string;
+            outgoing: boolean;
+            /** Format: int32 */
+            books: number;
+            statedBy: components["schemas"]["DiscoveryBook"][];
+        };
+        SpeakingBook: {
+            book: components["schemas"]["DiscoveryBook"];
+            /** Format: int32 */
+            mentions: number;
+            kind: string;
+            place: components["schemas"]["GraphPlace"];
+        };
         ChapterMention: {
             /** Format: uuid */
             sectionId?: string | null;
@@ -3794,6 +3994,103 @@ export interface components {
             reason: string;
             /** Format: int32 */
             chars: number;
+        };
+        BookDependencies: {
+            /** Format: uuid */
+            bookId: string;
+            ready: boolean;
+            /** Format: int32 */
+            depth: number;
+            nodes: components["schemas"]["DependencyBook"][];
+            edges: components["schemas"]["DependencyEdge"][];
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        CitedWork: {
+            title: string;
+            /** Format: int32 */
+            year?: number | null;
+            /** Format: int32 */
+            mentions: number;
+            readerPath?: string | null;
+        };
+        ConceptRef: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        DependencyBook: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            authors: string[];
+            /** Format: int32 */
+            layer: number;
+            partial: boolean;
+            /** Format: int32 */
+            gaps: number;
+            /** Format: int32 */
+            skipped: number;
+            /** Format: int32 */
+            parts: number;
+        };
+        DependencyEdge: {
+            /** Format: uuid */
+            source: string;
+            /** Format: uuid */
+            target: string;
+            kind: string;
+            /** Format: int32 */
+            weight: number;
+            /** Format: double */
+            strength: number;
+            evidence: components["schemas"]["PrerequisiteEvidence"][];
+            works: components["schemas"]["CitedWork"][];
+        };
+        PrerequisiteEvidence: {
+            prerequisite: components["schemas"]["ConceptRef"];
+            neededFor: components["schemas"]["ConceptRef"];
+            /** Format: int32 */
+            statedBy: number;
+            taughtIn: components["schemas"]["GraphPlace"];
+            neededIn: components["schemas"]["GraphPlace"];
+        };
+        BookConceptGraph: {
+            /** Format: uuid */
+            bookId: string;
+            title: string;
+            ready: boolean;
+            partial: boolean;
+            /** Format: int32 */
+            concepts: number;
+            /** Format: int32 */
+            relations: number;
+            nodes: components["schemas"]["BookConceptNode"][];
+            edges: components["schemas"]["ConceptEdge"][];
+            notes: components["schemas"]["DiscoveryNote"][];
+        };
+        BookConceptNode: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description?: string | null;
+            /** Format: int32 */
+            mentions: number;
+            kind: string;
+            kinds: {
+                [key: string]: number;
+            };
+            /** Format: int32 */
+            otherBooks: number;
+            place: components["schemas"]["GraphPlace"];
+        };
+        ConceptEdge: {
+            /** Format: uuid */
+            source: string;
+            /** Format: uuid */
+            target: string;
+            type: string;
+            /** Format: int32 */
+            statedByOthers: number;
         };
         BookCollectionsResponse: {
             items: components["schemas"]["CollectionRefResponse"][];
@@ -5587,6 +5884,31 @@ export interface operations {
             };
         };
     };
+    libraryMap: {
+        parameters: {
+            query?: {
+                collectionId?: string;
+                categoryId?: string;
+                kinds?: string;
+                perBook?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryMap"];
+                };
+            };
+        };
+    };
     list_5: {
         parameters: {
             query?: never;
@@ -5777,6 +6099,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConceptsResponse"];
+                };
+            };
+        };
+    };
+    conceptNeighbourhood: {
+        parameters: {
+            query?: {
+                types?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConceptNeighbourhood"];
                 };
             };
         };
@@ -6123,6 +6470,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookKnowledge"];
+                };
+            };
+        };
+    };
+    dependencies: {
+        parameters: {
+            query?: {
+                depth?: number;
+            };
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDependencies"];
+                };
+            };
+        };
+    };
+    bookConceptGraph: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookConceptGraph"];
                 };
             };
         };

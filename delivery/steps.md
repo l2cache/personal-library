@@ -1069,6 +1069,39 @@ R11.4–R11.6.
 
 ---
 
+## Step G1 — Knowledge-graph views, server side
+
+**Goal:** the knowledge stages spend most of the library's processing on concepts, relations, overlaps and references, but
+the UI only lists them. G1 adds read-only endpoints shaped for drawing four graphs; G2 draws them.
+
+**In scope** (module `discovery`, no model call, nothing stored, only books ready for discovery are drawn, partly read
+books flagged)
+- `GET /api/graph/books?collectionId=&categoryId=&kinds=&perBook=`: the library map (books, with `OVERLAP`,
+  `SHARED_CONCEPTS`, `CITES` and `BUILDS_ON` edges, cut to what can be drawn and saying what was cut).
+- `GET /api/books/{id}/dependencies?depth=`: the books a book builds on and the books that build on it, layered, with the
+  prerequisite concepts and reader links behind each edge.
+- `GET /api/books/{id}/concept-graph?limit=`: a book's most mentioned concepts and the relations it states between them.
+- `GET /api/concepts/{id}/neighbourhood?types=&limit=`: a concept's related concepts and the books that speak of it.
+- Each answers well under 1 s on a library of the owner's size (timing test); OpenAPI exported, `schema.ts` regenerated.
+
+**Acceptance criteria:** `GraphViewsIT` (readiness filtering, direction of `BUILDS_ON`, truncation, collection and category
+filters, 404 and 400); `GraphViewsTimingIT` (on demand).
+
+**Docs:** service `discovery/graph-views.md`, `architecture/modules.md` (discovery depends on organization).
+
+**Depends on:** 18, 19, 20
+
+---
+
+## Step G2 — Knowledge-graph views, UI
+
+**Goal:** draw the four graphs of G1 (Cytoscape.js likely): the library map, a book's dependencies (layered), a book's
+concept map and a concept's neighbourhood that expands node by node, each node opening the reader at its passage.
+
+**Depends on:** G1
+
+---
+
 ## Requirement traceability
 
 Requirement sentences from `personal-library-requirements.md`, paraphrased where long.
