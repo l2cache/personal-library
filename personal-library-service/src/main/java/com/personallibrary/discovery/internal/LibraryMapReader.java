@@ -48,8 +48,8 @@ class LibraryMapReader {
     /** The most edges of one kind sent, strongest first: a drawing and a response have to stay small. */
     static final int MAX_PER_KIND = 1000;
 
-    static final DiscoveryNote STALE = new DiscoveryNote("AGGREGATES_STALE", "The shared concepts and builds-on edges"
-            + " are those of the library as it was a moment ago: the books ready for discovery changed and they are being"
+    static final DiscoveryNote STALE = new DiscoveryNote("AGGREGATES_STALE", "The shared concepts, builds-on, overlap and citation"
+            + " edges are those of the library as it was a moment ago: the books ready for discovery changed and they are being"
             + " worked out again. Read again shortly for the current ones.");
 
     private final JdbcClient jdbc;
@@ -91,9 +91,13 @@ class LibraryMapReader {
         List<UUID> inScope = ready.length == 0 ? List.of() : scope(ready, categoryId, predicate);
         UUID[] nodes = inScope.toArray(UUID[]::new);
 
-        boolean pairKinds = wanted.contains("SHARED_CONCEPTS") || wanted.contains("BUILDS_ON");
-        BookPairs.Result pairResult = nodes.length > 1 && pairKinds ? pairs.of(snapshot) : null;
-        BookPairs.Aggregates aggregates = pairResult == null ? null : pairResult.aggregates();
+        // the whole library is served from the aggregates kept for it; a part of it (a collection or category) from the pairs
+        // among its own books, so no pair of the part is missing because a book's strongest pairs lie outside it
+        boolean whole = nodes.length == ready.length;
+        BookPairs.Result pairResult = nodes.length > 1 && whole ? pairs.of(snapshot) : null;
+        BookPairs.Aggregates aggregates = pairResult != null ? pairResult.aggregates()
+                : nodes.length > 1 && (wanted.contains("SHARED_CONCEPTS") || wanted.contains("BUILDS_ON"))
+                        ? pairs.scoped(snapshot, nodes) : null;
         // the distinct concepts of a book come with the aggregates; only a book they do not know yet is counted now
         Map<UUID, Integer> conceptCounts = new HashMap<>(aggregates == null ? Map.of() : aggregates.concepts());
         UUID[] unknown = inScope.stream().filter(b -> !conceptCounts.containsKey(b)).toArray(UUID[]::new);
@@ -122,13 +126,13 @@ class LibraryMapReader {
         List<EdgeCut> cuts = new ArrayList<>();
         if (nodes.length > 1) {
             if (wanted.contains("OVERLAP")) {
-                undirected("OVERLAP", overlaps(nodes), perBook, edges, cuts);
+                undirected("OVERLAP", overlaps(aggregates, nodes, inScopeSet, whole), perBook, edges, cuts);
             }
             if (wanted.contains("SHARED_CONCEPTS")) {
                 undirected("SHARED_CONCEPTS", sharedConcepts(aggregates, inScopeSet), perBook, edges, cuts);
             }
             if (wanted.contains("CITES")) {
-                directed("CITES", cites(nodes), edges, cuts);
+                directed("CITES", cites(aggregates, nodes, inScopeSet, whole), edges, cuts);
             }
             if (wanted.contains("BUILDS_ON")) {
                 directed("BUILDS_ON", builds(aggregates, inScopeSet), edges, cuts);
@@ -198,12 +202,11 @@ class LibraryMapReader {
     private record Candidate(UUID source, UUID target, double strength, Map<String, Double> evidence) {
     }
 
-    private List<Candidate> overlaps(UUID[] nodes) {
-        return jdbc.sql("""
-                SELECT book_a, book_b, score, shared_ratio_a, shared_ratio_b, section_pairs FROM book_overlap
-                WHERE book_a = ANY (:n) AND book_b = ANY (:n) AND score > 0""").param("n", nodes)
-                .query((rs, i) -> new Candidate(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDouble(3),
-                        Map.of("sectionPairs", (double) rs.getInt(6)))).list();
+    private List<Candidate> overlaps(BookPairs.Aggregates aggregates, UUID[] nodes, Set<UUID> inScope, boolean whole) {
+        List<BookPairs.Overlap> rows = whole ? aggregates.overlaps().stream().filter(o -> inScope.contains(o.a())
+                && inScope.contains(o.b())).toList() : BookPairs.overlaps(jdbc, nodes);
+        return rows.stream().map(o -> new Candidate(o.a(), o.b(), o.score(), Map.of("sectionPairs",
+                (double) o.sectionPairs()))).toList();
     }
 
     private static List<Candidate> sharedConcepts(BookPairs.Aggregates aggregates, Set<UUID> nodes) {
@@ -216,16 +219,11 @@ class LibraryMapReader {
         return result;
     }
 
-    private List<Candidate> cites(UUID[] nodes) {
-        return jdbc.sql("""
-                SELECT r.citing_book_id, r.resolved_book_id, count(DISTINCT r.id),
-                       (SELECT count(*) FROM work_reference_mention m JOIN work_reference r2 ON r2.id = m.work_reference_id
-                        WHERE r2.citing_book_id = r.citing_book_id AND r2.resolved_book_id = r.resolved_book_id)
-                FROM work_reference r
-                WHERE r.resolution = 'RESOLVED' AND r.citing_book_id = ANY (:n) AND r.resolved_book_id = ANY (:n)
-                  AND r.citing_book_id <> r.resolved_book_id GROUP BY r.citing_book_id, r.resolved_book_id""")
-                .param("n", nodes).query((rs, i) -> new Candidate(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        1.0, Map.of("references", (double) rs.getInt(3), "mentions", (double) rs.getInt(4)))).list();
+    private List<Candidate> cites(BookPairs.Aggregates aggregates, UUID[] nodes, Set<UUID> inScope, boolean whole) {
+        List<BookPairs.Cite> rows = whole ? aggregates.cites().stream().filter(c -> inScope.contains(c.citing())
+                && inScope.contains(c.cited())).toList() : BookPairs.cites(jdbc, nodes);
+        return rows.stream().map(c -> new Candidate(c.citing(), c.cited(), 1.0, Map.of("references",
+                (double) c.references(), "mentions", (double) c.mentions()))).toList();
     }
 
     private static List<Candidate> builds(BookPairs.Aggregates aggregates, Set<UUID> nodes) {

@@ -61,6 +61,11 @@ class BuildsOn {
      * {@link #hub} books is left out.
      */
     void pairs(UUID[] ready, int min, java.util.function.Consumer<Pair> sink) {
+        pairs(ready, ready, min, sink);
+    }
+
+    /** As {@link #pairs(UUID[], int, java.util.function.Consumer)}, only the pairs of two books of {@code scope}. */
+    void pairs(UUID[] ready, UUID[] scope, int min, java.util.function.Consumer<Pair> sink) {
         // worked / taught: who works with and who teaches each concept the relations are about, with the number of ready
         // books that do, computed once per concept (a set join, not a probe per relation)
         var statement = jdbc.sql("""
@@ -79,9 +84,10 @@ class BuildsOn {
                 JOIN worked w ON w.concept_id = pre.y AND w.n <= :hub
                 JOIN taught t ON t.concept_id = pre.x AND t.n <= :hub
                 WHERE t.book_id <> w.book_id
+                  AND w.book_id = ANY (:scope) AND t.book_id = ANY (:scope)
                   AND NOT EXISTS (SELECT 1 FROM taught own WHERE own.concept_id = pre.x AND own.book_id = w.book_id)
                 GROUP BY w.book_id, t.book_id HAVING count(DISTINCT pre.x) >= :min""".formatted(TAUGHT))
-                .param("ready", ready).param("hub", hub(ready.length)).param("min", min);
+                .param("ready", ready).param("scope", scope).param("hub", hub(ready.length)).param("min", min);
         statement.query(rs -> {
             sink.accept(new Pair(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)));
         });

@@ -7,7 +7,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.personallibrary.discovery.DiscoveryRun.DiscoveryCoverage;
 
@@ -20,7 +22,7 @@ class BookPairsTest {
     }
 
     private static BookPairs.Aggregates aggregates(String version) {
-        return new BookPairs.Aggregates(version, System.nanoTime(), List.of(), List.of(), Map.of());
+        return new BookPairs.Aggregates(version, System.nanoTime(), List.of(), List.of(), Map.of(), List.of(), List.of());
     }
 
     @Test
@@ -73,24 +75,86 @@ class BookPairsTest {
     }
 
     @Test
-    void aFailedRecomputationKeepsTheEarlierAggregatesAndIsTriedAgain() throws Exception {
+    void aFailedRecomputationKeepsTheEarlierAggregatesAndIsTriedAgainAfterTheBackoff() throws Exception {
         AtomicInteger attempts = new AtomicInteger();
+        AtomicLong now = new AtomicLong(1_000_000_000_000L);
         BookPairs pairs = new BookPairs((v, ready) -> {
             if (v.equals("v2") && attempts.incrementAndGet() == 1) {
                 throw new IllegalStateException("database unavailable");
             }
-            return aggregates(v);
-        }, true);
+            return new BookPairs.Aggregates(v, now.get(), List.of(), List.of(), Map.of(), List.of(), List.of());
+        }, (v, ready, scope) -> aggregates(v), true, now::get, Duration.ofSeconds(45));
+        pairs.of(snapshot("v1"));
+
+        BookPairs.Result failed = pairs.of(snapshot("v2"));
+        pairs.refreshing().get(30, TimeUnit.SECONDS);
+        now.addAndGet(Duration.ofSeconds(46).toNanos());
+        BookPairs.Result retry = pairs.of(snapshot("v2"));
+        pairs.refreshing().get(30, TimeUnit.SECONDS);
+
+        assertThat(failed.stale()).isTrue();
+        assertThat(retry.stale()).isTrue();
+        assertThat(pairs.of(snapshot("v2")).stale()).isFalse();
+        pairs.close();
+    }
+
+    @Test
+    void afterAFailedRecomputationNoNewOneStartsBeforeTheBackoffIsOver() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicLong now = new AtomicLong(1_000_000_000_000L);
+        BookPairs pairs = new BookPairs((v, ready) -> {
+            if (v.equals("v2")) {
+                attempts.incrementAndGet();
+                throw new IllegalStateException("database unavailable");
+            }
+            return new BookPairs.Aggregates(v, now.get(), List.of(), List.of(), Map.of(), List.of(), List.of());
+        }, (v, ready, scope) -> aggregates(v), true, now::get, Duration.ofSeconds(45));
         pairs.of(snapshot("v1"));
 
         pairs.of(snapshot("v2"));
         pairs.refreshing().get(30, TimeUnit.SECONDS);
-        BookPairs.Result retry = pairs.of(snapshot("v2"));
+        for (int i = 0; i < 5; i++) {
+            pairs.of(snapshot("v2"));
+        }
+        assertThat(attempts).as("the reads in the back-off do not recompute").hasValue(1);
+        now.addAndGet(Duration.ofSeconds(46).toNanos());
+        pairs.of(snapshot("v2"));
         pairs.refreshing().get(30, TimeUnit.SECONDS);
 
-        assertThat(retry.stale()).isTrue();
-        assertThat(pairs.of(snapshot("v2")).stale()).isFalse();
+        assertThat(attempts).hasValue(2);
         pairs.close();
+    }
+
+    @Test
+    void aPartOfTheLibraryIsComputedOnceForTheSameBooksAndAFreshSetOfReadyBooks() {
+        AtomicInteger scopedRuns = new AtomicInteger();
+        BookPairs pairs = new BookPairs((v, ready) -> aggregates(v), (v, ready, scope) -> {
+            scopedRuns.incrementAndGet();
+            return aggregates(v);
+        }, false, System::nanoTime, Duration.ofSeconds(30));
+        UUID[] scope = {new UUID(0, 1), new UUID(0, 2)};
+
+        pairs.scoped(snapshot("v1"), scope);
+        pairs.scoped(snapshot("v1"), scope);
+        pairs.scoped(snapshot("v2"), scope);
+
+        assertThat(scopedRuns).hasValue(2);
+    }
+
+    @Test
+    void directedPairsAreKeptByTheirBuilderAndByTheirFoundationSoBuildersAreNotCrowdedOut() {
+        UUID foundation = new UUID(0, 1);
+        BookPairs.Bounded<String> asBuilder = new BookPairs.Bounded<>(1);
+        BookPairs.Bounded<String> asFoundation = new BookPairs.Bounded<>(1);
+        // the foundation builds on a strong book itself, and two weaker books build on it
+        UUID below = new UUID(0, 9);
+        asBuilder.offerFor(foundation, foundation, below, 0.9, "foundation builds on below");
+        asFoundation.offerFor(below, foundation, below, 0.9, "foundation builds on below");
+        asBuilder.offerFor(new UUID(0, 2), new UUID(0, 2), foundation, 0.2, "two builds on foundation");
+        asFoundation.offerFor(foundation, new UUID(0, 2), foundation, 0.2, "two builds on foundation");
+
+        assertThat(asFoundation.result()).contains("two builds on foundation");
+        assertThat(asBuilder.result()).contains("foundation builds on below", "two builds on foundation");
     }
 
     @Test

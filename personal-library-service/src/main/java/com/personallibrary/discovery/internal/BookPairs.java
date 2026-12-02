@@ -4,13 +4,19 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -21,16 +27,24 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
- * What the ready books have in common, book against book: the pairs that share concepts and the pairs where one builds on
- * the other. Both are aggregates over every mention and relation of the library (seconds on a library of the owner's
- * size), while a screen asks for them again and again, so they are kept in memory, keyed by the version of the set of
- * ready books ({@code DiscoveryLibrary.Snapshot#version}: which books became ready when, on which text).
+ * What the ready books have in common, book against book: the pairs that share concepts, the pairs where one builds on
+ * the other, the overlaps and the citations. The first two are aggregates over every mention and relation of the library
+ * (seconds on a library of the owner's size), while a screen asks for them again and again, so all four are kept in
+ * memory, keyed by the version of the set of ready books ({@code DiscoveryLibrary.Snapshot#version}: which books became
+ * ready when, on which text).
  *
- * <p>A read never waits for a recomputation except the very first one of the process. When the ready books changed (or the
- * aggregates are older than {@link #MAX_AGE}) the read is answered with the previous aggregates, marked {@code stale}, and one
- * background thread computes the new ones; the readers drop the pairs of books that are not in their own snapshot. Each
- * book keeps its {@link #PER_BOOK} strongest pairs of each kind (a pair is kept when it is among the strongest of either of
- * its books), so the memory is bounded by the number of books, not by the number of pairs.
+ * <p>A read never waits for a recomputation except the very first one of the process (which {@link #warm} starts at
+ * startup). When the ready books changed (or the aggregates are older than {@link #MAX_AGE}) the read is answered with the
+ * previous aggregates, marked {@code stale}, and one background thread computes the new ones; the readers drop the pairs of
+ * books that are not in their own snapshot. After a failed recomputation the next one starts only after a back-off of 30 to
+ * 60 seconds, so a database that is down is not asked again on every read. Each book keeps its {@link #PER_BOOK} strongest
+ * pairs of each kind (a pair is kept when it is among the strongest of either of its books; a builds-on pair when it is
+ * among the strongest of its builder or of its foundation, so the builders of a book are not crowded out by its
+ * foundations), so the memory is bounded by the number of books, not by the number of pairs.
+ *
+ * <p>A map of a part of the library (a collection or category) is not served from these bounded lists, which may hold a
+ * book's strongest pairs with books outside the part: {@link #scoped} computes the pairs among the books of the part with
+ * the same rules (the popularity of a concept is still taken over all ready books) and keeps the result for the next read.
  */
 @Component
 class BookPairs {
@@ -38,6 +52,11 @@ class BookPairs {
     static final Duration MAX_AGE = Duration.ofMinutes(15);
     /** Pairs kept per book and kind; the library map allows at most this many edges per book. */
     static final int PER_BOOK = 50;
+    /** After a failed background computation no new one starts for 30 to 60 seconds. */
+    static final Duration BACKOFF_MIN = Duration.ofSeconds(30);
+    static final Duration BACKOFF_MAX = Duration.ofSeconds(60);
+    /** Aggregates of a part of the library kept (one per collection or category asked for lately). */
+    static final int SCOPED_KEPT = 16;
 
     private static final Logger LOG = LoggerFactory.getLogger(BookPairs.class);
 
@@ -52,9 +71,20 @@ class BookPairs {
         }
     }
 
-    /** All the aggregates of one set of ready books. */
+    /** Two books with overlapping sections ({@code a} has the smaller id). */
+    record Overlap(UUID a, UUID b, double score, int sectionPairs) {
+    }
+
+    /** {@code references} works of {@code citing} are {@code cited}; the works are named {@code mentions} times. */
+    record Cite(UUID citing, UUID cited, int references, int mentions) {
+    }
+
+    /**
+     * All the aggregates of one set of ready books. {@code overlaps} and {@code cites} are null in the aggregates of a part
+     * of the library, which the reader reads from the tables.
+     */
     record Aggregates(String version, long builtAt, List<Shared> shared, List<BuildsOn.Pair> builds,
-            Map<UUID, Integer> concepts) {
+            Map<UUID, Integer> concepts, List<Overlap> overlaps, List<Cite> cites) {
     }
 
     /** The aggregates to use and whether they are those of an earlier set of ready books. */
@@ -66,21 +96,53 @@ class BookPairs {
         Aggregates compute(String version, UUID[] ready);
     }
 
+    /** How the aggregates of some of the ready books ({@code scope}) are computed. */
+    interface ScopedComputation {
+        Aggregates compute(String version, UUID[] ready, UUID[] scope);
+    }
+
+    private record ScopeKey(String version, List<UUID> scope) {
+    }
+
     private final Computation computation;
+    private final ScopedComputation scopedComputation;
     private final boolean background;
+    private final LongSupplier clock;
+    private final long backoffNanos;
     private final ExecutorService executor;
+    private final Map<ScopeKey, Aggregates> scopedCache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<ScopeKey, Aggregates> eldest) {
+            return size() > SCOPED_KEPT;
+        }
+    };
     private volatile Aggregates current;
     private volatile CompletableFuture<Void> refreshing;
+    private volatile long failedAt;
+    private volatile boolean failed;
 
     @Autowired
     BookPairs(JdbcClient jdbc, BuildsOn buildsOn,
             @Value("${personal-library.discovery.graph-aggregates-background:true}") boolean background) {
-        this((version, ready) -> compute(jdbc, buildsOn, version, ready), background);
+        this((version, ready) -> compute(jdbc, buildsOn, version, ready, ready, true),
+                (version, ready, scope) -> compute(jdbc, buildsOn, version, ready, scope, false), background,
+                System::nanoTime, Duration.ofNanos(ThreadLocalRandom.current().nextLong(BACKOFF_MIN.toNanos(),
+                        BACKOFF_MAX.toNanos() + 1)));
     }
 
     BookPairs(Computation computation, boolean background) {
+        this(computation, (v, ready, scope) -> {
+            throw new UnsupportedOperationException();
+        }, background, System::nanoTime, BACKOFF_MIN);
+    }
+
+    BookPairs(Computation computation, ScopedComputation scoped, boolean background, LongSupplier clock,
+            Duration backoff) {
         this.computation = computation;
+        this.scopedComputation = scoped;
         this.background = background;
+        this.clock = clock;
+        this.backoffNanos = backoff.toNanos();
         this.executor = background ? Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "graph-aggregates");
             t.setDaemon(true);
@@ -93,6 +155,26 @@ class BookPairs {
         if (executor != null) {
             executor.shutdownNow();
         }
+    }
+
+    /**
+     * Computes the aggregates of the books ready now in the background, so the first read of the screen finds them. Does
+     * nothing when the aggregates are computed on the request.
+     */
+    void warm(Supplier<DiscoveryLibrary.Snapshot> snapshot) {
+        if (!background) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                DiscoveryLibrary.Snapshot s = snapshot.get();
+                if (s.ready().size() > 1) {
+                    of(s);
+                }
+            } catch (RuntimeException | Error e) {
+                LOG.warn("The book aggregates of the graph views could not be warmed up; the first read computes them", e);
+            }
+        });
     }
 
     /**
@@ -119,16 +201,44 @@ class BookPairs {
         return new Result(last, true);
     }
 
+    /**
+     * The pairs among {@code scope}, some of the ready books of {@code snapshot}: computed from the tables for this very
+     * set of ready books (never stale) and kept for the next read of the same part.
+     */
+    Aggregates scoped(DiscoveryLibrary.Snapshot snapshot, UUID[] scope) {
+        ScopeKey key = new ScopeKey(snapshot.version(), List.of(scope));
+        synchronized (scopedCache) {
+            Aggregates kept = scopedCache.get(key);
+            if (kept != null && clock.getAsLong() - kept.builtAt() < MAX_AGE.toNanos()) {
+                return kept;
+            }
+            Aggregates computed = scopedComputation.compute(snapshot.version(),
+                    snapshot.readyIds().toArray(UUID[]::new), scope);
+            scopedCache.put(key, computed);
+            return computed;
+        }
+    }
+
     private void refresh(String version, UUID[] ready) {
         synchronized (this) {
             if (refreshing != null && !refreshing.isDone()) {
                 return;
             }
+            if (failed && clock.getAsLong() - failedAt < backoffNanos) {
+                return;
+            }
             refreshing = CompletableFuture.runAsync(() -> {
                 try {
                     current = computation.compute(version, ready);
-                } catch (RuntimeException e) {
-                    LOG.warn("The book aggregates of the graph views could not be computed; the previous ones stay", e);
+                    failed = false;
+                } catch (RuntimeException | Error e) {
+                    failedAt = clock.getAsLong();
+                    failed = true;
+                    LOG.warn("The book aggregates of the graph views could not be computed; the previous ones stay and the"
+                            + " next attempt is not made before {} seconds", backoffNanos / 1_000_000_000L, e);
+                    if (e instanceof Error error) {
+                        throw error;
+                    }
                 }
             }, executor);
         }
@@ -139,8 +249,8 @@ class BookPairs {
         return refreshing;
     }
 
-    private static boolean fresh(Aggregates a, String version) {
-        return a != null && a.version().equals(version) && System.nanoTime() - a.builtAt() < MAX_AGE.toNanos();
+    private boolean fresh(Aggregates a, String version) {
+        return a != null && a.version().equals(version) && clock.getAsLong() - a.builtAt() < MAX_AGE.toNanos();
     }
 
     /** Distinct concepts of every book in {@code books}. */
@@ -152,23 +262,70 @@ class BookPairs {
         return counts;
     }
 
-    private static Aggregates compute(JdbcClient jdbc, BuildsOn buildsOn, String version, UUID[] ready) {
-        List<Shared> shared = ready.length < 2 ? List.of() : shared(jdbc, ready);
+    /**
+     * The aggregates of {@code scope} among the {@code ready} books; {@code whole} when {@code scope} is all of them, then
+     * the overlaps and citations are included.
+     */
+    private static Aggregates compute(JdbcClient jdbc, BuildsOn buildsOn, String version, UUID[] ready, UUID[] scope,
+            boolean whole) {
+        List<Shared> shared = scope.length < 2 ? List.of() : shared(jdbc, ready, scope);
         List<BuildsOn.Pair> builds = List.of();
-        if (ready.length >= 2) {
-            Bounded<BuildsOn.Pair> top = new Bounded<>(PER_BOOK);
-            buildsOn.pairs(ready, 1, p -> top.offer(p.builder(), p.foundation(), p.weight(), p));
-            builds = top.result();
+        if (scope.length >= 2) {
+            Bounded<BuildsOn.Pair> asBuilder = new Bounded<>(PER_BOOK);
+            Bounded<BuildsOn.Pair> asFoundation = new Bounded<>(PER_BOOK);
+            buildsOn.pairs(ready, scope, 1, p -> {
+                asBuilder.offerFor(p.builder(), p.builder(), p.foundation(), p.weight(), p);
+                asFoundation.offerFor(p.foundation(), p.builder(), p.foundation(), p.weight(), p);
+            });
+            Set<BuildsOn.Pair> union = new LinkedHashSet<>(asBuilder.result());
+            union.addAll(asFoundation.result());
+            builds = union.stream().sorted(Comparator.comparingInt(BuildsOn.Pair::weight).reversed()
+                    .thenComparing(BuildsOn.Pair::builder).thenComparing(BuildsOn.Pair::foundation)).toList();
         }
-        return new Aggregates(version, System.nanoTime(), shared, builds, concepts(jdbc, ready));
+        List<Overlap> overlaps = null;
+        List<Cite> cites = null;
+        if (whole) {
+            overlaps = scope.length < 2 ? List.of() : boundedOverlaps(overlaps(jdbc, scope));
+            cites = scope.length < 2 ? List.of() : cites(jdbc, scope);
+        }
+        return new Aggregates(version, System.nanoTime(), shared, builds, concepts(jdbc, scope), overlaps, cites);
+    }
+
+    private static List<Overlap> boundedOverlaps(List<Overlap> all) {
+        Bounded<Overlap> top = new Bounded<>(PER_BOOK);
+        all.forEach(o -> top.offer(o.a(), o.b(), o.score(), o));
+        return top.result();
+    }
+
+    /** The overlaps with a score among {@code books}. */
+    static List<Overlap> overlaps(JdbcClient jdbc, UUID[] books) {
+        return jdbc.sql("""
+                SELECT book_a, book_b, score, section_pairs FROM book_overlap
+                WHERE book_a = ANY (:n) AND book_b = ANY (:n) AND score > 0""").param("n", books)
+                .query((rs, i) -> new Overlap(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDouble(3),
+                        rs.getInt(4))).list();
+    }
+
+    /** The resolved references of a book to another of {@code books}. */
+    static List<Cite> cites(JdbcClient jdbc, UUID[] books) {
+        return jdbc.sql("""
+                SELECT r.citing_book_id, r.resolved_book_id, count(DISTINCT r.id),
+                       (SELECT count(*) FROM work_reference_mention m JOIN work_reference r2 ON r2.id = m.work_reference_id
+                        WHERE r2.citing_book_id = r.citing_book_id AND r2.resolved_book_id = r.resolved_book_id)
+                FROM work_reference r
+                WHERE r.resolution = 'RESOLVED' AND r.citing_book_id = ANY (:n) AND r.resolved_book_id = ANY (:n)
+                  AND r.citing_book_id <> r.resolved_book_id GROUP BY r.citing_book_id, r.resolved_book_id""")
+                .param("n", books).query((rs, i) -> new Cite(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getInt(3), rs.getInt(4))).list();
     }
 
     /**
-     * The pairs of books that share concepts. A concept counts when at least two and at most {@link BuildsOn#hub} of the
-     * ready books speak of it: one book alone says nothing about two books, a concept of a large share of the library says
-     * nothing about which two are alike.
+     * The pairs of {@code scope} books that share concepts. A concept counts when at least two and at most
+     * {@link BuildsOn#hub} of the {@code ready} books speak of it: one book alone says nothing about two books, a concept
+     * of a large share of the library says nothing about which two are alike. The popularity of a concept is always the
+     * one among all ready books, so a book has the same pairs in a part of the library as in the whole.
      */
-    private static List<Shared> shared(JdbcClient jdbc, UUID[] ready) {
+    private static List<Shared> shared(JdbcClient jdbc, UUID[] ready, UUID[] scope) {
         Bounded<Shared> top = new Bounded<>(PER_BOOK);
         jdbc.sql("""
                 WITH bc AS (SELECT book_id, concept_id FROM concept_mention WHERE book_id = ANY (:n)
@@ -180,9 +337,10 @@ class BookPairs {
                 FROM bc a JOIN pop ON pop.concept_id = a.concept_id
                     JOIN bc b ON b.concept_id = a.concept_id AND b.book_id > a.book_id
                     JOIN own oa ON oa.book_id = a.book_id JOIN own ob ON ob.book_id = b.book_id
+                WHERE a.book_id = ANY (:scope) AND b.book_id = ANY (:scope)
                 GROUP BY a.book_id, b.book_id, oa.n, ob.n HAVING count(*) >= :min""").param("n", ready)
-                .param("hub", BuildsOn.hub(ready.length)).param("min", LibraryMapReader.MIN_SHARED_CONCEPTS)
-                .query(rs -> {
+                .param("scope", scope).param("hub", BuildsOn.hub(ready.length))
+                .param("min", LibraryMapReader.MIN_SHARED_CONCEPTS).query(rs -> {
                     Shared s = new Shared(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3),
                             rs.getInt(4), rs.getInt(5));
                     top.offer(s.a(), s.b(), s.jaccard(), s);
@@ -226,6 +384,11 @@ class BookPairs {
             Entry<T> entry = new Entry<>(a, b, score, item);
             keep(a, entry);
             keep(b, entry);
+        }
+
+        /** Offers the pair {@code (a, b)} to the strongest of {@code book} only (a directed pair kept by one end). */
+        void offerFor(UUID book, UUID a, UUID b, double score, T item) {
+            keep(book, new Entry<>(a, b, score, item));
         }
 
         private void keep(UUID book, Entry<T> entry) {

@@ -579,4 +579,68 @@ class GraphViewsIT extends AbstractDiscoveryIT {
         JsonNode none = getJson("/api/concepts/" + lonely + "/neighbourhood", 200);
         assertThat(codes(none)).contains("NO_RELATIONS", "NO_READY_BOOK_SPEAKS_OF_IT");
     }
+
+    /** B needs {@code count} prerequisites that A teaches. */
+    private void buildsOn(Book b, Book a, int count) {
+        for (int i = 0; i < count; i++) {
+            UUID x = concept("prerequisite " + UUID.randomUUID());
+            UUID y = concept("advanced " + UUID.randomUUID());
+            mention(x, a, i % 4, "DEFINES", "A defines x");
+            mention(y, b, i % 4, "EXPLAINS", "B explains y");
+            prerequisite(x, y, a, i % 4);
+        }
+    }
+
+    @Test
+    void aMapOfACollectionHasEveryEdgeAmongItsBooksEvenWhenEachBookHasMoreStrongerPairsOutside() throws Exception {
+        Book hub = ready("Hub");
+        Book partner = ready("Partner");
+        share(hub, partner, 3);
+        // the hub shares more with 52 books outside than with its partner: the partner's pair is outside the hub's 50 strongest
+        for (int i = 0; i < 52; i++) {
+            Book outside = ready("Outside " + i);
+            share(hub, outside, 6);
+        }
+        String collection = library.post("/api/collections", "{\"name\":\"Scope " + System.nanoTime()
+                + "\",\"kind\":\"MANUAL\"}", 201).get("id").asString();
+        library.put("/api/collections/" + collection + "/books/" + hub.id(), "{}", 200);
+        library.put("/api/collections/" + collection + "/books/" + partner.id(), "{}", 200);
+
+        JsonNode scoped = map("?kinds=SHARED_CONCEPTS&collectionId=" + collection);
+
+        assertThat(scoped.path("edges")).hasSize(1);
+        assertThat(scoped.at("/edges/0/evidence/shared").asInt()).isEqualTo(3);
+        JsonNode whole = map("?kinds=SHARED_CONCEPTS&perBook=50");
+        assertThat(edgeBetween(whole, hub, partner)).as("the whole map keeps the hub's 50 strongest pairs").isFalse();
+    }
+
+    private static boolean edgeBetween(JsonNode result, Book a, Book b) {
+        for (JsonNode e : result.path("edges")) {
+            String s = e.path("source").asString();
+            String t = e.path("target").asString();
+            if ((s.equals(a.id().toString()) && t.equals(b.id().toString()))
+                    || (s.equals(b.id().toString()) && t.equals(a.id().toString()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    void theDependenciesOfABookListItsBuildersEvenWhenBothBooksHaveFiftyStrongerPairs() throws Exception {
+        Book x = ready("Middle");
+        Book y = ready("Builder");
+        buildsOn(y, x, 2);
+        for (int i = 0; i < 50; i++) {
+            Book foundation = ready("Foundation " + i);
+            buildsOn(x, foundation, 3);
+            buildsOn(y, foundation, 4);
+        }
+
+        JsonNode fromX = getJson("/api/books/" + x.id() + "/dependencies", 200);
+
+        assertThat(layerOf(fromX, y)).as("the weaker builder is still found").isEqualTo(1);
+        assertThat(edge(fromX, "BUILDS_ON", y, x)).isNotNull();
+        assertThat(codes(fromX)).contains("DEPENDENCIES_LIMITED");
+    }
 }

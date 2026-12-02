@@ -74,7 +74,8 @@ reading order the foundation comes first. `PART_OF`, `ALTERNATIVE_TO` and `CONTR
 
 Layered for a drawing: layer 0 is the book, -1 the books it builds on, 1 the books that build on it; `depth` 2 (default 1)
 adds layer -2 and 2 (a book found in several layers is in the nearest). Each book expands to its 12 strongest neighbours in
-each direction and the drawing holds at most 60 books (note `DEPENDENCIES_LIMITED`). Here a single prerequisite is enough to
+each direction (counted against every builder and foundation that exists up to the bound of 50 per direction: the note says
+so when more than 12 exist) and the drawing holds at most 60 books (note `DEPENDENCIES_LIMITED`). Here a single prerequisite is enough to
 make an edge (the map's floor of 2 serves a library-wide picture); edges are sorted by weight.
 
 A `BUILDS_ON` edge has `weight` (distinct prerequisites) and up to 5 `evidence` items, the prerequisites more books state
@@ -104,24 +105,38 @@ books that speak of the concept, most mentions first, at most 30 (`booksTotal`),
 
 Nothing is stored. The two book-against-book aggregates, `SHARED_CONCEPTS` (a self join of the (book, concept) pairs) and
 `BUILDS_ON` (the prerequisite relations joined with who works with and who teaches each concept), cost seconds on a library
-of the owner's size, so `BookPairs` keeps them in memory:
+of the owner's size, so `BookPairs` keeps them in memory together with the overlaps and the citations (cheap, but a map read
+asks for them again and again):
 
 - **Key.** The version of the set of ready books, computed by `DiscoveryLibrary.snapshot()` from the very rows it returns
   (each ready book, when it became ready, on which text generation: the same rows and join as `KnowledgeGraph.readyBooks()`),
   so a read keys and builds the aggregates from the set it draws. The aggregates are also too old after 15 minutes.
-- **Stale while revalidating.** Only the very first read after the application started computes on the request. When the
-  version changed (a book became ready, stopped being ready or was deleted) a read is answered with the earlier aggregates
-  and the note `AGGREGATES_STALE`, and one background thread (`graph-aggregates`) computes the new ones; reads while it runs
-  do not start another. A failed recomputation is logged, the earlier aggregates stay and the next read tries again. The
-  readers drop the pairs of books that are not in their own snapshot. During an import almost every read is therefore
-  answered at once, with edges that may lag the newest books by one computation (seconds at the owner's size, 9 s at 2,000
-  books). `personal-library.discovery.graph-aggregates-background=false` computes on the request instead (the tests).
-- **Bounded.** Each book keeps its 50 strongest pairs of each kind (a pair stays while it is among the strongest of either
-  of its books), so memory grows with the number of books, not with the number of pairs; the library map allows at most 50
-  edges per book and kind for this reason.
-- A collection or category only filters the cached pairs, so a hub concept is counted over all ready books, not over the
-  books drawn. Dependencies list the prerequisites behind at most 24 edges (the book's own first), note `EVIDENCE_LIMITED`;
-  each costs one lookup, and uses the same hub rule as the pairs.
+- **Warm-up.** `AggregatesWarmup` starts the computation on the `graph-aggregates` thread when the application is ready, so
+  the first read after a restart finds them. Only a read that comes before it has finished computes on the request.
+- **Stale while revalidating.** When the version changed (a book became ready, stopped being ready or was deleted) a read is
+  answered with the earlier aggregates and the note `AGGREGATES_STALE`, and the `graph-aggregates` thread computes the new
+  ones; reads while it runs do not start another. A failed recomputation (an `Error` too) is logged with its cause, the earlier
+  aggregates stay and **no new attempt starts for 30 to 60 seconds** (a random back-off per process), so a database that is down
+  is not asked again on every read. The readers drop the pairs of books that are not in their own snapshot. During an import
+  almost every read is therefore answered at once, with edges that may lag the newest books by one computation (seconds at the
+  owner's size, 9 s at 2,000 books). `personal-library.discovery.graph-aggregates-background=false` computes on the request
+  instead (the tests).
+- **Bounded.** Each book keeps its 50 strongest pairs of each undirected kind (a pair stays while it is among the strongest
+  of either of its books), so memory grows with the number of books, not with the number of pairs; the library map allows at
+  most 50 edges per book and kind for this reason. A `BUILDS_ON` pair is kept while it is among the 50 strongest of its
+  builder or among the 50 strongest of its foundation (two separate bounds), so the builders of a book are never crowded
+  out by the books it builds on; the dependencies view takes at most 12 per direction, so what it lists is exact. `cut.kinds`
+  counts the candidates the aggregates hold, which for `BUILDS_ON` can be fewer than exist when a book is in more than 50
+  pairs in one direction.
+- **A collection or a category is computed on its own.** The cached pairs hold each book's strongest pairs over the whole
+  library, which may all lie outside a small scope, so a scoped map would miss edges that exist. A scoped read computes the
+  pairs among the books of the scope (`BookPairs.scoped`, one statement for the shared concepts and one for `BUILDS_ON`,
+  restricted to the scope; the overlaps and citations are read from the tables) with the same rules: whether a concept tells
+  books apart is still decided over all ready books (the hub rule), so a book has the same pair with the same strength in the
+  whole library and in a scope; the bound of 50 per book is taken among the books of the scope, so every edge a scoped map can
+  show (at most `perBook` of 50 per book) is there. The result is kept for the same set of ready books and scope (16 scopes,
+  15 minutes) and is never stale. Dependencies list the prerequisites behind at most 24 edges (the book's own first), note
+  `EVIDENCE_LIMITED`; each costs one lookup, and uses the same hub rule as the pairs.
 
 `GraphViewsTimingIT` (`timingTest`, on demand) seeds the size of the owner's library (230 books, 28,700 concepts, 103,000
 mentions, 25,000 relations; concepts clustered in topics, a few spoken of by many books) and one nine times as large (2,000
@@ -132,13 +147,13 @@ where it differs; response size in brackets):
 
 | read | live size (230 books) | 2,000 books |
 |---|---|---|
-| map, all kinds, `perBook` 8 | 76 (first 1,240; 0.6 MB) | 178 (first 9,250; 1.1 MB) |
-| map of a collection of 40 books | 32 | 40 |
-| map, one kind: `SHARED_CONCEPTS`, `BUILDS_ON` | 24, 26 | 78, 96 |
-| map, one kind: `OVERLAP`, `CITES` (not cached) | 130, 102 | 780, 710 |
-| dependencies, depth 1 or 2 | 334 to 338 | 554 |
-| concept map of a book (60 or 200 concepts) | 29 to 34 | 54 |
-| neighbourhood of the most related concept | 29 | 90 |
+| map, all kinds, `perBook` 8 | 57 (first 1,220; 0.6 MB) | 188 (first 13,900; 1.1 MB) |
+| map of a collection of 40 books | 27 (first, computed for the scope: 270) | 40 (first 3,100) |
+| map, one kind: `SHARED_CONCEPTS`, `BUILDS_ON` | 29, 30 | 93, 113 |
+| map, one kind: `OVERLAP`, `CITES` (from the aggregates) | 23, 16 | 69, 103 |
+| dependencies, depth 1 or 2 | 263 to 279 | 616 to 660 |
+| concept map of a book (60 or 200 concepts) | 30 to 36 | about 55 to 70 |
+| neighbourhood of the most related concept | 40 | about 90 |
 
 The numbers move by tens of percent with the load of the machine.
 
