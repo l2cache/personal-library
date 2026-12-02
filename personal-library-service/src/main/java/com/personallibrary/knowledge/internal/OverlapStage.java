@@ -597,13 +597,21 @@ class OverlapStage implements Stage {
      */
     List<Match> matches(EmbeddingSpace space, List<UUID> anchors, List<UUID> books) {
         String d = Integer.toString(space.dimensions());
-        return jdbc.sql("SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
-                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT ea.chunk_id AS"
-                + " anchor, eb.chunk_id, eb.book_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
-                + ")) AS dist FROM chunk_embedding eb JOIN chunk cb ON cb.id = eb.chunk_id CROSS JOIN chunk_embedding"
-                + " ea WHERE eb.space_id = :space AND eb.book_id = ANY (CAST(:books AS uuid[]))"
-                + " AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX') AND ea.space_id = :space"
-                + " AND ea.chunk_id = ANY (CAST(:anchors AS uuid[]))) y WHERE y.dist <= :dist) x WHERE x.rn <= :k"
+        // The shape fixes the plan whatever the estimates say (no planner settings): the anchors are a small MATERIALIZED
+        // set read once; the chunks of the books are a subquery that cannot be pulled up (OFFSET 0) and drive the scan,
+        // and each of its rows is compared with the anchors in a LATERAL subquery (also OFFSET 0), so the big side is
+        // always the outer one and is read once, never the materialized inner side of a join (that spilled to a temp file
+        // and was rescanned once per anchor). subvector(..., 1, d) copies the vector once per chunk: without it every one
+        // of the 300 comparisons detoasts the same 4 KB vector again (18 times slower). No sort, no hash of the big side.
+        return jdbc.sql("WITH anchor AS MATERIALIZED (SELECT ea.chunk_id, ea.embedding::vector(" + d + ") AS v FROM"
+                + " chunk_embedding ea WHERE ea.space_id = :space AND ea.chunk_id = ANY (CAST(:anchors AS uuid[])))"
+                + " SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
+                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT m.anchor,"
+                + " e.chunk_id, e.book_id, m.dist FROM (SELECT eb.chunk_id, eb.book_id, subvector(eb.embedding::vector("
+                + d + "), 1, " + d + ") AS ev FROM chunk_embedding eb JOIN chunk cb ON cb.id = eb.chunk_id WHERE"
+                + " eb.space_id = :space AND eb.book_id = ANY (CAST(:books AS uuid[])) AND cb.section_kind IN ('PART',"
+                + " 'CHAPTER', 'SECTION', 'APPENDIX') OFFSET 0) e CROSS JOIN LATERAL (SELECT a.chunk_id AS anchor,"
+                + " (e.ev <=> a.v) AS dist FROM anchor a OFFSET 0) m WHERE m.dist <= :dist) y) x WHERE x.rn <= :k"
                 + " ORDER BY x.book_id, x.anchor, x.dist, x.chunk_id")
                 .param("space", space.id()).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
                 .param("books", uuidArray(books)).param("anchors", uuidArray(anchors))

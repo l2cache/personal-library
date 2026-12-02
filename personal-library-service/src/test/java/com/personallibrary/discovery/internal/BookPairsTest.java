@@ -126,6 +126,29 @@ class BookPairsTest {
     }
 
     @Test
+    void whenTheFirstComputationFailsTheReadsWithinTheBackoffDoNotComputeAgain() {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicLong now = new AtomicLong(1_000_000_000_000L);
+        BookPairs pairs = new BookPairs((v, ready) -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("database unavailable");
+            }
+            return new BookPairs.Aggregates(v, now.get(), List.of(), List.of(), Map.of(), List.of(), List.of());
+        }, (v, ready, scope) -> aggregates(v), false, now::get, Duration.ofSeconds(45));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pairs.of(snapshot("v1"))).hasMessage("database unavailable");
+        for (int i = 0; i < 5; i++) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> pairs.of(snapshot("v1")))
+                    .hasMessageContaining("back-off").hasRootCauseMessage("database unavailable");
+        }
+        assertThat(attempts).as("the reads in the back-off do not recompute").hasValue(1);
+        now.addAndGet(Duration.ofSeconds(46).toNanos());
+
+        assertThat(pairs.of(snapshot("v1")).stale()).isFalse();
+        assertThat(attempts).hasValue(2);
+    }
+
+    @Test
     void aPartOfTheLibraryIsComputedOnceForTheSameBooksAndAFreshSetOfReadyBooks() {
         AtomicInteger scopedRuns = new AtomicInteger();
         BookPairs pairs = new BookPairs((v, ready) -> aggregates(v), (v, ready, scope) -> {

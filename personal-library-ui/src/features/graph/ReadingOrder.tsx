@@ -13,7 +13,12 @@ import { useDependencies } from './useGraph'
  * build on it at the right. An edge opens the evidence: the prerequisite concepts with where each is taught and needed, or the
  * works a book cites. A table lists the same books and edges for keyboards and screen readers.
  */
-export function ReadingOrder({ bookId, height = 440, showTitle = true }: { bookId: string; height?: number | string; showTitle?: boolean }) {
+export function ReadingOrder(props: { bookId: string; height?: number | string; showTitle?: boolean }) {
+  // another book starts again: no selection of the previous one stays
+  return <ReadingOrderOf key={props.bookId} {...props} />
+}
+
+function ReadingOrderOf({ bookId, height = 440, showTitle = true }: { bookId: string; height?: number | string; showTitle?: boolean }) {
   const [depth, setDepth] = useState('1')
   const [selectedNode, setSelectedNode] = useState<string | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null)
@@ -107,10 +112,10 @@ export function ReadingOrder({ bookId, height = 440, showTitle = true }: { bookI
                     ]}
                   />
                   <Legend
-                    title="Links (arrow: read first → then)"
+                    title="Links (the arrow points to what the book builds on or cites)"
                     items={[
-                      { key: 'b', label: 'Builds on (width: prerequisites)', color: kindMeta('BUILDS_ON').color, sample: 'line', arrow: true },
-                      { key: 'c', label: 'Cites (arrow: cited book last)', color: kindMeta('CITES').color, sample: 'line', lineStyle: 'dashed', arrow: true },
+                      { key: 'b', label: 'Builds on (number: prerequisites)', color: kindMeta('BUILDS_ON').color, sample: 'line', arrow: true },
+                      { key: 'c', label: 'Cites', color: kindMeta('CITES').color, sample: 'line', lineStyle: 'dashed', arrow: true },
                     ]}
                   />
                 </Group>

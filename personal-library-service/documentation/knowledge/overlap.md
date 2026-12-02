@@ -22,9 +22,10 @@ discovery*. Module `knowledge` (`knowledge/internal/OverlapStage`); the concepts
    every chunk of each other book that is ready for discovery, in the active embedding space. The `MATCHES_PER_ANCHOR` = 2
    nearest chunks of a book at a cosine similarity of at least `MATCH_SIMILARITY` = 0.75 are matches; the matches of two
    sections are a candidate pair of sections. The comparison is exact, not an index scan, which could miss a book that is a
-   small part of the library. It is one pass per `BOOKS_PER_SEARCH` = 250 books (`OverlapStage.matches`): a join of the
-   chunks of those books (sections of kind part, chapter, section or appendix) with the anchors that keeps only the rows
-   within the distance, then the nearest `MATCHES_PER_ANCHOR` per anchor and book (ties: lower chunk id). The outline and
+   small part of the library. It is one pass per `BOOKS_PER_SEARCH` = 250 books (`OverlapStage.matches`): the chunks of those
+   books (sections of kind part, chapter, section or appendix) are scanned once, each is compared with the 300 anchors, only the
+   rows within the distance are kept, then the nearest `MATCHES_PER_ANCHOR` per anchor and book (ties: lower chunk id). The
+   statement has a fixed shape (see "The plan of the candidate search"). The outline and
    the title of a book are loaded only when it has matches.
 2. **Confirmation.** The best `MAX_CONFIRMED_PAIRS` = 12 section pairs of two books, by the sum of the similarities of their
    matches, go to the decision `knowledge/section-overlap` (in groups of `OVERLAP_GROUP` = 6, online): a rubric score of how
@@ -63,8 +64,35 @@ one book at a time against the single pass:
 
 The work is the 300 x 120,000 distance computations in both; the single pass reads every vector once instead of once per
 anchor and drops the per-book statement, the per-book outline and the per-book title query. The cost grows linearly with the
-number of chunks of the library, not with the number of books. Casting the vectors to their size in the statement makes no
-difference. An earlier run on random vectors with the vector index present measured 139 s against 100 s.
+number of chunks of the library, not with the number of books. An earlier run on random vectors with the vector index
+present measured 139 s against 100 s. These small, clean databases did not show the plan problem below.
+
+### The plan of the candidate search
+
+A copy of the live database (122,000 chunks of 280 books, `chunk_embedding` 1.9 GB, `shared_buffers` 512 MB, `work_mem` 4 MB,
+`max_parallel_workers_per_gather` 2, generic plan as the application's prepared statement gets it) showed that the first form
+of the statement (a plain join of the chunks with the anchors) was planned by estimate, which is far off for `= ANY (array)`:
+the 300 anchors were estimated at 10 rows, so the planner made the anchors the outer side of a nested loop and the
+~100,000 chunks of the books a `Materialize` that spilled to a temp file and was read again once per anchor, and every one of
+those comparisons detoasted the 4 KB vector again. One batch of 250 books took 214 s for a book of 2,267 chunks (300 anchors;
+139 s for a book of 194 chunks, 194 anchors), 238,000 temp blocks read, 260 million buffer hits and 21 million reads; on the
+live host, with other work and two batches, no run finished.
+
+The statement now fixes the order whatever the estimates are, without planner settings: the anchors are a
+`MATERIALIZED` CTE (read once, 300 vectors in memory); the chunks of the books are a subquery with `OFFSET 0` (it cannot be
+pulled up into the join), so they are the outer, driving side and are read once; each of their rows is compared with the
+anchors in a `LATERAL` subquery with `OFFSET 0`; `subvector(embedding, 1, d)` makes the chunk's vector an in-memory copy once
+per chunk, so the 300 comparisons do not detoast it each time (the detoasting alone was a factor 7 of the 7.5 s against
+50 s). The result is the same rows (compared on the live copy, and `OverlapCandidatesIT` against the search of one book at a
+time).
+
+| Book (anchors) against 250 other books, live copy | First form | Now |
+|---|---|---|
+| 194 chunks (194 anchors) | 139 s, temp 753 blocks written | 7.5 s, no temp |
+| 2,267 chunks (300 anchors) | 214 s, temp 238,051 blocks read / 737 written | 12.2 s, no temp |
+
+A library of 280 books takes two statements (250 + the rest). The comparison is CPU bound (20 to 30 million distances per
+book); the plan has no sort or hash of the big side, and its memory is the 300 anchors (about 1 MB).
 
 ## One run at a time
 

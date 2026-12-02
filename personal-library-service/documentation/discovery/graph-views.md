@@ -117,7 +117,8 @@ asks for them again and again):
   answered with the earlier aggregates and the note `AGGREGATES_STALE`, and the `graph-aggregates` thread computes the new
   ones; reads while it runs do not start another. A failed recomputation (an `Error` too) is logged with its cause, the earlier
   aggregates stay and **no new attempt starts for 30 to 60 seconds** (a random back-off per process), so a database that is down
-  is not asked again on every read. The readers drop the pairs of books that are not in their own snapshot. During an import
+  is not asked again on every read. The first computation (no aggregates yet) follows the same rule: a read during the back-off
+  fails at once with the earlier error as its cause. The readers drop the pairs of books that are not in their own snapshot. During an import
   almost every read is therefore answered at once, with edges that may lag the newest books by one computation (seconds at the
   owner's size, 9 s at 2,000 books). `personal-library.discovery.graph-aggregates-background=false` computes on the request
   instead (the tests).

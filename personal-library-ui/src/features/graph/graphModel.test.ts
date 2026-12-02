@@ -24,6 +24,7 @@ import {
   drawNeighbourhoods,
   drawReadingOrder,
   evidenceText,
+  groupingOf,
   LAYER_GAP_X,
   linkVerb,
   MANY_EDGES,
@@ -122,6 +123,21 @@ describe('the library map drawing', () => {
   })
 })
 
+describe('the colour of the books', () => {
+  it('colours by category, and by collection when no book has a category', () => {
+    const books = libraryMap.nodes.map((b) => ({ ...b, categories: [], collections: b.id === A || b.id === B ? [{ id: 'c1', name: 'Linear things' }] : [] }))
+    const drawing = drawLibraryMap({ ...libraryMap, nodes: books }, ALL, 1, null)
+    const color = (id: string) => drawing.nodes.find((n) => n.id === id)!.color
+
+    expect(groupingOf(libraryMap.nodes)).toBe('category')
+    expect(groupingOf(books)).toBe('collection')
+    expect(color(A)).toBe(color(B))
+    expect(color(A)).not.toBe(NO_CATEGORY_COLOR)
+    expect(color(C)).toBe(NO_CATEGORY_COLOR)
+    expect(groupingOf(books.map((b) => ({ ...b, collections: [] })))).toBe('none')
+  })
+})
+
 describe('the reading order drawing', () => {
   it('puts foundations left of the book and the books that build on it right, each layer in a column', () => {
     const drawing = drawReadingOrder(dependencies, null)
@@ -132,12 +148,12 @@ describe('the reading order drawing', () => {
     expect(x(B) - x(A)).toBe(LAYER_GAP_X)
   })
 
-  it('draws a builds-on edge from the foundation to the builder and keeps both edges of a 2-cycle', () => {
+  it('draws a builds-on edge from the book that builds on to the book it builds on, as the map does, and keeps both edges of a 2-cycle', () => {
     const drawing = drawReadingOrder(dependencies, null)
     const builds = drawing.edges.filter((e) => e.kind === 'BUILDS_ON')
 
-    expect(builds.find((e) => e.source === A && e.target === B && e.label === '7')).toBeDefined()
-    expect(builds.find((e) => e.source === B && e.target === A && e.label === '1')).toBeDefined()
+    expect(builds.find((e) => e.source === B && e.target === A && e.label === '7')).toBeDefined()
+    expect(builds.find((e) => e.source === A && e.target === B && e.label === '1')).toBeDefined()
     expect(new Set(builds.map((e) => e.id)).size).toBe(builds.length)
     expect([...mutualPairs(dependencies.edges)].sort()).toHaveLength(2)
   })

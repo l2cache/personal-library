@@ -14,7 +14,12 @@ const LIMITS = ['30', '60', '120', '200']
  * The concept map of a book: its most mentioned concepts (size by mentions, an orange ring when other books speak of them too)
  * and the relations the book states between them. A concept opens its place in the reader and the graph of its neighbourhood.
  */
-export function BookConceptMap({ bookId, height = 460, showTitle = true }: { bookId: string; height?: number | string; showTitle?: boolean }) {
+export function BookConceptMap(props: { bookId: string; height?: number | string; showTitle?: boolean }) {
+  // another book starts again: no selection of the previous one stays
+  return <BookConceptMapOf key={props.bookId} {...props} />
+}
+
+function BookConceptMapOf({ bookId, height = 460, showTitle = true }: { bookId: string; height?: number | string; showTitle?: boolean }) {
   const [limit, setLimit] = useState('60')
   const [types, setTypes] = useState<Set<string>>(() => new Set(RELATION_TYPES.map((t) => t.type)))
   const [selected, setSelected] = useState<string | null>(null)

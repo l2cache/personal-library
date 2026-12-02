@@ -35,12 +35,13 @@ The drawing code is a chunk of its own: the routes and `GraphFrame` import it la
 
 ## What is shown
 
-- **Library map.** Books are nodes: colour by the first category (a legend lists them), size by the number of concepts, a dashed
+- **Library map.** Books are nodes: colour by the first category (a legend lists them; when no book has a category, by the first collection, and when there is neither the legend says that everything is one colour), size by the number of concepts, a dashed
   orange border for a book read in part. Four kinds of link can be switched on and off: Overlap (solid) and Shared concepts
   (dotted) without arrows, Cites (dashed) and Builds on (solid) with an arrow from the book that cites or needs to the book that is
   cited or teaches. Strength is drawn as width and opacity and is comparable within one kind only (the legend says so). The
   collection, the category and "Links per book" are sent to the service; "Links shown" (all, the strongest half, the strongest
-  quarter of each kind) is applied in the browser, and a map of more than 1,500 links starts at the strongest half. Above the
+  quarter of each kind) is applied in the browser, and a map of more than 1,500 links starts at the strongest half. The count says what the browser cut ("1,400 of 2,800 links shown"). A new filter keeps
+  the earlier map, dimmed, with "Updating the map" until the answer arrives. Above the
   drawing, `graph-cut` lines say what the service cut ("1,000 of 6,200 builds on links shown") and every note of the answer
   (`BOOKS_NOT_READY`, `EDGES_LIMITED`, `AGGREGATES_STALE`, ...) is shown. Hover shows title, authors and concept count; a click
   selects the book (the address keeps `?book=`) and opens a panel with the title as a link to the book page, categories, the
@@ -48,8 +49,8 @@ The drawing code is a chunk of its own: the routes and `GraphFrame` import it la
   "Find a book" searches titles and authors and centres the book. Nothing ready: "No book is ready for discovery yet"; a scope
   without ready books says so.
 - **Reading order.** Layers from the service: the books to read before at the left, the book in the middle, the books that build
-  on it at the right ("one step each way" or "two steps"). A builds-on edge is drawn from the foundation to the builder (reading
-  direction) and labelled with the number of prerequisites; a citation edge from the citing to the cited book. Two books that build
+  on it at the right ("one step each way" or "two steps"). On every screen an arrow points from the book that builds on or cites to the book it builds on or cites; here a builds-on
+  edge therefore points from right to left and is labelled with the number of prerequisites. Two books that build
   on each other have two opposite edges that curve apart, and the evidence panel says so. Clicking an edge opens the evidence:
   for builds-on each prerequisite concept (a link to its neighbourhood), the concept it is needed for, how many books state it,
   and where the foundation teaches it and where the builder needs it (reader links with the passage); for a citation the cited
@@ -60,8 +61,8 @@ The drawing code is a chunk of its own: the routes and `GraphFrame` import it la
   Alternative to dotted) switchable, a count "N of M concepts, K relations shown". A concept opens a panel with the description,
   mentions by kind, how many other books speak of it, the reader link to its strongest mention and "Explore concept".
 - **Concept neighbourhood.** The concept in the middle, its related concepts by type and direction, the books that speak of
-  it as small orange squares. Selecting a neighbour opens it in place: its neighbourhood is read and merged into the drawing
-  (every concept once, a relation read from both ends once; the opened concepts get another colour). The breadcrumbs list what was
+  it as small orange squares. Selecting a concept shows it in the panel; "Open neighbourhood" there reads its neighbourhood and merges it into the drawing in place (at most 8 concepts are open at once, then the page says so)
+  (every concept once, a relation read from both ends once; the opened concepts get another colour; new nodes start beside a node they are linked to and the layout runs for them). The breadcrumbs list what was
   opened (a click closes everything after it), "Back" closes the last one, a neighbour that cannot be read shows an error with
   "Close it". The panel lists the relations of the selected concept in words ("is a prerequisite of", "has as a part") with
   the number of books that state each, and the books that speak of it with reader links. Reached from the concept map ("Explore
@@ -74,8 +75,8 @@ The drawing code is a chunk of its own: the routes and `GraphFrame` import it la
 ## Common behaviour
 
 - Legend on every drawing; zoom in, zoom out, Fit and Reset (the layout again) as buttons; mouse wheel and drag for the rest.
-- Keyboard and screen readers: every drawing has a "Table" tab that lists the same books or concepts and links (`GraphTables`,
-  buttons select a node, "Show evidence" opens an edge); the canvas carries an `aria-label` that says where the table is.
+- Keyboard and screen readers: every drawing has a "Table" tab that lists the same books or concepts (the map's table has the category or collection) and links with their kind, direction and strength or number of books (`GraphTables`,
+  buttons select a node, "Show evidence" opens an edge); the canvas is not a tab stop (it has no keyboard action) and carries an `aria-label` that says where the table is.
 - Light and dark follow the Mantine colour scheme (label colours and outlines are rebuilt, the palette is colour-blind safe and
   the line style and arrows carry the meaning without colour).
 - Narrow windows (below 62em): the drawing is full width and the side panel is a bottom drawer.
@@ -86,7 +87,7 @@ The drawing code is a chunk of its own: the routes and `GraphFrame` import it la
 Titles appear when zoomed in (or on hover and selection); a graph of more than 1,200 edges hides its edges while panning and
 zooming and keeps a texture of the picture. A graph of more than 600 nodes uses fcose in draft quality and is always laid out from
 scratch: starting the layout from the earlier positions took over 30 s at 2,000 nodes and 4,000 edges. The drawing writes
-`data-layout-ms`, `data-nodes`, `data-edges` and `data-ready` on its container (the specs wait for `data-ready`).
+`data-layout-ms`, `data-nodes`, `data-edges`, `data-stacked` (nodes sharing a position with another: a layout that did not run) and `data-ready` on its container (the specs wait for `data-ready`).
 
 Measured in headless Chromium (1400 x 900, synthetic clustered data, the development server): 250 books and 2,800 links (every
 link drawn): layout 2.0 s, panning and zooming at 60 frames per second (95th percentile frame 16.8 ms, worst 150 ms); the
@@ -105,5 +106,6 @@ the service, the panels, the evidence, the expansion in place and the empty and 
 - A view MUST draw from `graphModel.ts` and never style a node or edge itself. Reason: the kinds, the arrows and the strength
   scale are one vocabulary across the four screens, and only the model is testable without a canvas.
 - Only `GraphCanvas.tsx` imports Cytoscape, and only through `React.lazy`. Reason: the library stays out of the main bundle.
+- The canvas lays out again when `layoutKey` changes and whenever the set of nodes changes, so an answer that arrives later than the key (an opened concept) is never left unplaced. A layout still running is stopped first. Reason: a layout keyed only by the parent's state missed nodes that arrived with a later response.
 - Nodes and edges are matched by id (`edgeKey`, `dependencyKey`); a selection that is not in the data draws nothing.
 - A new view MUST offer the table alternative and say why it is empty.

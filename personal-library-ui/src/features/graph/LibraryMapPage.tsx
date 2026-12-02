@@ -32,6 +32,9 @@ import {
   drawLibraryMap,
   edgeKey,
   evidenceText,
+  groupingOf,
+  groupOf,
+  type Grouping,
   kindMeta,
   linkVerb,
   MAP_KINDS,
@@ -78,11 +81,13 @@ export default function LibraryMapPage() {
 
   const data = map.data
   const share = shareChoice === null ? (data ? defaultShare(data.edges) : 1) : Number(shareChoice)
+  const enabledEdges = useMemo(() => (data?.edges ?? []).filter((e) => kinds.has(e.kind)).length, [data, kinds])
   const drawing = useMemo(() => (data ? drawLibraryMap(data, kinds, share, selectedId) : null), [data, kinds, share, selectedId])
+  const grouping = useMemo(() => groupingOf(data?.nodes ?? []), [data])
   const books = useMemo(() => new Map((data?.nodes ?? []).map((b) => [b.id, b])), [data])
   const selected = selectedId ? (books.get(selectedId) ?? null) : null
   // the drawing is laid out again when the books or the shown edges change, not when only the selection does
-  const layoutKey = data ? `${data.nodes[0]?.id ?? ''}:${data.nodes.length}:${drawing?.edgeCount ?? 0}:${[...kinds].sort().join('')}:${share}:${collectionId}:${categoryId}:${perBook}` : 'none'
+  const layoutKey = data ? `${data.nodes.length}:${drawing?.edgeCount ?? 0}:${[...kinds].sort().join('')}:${share}` : 'none'
 
   function select(id: string | null) {
     setSelectedId(id)
@@ -114,13 +119,19 @@ export default function LibraryMapPage() {
             The books that are ready for discovery and how they relate. Strength is comparable within one kind of link only.
           </Text>
         </div>
-        {data && <Text size="sm" data-testid="map-counts">{data.inScope} {data.inScope === 1 ? 'book' : 'books'} · {drawing?.edgeCount ?? 0} links shown</Text>}
+        {data && <Text size="sm" data-testid="map-counts">{data.inScope} {data.inScope === 1 ? 'book' : 'books'} · {drawing?.edgeCount ?? 0} of {enabledEdges} links shown</Text>}
       </Group>
 
       {map.isPending && (
         <Center mih={240} data-testid="map-loading">
           <Loader />
         </Center>
+      )}
+      {map.isPlaceholderData && (
+        <Group gap="xs" data-testid="map-updating" role="status">
+          <Loader size="xs" />
+          <Text size="sm">Updating the map for the new filter…</Text>
+        </Group>
       )}
       {map.isError && <GraphError error={map.error} what="The library map" onRetry={() => void map.refetch()} />}
 
@@ -219,7 +230,7 @@ export default function LibraryMapPage() {
               <Tabs.Panel value="graph" pt="sm">
                 <Grid gap="md">
                   <Grid.Col span={{ base: 12, lg: 8 }}>
-                    <Paper withBorder p={0} style={{ overflow: 'hidden' }}>
+                    <Paper withBorder p={0} style={{ overflow: 'hidden', opacity: map.isPlaceholderData ? 0.5 : 1 }}>
                       {drawing && (
                         <GraphFrame
                           graph={drawing}
@@ -236,7 +247,7 @@ export default function LibraryMapPage() {
                     </Paper>
                     <Group mt="sm" align="flex-start" gap="xl" wrap="wrap">
                       <Legend title="Links" items={kindLegend()} />
-                      <Legend title="Books" items={bookLegend(data.nodes)} />
+                      <Legend title={grouping === 'collection' ? 'Books (colour: collection)' : grouping === 'category' ? 'Books (colour: category)' : 'Books'} items={bookLegend(data.nodes, grouping)} />
                     </Group>
                   </Grid.Col>
                   {!narrow && (
@@ -258,7 +269,7 @@ export default function LibraryMapPage() {
                   nodes={data.nodes.map((b) => ({
                     id: b.id,
                     label: b.title,
-                    detail: `${b.authors.join(', ') || 'Unknown author'} · ${b.concepts} concepts${b.partial ? ' · read in part' : ''}`,
+                    detail: `${b.authors.join(', ') || 'Unknown author'} · ${groupName(b, grouping)} · ${b.concepts} concepts${b.partial ? ' · read in part' : ''}`,
                   }))}
                   edges={visibleEdges(data.edges, kinds, share).map((e) => ({
                     id: edgeKey(e),
@@ -282,14 +293,21 @@ export default function LibraryMapPage() {
   )
 }
 
+/** The name of the group a book is coloured by, for the table. */
+function groupName(book: GraphBook, grouping: Grouping): string {
+  const group = groupOf(book, grouping)
+  return group ? group.name : grouping === 'collection' ? 'No collection' : 'No category'
+}
+
 function kindLegend(): LegendItem[] {
   return MAP_KINDS.map((m) => ({ key: m.kind, label: m.label + (m.directed ? ' (arrow: from → to)' : ''), help: m.help, color: m.color, sample: 'line', lineStyle: m.lineStyle, arrow: m.directed }))
 }
 
-function bookLegend(books: GraphBook[]): LegendItem[] {
+function bookLegend(books: GraphBook[], grouping: Grouping): LegendItem[] {
   const categories = categoryLegend(books).map((c) => ({ key: c.id, label: c.name, color: c.color, sample: 'dot' as const }))
   const items: LegendItem[] = [...categories]
-  if (books.some((b) => !b.categories[0])) items.push({ key: 'none', label: 'No category', color: NO_CATEGORY_COLOR, sample: 'dot' })
+  if (grouping === 'none') items.push({ key: 'none', label: 'No book has a category or a collection: one colour', color: NO_CATEGORY_COLOR, sample: 'dot' })
+  else if (books.some((b) => !groupOf(b, grouping))) items.push({ key: 'none', label: grouping === 'collection' ? 'No collection' : 'No category', color: NO_CATEGORY_COLOR, sample: 'dot' })
   if (books.some((b) => b.partial)) items.push({ key: 'partial', label: 'Read only in part', color: PARTIAL_COLOR, sample: 'dashed-ring' })
   items.push({ key: 'size', label: 'Larger: more concepts', color: NO_CATEGORY_COLOR, sample: 'ring' })
   return items
