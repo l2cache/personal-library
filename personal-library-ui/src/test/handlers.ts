@@ -517,6 +517,19 @@ export function excerptPolicyHandler(policy: 'FULL' | 'SHORT' | 'NONE' = 'SHORT'
  */
 export function knowledgeHandlers() {
   return [
+    http.get('/api/books/:id/summaries', () =>
+      HttpResponse.json({
+        state: 'DONE',
+        detail: null,
+        book: null,
+        nodes: [],
+        nodesTruncated: false,
+        summarised: 0,
+        gaps: 0,
+        strayGaps: [],
+        unplacedSummaries: 0,
+      }),
+    ),
     http.get('/api/books/:id/references', () => HttpResponse.json({ references: [] })),
     http.get('/api/books/:id/cited-by', () => HttpResponse.json({ citedBy: [] })),
     http.get('/api/books/:id/overlaps', () => HttpResponse.json({ overlaps: [] })),

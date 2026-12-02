@@ -2,6 +2,7 @@ import { ActionIcon, Alert, Anchor, Button, Center, Group, Loader, Stack, Text, 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { bookFileUrl } from '../../api/client'
+import { ReaderSummaryPanel } from '../summaries/ReaderSummaryPanel'
 import { PdfPageView } from './PdfPageView'
 import { ReaderCitationPanel } from './ReaderCitationPanel'
 import { ReaderPageIndicator } from './ReaderPageIndicator'
@@ -35,6 +36,7 @@ export function ReaderPage() {
   const [renderCount, setRenderCount] = useState(0)
   const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX)
   const [outlineOpen, setOutlineOpen] = useState(true)
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const [draft, setDraft] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -142,6 +144,15 @@ export function ReaderPage() {
           <Button variant="default" size="xs" onClick={() => setOutlineOpen((open) => !open)}>
             Outline
           </Button>
+          <Button
+            variant={summaryOpen ? 'filled' : 'default'}
+            size="xs"
+            aria-pressed={summaryOpen}
+            onClick={() => setSummaryOpen((open) => !open)}
+            data-testid="reader-summary-toggle"
+          >
+            Summary
+          </Button>
           <Button component="a" href={bookFileUrl(bookId, true)} download variant="default" size="xs">
             Download
           </Button>
@@ -200,11 +211,12 @@ export function ReaderPage() {
       </Group>
 
       <Group align="flex-start" wrap="nowrap" gap="md">
-        {(outlineOpen || highlight.kind !== 'none') && (
+        {(outlineOpen || summaryOpen || highlight.kind !== 'none') && (
           <Stack gap="sm" style={{ width: 260, flexShrink: 0, maxHeight: '75vh', overflow: 'auto' }}>
             {highlight.kind !== 'none' && (
               <ReaderCitationPanel highlight={highlight} page={page} onGoToPage={goTo} onClose={closePassage} />
             )}
+            {summaryOpen && <ReaderSummaryPanel bookId={bookId} page={page} onClose={() => setSummaryOpen(false)} />}
             {outlineOpen && <ReaderSidebar bookId={bookId} pdf={pdf.pdf} onNavigate={goTo} />}
           </Stack>
         )}

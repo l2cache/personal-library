@@ -174,6 +174,29 @@ public class SectionSummaries {
         return gaps(bookId, 0, Long.MAX_VALUE);
     }
 
+    /** A stored summary with what a reader of the summaries shows besides its text. */
+    public record Stored(SectionSummary summary, String model, java.time.Instant createdAt) {
+    }
+
+    /**
+     * Every summary of the book's current text (the book's own and all sections), in reading order. For the reading
+     * view; a summary of a text that is no longer the book's is not in it.
+     */
+    public List<Stored> stored(BookId bookId) {
+        long generation = index.chunkGeneration(bookId).orElse(-1L);
+        return jdbc.sql("""
+                SELECT level, top, section_id, title, heading_path, char_start, char_end, summary,
+                       supporting_chunk_ids::text, chunks_given, chunks_total, model, created_at
+                FROM section_summary WHERE book_id = :book AND text_generation = :generation
+                ORDER BY (level = 'BOOK') DESC, char_start NULLS FIRST, id""")
+                .param("book", bookId.value()).param("generation", generation)
+                .query((rs, n) -> new Stored(new SectionSummary(Level.valueOf(rs.getString(1)), rs.getBoolean(2),
+                        rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5), (Long) rs.getObject(6),
+                        (Long) rs.getObject(7), com.personallibrary.shared.SummaryPreamble.strip(rs.getString(8)),
+                        uuids(rs.getString(9)), rs.getInt(10), rs.getInt(11)), rs.getString(12),
+                        rs.getTimestamp(13).toInstant())).list();
+    }
+
     /** Whether the book has a summary of its own now. */
     public boolean hasBookSummary(BookId bookId) {
         long generation = index.chunkGeneration(bookId).orElse(-1L);

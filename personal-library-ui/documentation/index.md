@@ -12,6 +12,7 @@ Front-end of the personal library: TypeScript, React, Vite, Mantine. Project-wid
 | [features/organization.md](features/organization.md) | Changing favourites, reading status, the tag editor, book categories or the category tree editor and browse page |
 | [features/collections.md](features/collections.md) | Changing the collections page (list, filter, routes), the add-to-collection menu, saving a search as a smart collection or the collection page |
 | [features/book-page.md](features/book-page.md) | Changing the book page (`/books/:bookId`), the metadata form, or adding a section to the page from another feature |
+| [features/summaries.md](features/summaries.md) | Changing the Summaries section of the book page (book summary, chapter groups, the states of the stage) or the reader's Summary panel |
 | [features/reader.md](features/reader.md) | Changing the reader (`/books/:bookId/read`), pdf.js loading and Range streaming, the page indicator, outline, or the highlight overlay |
 | [features/passage-search.md](features/passage-search.md) | Changing the search page (`/search`), the reusable `ScopePicker`, the scope resolution summary or the passage results |
 | [features/conversations.md](features/conversations.md) | Changing the conversation list or view (`/conversations`), the composer and its settings, the answer stream (SSE), the answer text rendering or the Ask about these books selection |

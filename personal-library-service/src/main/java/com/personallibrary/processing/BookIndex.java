@@ -210,6 +210,23 @@ public class BookIndex {
                         + "}").query((rs, n) -> placed(rs)).list();
     }
 
+    /** Where a chunk lies, without its text: the PDF page it starts on and the span of its own text in the book text. */
+    public record ChunkPlace(UUID id, int pageStart, long coreStart, long charEnd) {
+    }
+
+    /** {@link ChunkPlace} of the chunks with these ids that the book still has; no text is read. */
+    public List<ChunkPlace> chunkPlaces(BookId bookId, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT id, page_start, core_start, char_end FROM chunk WHERE book_id = :id AND id = ANY ("
+                + "CAST(:ids AS uuid[]))").param("id", bookId.value())
+                .param("ids", "{" + chunkIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","))
+                        + "}")
+                .query((rs, n) -> new ChunkPlace(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3), rs.getLong(4)))
+                .list();
+    }
+
     private List<SpaceState> spaces(BookId bookId) {
         return jdbc.sql("""
                 SELECT s.id, s.key, s.vendor, s.model, s.dimensions, s.status, coalesce(b.embedded_chunks, 0),

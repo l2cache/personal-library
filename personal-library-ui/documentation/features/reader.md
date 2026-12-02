@@ -48,6 +48,12 @@ The integrated PDF reader. Code in `src/features/reader`.
 - Outline: an entry that resolves to a page navigates to it; one that does not (no destination, or a page reference
   pdf.js cannot resolve) shows a message in the sidebar. A PDF without outline shows "This PDF has no outline."
 
+## Summary panel
+
+The toolbar button "Summary" (`reader-summary-toggle`) opens the panel of `features/summaries/ReaderSummaryPanel` above the
+outline: the summary of the section that holds the current page, or of the chapter above it when the section is too small for
+its own (details in [summaries.md](summaries.md)). The panel follows the page.
+
 ## Contents sidebar
 
 When the service found sections that are not synthetic page blocks (`GET /api/books/{id}/sections`, `source` TOC,
