@@ -323,17 +323,18 @@ class OverlapStage implements Stage {
     }
 
     /**
-     * The nearest chunks per anchor the index search takes: one per 1,000 chunks of the books that are ready for discovery
-     * in the space (read from the chunk counts of the books, one row each, not counted), at least
-     * {@code overlap-neighbours} and at most {@code overlap-neighbours-max}. The chunks that the other books, the books that
-     * are not ready and the sections of the other kinds hold are among the nearest too, so a larger library needs more of
-     * them to reach the same sections.
+     * The nearest chunks per anchor the index search takes: one per 1,000 chunks of the books that have embeddings in the
+     * space, ready for discovery or not (the chunk set each has now, one row per book, nothing is counted), at least
+     * {@code overlap-neighbours} and at most {@code overlap-neighbours-max}. The chunks of the books that are not ready and
+     * of the sections of the other kinds are among the nearest too, so a larger library, or an import in progress,
+     * needs more of them to reach the same sections.
      */
     int neighbours(EmbeddingSpace space) {
         long chunks = jdbc.sql("""
-                SELECT coalesce(sum(cs.chunk_count), 0) FROM book_discovery_readiness r
-                JOIN chunk_set cs ON cs.book_id = r.book_id WHERE r.space_key = :key""")
-                .param("key", space.key()).query(Long.class).single();
+                SELECT coalesce(sum(cs.chunk_count), 0) FROM book_embedding_state s
+                JOIN chunk_set cs ON cs.book_id = s.book_id
+                WHERE s.space_id = :space AND s.embedded_chunks > 0""")
+                .param("space", space.id()).query(Long.class).single();
         int least = properties.getOverlapNeighbours();
         return (int) Math.max(least, Math.min(properties.getOverlapNeighboursMax(), chunks / 1000));
     }
@@ -460,7 +461,6 @@ class OverlapStage implements Stage {
         int failed = run.failed;
         String problem = run.problem;
         Map<UUID, Integer> candidatePairs = run.candidatePairs;
-        int othersCount = run.generations.size();
         Map<UUID, Long> charsOfSection = new HashMap<>();
         mine.forEach(c -> charsOfSection.merge(c.sectionId(), extent(c), Long::sum));
         long totalChars = mine.stream().mapToLong(OverlapStage::extent).sum();
@@ -474,21 +474,26 @@ class OverlapStage implements Stage {
                 return perSection;
             });
         }
-        long millis = (System.nanoTime() - started) / 1_000_000;
-        String text = confirmed.size() + " overlapping section pairs with "
-                + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + othersCount
-                + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
-                + " candidate pairs from " + (run.neighbours == 0 ? "the exact search" : "the " + run.neighbours
-                        + " nearest chunks of each anchor") + ", " + asked + " asked, " + remembered + " remembered); "
-                + (calls == 0 ? "no model call" : calls + " model calls") + "; " + millis + " ms"
-                + (failed == 0 ? "" : "; " + failed + " pairs could not be decided (" + problem + "), asked again"
-                        + " on the next run");
-        String degraded = failed == 0 ? null : failed + " section pairs could not be decided: " + problem;
         return context.complete(t -> {
             t.queryForList("SELECT pg_advisory_xact_lock(?, 0)::text", String.class, COMMIT_LOCK);
             if (!readyBooks(jdbc, space, self, otherGenerations).isEmpty()) {
                 throw new LateBooks();
             }
+            // the books the result stands on: compared, and still ready at the text that was compared (a book whose
+            // readiness was cleared meanwhile, and that has no confirmed pair, was compared but is not counted)
+            Map<UUID, Long> readyNow = readyBooks(jdbc, space, self, Map.of());
+            long held = otherGenerations.entrySet().stream().filter(e -> e.getValue().equals(readyNow.get(e.getKey())))
+                    .count();
+            long millis = (System.nanoTime() - started) / 1_000_000;
+            String text = confirmed.size() + " overlapping section pairs with "
+                    + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + held
+                    + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
+                    + " candidate pairs from " + (run.neighbours == 0 ? "the exact search" : "the " + run.neighbours
+                            + " nearest chunks of each anchor") + ", " + asked + " asked, " + remembered + " remembered); "
+                    + (calls == 0 ? "no model call" : calls + " model calls") + "; " + millis + " ms"
+                    + (failed == 0 ? "" : "; " + failed + " pairs could not be decided (" + problem + "), asked again"
+                            + " on the next run");
+            String degraded = failed == 0 ? null : failed + " section pairs could not be decided: " + problem;
             // what was read must still be what the books are: the text generations are held until this commits
             Long mineNow = generationHeld(t, self);
             if (mineNow == null || mineNow != gen) {

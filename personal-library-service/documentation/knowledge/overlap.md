@@ -25,7 +25,8 @@ discovery*. Module `knowledge` (`knowledge/internal/OverlapStage`); the concepts
    the chunks of each other book that is ready for discovery, in the active embedding space. The `MATCHES_PER_ANCHOR` = 2
    nearest chunks of a book at a cosine similarity of at least `MATCH_SIMILARITY` = 0.75 are matches; the matches of two
    sections are a candidate pair of sections. Which chunks are compared is the setting `overlap-search`: `INDEX` (the default)
-   takes the sections that hold one of the nearest chunks of an anchor (200 or more, see "The search through the chunk index"),
+   takes the sections that hold one of the nearest chunks of an anchor (`K`: at least `overlap-neighbours` = 200, growing with the library up to
+   `overlap-neighbours-max` = 1,000, see "The search through the chunk index"),
    found through the chunk index, and compares the chunks of those sections exactly (`candidateSections`, `matchesInSections`); `EXACT` compares
    every chunk of every ready book with the anchors in one pass per `BOOKS_PER_SEARCH` = 250 books (`OverlapStage.matches`). Both
    keep the nearest `MATCHES_PER_ANCHOR` per anchor and book (ties: lower chunk id) among sections of kind part, chapter,
@@ -106,8 +107,9 @@ those sections are then compared with the anchors of the section exactly, with t
 of the candidate search"); the result is the same `Match` rows, so `pairsOf` and everything after it are unchanged. For a
 library with no more chunks than `K` the candidates are every section and the result equals the exact search.
 
-`K` grows with the library (`OverlapStage.neighbours`): one per 1,000 chunks of the books that are ready for discovery (summed
-from `chunk_set`, one row per book), at least `overlap-neighbours` (200) and at most `overlap-neighbours-max` (1,000). The
+`K` grows with the library (`OverlapStage.neighbours`): one per 1,000 chunks of the books that have embeddings in the active space, ready
+for discovery or not (the chunk counts of their current chunk sets, from `chunk_set` and `book_embedding_state`, one row per
+book, nothing is counted), at least `overlap-neighbours` (200) and at most `overlap-neighbours-max` (1,000). The
 result line names it ("from the 200 nearest chunks of each anchor", or "from the exact search"). `ef_search` is twice `K`
 between 100 and 1,000, which holds up to the cap.
 
@@ -139,7 +141,7 @@ Recall of `INDEX` against the exact search, 12 books of every size class (10,895
 best 12 of a pair of books, the ones that reach the decision), and against every confirmed pair (the book that became ready
 later is the one whose anchors are searched):
 
-| `overlap-neighbours` | candidate pairs | best 12 per pair of books | pairs with two or more matching chunks | confirmed pairs (10,960) | search time per book |
+| `K` | candidate pairs | best 12 per pair of books | pairs with two or more matching chunks | confirmed pairs (10,960) | search time per book |
 |---|---|---|---|---|---|
 | 25 | 88.7 % | 87.7 % | 94.9 % | | 3.2 s (first, cold cache) |
 | 50 | 97.2 % | 97.1 % | 99.6 % | 96.4 % | 0.6 s |
@@ -147,10 +149,10 @@ later is the one whose anchors are searched):
 | 200 | 100 % | 100 % | 100 % | 99.991 % (1 pair of 10,960) | 1.5 s |
 | 400 | 100 % | 100 % | 100 % | | 2.3 s |
 
-The default is 200. For each of the 12 books `INDEX` (200) found as many matches as the exact search (12 of 12).
+The floor `overlap-neighbours` is 200, and `K` is 200 for this library. For each of the 12 books `INDEX` (`K` = 200) found as many matches as the exact search (12 of 12).
 
 Time of the candidate search of one book (300 anchors against the other 261 ready books), the same 12 books, the exact search in
-its fixed shape against `INDEX` with 200 neighbours (nearest chunks, then the exact chunks of their sections):
+its fixed shape against `INDEX` with `K` = 200 (nearest chunks, then the exact chunks of their sections):
 
 | Chunks of the book | 123 | 223 | 340 | 425 | 697 | 1,088 | mean of the 12 |
 |---|---|---|---|---|---|---|---|
@@ -201,7 +203,8 @@ Books that run side by side do not see each other's results, so the run itself g
 are compared by one of them:
 
 - A run compares the book with the books that are ready for discovery (for the text they have now) when it looks, first at its
-  start and again whenever it has finished a round, until a look finds none it has not compared. A book is compared again when its text generation now differs from the one
+  start and again whenever it has finished a round, until a look finds none it has not compared. The result line's "of M other books" counts the books held at the commit: compared, and still ready at the text that was
+  compared. A book is compared again when its text generation now differs from the one
   its comparison read (it was cut again while this run went on); its earlier matches and pairs are dropped.
 - The commit (the one transaction in which the stage writes `section_overlap`, `book_overlap` and the readiness) first takes the
   transaction advisory lock `OverlapStage.COMMIT_LOCK`, so two commits are one after the other, and looks once more under it. If a
