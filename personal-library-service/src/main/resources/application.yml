@@ -98,10 +98,11 @@ personal-library:
     max-parts: 500
     # OVERLAP: books compared with the library at the same time (they share the database CPUs with the other workers);
     # how the sections to compare are found (INDEX: the nearest chunks of the anchors through the chunk index, EXACT: every chunk of every ready book);
-    # and how many nearest chunks of the library the INDEX search takes for each anchor.
+    # and how many nearest chunks of the library the INDEX search takes for each anchor at least.
     overlap-concurrency: 4
     overlap-search: INDEX
     overlap-neighbours: 200
+    overlap-neighbours-max: 1000   # the number grows with the library (1 per 1,000 chunks) up to this
   retrieval:
     pool:                         # the candidate pool of a hybrid search, see documentation/retrieval/passage-retrieval.md
       vector-candidates: 40       # best passages of the vector leg that enter the pool

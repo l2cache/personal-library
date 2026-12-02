@@ -21,6 +21,8 @@ public class KnowledgeProperties {
 
     /** Default of {@link #getOverlapConcurrency()}. */
     public static final int DEFAULT_OVERLAP_CONCURRENCY = 4;
+    /** Default of {@link #getOverlapNeighboursMax()}. */
+    public static final int DEFAULT_OVERLAP_NEIGHBOURS_MAX = 1000;
     /** Default of {@link #getOverlapNeighbours()}. */
     public static final int DEFAULT_OVERLAP_NEIGHBOURS = 200;
 
@@ -36,6 +38,7 @@ public class KnowledgeProperties {
     private volatile int overlapConcurrency = DEFAULT_OVERLAP_CONCURRENCY;
     private volatile OverlapSearch overlapSearch = OverlapSearch.INDEX;
     private volatile int overlapNeighbours = DEFAULT_OVERLAP_NEIGHBOURS;
+    private volatile int overlapNeighboursMax = DEFAULT_OVERLAP_NEIGHBOURS_MAX;
 
     public int getMaxParts() {
         return maxParts;
@@ -68,11 +71,26 @@ public class KnowledgeProperties {
         this.overlapSearch = overlapSearch;
     }
 
+    public int getOverlapNeighboursMax() {
+        return overlapNeighboursMax;
+    }
+
+    /**
+     * The most nearest chunks per anchor the number grows to as the library grows (one per 1,000 chunks of the
+     * books that are ready, never fewer than {@link #getOverlapNeighbours()}).
+     */
+    public void setOverlapNeighboursMax(int overlapNeighboursMax) {
+        if (overlapNeighboursMax < 1) {
+            throw new IllegalArgumentException("personal-library.knowledge.overlap-neighbours-max must be at least 1");
+        }
+        this.overlapNeighboursMax = overlapNeighboursMax;
+    }
+
     public int getOverlapNeighbours() {
         return overlapNeighbours;
     }
 
-    /** Nearest chunks of the library that the index search takes for each anchor (INDEX search). */
+    /** The least nearest chunks of the library that the index search takes for each anchor (INDEX search). */
     public void setOverlapNeighbours(int overlapNeighbours) {
         if (overlapNeighbours < 1) {
             throw new IllegalArgumentException("personal-library.knowledge.overlap-neighbours must be at least 1");

@@ -25,11 +25,12 @@ import org.springframework.stereotype.Component;
  * ready at the same time find each other at their commit ({@code OverlapStage}), so its turn has several places that
  * only bound the load.
  *
- * <p>A book that finds the turn taken does not wait for it: it throws {@link StageBusyException}, the job goes back to
- * the queue and its worker serves other stages. The books that found the turn taken stand in a queue in the order they
- * first came, and only the first of them (as many as there are free places) may take the turn when it comes free, so that a book is not kept waiting by
- * the newcomers behind it; when the turn is released the first of them is made due at once. The queue is memory of this
- * process: a book that does not come back in time (its job was deleted, the process restarted) is dropped from it.
+ * <p>A book that finds every place taken does not wait for one: it throws {@link StageBusyException}, the job goes back
+ * to the queue and its worker serves other stages. The books that found the turn full stand in a queue in the order they
+ * first came. A free place goes to the first of them (as many as there are free places) before any newcomer, so that a
+ * book is not kept waiting by the newcomers behind it; when a place is released those books are made due at once. The
+ * queue is memory of this process: a book that does not come back in time (its job was deleted, the process restarted)
+ * is dropped from it.
  */
 @Component
 class KnowledgeLocks {

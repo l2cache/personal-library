@@ -45,10 +45,12 @@ import com.personallibrary.shared.SafeText;
  *
  * <ol>
  *   <li><b>Candidates (no model).</b> Up to {@link KnowledgeRules#MAX_ANCHORS} chunks of the book, spread evenly over its
- *       own text, are compared with every chunk of each other ready book in the active embedding space; the
+ *       own text, are compared with the chunks of each other ready book in the active embedding space; the
  *       {@link KnowledgeRules#MATCHES_PER_ANCHOR} nearest chunks of a book at a cosine similarity of at least
  *       {@link KnowledgeRules#MATCH_SIMILARITY} are a match, and the matches of two sections are a candidate pair of
- *       sections. The comparison is exact (an index scan could miss a book that is a small part of the library).</li>
+ *       sections. With {@code overlap-search: INDEX} the sections that hold one of the nearest chunks of an anchor
+ *       (found through the chunk index, {@link #neighbours}) are the only ones whose chunks are compared exactly; with
+ *       {@code EXACT} every chunk of every ready book is.</li>
  *   <li><b>Confirmation.</b> The best {@link KnowledgeRules#MAX_CONFIRMED_PAIRS} pairs of two books, by the sum of the
  *       similarities of their matches, go to the decision {@value #DECISION}: a rubric level of how much the two
  *       representative passages say the same ({@code min-level: overlapping}) and, among the concepts both sections
@@ -57,8 +59,8 @@ import com.personallibrary.shared.SafeText;
  *       generation call.</li>
  *   <li><b>Result.</b> {@code section_overlap} for every confirmed pair, {@code book_overlap} for every pair of books
  *       with at least one, and the readiness of the book for discovery. Pairs are stored once ({@code book_a < book_b}),
- *       and a book that becomes ready later finds the pairs with the earlier ones in its own run, because only ready
- *       books are compared; one run at a time ({@link KnowledgeLocks}).</li>
+ *       and of two books the one that becomes ready later compares the pair; several books run at the same time and
+ *       find each other at their commit ({@link KnowledgeLocks}, {@link #COMMIT_LOCK}).</li>
  * </ol>
  */
 @Component
@@ -172,6 +174,8 @@ class OverlapStage implements Stage {
         final Map<UUID, List<PlacedChunk>> outlines = new HashMap<>();
         /** The books compared and their text generation at the moment they were read. */
         final Map<UUID, Long> generations = new LinkedHashMap<>();
+        /** The nearest chunks per anchor the index search took (0: the exact search). */
+        int neighbours;
         int calls;
         int asked;
         int remembered;
@@ -211,15 +215,22 @@ class OverlapStage implements Stage {
         mine.forEach(c -> mineById.put(c.id(), c));
         boolean byIndex = properties.getOverlapSearch() == KnowledgeProperties.OverlapSearch.INDEX;
         Run run = new Run();
+        run.neighbours = byIndex ? neighbours(space) : 0;
         // The books compared are the ones ready when the run looks: first at the start, then again until the commit, which
         // looks under a lock that every commit takes, finds none that were not compared. Of two books that run side by
         // side the one that commits second finds the other ready and compares the pair, exactly once.
         while (true) {
             while (true) {
-                Map<UUID, Long> fresh = readyBooks(space, self, run.generations.keySet());
+                Map<UUID, Long> fresh = readyBooks(jdbc, space, self, run.generations);
                 if (fresh.isEmpty()) {
                     break;
                 }
+                // a book compared at an older text generation is compared again, and what the old text gave is dropped
+                fresh.keySet().stream().filter(run.generations::containsKey).forEach(stale -> {
+                    run.confirmed.removeIf(c -> c.otherBook().equals(stale));
+                    run.candidatePairs.remove(stale);
+                    run.outlines.remove(stale);
+                });
                 run.generations.putAll(fresh);
                 compare(context, run, space, bookId, title, anchors, mineById, fresh, byIndex);
             }
@@ -235,13 +246,12 @@ class OverlapStage implements Stage {
         }
     }
 
-    /** The books ready for discovery in the space for the text they have now, in the order they became ready. */
-    private Map<UUID, Long> readyBooks(EmbeddingSpace space, UUID self, java.util.Collection<UUID> except) {
-        return readyBooks(jdbc, space, self, except);
-    }
-
+    /**
+     * The books ready for discovery in the space for the text they have now, in the order they became ready, that are not
+     * in {@code compared} with that same text generation (a book whose text was cut again since is found again).
+     */
     private static Map<UUID, Long> readyBooks(JdbcClient jdbc, EmbeddingSpace space, UUID self,
-            java.util.Collection<UUID> except) {
+            Map<UUID, Long> compared) {
         Map<UUID, Long> found = new LinkedHashMap<>();
         jdbc.sql("""
                 SELECT r.book_id, cs.text_generation FROM book_discovery_readiness r
@@ -249,7 +259,8 @@ class OverlapStage implements Stage {
                 WHERE r.space_key = :key AND r.book_id <> :self ORDER BY r.ready_at, r.book_id""")
                 .param("key", space.key()).param("self", self)
                 .query((rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getLong(2))).list()
-                .stream().filter(e -> !except.contains(e.getKey())).forEach(e -> found.put(e.getKey(), e.getValue()));
+                .stream().filter(e -> !e.getValue().equals(compared.get(e.getKey())))
+                .forEach(e -> found.put(e.getKey(), e.getValue()));
         return found;
     }
 
@@ -261,7 +272,7 @@ class OverlapStage implements Stage {
         Map<UUID, List<Match>> matches = new LinkedHashMap<>();
         if (byIndex) {
             context.checkActive();
-            matchesThroughIndex(context, space, anchors, mineById, bookId.value(), others).forEach(
+            matchesThroughIndex(context, space, anchors, mineById, bookId.value(), others, run.neighbours).forEach(
                     m -> matches.computeIfAbsent(m.book(), k -> new ArrayList<>()).add(m));
         } else {
             for (int from = 0; from < others.size(); from += BOOKS_PER_SEARCH) {
@@ -311,23 +322,38 @@ class OverlapStage implements Stage {
         }
     }
 
+    /**
+     * The nearest chunks per anchor the index search takes: one per 1,000 chunks of the books that are ready for discovery
+     * in the space (read from the chunk counts of the books, one row each, not counted), at least
+     * {@code overlap-neighbours} and at most {@code overlap-neighbours-max}. The chunks that the other books, the books that
+     * are not ready and the sections of the other kinds hold are among the nearest too, so a larger library needs more of
+     * them to reach the same sections.
+     */
+    int neighbours(EmbeddingSpace space) {
+        long chunks = jdbc.sql("""
+                SELECT coalesce(sum(cs.chunk_count), 0) FROM book_discovery_readiness r
+                JOIN chunk_set cs ON cs.book_id = r.book_id WHERE r.space_key = :key""")
+                .param("key", space.key()).query(Long.class).single();
+        int least = properties.getOverlapNeighbours();
+        return (int) Math.max(least, Math.min(properties.getOverlapNeighboursMax(), chunks / 1000));
+    }
+
     /** A section of the book and a section of another book that hold near chunks: their chunks are compared exactly. */
     record SectionLink(UUID mine, UUID theirs, UUID book) {
     }
 
     /**
-     * The matches of the anchors through the chunk index: the {@link KnowledgeProperties#getOverlapNeighbours()} nearest
+     * The matches of the anchors through the chunk index: the {@code k} ({@link #neighbours}) nearest
      * chunks of every anchor in the whole library (the HNSW index of the space) say which sections of the books are
      * candidates, and the chunks of those sections are compared with the anchors of the section exactly
      * ({@link #matchesInSections}). The pairs of a book are always in one statement, so the nearest chunks of an anchor
      * within a book are chosen among all of its candidate sections.
      */
     private List<Match> matchesThroughIndex(StageContext context, EmbeddingSpace space, List<UUID> anchors,
-            Map<UUID, PlacedChunk> mineById, UUID self, List<UUID> others) {
-        List<SectionLink> links = candidateSections(space, anchors, mineById, self, others,
-                properties.getOverlapNeighbours());
+            Map<UUID, PlacedChunk> mineById, UUID self, List<UUID> others, int k) {
+        List<SectionLink> links = candidateSections(space, anchors, mineById, self, others, k);
         Map<UUID, List<SectionLink>> byBook = new LinkedHashMap<>();
-        links.forEach(n -> byBook.computeIfAbsent(n.book(), k -> new ArrayList<>()).add(n));
+        links.forEach(n -> byBook.computeIfAbsent(n.book(), b -> new ArrayList<>()).add(n));
         List<Match> found = new ArrayList<>();
         List<SectionLink> batch = new ArrayList<>();
         for (List<SectionLink> ofBook : byBook.values()) {
@@ -368,10 +394,11 @@ class OverlapStage implements Stage {
         Set<String> seen = new java.util.HashSet<>();
         List<SectionLink> links = new ArrayList<>();
         transaction.executeWithoutResult(tx -> {
-            jdbc.sql("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.ef_search', '"
-                    + Math.min(1000, Math.max(100, 2 * k)) + "', true), set_config('hnsw.max_scan_tuples', '"
-                    + MAX_SCAN_TUPLES + "', true), set_config('enable_sort', 'off', true), set_config("
-                    + "'enable_bitmapscan', 'off', true)").query((rs, n) -> 0).list();
+            jdbc.sql("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.ef_search',"
+                    + " :ef, true), set_config('hnsw.max_scan_tuples', :scan, true), set_config('enable_sort', 'off',"
+                    + " true), set_config('enable_bitmapscan', 'off', true)")
+                    .param("ef", Integer.toString(Math.min(1000, Math.max(100, 2 * k))))
+                    .param("scan", Integer.toString(MAX_SCAN_TUPLES)).query((rs, n) -> 0).list();
             jdbc.sql(sql).param("space", space.id()).param("anchors", uuidArray(anchors)).param("self", self)
                     .param("k", k).param("dist", 1 - KnowledgeRules.MATCH_SIMILARITY)
                     .param("books", uuidArray(books)).query((rs, n) -> {
@@ -451,14 +478,15 @@ class OverlapStage implements Stage {
         String text = confirmed.size() + " overlapping section pairs with "
                 + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + othersCount
                 + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
-                + " candidate pairs, " + asked + " asked, " + remembered + " remembered); "
+                + " candidate pairs from " + (run.neighbours == 0 ? "the exact search" : "the " + run.neighbours
+                        + " nearest chunks of each anchor") + ", " + asked + " asked, " + remembered + " remembered); "
                 + (calls == 0 ? "no model call" : calls + " model calls") + "; " + millis + " ms"
                 + (failed == 0 ? "" : "; " + failed + " pairs could not be decided (" + problem + "), asked again"
                         + " on the next run");
         String degraded = failed == 0 ? null : failed + " section pairs could not be decided: " + problem;
         return context.complete(t -> {
             t.queryForList("SELECT pg_advisory_xact_lock(?, 0)::text", String.class, COMMIT_LOCK);
-            if (!readyBooks(jdbc, space, self, otherGenerations.keySet()).isEmpty()) {
+            if (!readyBooks(jdbc, space, self, otherGenerations).isEmpty()) {
                 throw new LateBooks();
             }
             // what was read must still be what the books are: the text generations are held until this commits

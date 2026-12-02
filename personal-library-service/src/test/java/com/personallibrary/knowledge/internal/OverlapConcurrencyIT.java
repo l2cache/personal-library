@@ -50,6 +50,37 @@ class OverlapConcurrencyIT extends AbstractKnowledgeIT {
         exactlyOnce(4, KnowledgeProperties.OverlapSearch.EXACT);
     }
 
+    @Test
+    void aBookCutAgainWhileAnotherRunsIsComparedAtItsNewText() throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        String shared = prose(900, "aggregates");
+        // R is ready at its first text, which shares nothing with N
+        UUID r = book("Recut R " + suffix, null, chapter("Old", lore(900, "old")));
+        engine.runUntilIdle();
+        assertThat(count("SELECT count(*) FROM book_discovery_readiness WHERE book_id = ?", r)).isEqualTo(1);
+        UUID n = book("Recut N " + suffix, null, chapter("Shared", shared));
+        // while N has compared with R at its first text and is about to commit, R is cut again (the text now shared with N)
+        // and its own run ends, without N, which is not ready yet, to find
+        java.util.concurrent.atomic.AtomicBoolean cut = new java.util.concurrent.atomic.AtomicBoolean();
+        stage.beforeCommit = book -> {
+            if (book.equals(n) && cut.compareAndSet(false, true)) {
+                seed(r, 2, chapter("New", shared));
+                start(r);
+                engine.runUntilIdle();
+            }
+        };
+        engine.runUntilIdle();
+        engine.runUntilIdle();
+
+        assertThat(cut).isTrue();
+        assertThat(stageStatus(n, "OVERLAP")).isEqualTo("DONE");
+        assertThat(stageStatus(r, "OVERLAP")).isEqualTo("DONE");
+        assertThat(count("SELECT count(*) FROM book_overlap")).as("the pair is compared at R's new text").isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM section_overlap")).isEqualTo(1);
+        assertThat(count("SELECT CASE WHEN book_a = ? THEN generation_a ELSE generation_b END FROM book_overlap", r))
+                .isEqualTo(2);
+    }
+
     private void exactlyOnce(int n, KnowledgeProperties.OverlapSearch search) throws Exception {
         properties.setOverlapConcurrency(n);
         properties.setOverlapSearch(search);
