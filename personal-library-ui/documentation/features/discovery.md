@@ -40,7 +40,7 @@ service: `personal-library-service/documentation/discovery/starting-points.md`, 
   limited or partial.
 - **Trace connections**: a concept search with a switch "Only concepts that several books speak of" (on by default); an empty
   list says that no concept is spoken of by more than one ready book. The chosen concept shows its books, each with the
-  sections that speak of it (heading path, page, mentions, kinds, what the author says) as links that open the reader at the
+  sections that speak of it ("Explore as a graph" opens the concept's neighbourhood, see [graph.md](graph.md); heading path, page, mentions, kinds, what the author says) as links that open the reader at the
   mention, the notes (one book only, partly read) and the books that are not used.
 - **Compare approaches** (`tab=compare`): a switch "Conflicting opinions" / "Alternative solutions", a topic box and a submit
   button. The result (`ApproachesView`) starts with a line of what was compared (authors, pairs found and judged, items

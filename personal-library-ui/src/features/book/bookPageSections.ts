@@ -3,6 +3,7 @@ import type { BookDetail } from '../../api/client'
 import { collectionsBookPageSection } from '../collections/bookPageSection'
 import { conversationsBookPageSection } from '../conversations/bookPageSection'
 import { overlapBookPageSection, relatedBooksBookPageSection } from '../discovery/bookPageSection'
+import { graphBookPageSection } from '../graph/bookPageSection'
 import { knowledgeBookPageSection } from '../knowledge/bookPageSection'
 import { contentsBookPageSection } from '../contents/bookPageSection'
 import { organizationBookPageSection } from '../organization/bookPageSection'
@@ -32,6 +33,7 @@ export const bookPageSections: BookPageSection[] = [
   knowledgeBookPageSection,
   relatedBooksBookPageSection,
   overlapBookPageSection,
+  graphBookPageSection,
   processingBookPageSection,
   conversationsBookPageSection,
   collectionsBookPageSection,

@@ -4,6 +4,12 @@
  * hand. A change of a key shape is made here and the refreshing code follows.
  */
 export const queryKeys = {
+  /** The graph views: the library map of one scope, a book's dependencies and concept map, a concept's neighbourhood. */
+  graphMap: (collectionId: string, categoryId: string, perBook: number) =>
+    ['graph', 'map', collectionId, categoryId, perBook] as const,
+  graphDependencies: (bookId: string, depth: number) => ['graph', 'dependencies', bookId, depth] as const,
+  graphConcepts: (bookId: string, limit: number) => ['graph', 'concepts', bookId, limit] as const,
+  graphNeighbourhood: (conceptId: string) => ['graph', 'neighbourhood', conceptId] as const,
   /** Every query about books: lists and single books. */
   books: ['books'] as const,
   /** All cached library lists, whatever their criteria. */

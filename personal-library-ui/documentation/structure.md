@@ -29,7 +29,7 @@ the routes. Every route is rendered inside `Shell`: a Mantine `AppShell` with th
   covers. `/books/:bookId` is the book page (`features/book`, see [features/book-page.md](features/book-page.md)).
 - The sidebar links to Library, Authors and Categories (nav items with `placement: 'sidebar'`; see
   [features/search.md](features/search.md), [features/organization.md](features/organization.md)); Conversations links to `/conversations`; Discovery links to `/discovery`
-  ([features/discovery.md](features/discovery.md)). Below them the shell renders the collections section
+  ([features/discovery.md](features/discovery.md)); Library map links to `/graph` ([features/graph.md](features/graph.md), whose screens are lazy chunks). Below them the shell renders the collections section
   ([features/collections.md](features/collections.md)).
 - The footer also links the `placement: 'footer'` items (Model calls, Settings). `features/system/SystemFooter.tsx`
   shows application name and version, PostgreSQL and pgvector versions

@@ -87,9 +87,14 @@ function ChaptersOfConcept({ id }: { id: string }) {
   const result = chapters.data
   return (
     <Stack gap="sm" data-testid="concept-chapters">
-      <Text fw={600} size="lg">
-        {result.name}
-      </Text>
+      <Group gap="sm">
+        <Text fw={600} size="lg">
+          {result.name}
+        </Text>
+        <Anchor component={Link} to={`/concepts/${id}/graph`} size="sm" data-testid="explore-as-graph">
+          Explore as a graph
+        </Anchor>
+      </Group>
       {result.description && <Text size="sm">{result.description}</Text>}
       {result.aliases.length > 0 && (
         <Text size="sm" c="dimmed">

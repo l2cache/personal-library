@@ -63,6 +63,25 @@ export type RelatedBooks = components['schemas']['RelatedBooks']
 export type RelatedBook = components['schemas']['RelatedBook']
 export type BookOverlaps = components['schemas']['OverlapsResponse']
 export type ConceptChapters = components['schemas']['ConceptChapters']
+/** The four graph reads: the library map, a book's dependencies, a book's concept map and a concept's neighbourhood. */
+export type LibraryMap = components['schemas']['LibraryMap']
+export type GraphBook = components['schemas']['GraphBook']
+export type GraphEdge = components['schemas']['GraphEdge']
+export type BookDependencies = components['schemas']['BookDependencies']
+export type DependencyBook = components['schemas']['DependencyBook']
+export type DependencyEdge = components['schemas']['DependencyEdge']
+export type BookConceptGraph = components['schemas']['BookConceptGraph']
+export type BookConceptNode = components['schemas']['BookConceptNode']
+export type ConceptEdge = components['schemas']['ConceptEdge']
+export type ConceptNeighbourhood = components['schemas']['ConceptNeighbourhood']
+export type GraphPlace = components['schemas']['GraphPlace']
+
+/** The server-side parameters of the library map. */
+export interface GraphMapParams {
+  collectionId?: string
+  categoryId?: string
+  perBook?: number
+}
 export type ConceptLine = components['schemas']['ConceptLine']
 export type SectionItem = components['schemas']['SectionResponse']
 export type SummaryOverview = components['schemas']['SummaryOverview']
@@ -391,6 +410,19 @@ export const api = {
     if (shared) params.set('shared', 'true')
     return getJson<{ concepts: ConceptLine[] }>(`/api/concepts?${params.toString()}`)
   },
+  graphBooks: (params: GraphMapParams) => {
+    const query = new URLSearchParams()
+    if (params.collectionId) query.set('collectionId', params.collectionId)
+    if (params.categoryId) query.set('categoryId', params.categoryId)
+    if (params.perBook) query.set('perBook', String(params.perBook))
+    const text = query.toString()
+    return getJson<LibraryMap>(`/api/graph/books${text ? `?${text}` : ''}`)
+  },
+  bookDependencies: (bookId: string, depth: number) =>
+    getJson<BookDependencies>(`/api/books/${bookId}/dependencies?depth=${depth}`),
+  bookConceptGraph: (bookId: string, limit: number) =>
+    getJson<BookConceptGraph>(`/api/books/${bookId}/concept-graph?limit=${limit}`),
+  conceptNeighbourhood: (conceptId: string) => getJson<ConceptNeighbourhood>(`/api/concepts/${conceptId}/neighbourhood`),
   conceptChapters: (id: string) => getJson<ConceptChapters>(`/api/concepts/${id}/chapters`),
   resolveScope: (scope: ScopeDocument) => postJson<ScopeResolution>('/api/scopes/resolve', scope),
   searchPassages: (request: PassageSearchRequest) =>

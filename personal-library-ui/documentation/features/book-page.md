@@ -21,7 +21,7 @@
   its printed and PDF page, linking to `/books/:id/read?page=N` (`ContentsPanel.tsx`, `data-testid="contents-panel"`;
   hidden until sections exist), `features/summaries/bookPageSection.tsx` the Summaries section (see [summaries.md](summaries.md)), `features/knowledge/bookPageSection.tsx` the References section
   (`ReferencesTab.tsx`, `useReferences.ts`) and `features/discovery/bookPageSection.tsx` the Related books and Overlap sections
-  (`RelatedBooks.tsx`, `BookOverlapSection.tsx`).
+  (`RelatedBooks.tsx`, `BookOverlapSection.tsx`) and `features/graph/bookPageSection.tsx` the Knowledge graph section.
 - Tests: `BookPage.test.tsx`, `features/knowledge/ReferencesTab.test.tsx`, `features/discovery/RelatedBooks.test.tsx`;
   Playwright `e2e/catalog.spec.ts`, `e2e/references.spec.ts`, `e2e/discovery-compare.spec.ts`.
 
@@ -69,6 +69,8 @@
   that the overlap is worked out when it is ready (`overlap-not-ready`) instead of claiming that nothing overlaps; a ready book
   with none says so (`overlap-none`). Data: `GET /api/books/{id}/overlaps`
   ([../../../personal-library-service/documentation/knowledge/overlap.md](../../../personal-library-service/documentation/knowledge/overlap.md)).
+- The Knowledge graph section (`book-graph-section`) is closed until the reader opens it (`graph-section-toggle`); then two tabs show
+  the book's reading order and concept map, with "Open larger" and "Show on the library map". See [graph.md](graph.md).
 
 ## Rules
 
