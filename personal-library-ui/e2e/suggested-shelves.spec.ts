@@ -34,6 +34,16 @@ async function openBook(page: Page, title: string) {
 }
 
 test('the owner accepts a suggested shelf, renamed, for all its books at once', async ({ page }) => {
+  test.setTimeout(150_000)
+  // An earlier spec may have accepted the stub's shelf, and an existing category is not suggested again.
+  const tree = (await (await page.request.get('/api/categories')).json()) as {
+    items: { id: string; name: string; children: { id: string; name: string }[] }[]
+  }
+  for (const top of tree.items.filter((t) => t.name === 'Computing')) {
+    for (const sub of top.children.filter((c) => c.name === 'Software engineering')) {
+      expect((await page.request.delete(`/api/categories/${sub.id}`)).ok()).toBe(true)
+    }
+  }
   const titles = [`${unique('Shelfa')} Primer`, `${unique('Shelfb')} Primer`]
   for (const title of titles) {
     await addBook(page, title, unique('Shelver'))
