@@ -74,7 +74,7 @@ function Exploration({ start }: { start: string }) {
     <SelectionPanel selected={selected} read={byConcept} drawing={drawing} onSelect={setSelected} onOpen={open} opened={trail} canOpen={trail.length < MAX_OPEN} />
   ) : (
     <Text size="sm" c="dimmed" data-testid="neighbourhood-panel-empty">
-      Select a concept to see how it relates to the others and which books speak of it; \"Open neighbourhood\" adds its own neighbours to the drawing.
+      Select a concept to see how it relates to the others and which books speak of it; “Open neighbourhood” adds its own neighbours to the drawing.
     </Text>
   )
 
