@@ -37,6 +37,7 @@ class LlmCallLogIT extends AbstractIntegrationTest {
         PROMPTS.write("test/broken.md", "---\nversion: 1\nrole: generation\n---\nno vendor, never valid\n");
         PROMPTS.write("test/orphan.md", PromptDirectory.prompt(1, "[]", "no responder exists for this"));
         PROMPTS.write("test/tools.md", PromptDirectory.prompt(1, "[]", "use the tool"));
+        PROMPTS.write("test/nultools.md", PromptDirectory.prompt(1, "[]", "use the tool"));
     }
 
     @DynamicPropertySource
@@ -222,6 +223,28 @@ class LlmCallLogIT extends AbstractIntegrationTest {
 
         assertThat(result.text()).isEqualTo("found {\"q\":\"x\"}");
         assertThat(row(result.callId()).get("request").toString()).contains("search");
+    }
+
+    @Test
+    void aToolNeverReceivesU0000InItsArguments() {
+        GenerationTool tool = new GenerationTool("search", "search", "{\"type\":\"object\"}", args -> "got " + args);
+
+        GenerationResult result = generation.withTools(PromptCall.of("test/nultools", Map.of(),
+                CallContext.of("test.nultools")), List.of(tool), 3);
+
+        assertThat(result.text()).isEqualTo("got {\"q\":\"xy\"}");
+    }
+
+    @Test
+    void aStreamedDeltaNeverCarriesU0000ButTheLogKeepsTheVendorText() {
+        List<String> deltas = new ArrayList<>();
+
+        GenerationResult result = generation.stream(PromptCall.of("test/echo",
+                Map.of("text", "one\0 two three"), CallContext.of("test.streamnul")), deltas::add);
+
+        assertThat(String.join("", deltas)).isEqualTo("one two three");
+        assertThat(result.text()).isEqualTo("one two three");
+        assertThat(row(result.callId())).containsEntry("mode", "STREAM");
     }
 
     @Test

@@ -62,4 +62,10 @@ class TestResponders {
         return responder("test/tools", r -> r.tools().get(0).handler().apply("{\"q\":\"x\"}"));
     }
 
+    /** Calls the first tool with an argument that holds the JSON escape of U+0000. */
+    @Bean
+    StubResponder nulToolResponder() {
+        return responder("test/nultools", r -> r.tools().get(0).handler().apply("{\"q\":\"x\\u0000y\"}"));
+    }
+
 }

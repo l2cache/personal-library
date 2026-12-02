@@ -31,6 +31,11 @@ class ModelOutputTest {
     }
 
     @Test
+    void aBackslashFollowedByTheNulCharacterIsDroppedWholly() {
+        assertThat(ModelOutput.json("{\"a\":\"x" + BS + "\0y\"}")).isEqualTo("{\"a\":\"xy\"}");
+    }
+
+    @Test
     void plainTextKeepsTheLettersOfAnEscape() {
         assertThat(ModelOutput.text("a\0b " + BS + "u0000")).isEqualTo("ab " + BS + "u0000");
     }

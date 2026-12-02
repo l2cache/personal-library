@@ -118,6 +118,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         Instant finished = Instant.now();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("finishReason", response.finishReason());
+        // The call log keeps the vendor's raw text on purpose; only the answer handed to callers is cleaned.
         entry.timing(started, finished).succeeded(response.raw(), result, response.text(), response.usage(),
                 response.answeringModel());
         String structured = null;
@@ -232,10 +233,16 @@ class DefaultGenerationGateway implements GenerationGateway {
             }
         }
         GenerationVendor.Request vendorRequest = new GenerationVendor.Request(doc.id(), call.variables(),
-                resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema, tools,
+                resolved.model(), system, user, maxTokens, applied.effort(), applied.temperature(), schema, cleaned(tools),
                 maxRounds, attachments);
 
         return new Prepared(doc, resolved, vendorRequest, schema);
+    }
+
+    /** The tools with handlers that receive the model's arguments without U+0000 (a tool stores or searches them). */
+    private static List<GenerationTool> cleaned(List<GenerationTool> tools) {
+        return tools.stream().map(t -> new GenerationTool(t.name(), t.description(), t.inputSchemaJson(),
+                arguments -> t.handler().apply(ModelOutput.json(arguments)))).toList();
     }
 
     /** Calls the vendor; a failure is logged here, with whatever a stream had delivered, and rethrown. */
@@ -245,7 +252,7 @@ class DefaultGenerationGateway implements GenerationGateway {
         RuntimeException[] sinkFailure = new RuntimeException[1];
         Consumer<String> guarded = sink == null ? null : delta -> {
             try {
-                sink.accept(delta);
+                sink.accept(ModelOutput.text(delta)); // the consumer never sees U+0000; the log row keeps the raw delta
             } catch (RuntimeException e) {
                 sinkFailure[0] = e;
                 throw e;

@@ -37,7 +37,10 @@ final class ModelOutput {
                 if (answer.startsWith("u0000", i + 1)) {
                     i += 5;
                 } else {
-                    out.append(c).append(answer.charAt(++i));
+                    char next = answer.charAt(++i);
+                    if (next != '\0') { // a backslash and NUL together are no escape: both go
+                        out.append(c).append(next);
+                    }
                 }
                 continue;
             }
