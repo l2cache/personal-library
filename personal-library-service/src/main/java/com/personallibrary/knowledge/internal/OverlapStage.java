@@ -392,15 +392,22 @@ class OverlapStage implements Stage {
      */
     List<Match> matchesInSections(EmbeddingSpace space, List<UUID> anchors, List<SectionLink> pairs) {
         String d = Integer.toString(space.dimensions());
-        return jdbc.sql("SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
-                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT ea.chunk_id AS"
-                + " anchor, eb.chunk_id, eb.book_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
-                + ")) AS dist FROM (SELECT DISTINCT * FROM unnest(CAST(:mine AS uuid[]), CAST(:theirs AS uuid[]))"
-                + " AS p(sa, sb)) p JOIN chunk ca ON ca.section_id = p.sa AND ca.id = ANY (CAST(:anchors AS uuid[]))"
-                + " JOIN chunk_embedding ea ON ea.chunk_id = ca.id AND ea.space_id = :space JOIN chunk cb ON"
-                + " cb.section_id = p.sb AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX') JOIN"
-                + " chunk_embedding eb ON eb.chunk_id = cb.id AND eb.space_id = :space) y WHERE y.dist <= :dist) x"
-                + " WHERE x.rn <= :k ORDER BY x.book_id, x.anchor, x.dist, x.chunk_id")
+        // the shape of matches(): the anchors are a small MATERIALIZED set, the chunks of the candidate sections are the
+        // outer side (read once, the vector copied once with subvector) and each is compared with the anchors of the
+        // sections it is linked to in a LATERAL subquery
+        return jdbc.sql("WITH anchor AS MATERIALIZED (SELECT ca.id AS chunk_id, ca.section_id AS sec,"
+                + " ea.embedding::vector(" + d + ") AS v FROM chunk ca JOIN chunk_embedding ea ON ea.chunk_id = ca.id"
+                + " AND ea.space_id = :space WHERE ca.id = ANY (CAST(:anchors AS uuid[]))), link AS MATERIALIZED"
+                + " (SELECT DISTINCT p.sa, p.sb FROM unnest(CAST(:mine AS uuid[]), CAST(:theirs AS uuid[])) AS p(sa, sb))"
+                + " SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
+                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT m.anchor,"
+                + " e.chunk_id, e.book_id, m.dist FROM (SELECT eb.chunk_id, eb.book_id, cb.section_id AS sec,"
+                + " subvector(eb.embedding::vector(" + d + "), 1, " + d + ") AS ev FROM chunk cb JOIN chunk_embedding eb"
+                + " ON eb.chunk_id = cb.id AND eb.space_id = :space WHERE cb.section_id IN (SELECT sb FROM link) AND"
+                + " cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX') OFFSET 0) e CROSS JOIN LATERAL"
+                + " (SELECT a.chunk_id AS anchor, (e.ev <=> a.v) AS dist FROM anchor a JOIN link l ON l.sa = a.sec"
+                + " WHERE l.sb = e.sec OFFSET 0) m WHERE m.dist <= :dist) y) x WHERE x.rn <= :k"
+                + " ORDER BY x.book_id, x.anchor, x.dist, x.chunk_id")
                 .param("space", space.id()).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
                 .param("mine", uuidArray(pairs.stream().map(SectionLink::mine).toList()))
                 .param("theirs", uuidArray(pairs.stream().map(SectionLink::theirs).toList()))

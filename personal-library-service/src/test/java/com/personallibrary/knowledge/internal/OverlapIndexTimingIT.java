@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 /**
  * Timing of the candidate search of OVERLAP through the chunk index against the exact single pass, for 300 anchors
  * on libraries of 260 books of 460 chunks (120,000 chunks, the owner's library) and of 2,000 books of 200 chunks
- * (400,000 chunks). Random vectors at the real vector size, sections of three chunks (the same section id for each three of the chunks). Run on demand:
+ * (400,000 chunks). Clustered random vectors at the real vector size (the test measures the speed of the searches, not the matches), sections of three chunks (the same section id for each three of the chunks). Run on demand:
  * {@code .\gradlew.bat timingTest --tests "*OverlapIndexTimingIT"}; the numbers are printed as {@code OVERLAP-INDEX-TIMING}.
  * The exact pass is measured once per library; the search through the index on five books.
  */
@@ -122,16 +122,20 @@ class OverlapIndexTimingIT extends AbstractIntegrationTest {
                 chunksInsert.setInt(2, chunks - 1);
                 chunksInsert.executeUpdate();
             }
-            // a vector is the product of two of 1,000 random vectors (unique pair per chunk): unrelated, and cheap to make
+            // a vector is one of 300 topic vectors plus one of 1,000 noise vectors (the vectors of a library are clustered, the
+            // graph of an HNSW index is not built for unrelated vectors): cheap to make
             c.createStatement().execute("CREATE TABLE IF NOT EXISTS timing_pool AS SELECT i, (SELECT array_agg("
                     + "random()::real - 0.5) FROM generate_series(1, " + space.dimensions() + ") g WHERE i IS NOT NULL)"
                     + "::vector AS v FROM generate_series(0, 999) i");
+            c.createStatement().execute("CREATE TABLE IF NOT EXISTS timing_noise AS SELECT i, (SELECT array_agg("
+                    + "(random()::real - 0.5) * 0.6) FROM generate_series(1, " + space.dimensions() + ") g WHERE i IS NOT NULL)"
+                    + "::vector AS v FROM generate_series(0, 999) i");
             try (java.sql.PreparedStatement vectors = c.prepareStatement("""
                     INSERT INTO chunk_embedding (chunk_id, space_id, book_id, embedding)
-                    SELECT k.id, ?, k.book_id, pa.v * pb.v
+                    SELECT k.id, ?, k.book_id, pa.v + pb.v
                     FROM (SELECT id, book_id, (row_number() OVER ())::int + ? AS g FROM chunk
                           WHERE book_id = ANY (?::uuid[])) k
-                    JOIN timing_pool pa ON pa.i = k.g % 1000 JOIN timing_pool pb ON pb.i = (k.g / 1000) % 1000""")) {
+                    JOIN timing_pool pa ON pa.i = k.g % 300 JOIN timing_noise pb ON pb.i = (k.g / 300) % 1000""")) {
                 vectors.setInt(1, space.id());
                 vectors.setInt(2, seeded);
                 vectors.setString(3, "{" + ids.stream().map(UUID::toString).collect(
