@@ -64,9 +64,11 @@ class OverlapStage implements Stage {
 
     static final StageKey KEY = KnowledgeStages.OVERLAP;
     static final String DECISION = "knowledge/section-overlap";
+    /** Books whose chunks one statement compares with the anchors; the stage checks its lease between statements. */
+    static final int BOOKS_PER_SEARCH = 250;
 
     /** The candidate pair of two sections of two books. */
-    private static final class SectionPair {
+    static final class SectionPair {
         final UUID sectionA;
         final UUID sectionB;
         int matches;
@@ -141,11 +143,11 @@ class OverlapStage implements Stage {
 
     @Override
     public StageOutcome runOnline(StageContext context) {
-        KnowledgeLocks.acquire(locks.overlap, context);
+        locks.overlap.enter(context.bookId());
         try {
             return run(context);
         } finally {
-            locks.overlap.unlock();
+            locks.overlap.leave(context.bookId());
         }
     }
 
@@ -191,19 +193,31 @@ class OverlapStage implements Stage {
         int remembered = 0;
         int failed = 0;
         String problem = null;
-        for (UUID other : others) {
+        // one pass over the chunks of the other books finds the matches; only the books that have any are read further
+        Map<UUID, List<Match>> matches = new LinkedHashMap<>();
+        for (int from = 0; from < others.size(); from += BOOKS_PER_SEARCH) {
             context.checkActive();
+            matches(space, anchors, others.subList(from, Math.min(others.size(), from + BOOKS_PER_SEARCH))).forEach(
+                    m -> matches.computeIfAbsent(m.book(), k -> new ArrayList<>()).add(m));
+        }
+        context.checkActive();
+        Map<UUID, String> titles = new HashMap<>();
+        jdbc.sql("SELECT book_id, title FROM book_card WHERE book_id = ANY (CAST(:ids AS uuid[]))")
+                .param("ids", uuidArray(matches.keySet())).query((rs, n) -> titles.put(rs.getObject(1, UUID.class),
+                        rs.getString(2))).list();
+        for (Map.Entry<UUID, List<Match>> found : matches.entrySet()) {
+            context.checkActive();
+            UUID other = found.getKey();
             List<PlacedChunk> theirs = index.contentOutline(new BookId(other));
             outlines.put(other, theirs);
             Map<UUID, PlacedChunk> theirsById = new HashMap<>();
             theirs.forEach(c -> theirsById.put(c.id(), c));
-            List<SectionPair> pairs = candidates(space, anchors, other, mineById, theirsById);
+            List<SectionPair> pairs = pairsOf(found.getValue(), mineById, theirsById);
             candidatePairs.put(other, pairs.size());
             if (pairs.isEmpty()) {
                 continue;
             }
-            String otherTitle = jdbc.sql("SELECT title FROM book_card WHERE book_id = :id").param("id", other)
-                    .query(String.class).optional().orElse("");
+            String otherTitle = titles.getOrDefault(other, "");
             Verdicts verdicts = confirm(context, bookId, title, other, otherTitle, pairs);
             failed += verdicts.failed;
             if (verdicts.problem != null) {
@@ -380,32 +394,47 @@ class OverlapStage implements Stage {
 
     // ----------------------------------------------------------------------------------------------- candidates
 
-    /** The pairs of sections whose chunks match, best first, at most {@link KnowledgeRules#MAX_CONFIRMED_PAIRS}. */
-    private List<SectionPair> candidates(EmbeddingSpace space, List<UUID> anchors, UUID other,
-            Map<UUID, PlacedChunk> mine, Map<UUID, PlacedChunk> theirs) {
+    /** A chunk of another book that is one of the nearest of an anchor, with its cosine similarity. */
+    record Match(UUID anchor, UUID chunk, UUID book, double similarity) {
+    }
+
+    /**
+     * The matches of the anchors with the chunks of the given books, in one pass: every chunk of a section of those
+     * books is compared with every anchor (exact, no index), and of each book the {@link KnowledgeRules#MATCHES_PER_ANCHOR}
+     * nearest chunks of an anchor at a similarity of at least {@link KnowledgeRules#MATCH_SIMILARITY} are kept. Only the
+     * rows within the distance leave the join, so nothing is sorted but the matches; ties go to the lower chunk id.
+     */
+    List<Match> matches(EmbeddingSpace space, List<UUID> anchors, List<UUID> books) {
         String d = Integer.toString(space.dimensions());
-        // "+ 0" keeps the planner from answering the nearest-chunk query with the approximate vector index, which can
-        // return fewer chunks than asked for when most of its candidates belong to other books
-        List<Object[]> rows = jdbc.sql("SELECT ea.chunk_id, m.chunk_id, 1 - m.dist FROM chunk_embedding ea CROSS JOIN"
-                + " LATERAL (SELECT eb.chunk_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
-                + ")) AS dist FROM chunk_embedding eb JOIN chunk cb ON cb.id = eb.chunk_id WHERE eb.space_id = :space"
-                + " AND eb.book_id = :other AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX')"
-                + " ORDER BY ((eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d + ")) + 0) LIMIT :k) m"
-                + " WHERE ea.space_id = :space AND ea.chunk_id = ANY (CAST(:anchors AS uuid[])) AND m.dist <= :dist")
-                .param("space", space.id()).param("other", other).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
-                .param("anchors", "{" + anchors.stream().map(UUID::toString)
-                        .collect(java.util.stream.Collectors.joining(",")) + "}")
+        return jdbc.sql("SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
+                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT ea.chunk_id AS"
+                + " anchor, eb.chunk_id, eb.book_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
+                + ")) AS dist FROM chunk_embedding eb JOIN chunk cb ON cb.id = eb.chunk_id CROSS JOIN chunk_embedding"
+                + " ea WHERE eb.space_id = :space AND eb.book_id = ANY (CAST(:books AS uuid[]))"
+                + " AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX') AND ea.space_id = :space"
+                + " AND ea.chunk_id = ANY (CAST(:anchors AS uuid[]))) y WHERE y.dist <= :dist) x WHERE x.rn <= :k"
+                + " ORDER BY x.book_id, x.anchor, x.dist, x.chunk_id")
+                .param("space", space.id()).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
+                .param("books", uuidArray(books)).param("anchors", uuidArray(anchors))
                 .param("dist", 1 - KnowledgeRules.MATCH_SIMILARITY)
-                .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getDouble(3)}).list();
+                .query((rs, n) -> new Match(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getDouble(4))).list();
+    }
+
+    private static String uuidArray(java.util.Collection<UUID> ids) {
+        return "{" + ids.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")) + "}";
+    }
+
+    /** The pairs of sections whose chunks match, best first, at most {@link KnowledgeRules#MAX_CONFIRMED_PAIRS}. */
+    static List<SectionPair> pairsOf(List<Match> matches, Map<UUID, PlacedChunk> mine, Map<UUID, PlacedChunk> theirs) {
         Map<String, SectionPair> pairs = new LinkedHashMap<>();
-        for (Object[] row : rows) {
-            PlacedChunk a = mine.get((UUID) row[0]);
-            PlacedChunk b = theirs.get((UUID) row[1]);
+        for (Match match : matches) {
+            PlacedChunk a = mine.get(match.anchor());
+            PlacedChunk b = theirs.get(match.chunk());
             if (a == null || b == null) {
                 continue;
             }
-            double similarity = (Double) row[2];
+            double similarity = match.similarity();
             SectionPair pair = pairs.computeIfAbsent(a.sectionId() + "|" + b.sectionId(),
                     k -> new SectionPair(a.sectionId(), b.sectionId()));
             pair.matches++;

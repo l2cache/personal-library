@@ -131,11 +131,11 @@ class LinkKnowledgeStage implements Stage {
 
     @Override
     public StageOutcome runOnline(StageContext context) {
-        KnowledgeLocks.acquire(locks.link, context);
+        locks.link.enter(context.bookId());
         try {
             return link(context);
         } finally {
-            locks.link.unlock();
+            locks.link.leave(context.bookId());
         }
     }
 

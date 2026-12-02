@@ -106,6 +106,16 @@ row still carries that identity.
   `PENDING`, due immediately, `attempts` unchanged. A restart continues at once instead of waiting for the lease.
 - A lost lease (`LEASE_LOST`) consumes nothing: the other owner's result stands.
 
+## A stage that waits for its turn
+
+A stage that must run alone in the application (`OVERLAP`, `LINK_KNOWLEDGE`) throws `StageBusyException(message, retryAfter)`
+when another book holds the turn. `JobEngine` answers with `JobRepository.busy`: the job is `PENDING` again, `run_after` =
+now + `retryAfter`, the message is the summary, no attempt is used, `waiting_since` is untouched. Unlike
+`StageWaitingException` there is no horizon after which the job fails and the pause does not grow, so a book may wait for any
+number of other books' runs. The worker is free at once. `ProcessingService.runSoon(book, stage)` makes such a queued job due
+now (the stage calls it when it releases the turn). Which book goes next is the stage's rule (`KnowledgeLocks`, see
+[../knowledge/overlap.md](../knowledge/overlap.md)). The processing view shows the stage as `Waiting` with that summary.
+
 ## Book status
 
 `JobEngine.aggregate(jobStatuses, noTextLayer)`, derived from the states of the job rows only:
