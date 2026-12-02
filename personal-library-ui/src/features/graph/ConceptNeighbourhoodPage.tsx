@@ -25,6 +25,9 @@ import {
  * A neighbour opens in place: its own neighbourhood is read and merged into the drawing. The trail above the drawing lists
  * what was opened; "Back" closes the last one.
  */
+/** The most concepts opened in one drawing: each adds its neighbours and books, and the drawing has to stay readable. */
+export const MAX_OPEN = 8
+
 export default function ConceptNeighbourhoodPage() {
   const { conceptId = '' } = useParams()
   // a new concept in the address starts a new exploration
@@ -58,18 +61,20 @@ function Exploration({ start }: { start: string }) {
   const drawing = useMemo(() => (read.length > 0 ? drawNeighbourhoods(read, types, selected, true) : null), [readKey, types, selected])
   const byConcept = new Map(read.map((n) => [n.concept.id, n]))
 
+  /** Selecting only shows a concept in the panel; opening reads its neighbourhood and merges it into the drawing. */
   function open(id: string) {
-    setSelected(id)
-    if (!id.startsWith('book:') && !trail.includes(id)) setTrail([...trail, id])
+    if (!id.startsWith('book:') && !trail.includes(id) && trail.length < MAX_OPEN) setTrail([...trail, id])
   }
 
   function names(id: string): string {
-    return drawing?.concepts.get(id)?.name ?? id
+    return drawing?.concepts.get(id)?.name ?? '…'
   }
 
-  const panel = selected ? <SelectionPanel selected={selected} read={byConcept} drawing={drawing} onOpen={open} /> : (
+  const panel = selected ? (
+    <SelectionPanel selected={selected} read={byConcept} drawing={drawing} onSelect={setSelected} onOpen={open} opened={trail} canOpen={trail.length < MAX_OPEN} />
+  ) : (
     <Text size="sm" c="dimmed" data-testid="neighbourhood-panel-empty">
-      Select a concept to see how it relates to the others and which books speak of it. A concept opens in place when selected.
+      Select a concept to see how it relates to the others and which books speak of it; \"Open neighbourhood\" adds its own neighbours to the drawing.
     </Text>
   )
 
@@ -132,6 +137,11 @@ function Exploration({ start }: { start: string }) {
         </Alert>
       )}
       {loadingLater && <Loader size="xs" data-testid="expanding" />}
+      {trail.length >= MAX_OPEN && (
+        <Alert color="gray" variant="light" p="xs" data-testid="open-limit">
+          <Text size="sm">{MAX_OPEN} concepts are open, the most one drawing holds. Go back to close the last one before opening another.</Text>
+        </Alert>
+      )}
 
       {first?.data && drawing && (
         <>
@@ -180,7 +190,7 @@ function Exploration({ start }: { start: string }) {
                       selectedId={selected}
                       label={`Neighbourhood of ${first.data.concept.name}: ${drawing.nodes.length} nodes and ${drawing.edges.length} relations; the Table tab lists them`}
                       height="min(68vh, 640px)"
-                      onSelectNode={(id) => (id ? open(id) : setSelected(null))}
+                      onSelectNode={setSelected}
                       handleRef={handle}
                       tooltip={(id) => (id.startsWith('book:') ? drawing.nodes.find((n) => n.id === id)?.label : names(id))}
                     />
@@ -221,10 +231,10 @@ function Exploration({ start }: { start: string }) {
                 nodes={drawing.nodes.map((n) => ({ id: n.id, label: n.label, detail: n.id.startsWith('book:') ? 'book' : `${drawing.concepts.get(n.id)?.books ?? 0} books · ${drawing.concepts.get(n.id)?.mentions ?? 0} mentions` }))}
                 edges={drawing.edges
                   .filter((e) => e.kind !== 'SPEAKS_OF')
-                  .map((e) => ({ id: e.id, from: e.source, to: e.target, kind: relationMeta(e.kind).label, detail: '' }))}
+                  .map((e) => ({ id: e.id, from: e.source, to: e.target, kind: relationMeta(e.kind).label, detail: relationDetail(read, e.id) }))}
                 selectedId={selected}
                 onSelectNode={(id) => {
-                  open(id)
+                  setSelected(id)
                   setView('graph')
                 }}
               />
@@ -236,16 +246,35 @@ function Exploration({ start }: { start: string }) {
   )
 }
 
+/** What a relation says in the table: the kind, the direction as stored and how many ready books state it. */
+function relationDetail(read: ConceptNeighbourhood[], edgeId: string): string {
+  for (const hood of read) {
+    for (const relation of hood.relations) {
+      if (`${relation.type}:${relation.source}>${relation.target}` === edgeId) {
+        const names = new Map([[hood.concept.id, hood.concept.name], ...hood.neighbours.map((n) => [n.id, n.name] as const)])
+        return `${names.get(relation.source) ?? '…'} ${relationPhrase(relation.type, true)} ${names.get(relation.target) ?? '…'} · stated by ${relation.books} ${relation.books === 1 ? 'book' : 'books'}`
+      }
+    }
+  }
+  return ''
+}
+
 function SelectionPanel({
   selected,
   read,
   drawing,
+  onSelect,
   onOpen,
+  opened,
+  canOpen,
 }: {
   selected: string
   read: Map<string, ConceptNeighbourhood>
   drawing: ReturnType<typeof drawNeighbourhoods> | null
+  onSelect: (id: string) => void
   onOpen: (id: string) => void
+  opened: string[]
+  canOpen: boolean
 }) {
   if (selected.startsWith('book:')) {
     const id = selected.slice('book:'.length)
@@ -279,11 +308,16 @@ function SelectionPanel({
       <Text size="sm" c="dimmed">
         {info.books} {info.books === 1 ? 'book' : 'books'} · {info.mentions} mentions
       </Text>
-      {!hood && (
+      {!hood && opened.includes(selected) && (
         <Group gap={6}>
           <Loader size="xs" />
           <Text size="sm">Reading its neighbourhood…</Text>
         </Group>
+      )}
+      {!hood && !opened.includes(selected) && (
+        <Button size="compact-sm" variant="light" disabled={!canOpen} onClick={() => onOpen(selected)} data-testid="neighbourhood-expand">
+          Open neighbourhood
+        </Button>
       )}
       {hood && (
         <>
@@ -304,7 +338,7 @@ function SelectionPanel({
                 <Text span c="dimmed">
                   {relationPhrase(relation.type, relation.outgoing)}{' '}
                 </Text>
-                <Anchor component="button" type="button" size="sm" onClick={() => onOpen(other)} data-testid="neighbourhood-open">
+                <Anchor component="button" type="button" size="sm" onClick={() => onSelect(other)} data-testid="neighbourhood-open">
                   {drawing?.concepts.get(other)?.name ?? other}
                 </Anchor>{' '}
                 <Badge size="xs" variant="outline" title={relation.statedBy.map((b) => b.title).join('; ')}>

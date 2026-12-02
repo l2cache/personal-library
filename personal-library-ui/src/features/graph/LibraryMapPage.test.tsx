@@ -36,7 +36,7 @@ describe('LibraryMapPage', () => {
     expect(screen.getByTestId('graph-cut')).toHaveTextContent('2 of 6,200 builds on links shown')
     const notes = screen.getAllByTestId('run-note')
     expect(notes.map((n) => n.getAttribute('data-code'))).toEqual(['BOOKS_NOT_READY', 'EDGES_LIMITED'])
-    expect(screen.getByTestId('map-counts')).toHaveTextContent('4 books · 6 links shown')
+    expect(screen.getByTestId('map-counts')).toHaveTextContent('4 books · 6 of 6 links shown')
     expect(screen.getAllByTestId('legend-item').length).toBeGreaterThan(5)
   })
 
@@ -61,6 +61,43 @@ describe('LibraryMapPage', () => {
     await user.click(screen.getByText('Strongest half'))
 
     expect(screen.getAllByTestId('canvas-edge')).toHaveLength(4)
+    expect(screen.getByTestId('map-counts')).toHaveTextContent('4 of 6 links shown')
+  })
+
+  it('keeps the earlier map under a new filter but says that it is updating', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.get('/api/graph/books', async ({ request }) => {
+        requests.push(new URL(request.url))
+        if (new URL(request.url).searchParams.has('collectionId')) await gate
+        return HttpResponse.json(libraryMap)
+      }),
+    )
+    renderWithProviders(<LibraryMapPage />, '/graph')
+    await screen.findAllByTestId('canvas-node')
+    expect(screen.queryByTestId('map-updating')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('map-collection'))
+    await user.click(await screen.findByRole('option', { name: 'Linear things' }))
+
+    expect(await screen.findByTestId('map-updating')).toBeInTheDocument()
+    expect(screen.getAllByTestId('canvas-node')).toHaveLength(4)
+    release()
+    await waitFor(() => expect(screen.queryByTestId('map-updating')).not.toBeInTheDocument())
+  })
+
+  it('says in the legend when no book has a category or a collection', async () => {
+    server.use(
+      http.get('/api/graph/books', () => HttpResponse.json({ ...libraryMap, nodes: libraryMap.nodes.map((b) => ({ ...b, categories: [] })) })),
+    )
+    renderWithProviders(<LibraryMapPage />, '/graph')
+    await screen.findAllByTestId('canvas-node')
+
+    expect(screen.getByText('No book has a category or a collection: one colour')).toBeInTheDocument()
   })
 
   it('asks the service for a collection and a category when they are chosen', async () => {
@@ -134,6 +171,8 @@ describe('LibraryMapPage', () => {
     await user.click(screen.getByTestId('map-table-tab'))
 
     expect(await screen.findAllByTestId('graph-node-row')).toHaveLength(4)
+    expect(screen.getAllByTestId('graph-node-row')[0]).toHaveTextContent('Mathematics')
+    expect(screen.getAllByTestId('graph-node-row')[3]).toHaveTextContent('No category')
     expect(screen.getAllByTestId('graph-edge-row')).toHaveLength(6)
     await user.click(within(screen.getAllByTestId('graph-node-row')[1]!).getByRole('button'))
     expect(await screen.findByTestId('book-panel')).toHaveTextContent('Matrix Analysis')

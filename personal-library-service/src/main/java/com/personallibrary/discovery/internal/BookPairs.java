@@ -120,6 +120,7 @@ class BookPairs {
     private volatile CompletableFuture<Void> refreshing;
     private volatile long failedAt;
     private volatile boolean failed;
+    private volatile Throwable lastError;
 
     @Autowired
     BookPairs(JdbcClient jdbc, BuildsOn buildsOn,
@@ -191,7 +192,20 @@ class BookPairs {
             synchronized (this) {
                 last = current;
                 if (!fresh(last, snapshot.version())) {
-                    last = computation.compute(snapshot.version(), ready);
+                    if (failed && clock.getAsLong() - failedAt < backoffNanos) {
+                        // the computation that this read would run failed a moment ago: not tried again on every read
+                        throw new IllegalStateException("The book aggregates of the graph views could not be computed a"
+                                + " moment ago; the next attempt is made after the back-off", lastError);
+                    }
+                    try {
+                        last = computation.compute(snapshot.version(), ready);
+                    } catch (RuntimeException | Error e) {
+                        failedAt = clock.getAsLong();
+                        failed = true;
+                        lastError = e;
+                        throw e;
+                    }
+                    failed = false;
                     current = last;
                 }
                 return new Result(last, false);
@@ -234,6 +248,7 @@ class BookPairs {
                 } catch (RuntimeException | Error e) {
                     failedAt = clock.getAsLong();
                     failed = true;
+                    lastError = e;
                     LOG.warn("The book aggregates of the graph views could not be computed; the previous ones stay and the"
                             + " next attempt is not made before {} seconds", backoffNanos / 1_000_000_000L, e);
                     if (e instanceof Error error) {

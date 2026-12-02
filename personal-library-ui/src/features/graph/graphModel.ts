@@ -171,22 +171,43 @@ export function defaultShare(edges: GraphEdge[]): number {
   return edges.length > MANY_EDGES ? 0.5 : 1
 }
 
-/** Colour of each category that a book of the map carries as its first one; categories sorted by name take the palette in turn. */
+/** What the books of a map are coloured by: their first category, or, when no book has a category, their first collection. */
+export type Grouping = 'category' | 'collection' | 'none'
+
+export function groupingOf(books: GraphBook[]): Grouping {
+  if (books.some((b) => b.categories.length > 0)) return 'category'
+  if (books.some((b) => b.collections.length > 0)) return 'collection'
+  return 'none'
+}
+
+/** The group of a book under a grouping: the first category or the first collection. */
+export function groupOf(book: GraphBook, grouping: Grouping): { id: string; name: string } | undefined {
+  if (grouping === 'category') return book.categories[0]
+  if (grouping === 'collection') return book.collections[0]
+  return undefined
+}
+
+/** Colour of each group; the groups sorted by name take the palette in turn. */
 export function categoryColors(books: GraphBook[]): Map<string, string> {
+  const grouping = groupingOf(books)
   const used = new Map<string, string>()
   for (const book of books) {
-    const first = book.categories[0]
+    const first = groupOf(book, grouping)
     if (first) used.set(first.id, first.name)
   }
   const sorted = [...used.entries()].sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
   return new Map(sorted.map(([id], index) => [id, PALETTE[index % PALETTE.length]!]))
 }
 
-/** The category legend: name and colour, in colour order. */
+/** The legend of the colours: name and colour. */
 export function categoryLegend(books: GraphBook[]): { id: string; name: string; color: string }[] {
+  const grouping = groupingOf(books)
   const colors = categoryColors(books)
   const names = new Map<string, string>()
-  books.forEach((b) => b.categories[0] && names.set(b.categories[0].id, b.categories[0].name))
+  books.forEach((b) => {
+    const first = groupOf(b, grouping)
+    if (first) names.set(first.id, first.name)
+  })
   return [...colors.entries()].map(([id, color]) => ({ id, name: names.get(id) ?? id, color })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -205,12 +226,13 @@ export interface MapDrawing extends DrawGraph {
 
 export function drawLibraryMap(map: LibraryMap, kinds: ReadonlySet<string>, share: number, selectedId: string | null): MapDrawing {
   const colors = categoryColors(map.nodes)
+  const grouping = groupingOf(map.nodes)
   const max = Math.max(1, ...map.nodes.map((n) => n.concepts))
   const nodes: DrawNode[] = map.nodes.map((book) => ({
     id: book.id,
     label: bookLabel(book),
     size: bookSize(book.concepts, max),
-    color: (book.categories[0] && colors.get(book.categories[0].id)) || NO_CATEGORY_COLOR,
+    color: colors.get(groupOf(book, grouping)?.id ?? '') ?? NO_CATEGORY_COLOR,
     borderColor: book.partial ? PARTIAL_COLOR : '#ffffff',
     borderStyle: book.partial ? 'dashed' : 'solid',
     borderWidth: book.partial ? 3 : 1,
@@ -310,8 +332,8 @@ export const ROW_GAP_Y = 76
 
 /**
  * The reading order of a book: the books of each layer in a column, foundations (layer -2, -1) on the left, the book in the
- * middle, the books that build on it on the right. A `BUILDS_ON` edge is drawn from the foundation to the builder (the
- * direction of reading); a `CITES` edge from the citing to the cited book. Two books that build on each other get two
+ * middle, the books that build on it on the right. As on the library map, an arrow points from the book that builds on
+ * or cites to the book it builds on or cites (here: from right to left for a builds-on edge). Two books that build on each other get two
  * edges that curve apart.
  */
 export function drawReadingOrder(dependencies: BookDependencies, selectedId: string | null, extra: { layerFilter?: ReadonlySet<number> } = {}): DrawGraph {
@@ -348,8 +370,8 @@ export function drawReadingOrder(dependencies: BookDependencies, selectedId: str
     const meta = kindMeta(edge.kind)
     edges.push({
       id: dependencyKey(edge),
-      source: builds ? edge.target : edge.source,
-      target: builds ? edge.source : edge.target,
+      source: edge.source,
+      target: edge.target,
       kind: edge.kind,
       width: builds ? 1.5 + Math.min(4, edge.weight) : 2,
       opacity: 0.85,

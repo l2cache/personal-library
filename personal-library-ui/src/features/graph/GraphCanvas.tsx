@@ -118,6 +118,9 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
   const callbacks = useRef({ onSelectNode, onSelectEdge, onHover })
   callbacks.current = { onSelectNode, onSelectEdge, onHover }
   const lastLayoutKey = useRef<string | null>(null)
+  /** The nodes the last layout placed: a change of this set lays the graph out again, whatever `layoutKey` says. */
+  const lastNodeSet = useRef<string>('')
+  const running = useRef<{ stop(): unknown } | null>(null)
   const graphRef = useRef(graph)
   graphRef.current = graph
 
@@ -129,16 +132,20 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     element.dataset.nodes = String(cy.nodes().length)
     element.dataset.edges = String(cy.edges().length)
     element.dataset.ready = 'true'
+    element.dataset.stacked = String(stackedNodes(cy))
   }
 
   function runLayout(cy: Core, first: boolean) {
     const nodes = cy.nodes().length
     if (nodes === 0) return
     const started = performance.now()
+    // a layout still running (rapid toggles) is stopped before the next one starts
+    running.current?.stop()
     if (container.current) container.current.dataset.ready = 'false'
     if (layout === 'preset') {
       const preset = cy.layout({ name: 'preset', fit: true, padding: 40 })
       preset.one('layoutstop', () => mark(cy, started))
+      running.current = preset
       preset.run()
       return
     }
@@ -159,6 +166,7 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
       numIter: draft ? 1200 : 2500,
     } as cytoscape.LayoutOptions)
     force.one('layoutstop', () => mark(cy, started))
+    running.current = force
     force.run()
   }
 
@@ -196,9 +204,11 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     cy.on('pan zoom', () => callbacks.current.onHover(null))
     onReady?.(cy)
     return () => {
+      running.current?.stop()
       cy.destroy()
       cyRef.current = null
       lastLayoutKey.current = null
+      lastNodeSet.current = ''
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the instance is created once; props are applied by the effects below
   }, [])
@@ -213,9 +223,12 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     cy.batch(() => {
       cy.elements().filter((el) => !wantedIds.has(el.id())).remove()
       const fresh: ElementDefinition[] = []
+      const placed = cy.nodes().length > 0
       for (const def of wanted) {
         const existing = cy.getElementById(def.data.id as string)
         if (existing.empty()) {
+          // a node added to a drawn graph starts next to a node it is linked to, so the layout moves it from there
+          if (placed && def.group === 'nodes' && !def.position) def.position = startPosition(cy, graph, def.data.id as string)
           fresh.push(def)
         } else {
           existing.data(def.data)
@@ -232,9 +245,11 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     } catch {
       // headless instances have no renderer
     }
-    if (lastLayoutKey.current !== layoutKey) {
+    const nodeSet = graph.nodes.map((n) => n.id).join('|')
+    if (lastLayoutKey.current !== layoutKey || lastNodeSet.current !== nodeSet) {
       const first = lastLayoutKey.current === null
       lastLayoutKey.current = layoutKey
+      lastNodeSet.current = nodeSet
       runLayout(cy, first)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runLayout reads `layout`, which is part of layoutKey
@@ -302,8 +317,39 @@ export const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(funct
     [layout],
   )
 
-  return <div ref={container} role="img" aria-label={label} tabIndex={0} data-testid="graph-canvas" style={{ width: '100%', height: '100%' }} />
+  // not a tab stop: the drawing has no keyboard action, the Table tab of each screen is the keyboard alternative
+  return <div ref={container} role="img" aria-label={label} data-testid="graph-canvas" style={{ width: '100%', height: '100%' }} />
 })
+
+/** Where a new node starts: beside the first drawn node it is linked to, otherwise the middle of the drawing. */
+function startPosition(cy: Core, graph: DrawGraph, id: string): { x: number; y: number } {
+  const jitter = () => (Math.random() - 0.5) * 60
+  for (const edge of graph.edges) {
+    const other = edge.source === id ? edge.target : edge.target === id ? edge.source : null
+    const node = other ? cy.getElementById(other) : null
+    if (node && node.nonempty()) {
+      const p = node.position()
+      return { x: p.x + jitter(), y: p.y + jitter() }
+    }
+  }
+  const extent = cy.extent()
+  return { x: (extent.x1 + extent.x2) / 2 + jitter(), y: (extent.y1 + extent.y2) / 2 + jitter() }
+}
+
+/** How many nodes sit on the same spot as another one (a layout that did not run leaves them stacked). */
+function stackedNodes(cy: Core): number {
+  const seen = new Map<string, number>()
+  cy.nodes().forEach((node) => {
+    const p = node.position()
+    const key = `${Math.round(p.x)}:${Math.round(p.y)}`
+    seen.set(key, (seen.get(key) ?? 0) + 1)
+  })
+  let stacked = 0
+  seen.forEach((count) => {
+    if (count > 1) stacked += count
+  })
+  return stacked
+}
 
 function zoomBy(cy: Core | null, factor: number) {
   if (!cy) return
