@@ -23,6 +23,8 @@ import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.shared.BookId;
 import com.personallibrary.shared.UuidV7;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -215,6 +217,7 @@ class LinkKnowledgeStage implements Stage {
                 + (others.resolved == 0 ? "" : "; " + others.resolved + " references of other books now resolved")
                 + "); " + (modelCalls == 0 ? "no model call" : modelCalls + " model calls"
                         + (others.calls == 0 ? "" : ", " + others.calls + " of them for references of other books"))
+                + "; commit " + plan.lockMillis + " ms under the lock"
                 + (plan.redecided == 0 ? "" : "; " + plan.redecided + " names decided again at the commit, after other"
                         + " books committed")
                 + (failed == 0 ? "" : "; " + failed + " questions got no usable answer (" + problem + "), asked again"
@@ -223,6 +226,11 @@ class LinkKnowledgeStage implements Stage {
                 + problem;
         return context.complete(t -> degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded));
     }
+
+    private static final Logger log = LoggerFactory.getLogger(LinkKnowledgeStage.class);
+    /** Rounds of deciding again after which the run says so, and after which it gives up (and is run again). */
+    private static final int WARN_ROUNDS = 5;
+    private static final int MAX_ROUNDS = 20;
 
     private record Written(int mentions, int relations) {
     }
@@ -236,25 +244,58 @@ class LinkKnowledgeStage implements Stage {
     private Written commit(StageContext context, ConceptLinker.Plan plan, List<ConceptDraft> kept,
             Map<String, RelationDraft> relations, Map<UUID, PlacedChunk> chunks, long gen) {
         BookId bookId = plan.book;
+        int rounds = 0;
+        int waits = 0;
         while (true) {
             context.checkActive();
-            Object[] result = context.fenced(t -> {
-                t.queryForList("SELECT pg_advisory_xact_lock(?, 0)::text", String.class, ConceptLinker.COMMIT_LOCK);
-                Set<Integer> late = recheck ? linker.verify(t, plan) : Set.of();
-                if (!late.isEmpty()) {
-                    return new Object[] {late, null};
+            // what the books that committed meanwhile changed is looked at before the lock is asked for, so that the work
+            // under it is only about what was created since
+            Set<Integer> early = recheck ? linker.precheck(plan) : Set.of();
+            if (early.isEmpty()) {
+                Attempt attempt = context.fenced(t -> {
+                    if (!CommitLocks.tryLock(t, ConceptLinker.COMMIT_LOCK)) {
+                        return new Attempt(true, Set.of(), null, 0, 0);
+                    }
+                    long started = System.nanoTime();
+                    Set<Integer> late = recheck ? linker.verify(t, plan) : Set.of();
+                    long verified = System.nanoTime();
+                    if (!late.isEmpty()) {
+                        return new Attempt(false, late, null, (verified - started) / 1_000_000, 0);
+                    }
+                    linker.write(t, plan);
+                    Written written = writeGraph(t, bookId, plan.concepts(), kept, relations, chunks, gen);
+                    long finished = System.nanoTime();
+                    return new Attempt(false, Set.of(), written, (verified - started) / 1_000_000,
+                            (finished - verified) / 1_000_000);
+                });
+                if (attempt.busy()) {
+                    CommitLocks.pause(context, waits++);
+                    continue;
                 }
-                linker.write(t, plan);
-                return new Object[] {Set.<Integer>of(), writeGraph(t, bookId, plan.concepts(), kept, relations, chunks,
-                        gen)};
-            });
-            @SuppressWarnings("unchecked")
-            Set<Integer> again = (Set<Integer>) result[0];
-            if (again.isEmpty()) {
-                return (Written) result[1];
+                if (attempt.again().isEmpty()) {
+                    plan.lockMillis = attempt.verifyMillis() + attempt.writeMillis();
+                    log.info("LINK_KNOWLEDGE commit of book {}: lock held {} ms (verify {} ms, write {} ms), {} names decided"
+                            + " again in {} rounds", bookId.value(), plan.lockMillis, attempt.verifyMillis(),
+                            attempt.writeMillis(), plan.redecided, rounds);
+                    return attempt.written();
+                }
+                early = attempt.again();
             }
-            linker.redecide(context, plan, again);
+            if (++rounds == WARN_ROUNDS) {
+                log.warn("LINK_KNOWLEDGE of book {} found the library changed {} times before its commit", bookId.value(),
+                        rounds);
+            }
+            if (rounds >= MAX_ROUNDS) {
+                // the stage fails and the engine runs it again, which decides against the library as it is then
+                throw new IllegalStateException("The concepts of the library changed " + rounds + " times while the book"
+                        + " was linked; run again");
+            }
+            linker.redecide(context, plan, early);
         }
+    }
+
+    /** One try of the commit transaction: the lock was busy, or what to decide again, or what was written. */
+    private record Attempt(boolean busy, Set<Integer> again, Written written, long verifyMillis, long writeMillis) {
     }
 
     /** The mentions and relations of the book anew, against the concepts its names became; the links of names it no longer has go. */

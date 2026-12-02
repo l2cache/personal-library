@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 import com.personallibrary.model.CallContext;
@@ -52,10 +54,11 @@ import tools.jackson.databind.json.JsonMapper;
  * The run of a book is two steps. {@link #decide} is the slow one (embeddings, the nearest concepts, the model) and
  * <b>writes nothing</b>: it decides against the concepts of the library as they are when it looks, and the concepts it
  * would make exist only in the {@link Plan} (with ids already chosen). The other is the commit, which the caller runs in
- * one transaction under the advisory lock {@link #COMMIT_LOCK}: {@link #verify} looks at what the books that committed
+ * one transaction under the advisory lock {@link #COMMIT_LOCK} (tried, see {@link CommitLocks}): {@link #precheck} does the
+ * work that grows with the new concepts before the lock, {@link #verify} looks at what the books that committed
  * meanwhile changed, {@link #write} writes the plan. What a commit can have changed is exactly what the plan did not see:
  * <ul>
- *   <li>a concept <i>created</i> since a name was decided (its {@code created_at} is not before the name's look: it is
+ *   <li>a concept <i>created</i> since a name was compared (its {@code created_at} is after the name's look or last check: it is
  *       taken with {@code clock_timestamp()} under the lock, so the order of the timestamps is the order of the commits).
  *       A name for which it enters the shortlist is decided again with the shortlist as it is now;</li>
  *   <li>a name or alias that is now the name: the name is that concept, without a question;</li>
@@ -109,6 +112,8 @@ class ConceptLinker {
         List<Candidate> candidates = List.of();
         /** The concepts created after this instant (the newest the look could see) were not seen by the decision. */
         OffsetDateTime looked;
+        /** The concepts created up to this instant have been compared with the name's shortlist (the look, then each check). */
+        OffsetDateTime checked;
 
         Entry(int index, Draft draft, String hash, boolean stale, int group) {
             this.index = index;
@@ -149,6 +154,8 @@ class ConceptLinker {
         /** Commit rounds that found something the other books changed, and the names decided again because of it. */
         int rechecks;
         int redecided;
+        /** How long the commit held the lock (the check and the writes of the concepts, mentions and relations), in ms. */
+        long lockMillis;
 
         Plan(EmbeddingSpace space, BookId book, String bookTitle, String authors) {
             this.space = space;
@@ -175,11 +182,13 @@ class ConceptLinker {
     private final ClassificationGateway classification;
     private final PromptRepository prompts;
     private final JsonMapper json;
-    private final Object vectorsLock = new Object();
+    private final JdbcTemplate template;
+    private final ReentrantLock vectorsLock = new ReentrantLock();
 
-    ConceptLinker(JdbcClient jdbc, EmbeddingSpaces spaces, EmbeddingGateway embeddings,
+    ConceptLinker(JdbcClient jdbc, JdbcTemplate template, EmbeddingSpaces spaces, EmbeddingGateway embeddings,
             ClassificationGateway classification, PromptRepository prompts, JsonMapper json) {
         this.jdbc = jdbc;
+        this.template = template;
         this.spaces = spaces;
         this.embeddings = embeddings;
         this.classification = classification;
@@ -191,7 +200,7 @@ class ConceptLinker {
     }
 
     /** A concept some name was not compared with: created after it looked. */
-    private record Newer(UUID id, OffsetDateTime createdAt, float[] vector) {
+    record Newer(UUID id, OffsetDateTime createdAt, float[] vector) {
     }
 
     // ------------------------------------------------------------------------------------------------ deciding
@@ -287,6 +296,7 @@ class ConceptLinker {
         OffsetDateTime looked = lookMarker();
         for (Entry e : group) {
             e.looked = looked;
+            e.checked = looked;
             e.candidates = nearest(plan.space, e.vector, own);
         }
         List<Map<String, Object>> items = new ArrayList<>();
@@ -395,6 +405,15 @@ class ConceptLinker {
     // ------------------------------------------------------------------------------------------------ the commit
 
     /**
+     * {@link #verify} without the commit lock, on a connection of its own: the work that grows with the concepts created
+     * since the names were decided is done here, so that under the lock only the concepts created since this check are
+     * compared. Its answer is a hint (the commit looks again); the instants it advances are only compared with.
+     */
+    Set<Integer> precheck(Plan plan) {
+        return verify(template, plan);
+    }
+
+    /**
      * Looks, under the commit lock, at what the plan did not see, and returns the names that must be decided again (the
      * {@link Entry#index}es; empty: the plan can be written). Writes nothing. A name that stays reused takes the concept
      * its link has now (another book's decision may have moved it).
@@ -453,27 +472,30 @@ class ConceptLinker {
                 }
             }
         }
-        // the concepts created since the names were decided
+        // the concepts created since the names were compared with them (the look, or the last check)
         List<Entry> asked = checked.stream().filter(e -> e.how.makesConcept() || e.how == How.MERGED).toList();
         if (!asked.isEmpty()) {
-            OffsetDateTime since = asked.stream().map(e -> e.looked).min(Comparator.naturalOrder()).orElseThrow();
+            OffsetDateTime upTo = newestCreation(t);
+            OffsetDateTime since = asked.stream().map(e -> e.checked).min(Comparator.naturalOrder()).orElseThrow();
             List<Newer> newer = newerThan(t, plan.space, since);
             for (Entry e : asked) {
                 if (!again.contains(e.index) && changes(e, newer)) {
                     again.add(e.index);
+                } else {
+                    e.checked = upTo;
                 }
             }
         }
         return again;
     }
 
-    /** Whether one of the concepts created since the name was decided enters its shortlist. */
-    private static boolean changes(Entry e, List<Newer> newer) {
+    /** Whether one of the concepts created since the name was compared enters its shortlist. */
+    static boolean changes(Entry e, List<Newer> newer) {
         List<Candidate> now = new ArrayList<>(e.candidates);
         Set<UUID> had = e.candidates.stream().map(Candidate::id).collect(Collectors.toSet());
         boolean any = false;
         for (Newer n : newer) {
-            if (n.createdAt().isAfter(e.looked) && !had.contains(n.id())) {
+            if (n.createdAt().isAfter(e.checked) && !had.contains(n.id())) {
                 double cos = cosine(e.vector, n.vector());
                 if (cos >= KnowledgeRules.SHORTLIST_FLOOR) {
                     now.add(new Candidate(n.id(), null, null, null, cos));
@@ -488,28 +510,29 @@ class ConceptLinker {
         return !after.equals(had);
     }
 
+    private static OffsetDateTime newestCreation(JdbcTemplate t) {
+        OffsetDateTime newest = t.queryForObject("SELECT max(created_at) FROM concept", OffsetDateTime.class);
+        return newest == null ? OffsetDateTime.of(1970, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC) : newest;
+    }
+
     private List<Newer> newerThan(JdbcTemplate t, EmbeddingSpace space, OffsetDateTime since) {
         List<Newer> newer = new ArrayList<>();
-        t.query("SELECT c.id, c.created_at, ce.embedding::text FROM concept c JOIN concept_embedding ce ON ce.concept_id"
+        t.query("SELECT c.id, c.created_at, ce.embedding::real[] FROM concept c JOIN concept_embedding ce ON ce.concept_id"
                 + " = c.id AND ce.space_id = ? WHERE c.created_at > ?", ps -> {
                     ps.setInt(1, space.id());
                     ps.setObject(2, since);
                 }, rs -> {
                     newer.add(new Newer(rs.getObject(1, UUID.class), rs.getObject(2, OffsetDateTime.class),
-                            parse(rs.getString(3))));
+                            floats(rs.getArray(3))));
                 });
         return newer;
     }
 
-    private static float[] parse(String literal) {
-        String body = literal.substring(1, literal.length() - 1);
-        if (body.isEmpty()) {
-            return new float[0];
-        }
-        String[] parts = body.split(",");
-        float[] vector = new float[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            vector[i] = Float.parseFloat(parts[i]);
+    private static float[] floats(java.sql.Array array) throws java.sql.SQLException {
+        Object[] values = (Object[]) array.getArray();
+        float[] vector = new float[values.length];
+        for (int i = 0; i < vector.length; i++) {
+            vector[i] = ((Number) values[i]).floatValue();
         }
         return vector;
     }
@@ -738,7 +761,8 @@ class ConceptLinker {
     private void ensureVectors(StageContext context, EmbeddingSpace space, BookId bookId, Plan plan) {
         record Missing(UUID id, String name, String description) {
         }
-        synchronized (vectorsLock) {
+        lockVectors(context);
+        try {
             List<Missing> missing = jdbc.sql("""
                     SELECT c.id, c.name, c.description FROM concept c
                     WHERE NOT EXISTS (SELECT 1 FROM concept_embedding e WHERE e.concept_id = c.id AND e.space_id = :space)
@@ -768,6 +792,21 @@ class ConceptLinker {
                     return null;
                 });
             }
+        } finally {
+            vectorsLock.unlock();
+        }
+    }
+
+    /** Waits for the turn of making vectors; a run that is cancelled meanwhile stops waiting. */
+    private void lockVectors(StageContext context) {
+        try {
+            while (!vectorsLock.tryLock(200, TimeUnit.MILLISECONDS)) {
+                context.checkActive();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            context.checkActive();
+            throw new IllegalStateException("Interrupted while waiting to make concept vectors", e);
         }
     }
 

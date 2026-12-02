@@ -207,7 +207,8 @@ are compared by one of them:
   compared. A book is compared again when its text generation now differs from the one
   its comparison read (it was cut again while this run went on); its earlier matches and pairs are dropped.
 - The commit (the one transaction in which the stage writes `section_overlap`, `book_overlap` and the readiness) first takes the
-  transaction advisory lock `OverlapStage.COMMIT_LOCK`, so two commits are one after the other, and looks once more under it. If a
+  transaction advisory lock `OverlapStage.COMMIT_LOCK` (tried, not waited for: a commit that finds it taken gives its transaction
+  up and pauses without a pooled connection, `CommitLocks`), so two commits are one after the other, and looks once more under it. If a
   book became ready since the last look (its commit came first) the transaction is given up (`LateBooks`, nothing is written) and
   the run compares that book and tries again. Otherwise the book becomes ready in that transaction, and a book whose commit comes
   later finds it ready.
