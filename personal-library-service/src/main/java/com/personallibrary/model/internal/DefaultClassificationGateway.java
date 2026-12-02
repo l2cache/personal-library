@@ -82,7 +82,8 @@ class DefaultClassificationGateway implements ClassificationGateway {
             ModelException failure = DecisionErrors.translate(e);
             entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
             record(entry, progress);
-            log.warn("Decision call {} failed before reaching a vendor: {}", entry.id, failure.getMessage());
+            log.warn("Decision call {} ({}) failed before reaching a vendor: {}", entry.id, entry.where(),
+                    failure.getMessage());
             throw failure;
         }
     }
@@ -188,7 +189,14 @@ class DefaultClassificationGateway implements ClassificationGateway {
                 }
                 entry.timing(requestStarted, Instant.now()).failed(LlmCallEntry.describe(failure));
                 record(entry, progress);
-                log.warn("Decision request {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
+                if ("DECISION_REQUEST_INVALID".equals(failure.code())) {
+                    // the vendor refused what we built (for example text that is not valid Unicode): our bug, not a vendor outage
+                    log.error("Decision request {} ({}) was rejected as invalid, which is a defect of the request: {}",
+                            entry.id, entry.where(), failure.getMessage(), failure.getCause());
+                } else {
+                    log.warn("Decision request {} ({}) failed: {}", entry.id, entry.where(), failure.getMessage(),
+                            failure.getCause());
+                }
                 if ("DECISION_TOO_LARGE".equals(failure.code()) && batch.size() > 1) {
                     List<List<DecisionRenderer.RenderedQuestion>> halves = DecisionSplitter.halve(batch);
                     pending.addFirst(halves.get(1));

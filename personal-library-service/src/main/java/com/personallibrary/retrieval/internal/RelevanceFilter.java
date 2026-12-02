@@ -27,6 +27,7 @@ import com.personallibrary.retrieval.RetrievalSettings;
 import com.personallibrary.shared.UuidV7;
 
 import org.springframework.stereotype.Component;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The relevance filter: the classification decision {@code answer/passage-relevance} asks, per passage, whether it bears
@@ -118,8 +119,7 @@ class RelevanceFilter {
             String boundary = "b" + UuidV7.generate().toString().replace("-", "").substring(20);
             List<Map<String, Object>> items = new ArrayList<>();
             for (Passage p : toAsk) {
-                String text = p.text().length() > MAX_PASSAGE_CHARS ? p.text().substring(0, MAX_PASSAGE_CHARS)
-                        : p.text();
+                String text = SafeText.cut(p.text(), MAX_PASSAGE_CHARS);
                 items.add(Map.of("key", p.chunkId().toString(), "heading", flat(p.headingPath()), "text", text));
             }
             DecisionCall call = DecisionCall.of(DECISION,

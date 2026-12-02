@@ -9,6 +9,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.samskivert.mustache.Mustache;
+import com.personallibrary.shared.SafeText;
 
 /** Prompt bodies: the {@code ## System} / {@code ## User} sections and Mustache rendering. */
 final class PromptTemplates {
@@ -105,6 +106,7 @@ final class PromptTemplates {
 
     /** Renders with exactly the given variables; a variable the template reads but the map lacks fails. */
     static String render(String template, Map<String, Object> variables) {
-        return COMPILER.compile(template).execute(variables);
+        // the last line of defence: whatever a caller put into a variable, the text a vendor receives is valid Unicode
+        return SafeText.forVendor(COMPILER.compile(template).execute(variables));
     }
 }

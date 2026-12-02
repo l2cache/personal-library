@@ -17,6 +17,7 @@ import com.personallibrary.processing.SectionTree;
 import com.personallibrary.processing.SectionTree.CharRange;
 import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.processing.SectionTree.Section;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Cuts a book into chunks along its section tree. Pure logic: the tree, the text and the page layout come in, the
@@ -107,7 +108,7 @@ final class SectionBoundedChunker {
         List<String> titles = new ArrayList<>();
         for (Section s = section; s != null; s = s.parentId() == null ? null : byId.get(s.parentId())) {
             String title = s.title().replaceAll("\\s+", " ").strip();
-            titles.add(0, title.length() > MAX_TITLE ? title.substring(0, MAX_TITLE) + "..." : title);
+            titles.add(0, title.length() > MAX_TITLE ? SafeText.cut(title, MAX_TITLE) + "..." : title);
         }
         return String.join(SEPARATOR, titles);
     }

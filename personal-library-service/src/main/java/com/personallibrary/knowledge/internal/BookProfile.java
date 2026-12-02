@@ -1,6 +1,7 @@
 package com.personallibrary.knowledge.internal;
 
 import java.util.List;
+import com.personallibrary.shared.SafeText;
 
 /**
  * What the model is shown of a book: its identification, the tags the owner gave, the outline of its contents and its
@@ -154,13 +155,6 @@ record BookProfile(String title, List<String> authors, String description, List<
     }
 
     private static String cut(String text, int max) {
-        if (text.length() <= max) {
-            return text;
-        }
-        int end = Math.max(0, max);
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return SafeText.cut(text, max);
     }
 }

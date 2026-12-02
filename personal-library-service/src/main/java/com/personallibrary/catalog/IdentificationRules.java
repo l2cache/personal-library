@@ -8,6 +8,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import com.personallibrary.shared.ApiException;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Limits and formats of identification values, applied in one place. Values the owner types are checked and
@@ -83,7 +84,7 @@ public final class IdentificationRules {
             return null;
         }
         String stripped = text.strip();
-        return stripped.length() > max ? stripped.substring(0, max).strip() : stripped;
+        return SafeText.cut(stripped, max).strip();
     }
 
     /** Cleans values from the model or the PDF: cut to the limits, invalid ISBN, language and year dropped. */

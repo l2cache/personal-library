@@ -51,6 +51,13 @@ final class LlmCallEntry {
         this.model = model;
     }
 
+    /** Where the call comes from, for a log line: the purpose (stage), the book, the prompt and the model. */
+    String where() {
+        return "purpose=" + (context == null ? null : context.purpose()) + " book="
+                + (context == null ? null : context.bookId()) + " prompt=" + (prompt == null ? null : prompt.id())
+                + " model=" + (model == null ? null : model.vendor() + "/" + model.model());
+    }
+
     LlmCallEntry prompt(PromptDocument prompt) {
         this.prompt = prompt;
         return this;

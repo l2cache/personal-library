@@ -22,6 +22,13 @@ class PromptRenderingTest {
     }
 
     @Test
+    void renderedTextNeverCarriesALoneSurrogateOrNul() {
+        String out = PromptTemplates.render("Q: {{q}}", Map.of("q", "a\uD835b\0c𝜎"));
+
+        assertThat(out).isEqualTo("Q: a�bc𝜎");
+    }
+
+    @Test
     void rendersSectionsOverLists() {
         String out = PromptTemplates.render("{{#passages}}[{{label}}] {{text}}\n{{/passages}}",
                 Map.of("passages", List.of(Map.of("label", "P1", "text", "one"), Map.of("label", "P2", "text", "two"))));

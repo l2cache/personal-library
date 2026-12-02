@@ -36,6 +36,7 @@ import com.personallibrary.retrieval.ScopeResolver;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Alternative solutions and conflicting opinions of different authors on a topic.
@@ -577,6 +578,6 @@ class ApproachesFinder {
 
     private static String clean(String text, int max) {
         String flat = text == null ? "" : text.strip().replaceAll("\\s+", " ");
-        return flat.length() <= max ? flat : flat.substring(0, max).stripTrailing() + "…";
+        return flat.length() <= max ? flat : SafeText.cut(flat, max).stripTrailing() + "…";
     }
 }

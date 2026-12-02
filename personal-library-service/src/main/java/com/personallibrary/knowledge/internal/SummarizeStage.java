@@ -41,6 +41,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * {@code SUMMARIZE}: a summary of every leaf section with enough text, of every chapter that has subsections, and of the
@@ -643,7 +644,7 @@ class SummarizeStage implements Stage {
     }
 
     private static String cut(String text, int max) {
-        return text.length() <= max ? text : text.substring(0, Math.max(0, max - 1)).stripTrailing() + "…";
+        return SafeText.cutWithEllipsis(text, max);
     }
 
     // ---------------------------------------------------------------------------------------------------- answers

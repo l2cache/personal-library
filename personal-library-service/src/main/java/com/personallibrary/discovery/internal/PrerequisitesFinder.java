@@ -28,6 +28,7 @@ import com.personallibrary.retrieval.ScopeResolver;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
+import com.personallibrary.shared.SafeText;
 
 /**
  * What to understand before a difficult topic: the concepts the topic is matched to, the concepts the authors of the ready
@@ -329,7 +330,7 @@ class PrerequisitesFinder {
 
     private static String clean(String text) {
         String flat = text.strip().replaceAll("\\s+", " ");
-        return flat.length() <= MAX_EXPLANATION_CHARS ? flat : flat.substring(0, MAX_EXPLANATION_CHARS).stripTrailing() + "…";
+        return flat.length() <= MAX_EXPLANATION_CHARS ? flat : SafeText.cut(flat, MAX_EXPLANATION_CHARS).stripTrailing() + "…";
     }
 
     /** The labels of the array that are among {@code allowed}, each once. */

@@ -11,6 +11,7 @@ import com.personallibrary.shared.BookId;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import com.personallibrary.shared.SafeText;
 
 /**
  * What is indexed of a book: its chunks and, per embedding space, how many of them are embedded. A book is
@@ -76,8 +77,7 @@ public class BookIndex {
             if (used >= maxChars) {
                 break;
             }
-            String text = passage.text().length() > maxChars - used ? passage.text().substring(0, maxChars - used)
-                    : passage.text();
+            String text = SafeText.cut(passage.text(), maxChars - used);
             taken.add(new OpeningPassage(passage.sectionTitle(), passage.sectionKind(), passage.pageStart(), text));
             used += text.length();
         }

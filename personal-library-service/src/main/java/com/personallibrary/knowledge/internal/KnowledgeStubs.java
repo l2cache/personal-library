@@ -18,6 +18,7 @@ import com.personallibrary.model.StubResponder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The offline answers of the knowledge files, so tests and the e2e stack run without a key.
@@ -203,7 +204,7 @@ class KnowledgeStubs {
         for (String sentence : text.split("(?<=[.!?])\\s+")) {
             if (sentence.toLowerCase(Locale.ROOT).contains(word)) {
                 String flat = sentence.strip();
-                return flat.length() > 300 ? flat.substring(0, 300) : flat;
+                return SafeText.cut(flat, 300);
             }
         }
         return null;

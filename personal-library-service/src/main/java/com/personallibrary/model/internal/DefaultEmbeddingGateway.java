@@ -17,6 +17,7 @@ import com.personallibrary.model.ModelProperties;
 import com.personallibrary.model.ModelResolver;
 import com.personallibrary.model.ModelRole;
 import com.personallibrary.model.ResolvedModel;
+import com.personallibrary.shared.SafeText;
 
 /** Embeds texts and logs one {@code EMBEDDING} row per request, including requests that fail before the vendor. */
 @Component
@@ -146,7 +147,7 @@ class DefaultEmbeddingGateway implements EmbeddingGateway {
         }
 
         EmbeddingVendor.Response response = vendors.embeddings(resolved.vendor()).embed(resolved.model(),
-                dimensions, call.texts(), call.purpose());
+                dimensions, SafeText.forVendor(call.texts()), call.purpose());
         Instant finished = Instant.now();
         Map<String, Object> result = Map.of("dimensions", response.dimensions(), "vectors", response.vectors().size());
         entry.timing(started, finished).succeeded(compact(response.raw(), call), result, null, response.usage(),

@@ -171,11 +171,7 @@ class PassageReranker {
 
     /** At most {@code max} UTF-16 units, never between the two halves of a surrogate pair. */
     static String cut(String text, int max) {
-        int end = max;
-        if (Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return com.personallibrary.shared.SafeText.cut(text, max);
     }
 
     private static long ms(long startedNanos) {

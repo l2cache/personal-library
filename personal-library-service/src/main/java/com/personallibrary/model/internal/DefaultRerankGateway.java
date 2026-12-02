@@ -15,6 +15,7 @@ import com.personallibrary.model.ModelResolver;
 import com.personallibrary.model.ModelRole;
 import com.personallibrary.model.RerankGateway;
 import com.personallibrary.model.ResolvedModel;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Scores documents and logs one {@code RERANK} row per request, including a request that fails before the vendor. The
@@ -107,8 +108,8 @@ class DefaultRerankGateway implements RerankGateway {
             throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_TOO_LARGE",
                     "The rerank request is larger than " + limits.maxRequestTokens() + " tokens");
         }
-        RerankVendor.Response response = vendors.rerank(resolved.vendor()).rerank(resolved.model(), call.query(),
-                call.documents(), call.timeout());
+        RerankVendor.Response response = vendors.rerank(resolved.vendor()).rerank(resolved.model(),
+                SafeText.forVendor(call.query()), SafeText.forVendor(call.documents()), call.timeout());
         Instant finished = Instant.now();
         entry.timing(started, finished).succeeded(compact(response.raw(), call), Map.of("scores", response.scores()), null,
                 response.usage(), response.answeringModel());

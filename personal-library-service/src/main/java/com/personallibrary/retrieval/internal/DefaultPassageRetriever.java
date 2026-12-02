@@ -49,6 +49,7 @@ import com.personallibrary.shared.BookId;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import com.personallibrary.shared.SafeText;
 
 /** See {@link PassageRetriever}; the stages and their rules are in {@code documentation/retrieval/passage-retrieval.md}. */
 @Service
@@ -149,8 +150,7 @@ class DefaultPassageRetriever implements PassageRetriever {
         List<Note> notes = new ArrayList<>();
         String query = rawQuery.strip();
         if (query.length() > MAX_QUERY_CHARS) {
-            int cut = query.offsetByCodePoints(0, Math.min(query.codePointCount(0, query.length()), MAX_QUERY_CHARS));
-            query = query.substring(0, Math.min(cut, MAX_QUERY_CHARS));
+            query = SafeText.cut(query, MAX_QUERY_CHARS);
             notes.add(Note.QUERY_TRUNCATED);
         }
         UUID trace = context != null && context.traceId() != null ? context.traceId()
@@ -507,7 +507,7 @@ class DefaultPassageRetriever implements PassageRetriever {
 
     private static String excerpt(String text) {
         String flat = text.replaceAll("\\s+", " ").strip();
-        return flat.length() <= 240 ? flat : flat.substring(0, 240) + "…";
+        return flat.length() <= 240 ? flat : SafeText.cut(flat, 240) + "…";
     }
 
     private static int distinctWords(String text) {

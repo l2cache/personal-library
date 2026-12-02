@@ -8,25 +8,11 @@ public final class Texts {
 
     /** The first {@code max} UTF-16 units of {@code text}, or one fewer when that would split a surrogate pair. */
     public static String cut(String text, int max) {
-        if (text == null || text.length() <= max) {
-            return text;
-        }
-        int end = max;
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return com.personallibrary.shared.SafeText.cut(text, max);
     }
 
     /** The last {@code max} UTF-16 units of {@code text}, starting at a whole character. */
     public static String tail(String text, int max) {
-        if (text == null || text.length() <= max) {
-            return text;
-        }
-        int start = text.length() - max;
-        if (start < text.length() && Character.isLowSurrogate(text.charAt(start))) {
-            start++;
-        }
-        return text.substring(start);
+        return com.personallibrary.shared.SafeText.tail(text, max);
     }
 }
