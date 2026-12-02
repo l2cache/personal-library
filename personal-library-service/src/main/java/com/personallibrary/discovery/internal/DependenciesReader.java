@@ -72,7 +72,8 @@ class DependenciesReader {
         if (self == null) {
             DiscoveryBook card = jdbc.sql("SELECT title, authors FROM book_card WHERE book_id = :id").param("id", id)
                     .query((rs, n) -> new DiscoveryBook(id, rs.getString(1), List.of((String[]) rs.getArray(2).getArray()),
-                            false, 0, 0, 0, null)).optional().orElse(new DiscoveryBook(id, "", List.of(), false, 0, 0, 0, null));
+                            false, 0, 0, 0, null)).optional().orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                                    "BOOK_NOT_FOUND", "There is no book " + id));
             return new BookDependencies(id, false, depth, List.of(new DependencyBook(id, card.title(), card.authors(), 0,
                     false, 0, 0, 0)), List.of(), List.of(new DiscoveryNote("BOOK_NOT_READY", "This book is not ready for"
                             + " discovery yet (its concepts, references and overlaps have not been worked out), so"
@@ -86,7 +87,14 @@ class DependenciesReader {
         int cutBooks = 0;
         boolean nodesFull = false;
 
-        List<BuildsOn.Pair> all = ready.length < 2 ? List.of() : bookPairs.of(ready).builds();
+        BookPairs.Result pairResult = ready.length < 2 ? null : bookPairs.of(snapshot);
+        // aggregates of an earlier set of ready books may name books that are not ready now
+        List<BuildsOn.Pair> all = pairResult == null ? List.of() : pairResult.aggregates().builds().stream()
+                .filter(p -> snapshot.byId().containsKey(p.builder()) && snapshot.byId().containsKey(p.foundation()))
+                .toList();
+        if (pairResult != null && pairResult.stale()) {
+            notes.add(LibraryMapReader.STALE);
+        }
         Set<UUID> downFrontier = Set.of(id);
         Set<UUID> upFrontier = Set.of(id);
         for (int level = 1; level <= depth; level++) {

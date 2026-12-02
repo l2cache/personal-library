@@ -66,12 +66,16 @@ public final class GraphViews {
      * has the smaller id). {@code CITES}: {@code source} refers to {@code target}. {@code BUILDS_ON}: {@code source}
      * builds on {@code target} (it needs concepts that {@code target} teaches).
      *
+     * <p>An edge is identified by {@code (source, target, kind)}; two books can have an edge of each kind (and a
+     * {@code CITES} or {@code BUILDS_ON} edge each way).
+     *
      * @param strength 0 to 1, comparable within a kind only: the overlap score, the Jaccard index of the two books'
-     *                 concepts, 1 for a citation, the number of prerequisites over 10 (at most 1)
-     * @param evidence the numbers behind it: {@code OVERLAP} {@code score}, {@code sharedSource}, {@code sharedTarget}
-     *                 (shares of each book's text), {@code sectionPairs}; {@code SHARED_CONCEPTS} {@code shared},
-     *                 {@code jaccard}, {@code sourceConcepts}, {@code targetConcepts}; {@code CITES} {@code references}
-     *                 (works of the source that are the target), {@code mentions}; {@code BUILDS_ON}
+     *                 concepts that tell books apart (those at least two and not too many ready books speak of), 1 for a
+     *                 citation, the number of prerequisites over 10 (saturating at 1: ten prerequisites and a hundred
+     *                 draw alike; the dependencies view has the number)
+     * @param evidence the one number behind it that the strength does not give, to keep the map small: {@code OVERLAP}
+     *                 {@code sectionPairs}; {@code SHARED_CONCEPTS} {@code shared}; {@code CITES} {@code references}
+     *                 (works of the source that are the target) and {@code mentions}; {@code BUILDS_ON}
      *                 {@code prerequisites} (distinct concepts)
      */
     public record GraphEdge(UUID source, UUID target, String kind, boolean directed, double strength,
@@ -90,11 +94,11 @@ public final class GraphViews {
      *
      * @param perBook         the most edges of each undirected kind a book has
      * @param minPrerequisites the fewest distinct prerequisite concepts of a {@code BUILDS_ON} edge
-     * @param maxDirected     the most {@code CITES} and the most {@code BUILDS_ON} edges sent, strongest first
-     * @param hubBooks        a concept spoken of by more than this many books says nothing about which books are alike
+     * @param maxPerKind     the most edges of each kind sent, strongest first
+     * @param hubBooks        a concept spoken of by more than this many books (a share of the library, within bounds) says nothing about which books are alike
      *                        and is not counted in {@code SHARED_CONCEPTS} and {@code BUILDS_ON}
      */
-    public record MapCut(int perBook, int minSharedConcepts, int minPrerequisites, int maxDirected, int hubBooks,
+    public record MapCut(int perBook, int minSharedConcepts, int minPrerequisites, int maxPerKind, int hubBooks,
             List<EdgeCut> kinds) {
         public MapCut {
             kinds = List.copyOf(kinds);

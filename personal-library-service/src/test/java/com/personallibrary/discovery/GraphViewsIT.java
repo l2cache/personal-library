@@ -128,6 +128,35 @@ class GraphViewsIT extends AbstractDiscoveryIT {
     }
 
     @Test
+    void aConceptOfMoreBooksThanTheHubThresholdDoesNotRelateBooksAndTheJaccardCountsTheSameConcepts() throws Exception {
+        UUID everywhere = concept("everywhere " + UUID.randomUUID());
+        List<Book> crowd = new ArrayList<>();
+        for (int i = 0; i < BUILDS_HUB_FLOOR + 2; i++) {
+            Book book = ready("Crowd " + i);
+            mention(everywhere, book, 0, "MENTIONS", "it is everywhere");
+            crowd.add(book);
+        }
+        Book a = crowd.get(0);
+        Book b = crowd.get(1);
+        share(a, b, 3);
+        // A has concepts of its own that nobody shares: they must not dilute the Jaccard index of the shared ones
+        for (int i = 0; i < 6; i++) {
+            mention(concept("own " + UUID.randomUUID()), a, i % 4, "MENTIONS", "own");
+        }
+
+        JsonNode result = map("?kinds=SHARED_CONCEPTS&perBook=50");
+
+        assertThat(result.path("edges")).as("only A and B share concepts that tell books apart").hasSize(1);
+        JsonNode e = result.path("edges").get(0);
+        assertThat(e.at("/evidence/shared").asInt()).isEqualTo(3);
+        assertThat(e.path("strength").asDouble()).isEqualTo(1.0);
+        assertThat(result.at("/cut/hubBooks").asInt()).isEqualTo(BUILDS_HUB_FLOOR);
+        assertThat(result.at("/cut/maxPerKind").asInt()).isPositive();
+    }
+
+    private static final int BUILDS_HUB_FLOOR = 20;
+
+    @Test
     void theBookAggregatesFollowTheReadinessOfTheBooks() throws Exception {
         Book a = ready("Cached teacher");
         Book b = ready("Cached builder");

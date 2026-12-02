@@ -45,8 +45,12 @@ class LibraryMapReader {
     static final int MIN_PREREQUISITES = 2;
     /** Prerequisites at which a builds-on edge has strength 1. */
     static final int FULL_PREREQUISITES = 10;
-    /** The most citation edges and the most builds-on edges sent. */
-    static final int MAX_DIRECTED = 1500;
+    /** The most edges of one kind sent, strongest first: a drawing and a response have to stay small. */
+    static final int MAX_PER_KIND = 1000;
+
+    static final DiscoveryNote STALE = new DiscoveryNote("AGGREGATES_STALE", "The shared concepts and builds-on edges"
+            + " are those of the library as it was a moment ago: the books ready for discovery changed and they are being"
+            + " worked out again. Read again shortly for the current ones.");
 
     private final JdbcClient jdbc;
     private final DiscoveryLibrary library;
@@ -88,9 +92,14 @@ class LibraryMapReader {
         UUID[] nodes = inScope.toArray(UUID[]::new);
 
         boolean pairKinds = wanted.contains("SHARED_CONCEPTS") || wanted.contains("BUILDS_ON");
-        BookPairs.Aggregates aggregates = nodes.length > 1 && pairKinds ? pairs.of(ready) : null;
-        Map<UUID, Integer> conceptCounts = nodes.length == 0 ? Map.of() : aggregates != null ? aggregates.concepts()
-                : BookPairs.concepts(jdbc, nodes);
+        BookPairs.Result pairResult = nodes.length > 1 && pairKinds ? pairs.of(snapshot) : null;
+        BookPairs.Aggregates aggregates = pairResult == null ? null : pairResult.aggregates();
+        // the distinct concepts of a book come with the aggregates; only a book they do not know yet is counted now
+        Map<UUID, Integer> conceptCounts = new HashMap<>(aggregates == null ? Map.of() : aggregates.concepts());
+        UUID[] unknown = inScope.stream().filter(b -> !conceptCounts.containsKey(b)).toArray(UUID[]::new);
+        if (unknown.length > 0) {
+            conceptCounts.putAll(BookPairs.concepts(jdbc, unknown));
+        }
         Set<UUID> inScopeSet = new java.util.HashSet<>(inScope);
         Map<UUID, List<CategoryService.CategoryRef>> categoryOf = categories.shownCategoriesOf(inScope);
         Map<UUID, List<CollectionService.CollectionRef>> collectionOf = collections.collectionsOf(inScope);
@@ -116,7 +125,7 @@ class LibraryMapReader {
                 undirected("OVERLAP", overlaps(nodes), perBook, edges, cuts);
             }
             if (wanted.contains("SHARED_CONCEPTS")) {
-                undirected("SHARED_CONCEPTS", sharedConcepts(aggregates, inScopeSet, conceptCounts), perBook, edges, cuts);
+                undirected("SHARED_CONCEPTS", sharedConcepts(aggregates, inScopeSet), perBook, edges, cuts);
             }
             if (wanted.contains("CITES")) {
                 directed("CITES", cites(nodes), edges, cuts);
@@ -130,14 +139,17 @@ class LibraryMapReader {
             notes.add(new DiscoveryNote("NO_BOOKS_IN_SCOPE", "None of the books ready for discovery is in the collection"
                     + " or category asked for."));
         }
+        if (pairResult != null && pairResult.stale()) {
+            notes.add(STALE);
+        }
         int dropped = cuts.stream().mapToInt(c -> c.candidates() - c.kept()).sum();
         if (dropped > 0) {
             notes.add(new DiscoveryNote("EDGES_LIMITED", dropped + " weaker relations between the books are not shown: at"
-                    + " most " + perBook + " edges of each undirected kind per book, at most " + MAX_DIRECTED + " citations"
-                    + " and " + MAX_DIRECTED + " builds-on edges."));
+                    + " most " + perBook + " edges of each undirected kind per book, at most " + MAX_PER_KIND + " edges of"
+                    + " each kind."));
         }
         return new LibraryMap(snapshot.coverage(), inScope.size(), books, edges, new MapCut(perBook, MIN_SHARED_CONCEPTS,
-                MIN_PREREQUISITES, MAX_DIRECTED, BuildsOn.HUB_BOOKS, cuts), notes);
+                MIN_PREREQUISITES, MAX_PER_KIND, BuildsOn.hub(ready.length), cuts), notes);
     }
 
     private static Set<String> parseKinds(String kinds) {
@@ -191,20 +203,14 @@ class LibraryMapReader {
                 SELECT book_a, book_b, score, shared_ratio_a, shared_ratio_b, section_pairs FROM book_overlap
                 WHERE book_a = ANY (:n) AND book_b = ANY (:n) AND score > 0""").param("n", nodes)
                 .query((rs, i) -> new Candidate(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getDouble(3),
-                        Map.of("score", rs.getDouble(3), "sharedSource", rs.getDouble(4), "sharedTarget", rs.getDouble(5),
-                                "sectionPairs", (double) rs.getInt(6)))).list();
+                        Map.of("sectionPairs", (double) rs.getInt(6)))).list();
     }
 
-    private static List<Candidate> sharedConcepts(BookPairs.Aggregates aggregates, Set<UUID> nodes,
-            Map<UUID, Integer> conceptCounts) {
+    private static List<Candidate> sharedConcepts(BookPairs.Aggregates aggregates, Set<UUID> nodes) {
         List<Candidate> result = new ArrayList<>();
         for (BookPairs.Shared s : aggregates.shared()) {
             if (nodes.contains(s.a()) && nodes.contains(s.b())) {
-                int ca = conceptCounts.getOrDefault(s.a(), 0);
-                int cb = conceptCounts.getOrDefault(s.b(), 0);
-                double jaccard = (double) s.shared() / Math.max(1, ca + cb - s.shared());
-                result.add(new Candidate(s.a(), s.b(), jaccard, Map.of("shared", (double) s.shared(), "jaccard", jaccard,
-                        "sourceConcepts", (double) ca, "targetConcepts", (double) cb)));
+                result.add(new Candidate(s.a(), s.b(), s.jaccard(), Map.of("shared", (double) s.shared())));
             }
         }
         return result;
@@ -236,7 +242,7 @@ class LibraryMapReader {
         int kept = 0;
         for (Candidate c : candidates.stream().sorted(Comparator.comparingDouble(Candidate::strength).reversed()
                 .thenComparing(Candidate::source).thenComparing(Candidate::target)).toList()) {
-            if (degree.getOrDefault(c.source(), 0) < perBook && degree.getOrDefault(c.target(), 0) < perBook) {
+            if (kept < MAX_PER_KIND && degree.getOrDefault(c.source(), 0) < perBook && degree.getOrDefault(c.target(), 0) < perBook) {
                 degree.merge(c.source(), 1, Integer::sum);
                 degree.merge(c.target(), 1, Integer::sum);
                 edges.add(new GraphEdge(c.source(), c.target(), kind, false, c.strength(), c.evidence()));
@@ -248,7 +254,7 @@ class LibraryMapReader {
 
     private static void directed(String kind, List<Candidate> candidates, List<GraphEdge> edges, List<EdgeCut> cuts) {
         List<Candidate> top = candidates.stream().sorted(Comparator.comparingDouble(Candidate::strength).reversed()
-                .thenComparing(Candidate::source).thenComparing(Candidate::target)).limit(MAX_DIRECTED).toList();
+                .thenComparing(Candidate::source).thenComparing(Candidate::target)).limit(MAX_PER_KIND).toList();
         top.forEach(c -> edges.add(new GraphEdge(c.source(), c.target(), kind, true, c.strength(), c.evidence())));
         cuts.add(new EdgeCut(kind, candidates.size(), top.size()));
     }

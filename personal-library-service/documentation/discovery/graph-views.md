@@ -29,22 +29,30 @@ Nodes are the ready books, restricted to a collection (`CollectionMembership.pre
 collections (a smart collection holds no stored membership), distinct concept count, reading status and the partial flags.
 `coverage` is the catalog coverage of every discovery query; `inScope` counts the nodes.
 
-Edges, one object per kind between two nodes (`strength` is 0 to 1 and comparable within a kind only, `evidence` holds the
-numbers; field names are in `GraphViews.GraphEdge`):
+Edges: an edge is identified by `(source, target, kind)` (two books can have one of each kind, and a `CITES` or `BUILDS_ON`
+edge each way). `strength` is 0 to 1 and comparable within a kind only; `evidence` holds the one number the strength does not
+give (the map is kept small, the dependencies view has the rest); field names are in `GraphViews.GraphEdge`:
 
 | kind | direction | strength | built from |
 |---|---|---|---|
 | `OVERLAP` | none (`source` has the smaller id) | `book_overlap.score` | the OVERLAP stage |
-| `SHARED_CONCEPTS` | none | Jaccard index of the two books' concept sets; at least 3 shared | `concept_mention` |
+| `SHARED_CONCEPTS` | none | Jaccard index of the two books' concepts that tell books apart (see below); at least 3 shared | `concept_mention` |
 | `CITES` | source cites target | 1 | resolved `work_reference` rows |
-| `BUILDS_ON` | source builds on target | prerequisites / 10, at most 1; at least 2 prerequisites | see below |
+| `BUILDS_ON` | source builds on target | prerequisites / 10, saturating at 1 (ten and a hundred draw alike; `evidence.prerequisites` has the number); at least 2 prerequisites | see below |
 
 `kinds` (comma separated, case-insensitive) selects which kinds are computed. **Cut**: for each undirected kind the strongest
 edges first, an edge kept only while both its books have fewer than `perBook` (default 8, 1 to 50) edges of that kind, so a
-book never has more than `perBook` edges of a kind; the directed kinds keep every edge above the floor, at most 1,500 of each
-kind, strongest first. `cut.kinds` lists candidates and kept edges per kind and the note `EDGES_LIMITED` says how many were
-dropped. A concept spoken of by more than `hubBooks` (60) books is ignored by `SHARED_CONCEPTS` and `BUILDS_ON`: it says
-nothing about which two books are alike and would cost a pair for every two books.
+book never has more than `perBook` edges of a kind; every kind sends at most 1,000 edges, strongest first (a whole map
+stays under 1.5 MB, asserted by the timing test at 230 and 2,000 books). `cut.kinds` lists candidates and kept edges per kind
+and the note `EDGES_LIMITED` says how many were dropped; `cut.hubBooks` is the hub threshold below.
+
+**Concepts that tell books apart.** A concept counts for `SHARED_CONCEPTS` and `BUILDS_ON` when at least two and at most
+`hubBooks` ready books speak of it (for `BUILDS_ON`, as many books teach it or work with it). One book alone says nothing
+about two books; a concept of a large share of the library says nothing about which two are alike. `hubBooks` is 25% of the
+ready books, at least 20 and at most 120 (the ceiling is a cost guard: a concept of more books costs a pair for every two
+of them), so a small library keeps its central concepts and a large one does not drown in them. The Jaccard index counts the
+same concepts in numerator and denominator: the concepts that tell books apart that each of the two books speaks of (their
+number is in neither the node's `concepts`, which counts every concept of the book, nor the evidence).
 
 ## BUILDS_ON
 
@@ -96,35 +104,50 @@ books that speak of the concept, most mentions first, at most 30 (`booksTotal`),
 
 Nothing is stored. The two book-against-book aggregates, `SHARED_CONCEPTS` (a self join of the (book, concept) pairs) and
 `BUILDS_ON` (the prerequisite relations joined with who works with and who teaches each concept), cost seconds on a library
-of the owner's size, so `BookPairs` keeps them in memory over all ready books for as long as the set of ready books is the
-same: the version is a hash of the readiness rows (book, `ready_at`, text generation), and the aggregates are also dropped
-after 15 minutes. The first map or dependency read after a book became ready, stopped being ready or was deleted computes
-them (concurrent first reads wait for that one computation); every later read filters them in memory. A collection or
-category only filters the cached pairs, so a hub concept is counted over all ready books, not over the books drawn. Dependencies
-list the prerequisites behind at most 24 edges (the book's own first), note `EVIDENCE_LIMITED`; each costs one lookup.
+of the owner's size, so `BookPairs` keeps them in memory:
+
+- **Key.** The version of the set of ready books, computed by `DiscoveryLibrary.snapshot()` from the very rows it returns
+  (each ready book, when it became ready, on which text generation: the same rows and join as `KnowledgeGraph.readyBooks()`),
+  so a read keys and builds the aggregates from the set it draws. The aggregates are also too old after 15 minutes.
+- **Stale while revalidating.** Only the very first read after the application started computes on the request. When the
+  version changed (a book became ready, stopped being ready or was deleted) a read is answered with the earlier aggregates
+  and the note `AGGREGATES_STALE`, and one background thread (`graph-aggregates`) computes the new ones; reads while it runs
+  do not start another. A failed recomputation is logged, the earlier aggregates stay and the next read tries again. The
+  readers drop the pairs of books that are not in their own snapshot. During an import almost every read is therefore
+  answered at once, with edges that may lag the newest books by one computation (seconds at the owner's size, 9 s at 2,000
+  books). `personal-library.discovery.graph-aggregates-background=false` computes on the request instead (the tests).
+- **Bounded.** Each book keeps its 50 strongest pairs of each kind (a pair stays while it is among the strongest of either
+  of its books), so memory grows with the number of books, not with the number of pairs; the library map allows at most 50
+  edges per book and kind for this reason.
+- A collection or category only filters the cached pairs, so a hub concept is counted over all ready books, not over the
+  books drawn. Dependencies list the prerequisites behind at most 24 edges (the book's own first), note `EVIDENCE_LIMITED`;
+  each costs one lookup, and uses the same hub rule as the pairs.
 
 `GraphViewsTimingIT` (`timingTest`, on demand) seeds the size of the owner's library (230 books, 28,700 concepts, 103,000
 mentions, 25,000 relations; concepts clustered in topics, a few spoken of by many books) and one nine times as large (2,000
 books) and prints the timing of every read as `GRAPH-TIMING`.
 
-Measured (ms, median of five warm reads; the first read after a change in brackets where it differs):
+Measured (ms, median of five reads after the aggregates were computed; the first read, which computes them, in brackets
+where it differs; response size in brackets):
 
 | read | live size (230 books) | 2,000 books |
 |---|---|---|
-| map, all kinds, `perBook` 8 | 99 (cold 1,100) | 800 (cold 9,000) |
-| map of a collection of 40 books | 26 | 69 |
-| dependencies, depth 1 | 267 | 762 |
-| dependencies, depth 2 | 277 | 822 |
-| concept map of a book (60 or 200 concepts) | 24 to 30 | 58 to 80 |
-| neighbourhood of the most related concept | 46 | 127 |
+| map, all kinds, `perBook` 8 | 76 (first 1,240; 0.6 MB) | 178 (first 9,250; 1.1 MB) |
+| map of a collection of 40 books | 32 | 40 |
+| map, one kind: `SHARED_CONCEPTS`, `BUILDS_ON` | 24, 26 | 78, 96 |
+| map, one kind: `OVERLAP`, `CITES` (not cached) | 130, 102 | 780, 710 |
+| dependencies, depth 1 or 2 | 334 to 338 | 554 |
+| concept map of a book (60 or 200 concepts) | 29 to 34 | 54 |
+| neighbourhood of the most related concept | 29 | 90 |
 
-The library map's `OVERLAP` and `CITES` reads are not cached (about 100 ms at 230 books, 0.9 s at 2,000 books).
+The numbers move by tens of percent with the load of the machine.
 
 ## Rules
 
 - A writer of concepts, mentions or relations of a ready book MUST make the book not ready first and ready again after
   (`IndexingProgress.setDiscoveryReadiness`), as every stage does. Reason: the cached aggregates of `BookPairs` are versioned
-  by the readiness rows only.
+  by the readiness rows only. One writer does not: when `ConceptLinker` merges concepts it re-points the mentions and links
+  of other, ready books, and the aggregates show the merge after the next readiness change or after 15 minutes at the latest.
 - `BuildsOn` is the only definition of "builds on"; the map and the dependencies MUST use it. Reason: the two views would
   otherwise disagree about the same pair of books.
 - A new edge kind MUST say its direction and give `strength` in 0 to 1 and the cut rule it is under. Reason: the screen draws

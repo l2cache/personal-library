@@ -2,6 +2,7 @@ package com.personallibrary.discovery.internal;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,8 +29,12 @@ class BuildsOn {
 
     /** Mention kinds that teach a concept. */
     static final String TAUGHT = "('DEFINES', 'EXPLAINS')";
-    /** Concepts of more books than this say nothing about which books are alike and cost a pair for every two books. */
-    static final int HUB_BOOKS = 60;
+    /** A concept of more than this share of the ready books says nothing about which books are alike. */
+    static final double HUB_SHARE = 0.25;
+    /** The fewest books a concept may have and still count, however small the library. */
+    static final int HUB_FLOOR = 20;
+    /** The most books a concept may have and still count: a cost guard, a concept of more books costs a pair for every two. */
+    static final int HUB_CEILING = 120;
     static final int EVIDENCE_PER_EDGE = 5;
 
     /** @param builder the book that needs the prerequisites; {@code foundation} teaches them */
@@ -43,10 +48,19 @@ class BuildsOn {
     }
 
     /**
-     * The pairs (B builds on A) with B in {@code builders}, A in {@code foundations}, at least {@code min} prerequisites.
-     * The relations are those the {@code ready} books state.
+     * The most ready books a concept may have and still say which books are alike: {@link #HUB_SHARE} of the library,
+     * at least {@link #HUB_FLOOR} and at most {@link #HUB_CEILING}.
      */
-    List<Pair> pairs(UUID[] ready, UUID[] builders, UUID[] foundations, int min) {
+    static int hub(int readyBooks) {
+        return Math.max(HUB_FLOOR, Math.min(HUB_CEILING, (int) Math.ceil(readyBooks * HUB_SHARE)));
+    }
+
+    /**
+     * Every pair (B builds on A) among the {@code ready} books with at least {@code min} prerequisites, handed to
+     * {@code sink} one by one. The relations are those the {@code ready} books state; a concept of more than
+     * {@link #hub} books is left out.
+     */
+    void pairs(UUID[] ready, int min, java.util.function.Consumer<Pair> sink) {
         // worked / taught: who works with and who teaches each concept the relations are about, with the number of ready
         // books that do, computed once per concept (a set join, not a probe per relation)
         var statement = jdbc.sql("""
@@ -62,15 +76,15 @@ class BuildsOn {
                                       AND concept_id IN (SELECT x FROM pre)) u)
                 SELECT w.book_id, t.book_id, count(DISTINCT pre.x)
                 FROM pre
-                JOIN worked w ON w.concept_id = pre.y AND w.n <= :hub AND w.book_id = ANY (:builders)
-                JOIN taught t ON t.concept_id = pre.x AND t.n <= :hub AND t.book_id = ANY (:foundations)
+                JOIN worked w ON w.concept_id = pre.y AND w.n <= :hub
+                JOIN taught t ON t.concept_id = pre.x AND t.n <= :hub
                 WHERE t.book_id <> w.book_id
                   AND NOT EXISTS (SELECT 1 FROM taught own WHERE own.concept_id = pre.x AND own.book_id = w.book_id)
                 GROUP BY w.book_id, t.book_id HAVING count(DISTINCT pre.x) >= :min""".formatted(TAUGHT))
-                .param("ready", ready).param("builders", builders).param("foundations", foundations)
-                .param("hub", HUB_BOOKS).param("min", min);
-        return statement.query((rs, n) -> new Pair(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)))
-                .list();
+                .param("ready", ready).param("hub", hub(ready.length)).param("min", min);
+        statement.query(rs -> {
+            sink.accept(new Pair(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)));
+        });
     }
 
     /**
@@ -104,6 +118,14 @@ class BuildsOn {
                 .query((rs, n) -> new Row(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, UUID.class), rs.getString(6),
                         rs.getInt(7))).list();
+        // the same concepts count as in the pairs: not those of more than the hub threshold of the ready books
+        Map<UUID, Integer> teachers = booksPerConcept(ready, rows.stream().map(Row::x).distinct().toArray(UUID[]::new),
+                "kind IN " + TAUGHT);
+        Map<UUID, Integer> workers = booksPerConcept(ready, rows.stream().map(Row::y).distinct().toArray(UUID[]::new),
+                "kind <> 'MENTIONS'");
+        int hub = hub(ready.length);
+        rows = rows.stream().filter(r -> teachers.getOrDefault(r.x(), 0) <= hub && workers.getOrDefault(r.y(), 0) <= hub)
+                .toList();
         Set<String> wanted = new HashSet<>();
         pairs.forEach(p -> wanted.add(p.builder() + "/" + p.foundation()));
         Map<String, List<Row>> byPair = new LinkedHashMap<>();
@@ -147,6 +169,17 @@ class BuildsOn {
             result.put(pair, list);
         }
         return result;
+    }
+
+    /** How many of the {@code ready} books have a mention of each concept that satisfies {@code condition}. */
+    private Map<UUID, Integer> booksPerConcept(UUID[] ready, UUID[] concepts, String condition) {
+        Map<UUID, Integer> counts = new HashMap<>();
+        if (concepts.length > 0) {
+            jdbc.sql("SELECT concept_id, count(DISTINCT book_id) FROM concept_mention WHERE concept_id = ANY (:c) AND "
+                    + condition + " AND book_id = ANY (:ready) GROUP BY concept_id").param("c", concepts)
+                    .param("ready", ready).query((rs, n) -> counts.put(rs.getObject(1, UUID.class), rs.getInt(2))).list();
+        }
+        return counts;
     }
 
     /** The strongest mention of each (book, concept), by key {@code book/concept}. */

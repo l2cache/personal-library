@@ -3184,7 +3184,7 @@ export interface components {
             /** Format: int32 */
             minPrerequisites: number;
             /** Format: int32 */
-            maxDirected: number;
+            maxPerKind: number;
             /** Format: int32 */
             hubBooks: number;
             kinds: components["schemas"]["EdgeCut"][];

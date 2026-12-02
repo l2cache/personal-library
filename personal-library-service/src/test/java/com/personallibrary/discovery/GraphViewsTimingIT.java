@@ -29,6 +29,9 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 class GraphViewsTimingIT extends AbstractIntegrationTest {
 
+    /** The whole library map (all kinds, default cut) stays under this however large the library is. */
+    private static final int MAX_MAP_BYTES = 1_500_000;
+
     @Autowired
     MockMvc mvc;
     @Autowired
@@ -157,6 +160,9 @@ class GraphViewsTimingIT extends AbstractIntegrationTest {
         };
         long t = System.nanoTime();
         int bytes = call.get();
+        if (url.equals("/api/graph/books") && bytes > MAX_MAP_BYTES) {
+            throw new IllegalStateException("The library map is " + bytes + " bytes, more than " + MAX_MAP_BYTES);
+        }
         double first = (System.nanoTime() - t) / 1e6;
         List<Double> times = new ArrayList<>();
         for (int i = 0; i < 5; i++) {

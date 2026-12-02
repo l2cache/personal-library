@@ -27,7 +27,9 @@ import org.testcontainers.utility.DockerImageName;
 @ExtendWith(FacetConsistencyExtension.class)
 // The books of the shared database are not queued again whenever another context starts (a test class can turn the
 // startup pass back on with its own @TestPropertySource; the others call ProcessingStarter.enqueueAll themselves).
-@org.springframework.test.context.TestPropertySource(properties = "personal-library.processing.startup-enqueue=false")
+// The graph views compute their book aggregates on the request (a test reads what it just wrote, not an earlier state).
+@org.springframework.test.context.TestPropertySource(properties = {"personal-library.processing.startup-enqueue=false",
+    "personal-library.discovery.graph-aggregates-background=false"})
 public abstract class AbstractIntegrationTest {
 
     @ServiceConnection
