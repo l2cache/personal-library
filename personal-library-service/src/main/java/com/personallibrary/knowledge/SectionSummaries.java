@@ -231,7 +231,11 @@ public class SectionSummaries {
         }
         List<UUID> ids = new ArrayList<>();
         for (String id : inner.split(",")) {
-            ids.add(UUID.fromString(id.strip()));
+            try {
+                ids.add(UUID.fromString(id.strip()));
+            } catch (IllegalArgumentException unreadable) {
+                // an old or damaged entry is left out: the summary is still read, with the supports that can be read
+            }
         }
         return ids;
     }

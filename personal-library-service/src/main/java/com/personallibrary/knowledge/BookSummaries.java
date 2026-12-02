@@ -80,14 +80,14 @@ public class BookSummaries {
 
     /**
      * A section of the book. {@code parentId} is the nearest listed section above it (null at the top); {@code depth}
-     * counts from 0. {@code pdfPage} (1-based) is null when the section's start could not be placed.
+     * counts from 0. {@code pdfPage} (1-based) is null when the section's start could not be placed; {@code pdfPageEnd} is the page of its last character.
      * {@code summaryLevel}, {@code words}, {@code sampled}, {@code chunksGiven}, {@code chunksTotal},
      * {@code supportCount} and {@code createdAt} describe its own summary and are null or zero without one;
      * {@code gapReason} says why the model gave none.
      */
     public record SummaryNode(UUID sectionId, @Schema(nullable = true) UUID parentId, int ordinal, int depth, Kind kind,
             String title, @Schema(nullable = true) String printedPage, @Schema(nullable = true) Integer pdfPage,
-            SummaryCoverage coverage, @Schema(nullable = true) Level summaryLevel,
+            @Schema(nullable = true) Integer pdfPageEnd, SummaryCoverage coverage, @Schema(nullable = true) Level summaryLevel,
             int words, boolean sampled, int chunksGiven, int chunksTotal, int supportCount,
             @Schema(nullable = true) String gapReason) {
     }
@@ -98,13 +98,15 @@ public class BookSummaries {
 
     /**
      * The overview. {@code state} and {@code detail} (the stage's result line, skip reason or error) explain what is there
-     * or why nothing is; {@code book} is the summary of the whole book; {@code nodes} are the parts of the book that hold
+     * or why nothing is; {@code waiting}: the stage waits for a model batch or for the owner's decision, so it changes
+     * slowly; {@code book} is the summary of the whole book; {@code nodes} are the parts of the book that hold
      * its own text in reading order (at most {@link #MAX_NODES}); {@code summarised} counts the nodes with a summary of
      * their own and {@code gaps} those without one because the model gave none; {@code strayGaps} are gaps whose section
      * is not in the tree now; {@code unplacedSummaries} counts stored summaries whose section is not in the tree now
      * (the tree was rebuilt and the stage has not yet run again).
      */
-    public record SummaryOverview(SummaryState state, @Schema(nullable = true) String detail, @Schema(nullable = true) SummaryText book,
+    public record SummaryOverview(SummaryState state, @Schema(nullable = true) String detail, boolean waiting,
+            @Schema(nullable = true) SummaryText book,
             List<SummaryNode> nodes, boolean nodesTruncated, int summarised, int gaps, List<SummaryStrayGap> strayGaps,
             int unplacedSummaries) {
         public SummaryOverview {
@@ -163,15 +165,15 @@ public class BookSummaries {
 
         Map<UUID, SectionTree.Section> byId = new HashMap<>();
         listed.forEach(s -> byId.put(s.id(), s));
-        Map<UUID, UUID> listedParent = new HashMap<>();
         Map<UUID, Integer> depth = new HashMap<>();
         Map<UUID, Boolean> insideChapterSummary = new HashMap<>();
+        Map<UUID, SectionTree.Section> all = new HashMap<>();
+        tree.ifPresent(t -> t.sections().forEach(x -> all.put(x.id(), x)));
         List<SummaryNode> nodes = new ArrayList<>();
         int summarised = 0;
         int gapCount = 0;
         for (SectionTree.Section s : listed) {
-            UUID parent = nearestListed(tree.get(), s, byId);
-            listedParent.put(s.id(), parent);
+            UUID parent = nearestListed(s, byId, all);
             int d = parent == null ? 0 : depth.get(parent) + 1;
             depth.put(s.id(), d);
             Stored own = bySection.get(s.id());
@@ -206,7 +208,7 @@ public class BookSummaries {
                 .map(g -> new SummaryStrayGap(g.title(), g.headingPath(), g.reason())).limit(50).toList();
         SummaryText book = bookRow == null ? null : texts(bookId, generation, List.of(bookRow)).get(0);
         StageState stage = stageState(bookId);
-        return new SummaryOverview(stage.state(), stage.detail(), book, nodes, listed.size() > MAX_NODES, summarised, gapCount,
+        return new SummaryOverview(stage.state(), stage.detail(), stage.waiting(), book, nodes, listed.size() > MAX_NODES, summarised, gapCount,
                 stray, unplaced);
     }
 
@@ -271,26 +273,20 @@ public class BookSummaries {
             SectionSummaries.Gap gap) {
         if (own == null) {
             return new SummaryNode(s.id(), parent, s.ordinal(), depth, s.kind(), s.title(), s.printedPageLabel(),
-                    s.pdfPageStart(), coverage, null, 0, false, 0, 0, 0, gap == null ? null : gap.reason());
+                    s.pdfPageStart(), s.pdfPageEnd(), coverage, null, 0, false, 0, 0, 0, gap == null ? null : gap.reason());
         }
         SectionSummaries.SectionSummary m = own.summary();
         return new SummaryNode(s.id(), parent, s.ordinal(), depth, s.kind(), s.title(), s.printedPageLabel(), s.pdfPageStart(),
-                coverage, m.level(), words(m.text()), m.sampled(), m.chunksGiven(), m.chunksTotal(),
+                s.pdfPageEnd(), coverage, m.level(), words(m.text()), m.sampled(), m.chunksGiven(), m.chunksTotal(),
                 m.supportingChunkIds().size(), null);
     }
 
     /** The nearest section above {@code s} that the overview lists. */
-    private static UUID nearestListed(SectionTree tree, SectionTree.Section s, Map<UUID, SectionTree.Section> listed) {
-        Map<UUID, SectionTree.Section> all = null;
+    private static UUID nearestListed(SectionTree.Section s, Map<UUID, SectionTree.Section> listed,
+            Map<UUID, SectionTree.Section> all) {
         UUID parent = s.parentId();
         int guard = 0;
         while (parent != null && !listed.containsKey(parent) && guard++ < 64) {
-            if (all == null) {
-                all = new HashMap<>();
-                for (SectionTree.Section t : tree.sections()) {
-                    all.put(t.id(), t);
-                }
-            }
             SectionTree.Section up = all.get(parent);
             parent = up == null ? null : up.parentId();
         }
@@ -319,7 +315,10 @@ public class BookSummaries {
         return result;
     }
 
-    private record StageState(SummaryState state, String detail) {
+    private record StageState(SummaryState state, String detail, boolean waiting) {
+        StageState(SummaryState state, String detail) {
+            this(state, detail, false);
+        }
     }
 
     private StageState stageState(BookId bookId) {
@@ -328,10 +327,11 @@ public class BookSummaries {
                 continue;
             }
             return switch (v.status()) {
-                case "PENDING" -> new StageState(SummaryState.QUEUED, v.waitingForOwner()
-                        ? "Waiting for your decision about batch indexing" : null);
+                case "PENDING" -> v.waitingForOwner()
+                        ? new StageState(SummaryState.QUEUED, "Waiting for your decision about batch indexing", true)
+                        : new StageState(SummaryState.QUEUED, null);
                 case "RUNNING" -> new StageState(SummaryState.RUNNING, null);
-                case "AWAITING_BATCH" -> new StageState(SummaryState.RUNNING, "Waiting for the model vendor's batch");
+                case "AWAITING_BATCH" -> new StageState(SummaryState.RUNNING, "Waiting for the model vendor's batch", true);
                 case "DONE" -> new StageState(SummaryState.DONE, v.summary());
                 case "SKIPPED" -> new StageState(SummaryState.SKIPPED, v.summary());
                 case "FAILED" -> new StageState(SummaryState.FAILED, v.error());

@@ -3690,6 +3690,8 @@ export interface components {
             printedPage?: string | null;
             /** Format: int32 */
             pdfPage?: number | null;
+            /** Format: int32 */
+            pdfPageEnd?: number | null;
             /** @enum {string} */
             coverage: "SUMMARIZED" | "GAP" | "PART" | "FOLDED" | "NONE";
             /** @enum {string|null} */
@@ -3709,6 +3711,7 @@ export interface components {
             /** @enum {string} */
             state: "NOT_RUN" | "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
             detail?: string | null;
+            waiting: boolean;
             book?: components["schemas"]["SummaryText"];
             nodes: components["schemas"]["SummaryNode"][];
             nodesTruncated: boolean;

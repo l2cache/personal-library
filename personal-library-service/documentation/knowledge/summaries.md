@@ -114,9 +114,10 @@ No model is asked. Two endpoints, 404 `BOOK_NOT_FOUND` for an unknown book:
 
 - `GET /api/books/{id}/summaries`: the **overview**. `state` and `detail` say what the stage did for the book (`NOT_RUN`: no
   job, the book predates the stage; `QUEUED`; `RUNNING`, also while a batch is awaited; `DONE` with the result line;
-  `SKIPPED` with the reason; `FAILED` with the error), so a page can explain an absence. `book` is the summary of the whole
+  `SKIPPED` with the reason; `FAILED` with the error; `waiting` is true while the stage waits for a vendor batch or the owner's
+  decision, so a client polls slowly), so a page can explain an absence. `book` is the summary of the whole
   book with its supports. `nodes` are the sections of the current section tree that hold the book's own text (part, chapter,
-  section, appendix), in reading order, with `parentId` the nearest listed section above and `depth`. A node says how it stands
+  section, appendix), in reading order, with `parentId` the nearest listed section above, `depth` and the PDF pages it spans (`pdfPage`, `pdfPageEnd`). A node says how it stands
   (`coverage`): `SUMMARIZED` (own summary: level, word count, `sampled` with `chunksGiven` of `chunksTotal`, `supportCount`),
   `GAP` (the model gave none, `gapReason`), `PART` (never summarised itself), `FOLDED` (too small for its own summary, read in
   the chapter above's) or `NONE`. Gaps and summaries whose section is not in the tree now (the tree was rebuilt and the
@@ -128,11 +129,11 @@ No model is asked. Two endpoints, 404 `BOOK_NOT_FOUND` for an unknown book:
 
 Rules:
 
-- The overview carries no section text, so its size grows with the number of sections (about 300 bytes each; 700 sections
-  were about 215 KB) and not with the text; it lists at most `BookSummaries.MAX_NODES` (2,000) nodes and says `nodesTruncated`.
+- The overview carries no section text, so its size grows with the number of sections (about 340 bytes each; 700 sections
+  measured 236 KB) and not with the text; it lists at most `BookSummaries.MAX_NODES` (2,000) nodes and says `nodesTruncated`.
   A branch has at most `MAX_BRANCH` (200) sections and says `truncated`; one chapter of six sections is about 14 KB.
 - Summaries are read as `SectionSummaries` reads them: only the book's current text generation, through
-  `SummaryPreamble.strip`. A support whose chunk is gone is left out; nothing in a stored row makes the endpoint fail.
+  `SummaryPreamble.strip`. A support whose chunk is gone, or whose stored id cannot be read, is left out and the summary is still served.
 
 ## Cost for a book
 

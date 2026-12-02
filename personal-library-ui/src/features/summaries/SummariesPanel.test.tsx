@@ -136,6 +136,81 @@ describe('SummariesPanel', () => {
     expect(screen.queryByTestId('summaries-state')).not.toBeInTheDocument()
   })
 
+  it('offers to load a summary the group answer did not hold', async () => {
+    overviewIs(overview)
+    server.use(
+      http.get(`/api/books/${BOOK}/summaries/sections/ch1`, ({ request }) => {
+        const subtree = new URL(request.url).searchParams.get('subtree')
+        return HttpResponse.json({
+          sectionId: 'ch1',
+          truncated: subtree === 'true',
+          items:
+            subtree === 'true'
+              ? [{ sectionId: 'ch1', summary: summaryText('Chapter one explains roots.', { level: 'CHAPTER' }), gapReason: null }]
+              : [],
+        })
+      }),
+      http.get(`/api/books/${BOOK}/summaries/sections/s1`, () =>
+        HttpResponse.json({
+          sectionId: 's1',
+          truncated: false,
+          items: [{ sectionId: 's1', summary: summaryText('Roots loaded alone.'), gapReason: null }],
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(await screen.findByRole('button', { name: /Chapter One/ }))
+    const load = await screen.findByTestId('summary-load-alone')
+    expect(screen.getByText(/longer than one answer can hold/)).toBeInTheDocument()
+    await user.click(load)
+
+    expect(await screen.findByText('Roots loaded alone.')).toBeInTheDocument()
+  })
+
+  it('reads an opened group again when the overview shows more summaries', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let overviews = 0
+    let branches = 0
+    server.use(
+      http.get(`/api/books/${BOOK}/summaries`, () => {
+        overviews += 1
+        return HttpResponse.json(
+          overviews === 1
+            ? { ...overview, state: 'RUNNING', detail: null, summarised: 1 }
+            : { ...overview, summarised: 2 },
+        )
+      }),
+      http.get(`/api/books/${BOOK}/summaries/sections/ch1`, () => {
+        branches += 1
+        return HttpResponse.json({
+          sectionId: 'ch1',
+          truncated: false,
+          items: [{ sectionId: 'ch1', summary: summaryText(`Chapter read ${branches} times.`), gapReason: null }],
+        })
+      }),
+    )
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderPanel()
+
+    await user.click(await screen.findByRole('button', { name: /Chapter One/ }))
+    expect(await screen.findByText('Chapter read 1 times.')).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500)
+    })
+
+    expect(await screen.findByText('Chapter read 2 times.')).toBeInTheDocument()
+  })
+
+  it('still shows the section when the stage is done with gaps only', async () => {
+    overviewIs({ ...overview, ...nothing, gaps: 1, nodes: overview.nodes, summarised: 0 })
+    renderPanel()
+
+    expect(await screen.findByTestId('summaries-section')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Chapter Two/ })).toBeInTheDocument()
+  })
+
   it('shows nothing for a finished stage that wrote nothing', async () => {
     let asked = false
     server.use(

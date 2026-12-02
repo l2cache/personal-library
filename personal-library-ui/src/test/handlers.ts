@@ -521,6 +521,7 @@ export function knowledgeHandlers() {
       HttpResponse.json({
         state: 'DONE',
         detail: null,
+        waiting: false,
         book: null,
         nodes: [],
         nodesTruncated: false,

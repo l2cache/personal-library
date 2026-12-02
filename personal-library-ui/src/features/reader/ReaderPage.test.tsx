@@ -293,11 +293,13 @@ describe('reader summary', () => {
         HttpResponse.json({
           state: 'DONE',
           detail: null,
+          waiting: false,
           book: null,
           nodes: [
             {
               ...section,
               pdfPage: 2,
+              pdfPageEnd: 20,
               coverage: 'SUMMARIZED',
               summaryLevel: 'CHAPTER',
               words: 10,

@@ -27,6 +27,7 @@ export function node(id: string, title: string, overrides: Partial<SummaryNode> 
     title,
     printedPage: null,
     pdfPage: 10,
+    pdfPageEnd: 12,
     coverage: 'SUMMARIZED',
     summaryLevel: 'CHAPTER',
     words: 100,
@@ -43,11 +44,12 @@ export function node(id: string, title: string, overrides: Partial<SummaryNode> 
 export const overview: SummaryOverview = {
   state: 'DONE',
   detail: '3 sections, 1 chapter and the book summarised',
+  waiting: false,
   book: summaryText('The book is about domain models.', { level: 'BOOK', supports: [] }),
   nodes: [
-    node('part', 'The Part', { kind: 'PART', coverage: 'PART', summaryLevel: null, pdfPage: 8 }),
-    node('ch1', 'Chapter One', { parentId: 'part', depth: 1, pdfPage: 10 }),
-    node('s1', 'Roots', { parentId: 'ch1', depth: 2, kind: 'SECTION', summaryLevel: 'LEAF', pdfPage: 12 }),
+    node('part', 'The Part', { kind: 'PART', coverage: 'PART', summaryLevel: null, pdfPage: 8, pdfPageEnd: 40 }),
+    node('ch1', 'Chapter One', { parentId: 'part', depth: 1, pdfPage: 10, pdfPageEnd: 25 }),
+    node('s1', 'Roots', { parentId: 'ch1', depth: 2, kind: 'SECTION', summaryLevel: 'LEAF', pdfPage: 12, pdfPageEnd: 14 }),
     node('s2', 'Tiny', {
       parentId: 'ch1',
       depth: 2,
@@ -55,11 +57,13 @@ export const overview: SummaryOverview = {
       coverage: 'FOLDED',
       summaryLevel: null,
       pdfPage: 20,
+      pdfPageEnd: 21,
     }),
     node('ch2', 'Chapter Two', {
       parentId: 'part',
       depth: 1,
       pdfPage: 30,
+      pdfPageEnd: 40,
       coverage: 'GAP',
       summaryLevel: null,
       gapReason: 'The model gave no usable summary',

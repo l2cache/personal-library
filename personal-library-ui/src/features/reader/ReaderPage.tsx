@@ -136,11 +136,11 @@ export function ReaderPage() {
 
   return (
     <Stack gap="sm">
-      <Group justify="space-between" wrap="nowrap">
-        <Title order={3} lineClamp={1}>
+      <Group justify="space-between" wrap="wrap" gap="xs">
+        <Title order={3} lineClamp={1} style={{ minWidth: 0 }}>
           {book.data?.originalFilename ?? 'Reader'}
         </Title>
-        <Group gap="xs">
+        <Group gap="xs" wrap="wrap">
           <Button variant="default" size="xs" onClick={() => setOutlineOpen((open) => !open)}>
             Outline
           </Button>

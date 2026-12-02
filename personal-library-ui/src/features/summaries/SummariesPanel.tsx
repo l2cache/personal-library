@@ -83,6 +83,36 @@ function absenceText(node: SummaryNode): string {
 }
 
 /** The opened group: the summary of its top section and of every section below it. */
+/** One section's own summary, read when the group's branch did not hold it. */
+function AloneBody({ bookId, sectionId }: { bookId: string; sectionId: string }) {
+  const alone = useSummaryBranch(bookId, sectionId, false)
+  if (alone.isPending) return <Loader size="xs" aria-label="Loading the summary" />
+  const summary = alone.data?.items.find((i) => i.sectionId === sectionId)?.summary
+  return summary ? (
+    <SummaryBlock summary={summary} />
+  ) : (
+    <Text size="xs" c="dimmed" data-testid="summary-absent">
+      Summary not loaded.
+    </Text>
+  )
+}
+
+/** A section with a summary of its own that the group's branch did not bring: it was cut off or the branch is older. */
+function NotLoaded({ bookId, node, truncated }: { bookId: string; node: SummaryNode; truncated: boolean }) {
+  const [open, setOpen] = useState(false)
+  if (open) return <AloneBody bookId={bookId} sectionId={node.sectionId} />
+  return (
+    <Group gap="xs">
+      <Text size="xs" c="dimmed" data-testid="summary-absent">
+        Summary not loaded{truncated ? ': the group is longer than one answer can hold.' : '.'}
+      </Text>
+      <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)} data-testid="summary-load-alone">
+        Load this summary
+      </Anchor>
+    </Group>
+  )
+}
+
 function GroupBody({ bookId, group }: { bookId: string; group: SectionGroup }) {
   const branch = useSummaryBranch(bookId, group.node.sectionId, true)
   if (branch.isPending) return <Loader size="sm" aria-label="Loading summaries" />
@@ -104,7 +134,7 @@ function GroupBody({ bookId, group }: { bookId: string; group: SectionGroup }) {
           <Stack key={node.sectionId} gap={4} pl={Math.min((node.depth - rootDepth) * 16, 64)} data-testid="summary-section"
             data-coverage={node.coverage}>
             <Group gap="xs" align="baseline">
-              <Text fw={node.depth === rootDepth ? 600 : 500} size="sm" component="h5" m={0}>
+              <Text fw={node.depth === rootDepth ? 600 : 500} size="sm" component="h6" m={0}>
                 {node.title}
               </Text>
               {node.summaryLevel === 'CHAPTER' && (
@@ -119,6 +149,8 @@ function GroupBody({ bookId, group }: { bookId: string; group: SectionGroup }) {
             </Group>
             {item?.summary ? (
               <SummaryBlock summary={item.summary} />
+            ) : node.coverage === 'SUMMARIZED' ? (
+              <NotLoaded bookId={bookId} node={node} truncated={branch.data.truncated} />
             ) : (
               <Text size="xs" c="dimmed" data-testid="summary-absent">
                 {absenceText(node)}
@@ -171,7 +203,14 @@ function Tree({ bookId, entries }: { bookId: string; entries: (Heading | Section
     const groups = pending
     pending = []
     rows.push(
-      <Accordion key={`g-${groups[0]!.node.sectionId}`} multiple variant="separated" value={opened} onChange={setOpened}>
+      <Accordion
+        key={`g-${groups[0]!.node.sectionId}`}
+        multiple
+        variant="separated"
+        order={5}
+        value={opened}
+        onChange={setOpened}
+      >
         {groups.map((g) => (
           <GroupItem key={g.node.sectionId} bookId={bookId} group={g} open={opened.includes(g.node.sectionId)} />
         ))}
@@ -187,7 +226,7 @@ function Tree({ bookId, entries }: { bookId: string; entries: (Heading | Section
             {entry.node.title}
           </Title>
           {entry.groups.length > 0 && (
-            <Accordion multiple variant="separated" value={opened} onChange={setOpened}>
+            <Accordion multiple variant="separated" order={5} value={opened} onChange={setOpened}>
               {entry.groups.map((g) => (
                 <GroupItem key={g.node.sectionId} bookId={bookId} group={g} open={opened.includes(g.node.sectionId)} />
               ))}
@@ -229,7 +268,13 @@ export function SummariesPanel({ bookId }: { bookId: string }) {
   const overview = query.data
   const message = stateMessage(overview)
   const hasAny = overview.book != null || overview.summarised > 0
-  if (!hasAny && message === null) return null
+  const nothingToShow =
+    !hasAny &&
+    message === null &&
+    overview.gaps === 0 &&
+    overview.unplacedSummaries === 0 &&
+    overview.strayGaps.length === 0
+  if (nothingToShow) return null
   return (
     <Stack gap="sm" data-testid="summaries-section" data-state={overview.state}>
       <Group justify="space-between">
@@ -259,7 +304,7 @@ export function SummariesPanel({ bookId }: { bookId: string }) {
           {overview.unplacedSummaries} stored summaries belong to an earlier reading of the book and are not shown.
         </Text>
       )}
-      {overview.nodes.length > 0 && hasAny && <Tree bookId={bookId} entries={groupNodes(overview.nodes)} />}
+      {overview.nodes.length > 0 && (hasAny || overview.gaps > 0) && <Tree bookId={bookId} entries={groupNodes(overview.nodes)} />}
       {overview.nodesTruncated && (
         <Text size="xs" c="dimmed">
           The book has more sections than are listed here.

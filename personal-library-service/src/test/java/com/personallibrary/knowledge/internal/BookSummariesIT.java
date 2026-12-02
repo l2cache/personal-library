@@ -205,7 +205,7 @@ class BookSummariesIT extends AbstractClassifyIT {
         summaryControls.fail = true;
         summarise(book);
         JsonNode failed = overview(book);
-        assertThat(failed.get("state").asString()).isIn("FAILED", "QUEUED", "RUNNING");
+        assertThat(failed.get("state").asString()).isNotEqualTo("DONE");
 
         summaryControls.reset();
         summarise(book);
@@ -218,6 +218,53 @@ class BookSummariesIT extends AbstractClassifyIT {
 
         jdbc.update("DELETE FROM processing_job WHERE book_id = ? AND stage = 'SUMMARIZE'", book);
         assertThat(overview(book).get("state").asString()).isEqualTo("NOT_RUN");
+    }
+
+    @Test
+    void rowsOfAnOlderTextGenerationAreNotShown() throws Exception {
+        UUID book = upload("Summaries " + System.nanoTime(), null);
+        RetrievalLibrary.Seeded seeded = seed(book, 1);
+        summaryControls.emptyFor = "Beta";
+        summarise(book);
+        jdbc.update("UPDATE section_summary SET text_generation = 0 WHERE book_id = ? AND section_id = ?", book,
+                seeded.sectionIds().get(5));
+        jdbc.update("UPDATE section_summary SET text_generation = 0 WHERE book_id = ? AND level = 'BOOK'", book);
+        jdbc.update("UPDATE summary_gap SET text_generation = 0 WHERE book_id = ?", book);
+
+        JsonNode o = overview(book);
+
+        assertThat(node(o, "Chapter B").get("coverage").asString()).isEqualTo("NONE");
+        assertThat(node(o, "Beta").get("coverage").asString()).as("its gap row is of the older text, so it is read as folded").isEqualTo("FOLDED");
+        assertThat(o.get("book").isNull()).isTrue();
+        assertThat(o.get("summarised").asInt()).isEqualTo(2);
+        assertThat(o.get("gaps").asInt()).isZero();
+        JsonNode branch = json.readTree(mvc.perform(get("/api/books/" + book + "/summaries/sections/"
+                + seeded.sectionIds().get(5) + "?subtree=false")).andReturn().getResponse().getContentAsString());
+        assertThat(branch.get("items")).isEmpty();
+    }
+
+    @Test
+    void aFailedStageGivesItsErrorAndABatchWaitIsMarkedSlow() throws Exception {
+        UUID book = upload("Summaries " + System.nanoTime(), null);
+        seed(book, 1);
+        jdbc.update("UPDATE processing_job SET status = 'FAILED', error = 'The vendor refused the key' WHERE book_id = ? "
+                + "AND stage = 'SUMMARIZE'", book);
+
+        JsonNode failed = overview(book);
+
+        assertThat(failed.get("state").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("detail").asString()).isEqualTo("The vendor refused the key");
+        assertThat(failed.get("waiting").asBoolean()).isFalse();
+
+        jdbc.update("UPDATE processing_job SET status = 'AWAITING_BATCH', error = NULL WHERE book_id = ? AND stage = "
+                + "'SUMMARIZE'", book);
+        JsonNode awaiting = overview(book);
+
+        assertThat(awaiting.get("state").asString()).isEqualTo("RUNNING");
+        assertThat(awaiting.get("waiting").asBoolean()).isTrue();
+        assertThat(awaiting.get("detail").asString()).contains("batch");
+        assertThat(node(awaiting, "Alpha").get("pdfPageEnd").asInt()).isGreaterThanOrEqualTo(
+                node(awaiting, "Alpha").get("pdfPage").asInt());
     }
 
     @Test

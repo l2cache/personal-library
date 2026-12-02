@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { api, type SummaryNode, type SummaryOverview } from '../../api/client'
 import { queryKeys } from '../../shared/queryKeys'
 
@@ -11,15 +12,28 @@ const SLOW_POLL_MS = 30_000
  * or running, so the page follows "Summaries are being written" to the summaries without a reload.
  */
 export function useSummaries(bookId: string) {
-  return useQuery({
+  const queryClient = useQueryClient()
+  const query = useQuery({
     queryKey: queryKeys.bookSummaries(bookId),
     queryFn: () => api.summaries(bookId),
     refetchInterval: (q) => {
       const data = q.state.data
       if (!data || (data.state !== 'QUEUED' && data.state !== 'RUNNING')) return false
-      return data.detail?.startsWith('Waiting for') ? SLOW_POLL_MS : POLL_MS
+      return data.waiting ? SLOW_POLL_MS : POLL_MS
     },
   })
+  // A group that was opened while the stage was writing must not keep what it read then: when the overview changes
+  // (more summaries, more gaps, another state) the texts read so far are read again.
+  const data = query.data
+  const signature = data ? `${data.state}:${data.summarised}:${data.gaps}:${data.book ? 1 : 0}` : ''
+  useEffect(() => {
+    if (!signature) return
+    void queryClient.invalidateQueries({
+      predicate: (q) =>
+        q.queryKey[0] === 'books' && q.queryKey[1] === bookId && q.queryKey[2] === 'summaries' && q.queryKey.length > 3,
+    })
+  }, [signature, bookId, queryClient])
+  return query
 }
 
 /** The texts of the summaries of a section (and, with `subtree`, of the sections below it), read when asked for. */
@@ -51,13 +65,22 @@ export function stateMessage(overview: SummaryOverview): string | null {
   }
 }
 
-/** The node that holds a PDF page: the last section, in reading order, that starts on or before it. */
+/**
+ * The deepest section that holds a PDF page: the last section, in reading order, that starts on or before it, or the
+ * nearest section above that one that still reaches the page. Undefined for a page after the end of every such section
+ * (the index, the bibliography, back matter, text between chapters that no listed section holds).
+ */
 export function nodeAtPage(nodes: SummaryNode[], page: number): SummaryNode | undefined {
-  let found: SummaryNode | undefined
+  let candidate: SummaryNode | undefined
   for (const node of nodes) {
-    if (node.pdfPage != null && node.pdfPage <= page) found = node
+    if (node.pdfPage != null && node.pdfPage <= page) candidate = node
   }
-  return found
+  const byId = new Map(nodes.map((n) => [n.sectionId, n]))
+  for (let guard = 0; candidate && guard < 64; guard++) {
+    if (candidate.pdfPageEnd == null || candidate.pdfPageEnd >= page) return candidate
+    candidate = candidate.parentId ? byId.get(candidate.parentId) : undefined
+  }
+  return undefined
 }
 
 /** The node itself or the nearest section above it that has a summary of its own. */
