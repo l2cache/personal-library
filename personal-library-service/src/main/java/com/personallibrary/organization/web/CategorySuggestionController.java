@@ -58,12 +58,16 @@ class CategorySuggestionController {
     public record ShelfActionResponse(List<ShelfResultResponse> results) {
         static ShelfActionResponse of(List<ShelfResult> results) {
             return new ShelfActionResponse(results.stream()
-                    .map(r -> new ShelfResultResponse(r.path(), r.categoryId(), r.books())).toList());
+                    .map(r -> new ShelfResultResponse(r.path(), r.categoryId(), r.books(), r.error())).toList());
         }
     }
 
-    /** {@code books}: suggestions this call closed; {@code categoryId}: the category an accept used. */
-    public record ShelfResultResponse(String path, @Schema(nullable = true) UUID categoryId, int books) {
+    /**
+     * {@code books}: suggestions this call closed; {@code categoryId}: the category an accept used; {@code error}: why
+     * the shelf stopped early (the books counted are done), null when it finished.
+     */
+    public record ShelfResultResponse(String path, @Schema(nullable = true) UUID categoryId, int books,
+            @Schema(nullable = true) String error) {
     }
 
     /**
@@ -170,7 +174,8 @@ class CategorySuggestionController {
                     "A new name or an existing category applies to exactly one shelf");
         }
         ShelfTarget target = new ShelfTarget(request.parentName(), request.name(), request.categoryId());
-        return ShelfActionResponse.of(paths.stream().map(p -> suggestions.acceptShelf(p, target)).toList());
+        return ShelfActionResponse.of(paths.stream()
+                .map(p -> guarded(paths.size(), p, () -> suggestions.acceptShelf(p, target))).toList());
     }
 
     @Operation(summary = "Dismisses shelves for all their books",
@@ -178,7 +183,9 @@ class CategorySuggestionController {
     @PostMapping(path = "/shelves/dismiss", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     ShelfActionResponse dismissShelves(@RequestBody ShelfActionRequest request) {
-        return ShelfActionResponse.of(paths(request).stream().map(suggestions::dismissShelf).toList());
+        List<String> paths = paths(request);
+        return ShelfActionResponse.of(paths.stream()
+                .map(p -> guarded(paths.size(), p, () -> suggestions.dismissShelf(p))).toList());
     }
 
     @Operation(summary = "Never suggests shelves",
@@ -186,7 +193,24 @@ class CategorySuggestionController {
     @PostMapping(path = "/shelves/never", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     ShelfActionResponse neverShelves(@RequestBody ShelfActionRequest request) {
-        return ShelfActionResponse.of(paths(request).stream().map(suggestions::neverShelf).toList());
+        List<String> paths = paths(request);
+        return ShelfActionResponse.of(paths.stream()
+                .map(p -> guarded(paths.size(), p, () -> suggestions.neverShelf(p))).toList());
+    }
+
+    /**
+     * One shelf of several that fails is reported in its own result and the others still run (each shelf commits on
+     * its own); a request for a single shelf answers with the error itself.
+     */
+    private static ShelfResult guarded(int requested, String path, java.util.function.Supplier<ShelfResult> action) {
+        try {
+            return action.get();
+        } catch (ApiException e) {
+            if (requested == 1) {
+                throw e;
+            }
+            return new ShelfResult(path, null, 0, e.getMessage());
+        }
     }
 
     private static List<String> paths(ShelfActionRequest request) {

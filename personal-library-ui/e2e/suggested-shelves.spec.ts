@@ -35,7 +35,10 @@ async function openBook(page: Page, title: string) {
 
 test('the owner accepts a suggested shelf, renamed, for all its books at once', async ({ page }) => {
   test.setTimeout(150_000)
-  // An earlier spec may have accepted the stub's shelf, and an existing category is not suggested again.
+  // The stub proposes the same shelf, "Computing / Software engineering", for every book, and a path that exists as a
+  // category is not suggested. classify.spec.ts (which runs before this file) accepts that shelf on one book's page, so
+  // the subcategory exists by now. This spec removes it through the API, the only way to get a fresh suggestion from
+  // the stub, and then renames the shelf on accept so the stack is left without it again.
   const tree = (await (await page.request.get('/api/categories')).json()) as {
     items: { id: string; name: string; children: { id: string; name: string }[] }[]
   }

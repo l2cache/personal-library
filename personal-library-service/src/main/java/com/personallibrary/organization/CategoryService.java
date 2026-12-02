@@ -116,6 +116,7 @@ public class CategoryService {
      */
     @Transactional
     public CategoryNode create(String name, UUID parentId) {
+        lock.lockTaxonomy();
         CategoryTree tree = snapshot();
         tree.checkCreate(parentId, name);
         int ordinal = tree.nextOrdinal(parentId);
@@ -131,6 +132,7 @@ public class CategoryService {
      */
     @Transactional
     public CategoryNode update(UUID id, String name, Integer ordinal) {
+        lock.lockTaxonomy();
         CategoryTree tree = snapshot();
         Category category = tree.require(id);
         if (name != null) {
@@ -167,6 +169,7 @@ public class CategoryService {
      */
     @Transactional
     public CategoryNode move(UUID id, UUID parentId) {
+        lock.lockTaxonomy();
         CategoryTree tree = snapshot();
         tree.checkMove(id, parentId);
         Category moved = tree.require(id).movedTo(parentId).withOrdinal(tree.nextOrdinal(parentId));

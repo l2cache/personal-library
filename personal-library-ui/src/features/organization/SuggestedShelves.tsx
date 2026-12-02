@@ -11,6 +11,9 @@ function label(shelf: SuggestedShelf): string {
 
 type Mode = 'none' | 'rename' | 'merge'
 
+/** Books loaded each time "Show all" or "Show more" is used. */
+const BOOKS_PAGE = 200
+
 /** One proposed shelf with its books and the actions that apply to all of them. */
 function ShelfRow({
   shelf,
@@ -25,12 +28,16 @@ function ShelfRow({
   const tree = useCategories()
   const [mode, setMode] = useState<Mode>('none')
   const [allBooks, setAllBooks] = useState(false)
+  const [bookLimit, setBookLimit] = useState(BOOKS_PAGE)
   const [parentName, setParentName] = useState(shelf.parentName ?? '')
   const [name, setName] = useState(shelf.name)
   const [categoryId, setCategoryId] = useState<string | null>(null)
-  const books = useShelfBooks(shelf.path, allBooks)
+  const books = useShelfBooks(shelf.path, bookLimit, allBooks)
   const busy = actions.accept.isPending || actions.dismiss.isPending || actions.never.isPending
   const error = actions.accept.error ?? actions.dismiss.error ?? actions.never.error
+  const stopped = [actions.accept.data, actions.dismiss.data, actions.never.data]
+    .flatMap((d) => d?.results ?? [])
+    .find((r) => r.error)
   const title = label(shelf)
   const hidden = shelf.bookCount - shelf.sampleTitles.length
 
@@ -63,9 +70,24 @@ function ShelfRow({
         </Text>
         {books.isError && <Alert color="red">The books could not be loaded.</Alert>}
         {hidden > 0 && (
-          <Anchor component="button" type="button" size="xs" onClick={() => setAllBooks((v) => !v)}>
-            {allBooks ? 'Show fewer books' : `Show all ${shelf.bookCount} books`}
-          </Anchor>
+          <Group gap="sm">
+            <Anchor
+              component="button"
+              type="button"
+              size="xs"
+              onClick={() => {
+                setAllBooks((v) => !v)
+                setBookLimit(BOOKS_PAGE)
+              }}
+            >
+              {allBooks ? 'Show fewer books' : `Show all ${shelf.bookCount} books`}
+            </Anchor>
+            {allBooks && books.data && books.data.items.length < books.data.total && (
+              <Anchor component="button" type="button" size="xs" onClick={() => setBookLimit((n) => n + BOOKS_PAGE)}>
+                Show more ({books.data.items.length} of {books.data.total} shown)
+              </Anchor>
+            )}
+          </Group>
         )}
         <Group gap="xs">
           <Button
@@ -165,6 +187,7 @@ function ShelfRow({
           </Group>
         )}
         {error && <Alert color="red">{error.message}</Alert>}
+        {stopped && <Alert color="orange">{stopped.error}</Alert>}
       </Stack>
     </Paper>
   )
@@ -180,6 +203,8 @@ export function SuggestedShelvesPage() {
   const [selected, setSelected] = useState<string[]>([])
   const items = shelves.data?.items ?? []
   const chosen = selected.filter((p) => items.some((s) => s.path === p))
+  const several = (actions.accept.data?.results.length ?? 0) > 1
+  const failed = several ? (actions.accept.data?.results ?? []).filter((r) => r.error) : []
 
   return (
     <Stack>
@@ -211,6 +236,15 @@ export function SuggestedShelvesPage() {
       )}
       {shelves.data && items.length === 0 && <Text c="dimmed">No suggested categories to review.</Text>}
       {actions.accept.isError && chosen.length > 1 && <Alert color="red">{actions.accept.error.message}</Alert>}
+      {failed.length > 0 && (
+        <Alert color="orange" title="Some shelves were not accepted" data-testid="shelves-failed">
+          {failed.map((r) => (
+            <Text size="sm" key={r.path}>
+              {r.path}: {r.error}
+            </Text>
+          ))}
+        </Alert>
+      )}
       {items.map((shelf) => (
         <ShelfRow
           key={shelf.path}

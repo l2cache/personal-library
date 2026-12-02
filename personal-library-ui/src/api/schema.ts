@@ -2942,6 +2942,7 @@ export interface components {
             categoryId?: string | null;
             /** Format: int32 */
             books: number;
+            error?: string | null;
         };
         CategoryCreate: {
             name: string;

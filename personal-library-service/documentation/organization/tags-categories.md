@@ -112,7 +112,7 @@ A library classified before it had categories holds one open suggestion per book
 |---|---|
 | `GET /api/category-suggestions/shelves[?limit=&offset=]` | open suggestions grouped by path, largest first: `path` (send it back), display `parentName`/`name` of the earliest suggestion, `bookCount`, up to 5 `sampleTitles`, `existingCategoryId` when the path already is a category; totals cover every shelf; `limit` 1-500 (default 200), `offset` counts shelves |
 | `GET /api/category-suggestions/shelves/books?path=&limit=&offset=` | the books of one shelf by title (`limit` max 200); `404 CATEGORY_SHELF_NOT_FOUND` |
-| `POST /api/category-suggestions/shelves/accept {paths, parentName?, name?, categoryId?}` | up to 50 paths, one answer per path `{path, categoryId, books}` (`books` = suggestions this call closed). `name` (with optional `parentName`) accepts the shelf under another name, `categoryId` merges it into an existing category or subcategory; both need exactly one path, else `400 SHELF_REQUEST_INVALID` |
+| `POST /api/category-suggestions/shelves/accept {paths, parentName?, name?, categoryId?}` | up to 50 paths, one answer per path `{path, categoryId, books}` (`books` = suggestions this call closed). `name` (with optional `parentName`) accepts the shelf under another name, `categoryId` merges it into an existing category or subcategory; both need exactly one path, else `400 SHELF_REQUEST_INVALID`. With several paths a shelf that fails is reported in its result (`error`), the others still run; a shelf that stopped after some books reports them in `books` and the reason in `error` |
 | `POST .../shelves/dismiss {paths}`, `.../shelves/never {paths}` | dismiss the open suggestions of the paths; `never` also bans the paths |
 
 Rules:
@@ -127,6 +127,12 @@ Rules:
   `404 CATEGORY_SHELF_NOT_FOUND`. A classification run replaces only the OPEN suggestions of its book, and an accepted
   path stays `ACCEPTED`, so it is not proposed again; an owner category stays authoritative for later runs
   (`replaceModelCategories` assigns nothing).
+- Locks, always in this order: taxonomy (`OrganizationLock.lockTaxonomy`: `CategoryService.create`/`update`/`move`, and
+  every accept before it reads the taxonomy), then the books (id order), then the ban lock (`lockBans`: `never` and
+  `replaceOpen`, which reads the ban under it). Reason: moving a category refreshes the facets of its books, which takes
+  their locks, so nothing may take the taxonomy lock after a book's. Dismiss and never lock the books of the shelf's open
+  suggestions in id order, so a classification run either finished before (its row is closed) or sees the path closed
+  or banned.
 - A shelf accepted into an existing category (merge) leaves the proposed names uncreated.
 
 ## Concurrency and facets

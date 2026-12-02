@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router'
@@ -152,5 +152,66 @@ describe('suggested shelves', () => {
     await user.click(screen.getByRole('button', { name: 'Accept 2 selected' }))
     await screen.findByText('No suggested categories to review.')
     expect(posts).toEqual([{ url: 'accept', body: { paths: [big.path, small.path] } }])
+  })
+
+  it('sends a selection of more than 50 shelves in batches of 50', async () => {
+    const many: SuggestedShelf[] = Array.from({ length: 51 }, (_, i) => ({
+      ...small,
+      path: `topic/shelf ${i}`,
+      parentName: 'Topic',
+      name: `Shelf ${i}`,
+    }))
+    const posts = setup(many)
+    const user = userEvent.setup()
+    for (let i = 0; i < 51; i++) {
+      fireEvent.click(await screen.findByLabelText(`Select shelf Topic / Shelf ${i}`))
+    }
+    await user.click(screen.getByRole('button', { name: 'Accept 51 selected' }))
+    await screen.findByText('No suggested categories to review.')
+    expect(posts.map((p) => (p.body as { paths: string[] }).paths.length)).toEqual([50, 1])
+  }, 20_000)
+
+  it('lists the books of a large shelf a page at a time', async () => {
+    setup([{ ...big, bookCount: 450, sampleTitles: ['Alpha'] }])
+    server.use(
+      http.get('/api/category-suggestions/shelves/books', ({ request }) => {
+        const limit = Number(new URL(request.url).searchParams.get('limit'))
+        return HttpResponse.json({
+          items: Array.from({ length: Math.min(limit, 450) }, (_, i) => ({
+            bookId: `0196a000-0000-7000-8000-${String(i).padStart(12, '0')}`,
+            title: `Book ${i}`,
+          })),
+          total: 450,
+        })
+      }),
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Show all 450 books' }))
+    await user.click(await screen.findByRole('button', { name: 'Show more (200 of 450 shown)' }))
+    expect(await screen.findByRole('button', { name: 'Show more (400 of 450 shown)' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show more (400 of 450 shown)' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument())
+    expect(screen.getByTestId('shelf-titles')).toHaveTextContent('Book 449')
+  })
+
+  it('says which shelf stopped early and reloads the list', async () => {
+    setup([big, small])
+    server.use(
+      http.post('/api/category-suggestions/shelves/accept', () =>
+        HttpResponse.json({
+          results: [
+            { path: big.path, categoryId: null, books: 3, error: 'A category with this name exists already' },
+            { path: small.path, categoryId: null, books: 1, error: null },
+          ],
+        }),
+      ),
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByLabelText('Select shelf Computing / Software engineering'))
+    await user.click(screen.getByLabelText('Select shelf Management / Leadership'))
+    await user.click(screen.getByRole('button', { name: 'Accept 2 selected' }))
+    expect(await screen.findByTestId('shelves-failed')).toHaveTextContent(
+      `${big.path}: A category with this name exists already`,
+    )
   })
 })
