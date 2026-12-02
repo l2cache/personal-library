@@ -183,8 +183,8 @@ the chunks.
 
 OVERLAP runs for several books at the same time (`personal-library.knowledge.overlap-concurrency`, default 4, changed without
 restart for the next job that asks; the database has the CPUs of every worker to share). `KnowledgeLocks.overlap` is a
-*turn* with that many places; `LINK_KNOWLEDGE` has its own turn with one place (`KnowledgeLocks.link`), because it merges the
-concepts of the whole library and two runs would each create the concepts the other names. A job that finds no free place does
+*turn* with that many places; `LINK_KNOWLEDGE` has its own turn (`KnowledgeLocks.link`, `link-concurrency`, default 4; see
+[concept-graph.md](concept-graph.md#several-books-at-once)). A job that finds no free place does
 not hold its worker: it throws `StageBusyException`, the engine queues the job again (`PENDING`, due after the pause in
 `run_after`) without using an attempt and without `waiting_since` (no horizon: it is not an outside service), and the worker
 takes another job. The summary reads "Waiting for its turn: the comparison of another book with the library is running (4 at a

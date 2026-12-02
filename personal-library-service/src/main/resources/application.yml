@@ -100,6 +100,9 @@ personal-library:
     # how the sections to compare are found (INDEX: the nearest chunks of the anchors through the chunk index, EXACT: every chunk of every ready book);
     # and how many nearest chunks of the library the INDEX search takes for each anchor at least.
     overlap-concurrency: 4
+    # LINK_KNOWLEDGE: books linked with the concepts of the library at the same time (their model calls overlap; only the
+    # commits, which check what the other books committed meanwhile, are one after the other).
+    link-concurrency: 4
     overlap-search: INDEX
     overlap-neighbours: 200
     overlap-neighbours-max: 1000   # the number grows with the library (1 per 1,000 chunks) up to this

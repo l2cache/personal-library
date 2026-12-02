@@ -18,12 +18,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
- * The library-wide stages decide about a book against everything the other books made: two books linked at the same
- * time would each create the concepts the other one names. The application is one process, so one turn serialises them;
- * the turn is held for the stage's whole run (a stage that waits for a model holds up the next book, which would wait
- * for the same models). The comparison of a book with the library (OVERLAP) does not need to be alone: books made
- * ready at the same time find each other at their commit ({@code OverlapStage}), so its turn has several places that
- * only bound the load.
+ * The library-wide stages decide about a book against everything the other books made. Their runs may overlap: the
+ * comparison of a book with the library (OVERLAP) finds the books made ready at the same time at its commit
+ * ({@code OverlapStage}), and the linking of a book with the concepts of the library (LINK_KNOWLEDGE) decides against
+ * the concepts as they are when it looks and checks at its commit what other books committed meanwhile
+ * ({@code ConceptLinker}). So each turn has several places that only bound the load (the model calls and the database
+ * CPUs the runs share).
  *
  * <p>A book that finds every place taken does not wait for one: it throws {@link StageBusyException}, the job goes back
  * to the queue and its worker serves other stages. The books that found the turn full stand in a queue in the order they
@@ -47,7 +47,7 @@ class KnowledgeLocks {
 
     KnowledgeLocks(ObjectProvider<ProcessingService> processing, KnowledgeProperties properties) {
         this.link = new Turn(com.personallibrary.knowledge.KnowledgeStages.LINK, "the linking of another book with the"
-                + " concepts of the library", processing);
+                + " concepts of the library", processing, properties::getLinkConcurrency);
         this.overlap = new Turn(com.personallibrary.knowledge.KnowledgeStages.OVERLAP, "the comparison of another book"
                 + " with the library", processing, properties::getOverlapConcurrency);
     }
