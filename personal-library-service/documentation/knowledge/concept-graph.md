@@ -10,13 +10,13 @@ only enrich the book (`enrichment()`): they take no part in its indexing status 
 
 - `knowledge/KnowledgeStages` (the stage keys), `knowledge/internal/ExtractKnowledgeStage`, `ExtractionPlan` (which parts of
   the book are read; pure), `ConceptLinker`, `LinkKnowledgeStage`, `KnowledgeRules` (every limit and the stage versions),
-  `Concepts` (name normalisation), `KnowledgeLocks`, `StageVendor`, `KnowledgeStubs` (offline answers and test switches).
+  `Concepts` (name normalisation), `KnowledgeLocks`, `CommitLocks`, `KnowledgeProperties` (`link-concurrency`), `StageVendor`, `KnowledgeStubs` (offline answers and test switches).
 - `knowledge/KnowledgeGraph` (public read port: `concept`, `concepts`, `book`, `discoveryReady`, `readiness`) and
   `knowledge/Concepts`; controller `knowledge/web/KnowledgeController`.
 - Migrations `V119_1__knowledge_graph.sql`, `V119_2__knowledge_review.sql` (the gap count of the readiness, the trigger that reopens a reference whose book was deleted) and `V119_3__discovery_skipped.sql` (the skipped and total parts of the readiness).
 - Prompts `prompts/knowledge/extract-knowledge` (generation, structured output `prompts/schemas/extract-knowledge.json`) and
   the decision `prompts/knowledge/merge-concepts`.
-- Tests: `ExtractionPlanTest`, `ExtractionPlanEquivalenceIT`, `ExtractionMemoryIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
+- Tests: `LinkConcurrencyIT` (books linked at once, every branch of the check), `LinkDeltaTimingTest`, `ExtractionPlanTest`, `ExtractionPlanEquivalenceIT`, `ExtractionMemoryIT`, `KnowledgeExtractionIT`, `ConceptCanonicalisationIT`.
 
 ## EXTRACT_KNOWLEDGE
 
@@ -69,10 +69,10 @@ whatever the size of the book. A part whose answer is stored is reused without r
 
 ## LINK_KNOWLEDGE: concepts
 
-The stage writes the graph of one book anew in the transaction that completes it (one book at a time, `KnowledgeLocks`; a book that finds the turn taken is queued again and frees its worker, see [overlap.md](overlap.md#several-books-at-once)). The
+The stage writes the graph of one book anew in one commit transaction (several books at a time, `link-concurrency`, see "Several books at once" below; a book that finds the turn full is queued again and frees its worker, see [overlap.md](overlap.md#several-books-at-once)). The
 concepts and their aliases are kept between runs.
 
-`ConceptLinker` decides which concept of the library each concept name of the book is (the `MAX_BOOK_CONCEPTS` = 250 names
+`ConceptLinker.decide` decides which concept of the library each concept name of the book is (the `MAX_BOOK_CONCEPTS` = 250 names
 with the most mentions):
 
 1. A name that is the normalised name or an alias of a concept is that concept (`EXACT`, no model). A name whose stored
@@ -108,6 +108,79 @@ again with the stricter decision, about one decision call per 10 such names; a n
 extraction answer, is reused. `LINK_VERSION` (part of the hash of the reference decisions too) is unchanged, so the reference
 answers are reused. Tests: `ConceptCanonicalisationIT` (a related concept is not merged; a stale merge is decided again and
 its alias removed; another book that shared the alias follows), `MergeConceptsPromptTest`.
+
+### Several books at once
+
+`LINK_KNOWLEDGE` runs for several books at the same time (`personal-library.knowledge.link-concurrency`, default 4, read when a
+job asks for its place, so a change applies to the next job; `KnowledgeLocks.link`). A run is two steps.
+
+1. **Deciding** (`ConceptLinker.decide`, slow, in parallel): the vectors, the nearest concepts of the library and the model
+   decision, as above, against the concepts of the library as they are when the run looks. It **writes nothing** (but the
+   vectors of concepts that lack one in the active space, made by one book at a time). The concepts a name would make exist
+   only in the plan, each with the id it will have, and later groups of the same book have them among their options (their
+   cosine is computed in memory), so the plan is what the serial run would have decided.
+2. **Commit** (`LinkKnowledgeStage.commit`, short, one after the other): first the check that grows with the library is done
+   without the lock (`ConceptLinker.precheck`, the same `verify` on a connection of its own, see below); then one transaction
+   that takes the advisory lock `ConceptLinker.COMMIT_LOCK` (not the lock of OVERLAP), checks the plan again (`verify`, now
+   only about what was created since the precheck), and writes the concepts, their vectors, the aliases and links (`write`),
+   the mentions and relations, and removes what the book no longer has and the concepts nobody uses. The references follow
+   the commit (they do not depend on concepts); the stage completes after them.
+
+**The lock is tried, not waited for** (`CommitLocks`): a transaction that waits for an advisory lock holds a pooled connection
+(the pool is `PL_DB_POOL_SIZE`, 10 by default, next to up to `PL_WORKERS` workers, their heartbeats and the requests), so the
+commit only asks `pg_try_advisory_xact_lock`; when another commit holds it the transaction is given up at once, the stage
+pauses without a connection (20 ms doubling to 400 ms, with jitter, cancellable) and tries again in a new transaction. The
+OVERLAP commit does the same with its own lock (`OverlapStage.COMMIT_LOCK`). The time under the lock is logged ("lock held N ms
+(verify, write)") and is in the result line ("commit N ms under the lock"); in the tests it is tens of milliseconds.
+
+What the check looks at is what the plan did not see, all of it made by books that committed meanwhile:
+
+- **Concepts created since a name was compared.** `concept.created_at` of a concept made by the commit is `clock_timestamp()`
+  taken under the lock, so the timestamps are in the order of the commits (this relies on a clock of the database server that
+  does not go back; the lock keeps two commits from writing at the same time). The instant a name was decided is the newest
+  `created_at` the run could see, taken before the search of the name's group, and each check moves it to the newest it saw
+  (`Entry.checked`); a concept created strictly after it that comes into the name's shortlist (cosine at or above
+  `SHORTLIST_FLOOR` and among the best `SHORTLIST`) changes the options of the decision, so the name is decided again. The
+  vectors of the newer concepts are read as arrays (`embedding::real[]`) and compared in memory, so the check costs the new
+  concepts, not a search per name: 1,000 names against 1,500 new concepts of 1,024 dimensions take about 2 seconds
+  (`LinkDeltaTimingTest`), and that work is done in the precheck, outside the lock; under the lock only the concepts created
+  since the precheck are compared.
+- **The name is a concept now** (an equal name, or an alias of it): the name is that concept without a question (`EXACT`).
+  This is how two books that create "Eigenvalue" at once end with one concept (`normalized_name` is also unique, so a
+  second one could not be written).
+- **A concept the name was merged into, or was exactly, is gone**, or a reused link of an earlier run was moved or removed by
+  another book's decision (a reused link takes the concept it has now).
+
+The names found are decided again outside the lock (`redecide`: first the exact lookup, then the shortlist as it is now, with
+the concepts the earlier groups of the book make; the model is asked only for those names, in their groups). A name that was
+merged into a concept of this book that is no longer made is decided again too, and so is a later name that a concept made
+newly by the repeat comes near. Then the commit is tried again (the run warns after 5 rounds and fails after 20, so that the engine runs it again against the library as it is then); the result line says "N names decided again at the commit". A
+book that commits second therefore finds the concepts of the book that committed first, as if it had run after it.
+
+**Order dependence.** A serial run is itself order dependent: the book that runs second finds the concepts of the first and
+merges into them, the first never looked at the second. With several books the order is the order of the commits, and the result
+equals the serial run in that order: every name sees the concepts of all the books that committed before its book, either because
+its run looked after them or because the check decided it again. What can still differ from a serial run is what the model says
+to a question it is asked again, and the order among equal cosines. The G1 caches (`BookPairs`, the aggregates) are keyed by the
+books that are ready for discovery and read `concept_mention`; the mentions of a book change only in its commit transaction, so
+a reader sees the graph of a book before or after its commit, never a part of it.
+
+**Vectors and a space switch.** The vector of a concept made by a commit is the one of the plan's space; if another space became
+active between the deciding and the commit, the concept has no vector in the new space, and the deciding of the next run makes it
+(`ensureVectors`, one run at a time: a run waits for it with a cancellable wait, and finds nothing missing when it gets its
+turn if another run made the vectors meanwhile).
+
+**Failure and repeats.** The deciding writes nothing, so a run that is cancelled (lease lost, restart) or fails before its
+commit leaves no trace and the retry decides again (the decision calls of that run are asked again); from the commit on the
+decisions are in `book_concept_link`, so a run after a commit asks nothing. The commit is one transaction through the job's fence:
+a lost lease writes nothing. A degraded run (names the model gave no answer for) commits what it has and the retry asks for the
+rest. A rerun of a book that is ready for discovery works the same way: its old mentions and links are replaced in the commit.
+
+`LinkConcurrencyIT` holds the runs of four books just before their first commit (`LinkKnowledgeStage.beforeCommit`), so that all
+of them have decided against the empty library, and lets them commit in a fixed order (`afterCommit`): the concepts, aliases,
+links and mention counts are those of the same books linked one after the other in that order (two books name "Builders" at
+once, two name "Gardening", two name something that is "Builders"); with the check switched off (`recheck`) the merge of the
+second book is lost.
 
 ## Tables
 

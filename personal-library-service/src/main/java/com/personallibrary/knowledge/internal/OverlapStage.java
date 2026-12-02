@@ -219,6 +219,7 @@ class OverlapStage implements Stage {
         // The books compared are the ones ready when the run looks: first at the start, then again until the commit, which
         // looks under a lock that every commit takes, finds none that were not compared. Of two books that run side by
         // side the one that commits second finds the other ready and compares the pair, exactly once.
+        int waits = 0;
         while (true) {
             while (true) {
                 Map<UUID, Long> fresh = readyBooks(jdbc, space, self, run.generations);
@@ -242,6 +243,8 @@ class OverlapStage implements Stage {
                 return commit(context, run, space, bookId, mine, generation.get(), started);
             } catch (LateBooks late) {
                 context.checkActive();
+            } catch (CommitLocks.Busy busy) {
+                CommitLocks.pause(context, waits++);
             }
         }
     }
@@ -475,7 +478,9 @@ class OverlapStage implements Stage {
             });
         }
         return context.complete(t -> {
-            t.queryForList("SELECT pg_advisory_xact_lock(?, 0)::text", String.class, COMMIT_LOCK);
+            if (!CommitLocks.tryLock(t, COMMIT_LOCK)) {
+                throw new CommitLocks.Busy();
+            }
             if (!readyBooks(jdbc, space, self, otherGenerations).isEmpty()) {
                 throw new LateBooks();
             }

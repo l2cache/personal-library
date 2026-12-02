@@ -21,6 +21,8 @@ public class KnowledgeProperties {
 
     /** Default of {@link #getOverlapConcurrency()}. */
     public static final int DEFAULT_OVERLAP_CONCURRENCY = 4;
+    /** Default of {@link #getLinkConcurrency()}. */
+    public static final int DEFAULT_LINK_CONCURRENCY = 4;
     /** Default of {@link #getOverlapNeighboursMax()}. */
     public static final int DEFAULT_OVERLAP_NEIGHBOURS_MAX = 1000;
     /** Default of {@link #getOverlapNeighbours()}. */
@@ -36,6 +38,7 @@ public class KnowledgeProperties {
 
     private volatile int maxParts = DEFAULT_MAX_PARTS;
     private volatile int overlapConcurrency = DEFAULT_OVERLAP_CONCURRENCY;
+    private volatile int linkConcurrency = DEFAULT_LINK_CONCURRENCY;
     private volatile OverlapSearch overlapSearch = OverlapSearch.INDEX;
     private volatile int overlapNeighbours = DEFAULT_OVERLAP_NEIGHBOURS;
     private volatile int overlapNeighboursMax = DEFAULT_OVERLAP_NEIGHBOURS_MAX;
@@ -61,6 +64,18 @@ public class KnowledgeProperties {
             throw new IllegalArgumentException("personal-library.knowledge.overlap-concurrency must be at least 1");
         }
         this.overlapConcurrency = overlapConcurrency;
+    }
+
+    public int getLinkConcurrency() {
+        return linkConcurrency;
+    }
+
+    /** Books whose LINK_KNOWLEDGE runs at the same time; only their commits are one after the other. */
+    public void setLinkConcurrency(int linkConcurrency) {
+        if (linkConcurrency < 1) {
+            throw new IllegalArgumentException("personal-library.knowledge.link-concurrency must be at least 1");
+        }
+        this.linkConcurrency = linkConcurrency;
     }
 
     public OverlapSearch getOverlapSearch() {

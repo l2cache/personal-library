@@ -183,8 +183,8 @@ the chunks.
 
 OVERLAP runs for several books at the same time (`personal-library.knowledge.overlap-concurrency`, default 4, changed without
 restart for the next job that asks; the database has the CPUs of every worker to share). `KnowledgeLocks.overlap` is a
-*turn* with that many places; `LINK_KNOWLEDGE` has its own turn with one place (`KnowledgeLocks.link`), because it merges the
-concepts of the whole library and two runs would each create the concepts the other names. A job that finds no free place does
+*turn* with that many places; `LINK_KNOWLEDGE` has its own turn (`KnowledgeLocks.link`, `link-concurrency`, default 4; see
+[concept-graph.md](concept-graph.md#several-books-at-once)). A job that finds no free place does
 not hold its worker: it throws `StageBusyException`, the engine queues the job again (`PENDING`, due after the pause in
 `run_after`) without using an attempt and without `waiting_since` (no horizon: it is not an outside service), and the worker
 takes another job. The summary reads "Waiting for its turn: the comparison of another book with the library is running (4 at a
@@ -207,7 +207,8 @@ are compared by one of them:
   compared. A book is compared again when its text generation now differs from the one
   its comparison read (it was cut again while this run went on); its earlier matches and pairs are dropped.
 - The commit (the one transaction in which the stage writes `section_overlap`, `book_overlap` and the readiness) first takes the
-  transaction advisory lock `OverlapStage.COMMIT_LOCK`, so two commits are one after the other, and looks once more under it. If a
+  transaction advisory lock `OverlapStage.COMMIT_LOCK` (tried, not waited for: a commit that finds it taken gives its transaction
+  up and pauses without a pooled connection, `CommitLocks`), so two commits are one after the other, and looks once more under it. If a
   book became ready since the last look (its commit came first) the transaction is given up (`LateBooks`, nothing is written) and
   the run compares that book and tries again. Otherwise the book becomes ready in that transaction, and a book whose commit comes
   later finds it ready.

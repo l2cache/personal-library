@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import com.personallibrary.catalog.Author;
 import com.personallibrary.catalog.BookService;
@@ -22,6 +23,8 @@ import com.personallibrary.processing.StageOutcome;
 import com.personallibrary.shared.BookId;
 import com.personallibrary.shared.UuidV7;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -43,8 +46,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * The stage writes the graph of one book (its mentions, relations, references) anew each time, in the transaction that
  * completes it; the concepts, aliases and the decisions' memory ({@code book_concept_link}, {@code work_reference}) are
- * kept between runs, so a run that repeats asks no model. Only one book is linked at a time ({@link KnowledgeLocks}).
- * The model decisions run online in both indexing modes.
+ * kept between runs, so a run that repeats asks no model. Several books are linked at the same time
+ * ({@link KnowledgeLocks}, {@code link-concurrency}): the slow part of a run (the model and the search among the concepts)
+ * writes nothing, and the writes of a book are one commit under an advisory lock that checks what the books committed
+ * meanwhile (see {@link ConceptLinker}). The model decisions run online in both indexing modes.
  */
 @Component
 class LinkKnowledgeStage implements Stage {
@@ -92,6 +97,12 @@ class LinkKnowledgeStage implements Stage {
     private final ConceptLinker linker;
     private final ReferenceResolver resolver;
     private final KnowledgeLocks locks;
+    /** Called with the book after its names are decided and before its commit (tests hold the runs here). */
+    volatile Consumer<UUID> beforeCommit;
+    /** Called with the book when its commit has been written. */
+    volatile Consumer<UUID> afterCommit;
+    /** Whether the commit checks what the books committed meanwhile (tests switch it off to show what it prevents). */
+    volatile boolean recheck = true;
 
     LinkKnowledgeStage(BookIndex index, BookService books, JdbcClient jdbc, JsonMapper json, ConceptLinker linker,
             ReferenceResolver resolver, KnowledgeLocks locks) {
@@ -172,80 +183,165 @@ class LinkKnowledgeStage implements Stage {
 
         List<ConceptLinker.Draft> drafts = kept.stream().map(c -> new ConceptLinker.Draft(c.norm, c.name,
                 c.description, c.mentions.get(0).statement())).toList();
-        ConceptLinker.Result linked = linker.link(context, bookId, title, authors.isBlank() ? "unknown" : authors,
+        ConceptLinker.Plan plan = linker.decide(context, bookId, title, authors.isBlank() ? "unknown" : authors,
                 drafts);
+        Consumer<UUID> seam = beforeCommit;
+        if (seam != null) {
+            seam.accept(bookId.value());
+        }
+        long gen = generation.get();
+        Written written = commit(context, plan, kept, relations, chunks, gen);
+        Consumer<UUID> after = afterCommit;
+        if (after != null) {
+            after.accept(bookId.value());
+        }
 
-        int referenceCount = writeReferences(context, bookId, generation.get(), chunks, references);
+        int referenceCount = writeReferences(context, bookId, gen, chunks, references);
         ReferenceResolver.Result resolution = resolver.decideBook(context, bookId, title,
                 authors.isBlank() ? "unknown" : authors);
         ReferenceResolver.Result others = resolver.decideOthers(context, bookId);
 
-        Map<String, UUID> conceptOf = linked.concepts;
-        int mentionCount = kept.stream().filter(c -> conceptOf.containsKey(c.norm)).mapToInt(c -> c.mentions.size())
-                .sum();
-        List<RelationDraft> keptRelations = relations.values().stream()
-                .filter(r -> conceptOf.containsKey(r.from()) && conceptOf.containsKey(r.to())
-                        && !conceptOf.get(r.from()).equals(conceptOf.get(r.to())))
-                .toList();
-        int failed = linked.failed + resolution.failed + others.failed;
-        String problem = linked.problem != null ? linked.problem : resolution.problem != null ? resolution.problem
+        int failed = plan.failed + resolution.failed + others.failed;
+        String problem = plan.problem != null ? plan.problem : resolution.problem != null ? resolution.problem
                 : others.problem;
         long resolved = jdbc.sql("SELECT count(*) FROM work_reference WHERE citing_book_id = :id AND resolved_book_id"
                 + " IS NOT NULL").param("id", bookId.value()).query(Long.class).single();
-        int modelCalls = linked.calls + linked.embedCalls + resolution.calls + others.calls;
-        String text = kept.size() + " concepts (" + linked.exact + " known by name, "
-                + linked.mergedWithOthers + " merged with concepts of other books, " + linked.mergedWithThisBook
-                + " merged with concepts of this book, " + linked.created + " new"
-                + (linked.unsure == 0 ? "" : ", " + linked.unsure + " not sure enough to merge")
-                + (linked.reused == 0 ? "" : ", " + linked.reused + " reused") + "), " + mentionCount + " mentions, "
-                + keptRelations.size() + " relations, " + referenceCount + " referenced works (" + resolved
+        int modelCalls = plan.calls + plan.embedCalls + resolution.calls + others.calls;
+        String text = kept.size() + " concepts (" + plan.exact + " known by name, "
+                + plan.mergedWithOthers + " merged with concepts of other books, " + plan.mergedWithThisBook
+                + " merged with concepts of this book, " + plan.created + " new"
+                + (plan.unsure == 0 ? "" : ", " + plan.unsure + " not sure enough to merge")
+                + (plan.reused == 0 ? "" : ", " + plan.reused + " reused") + "), " + written.mentions + " mentions, "
+                + written.relations + " relations, " + referenceCount + " referenced works (" + resolved
                 + " in the library"
                 + (others.resolved == 0 ? "" : "; " + others.resolved + " references of other books now resolved")
                 + "); " + (modelCalls == 0 ? "no model call" : modelCalls + " model calls"
                         + (others.calls == 0 ? "" : ", " + others.calls + " of them for references of other books"))
+                + "; commit " + plan.lockMillis + " ms under the lock"
+                + (plan.redecided == 0 ? "" : "; " + plan.redecided + " names decided again at the commit, after other"
+                        + " books committed")
                 + (failed == 0 ? "" : "; " + failed + " questions got no usable answer (" + problem + "), asked again"
                         + " on the next run");
         String degraded = failed == 0 ? null : failed + " questions about concepts or references got no usable answer: "
                 + problem;
-        long gen = generation.get();
-        return context.complete(t -> {
-            t.update("DELETE FROM concept_mention WHERE book_id = ?", bookId.value());
-            t.update("DELETE FROM concept_relation WHERE book_id = ?", bookId.value());
-            for (ConceptDraft c : kept) {
-                UUID concept = conceptOf.get(c.norm);
-                if (concept == null) {
-                    continue; // not linked now: the model gave no answer for the name
+        return context.complete(t -> degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded));
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(LinkKnowledgeStage.class);
+    /** Rounds of deciding again after which the run says so, and after which it gives up (and is run again). */
+    private static final int WARN_ROUNDS = 5;
+    private static final int MAX_ROUNDS = 20;
+
+    private record Written(int mentions, int relations) {
+    }
+
+    /**
+     * The commit of the concepts and of the graph of the book, in one transaction under {@link ConceptLinker#COMMIT_LOCK}
+     * (so the commits of the books linked at the same time are one after the other). Under the lock the plan is checked
+     * against what the books that committed meanwhile made ({@link ConceptLinker#verify}); the names that changed are
+     * decided again outside the lock and the commit is tried again.
+     */
+    private Written commit(StageContext context, ConceptLinker.Plan plan, List<ConceptDraft> kept,
+            Map<String, RelationDraft> relations, Map<UUID, PlacedChunk> chunks, long gen) {
+        BookId bookId = plan.book;
+        int rounds = 0;
+        int waits = 0;
+        while (true) {
+            context.checkActive();
+            // what the books that committed meanwhile changed is looked at before the lock is asked for, so that the work
+            // under it is only about what was created since
+            Set<Integer> early = recheck ? linker.precheck(plan) : Set.of();
+            if (early.isEmpty()) {
+                Attempt attempt = context.fenced(t -> {
+                    if (!CommitLocks.tryLock(t, ConceptLinker.COMMIT_LOCK)) {
+                        return new Attempt(true, Set.of(), null, 0, 0);
+                    }
+                    long started = System.nanoTime();
+                    Set<Integer> late = recheck ? linker.verify(t, plan) : Set.of();
+                    long verified = System.nanoTime();
+                    if (!late.isEmpty()) {
+                        return new Attempt(false, late, null, (verified - started) / 1_000_000, 0);
+                    }
+                    linker.write(t, plan);
+                    Written written = writeGraph(t, bookId, plan.concepts(), kept, relations, chunks, gen);
+                    long finished = System.nanoTime();
+                    return new Attempt(false, Set.of(), written, (verified - started) / 1_000_000,
+                            (finished - verified) / 1_000_000);
+                });
+                if (attempt.busy()) {
+                    CommitLocks.pause(context, waits++);
+                    continue;
                 }
-                for (MentionDraft m : c.mentions) {
-                    PlacedChunk chunk = chunks.get(m.chunk());
-                    t.update("""
-                            INSERT INTO concept_mention (id, concept_id, book_id, chunk_id, section_id, kind, statement,
-                                text_generation, char_start, char_end, pdf_page)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", UuidV7.generate(), concept, bookId.value(),
-                            chunk.id(), chunk.sectionId(), m.kind(), m.statement(), gen, chunk.coreStart(),
-                            chunk.charEnd(), chunk.pageStart());
+                if (attempt.again().isEmpty()) {
+                    plan.lockMillis = attempt.verifyMillis() + attempt.writeMillis();
+                    log.info("LINK_KNOWLEDGE commit of book {}: lock held {} ms (verify {} ms, write {} ms), {} names decided"
+                            + " again in {} rounds", bookId.value(), plan.lockMillis, attempt.verifyMillis(),
+                            attempt.writeMillis(), plan.redecided, rounds);
+                    return attempt.written();
                 }
+                early = attempt.again();
             }
-            Map<String, Integer> support = new LinkedHashMap<>();
-            Map<String, RelationDraft> unique = new LinkedHashMap<>();
-            for (RelationDraft r : keptRelations) {
-                String key = conceptOf.get(r.from()) + "|" + conceptOf.get(r.to()) + "|" + r.type();
-                unique.putIfAbsent(key, r);
-                support.merge(key, 1, Integer::sum);
+            if (++rounds == WARN_ROUNDS) {
+                log.warn("LINK_KNOWLEDGE of book {} found the library changed {} times before its commit", bookId.value(),
+                        rounds);
             }
-            unique.forEach((key, r) -> t.update("""
-                    INSERT INTO concept_relation (id, from_concept_id, to_concept_id, type, book_id, evidence_chunk_id,
-                        support) VALUES (?, ?, ?, ?, ?, ?, ?)""", UuidV7.generate(), conceptOf.get(r.from()),
-                    conceptOf.get(r.to()), r.type(), bookId.value(), r.chunk(), support.get(key)));
-            t.update("DELETE FROM book_concept_link WHERE book_id = ? AND NOT (normalized_name = ANY (?))", ps -> {
-                ps.setObject(1, bookId.value());
-                ps.setArray(2, ps.getConnection().createArrayOf("text", conceptOf.keySet().toArray()));
-            });
-            t.update("""
-                    DELETE FROM concept c WHERE NOT EXISTS (SELECT 1 FROM concept_mention m WHERE m.concept_id = c.id)
-                      AND NOT EXISTS (SELECT 1 FROM book_concept_link l WHERE l.concept_id = c.id)""");
-            return degraded == null ? StageOutcome.done(text) : StageOutcome.degraded(text, degraded);
+            if (rounds >= MAX_ROUNDS) {
+                // the stage fails and the engine runs it again, which decides against the library as it is then
+                throw new IllegalStateException("The concepts of the library changed " + rounds + " times while the book"
+                        + " was linked; run again");
+            }
+            linker.redecide(context, plan, early);
+        }
+    }
+
+    /** One try of the commit transaction: the lock was busy, or what to decide again, or what was written. */
+    private record Attempt(boolean busy, Set<Integer> again, Written written, long verifyMillis, long writeMillis) {
+    }
+
+    /** The mentions and relations of the book anew, against the concepts its names became; the links of names it no longer has go. */
+    private Written writeGraph(JdbcTemplate t, BookId bookId, Map<String, UUID> conceptOf, List<ConceptDraft> kept,
+            Map<String, RelationDraft> relations, Map<UUID, PlacedChunk> chunks, long gen) {
+        List<RelationDraft> keptRelations = relations.values().stream()
+                .filter(r -> conceptOf.containsKey(r.from()) && conceptOf.containsKey(r.to())
+                        && !conceptOf.get(r.from()).equals(conceptOf.get(r.to())))
+                .toList();
+        t.update("DELETE FROM concept_mention WHERE book_id = ?", bookId.value());
+        t.update("DELETE FROM concept_relation WHERE book_id = ?", bookId.value());
+        List<Object[]> rows = new ArrayList<>();
+        for (ConceptDraft c : kept) {
+            UUID concept = conceptOf.get(c.norm);
+            if (concept == null) {
+                continue; // not linked now: the model gave no answer for the name
+            }
+            for (MentionDraft m : c.mentions) {
+                PlacedChunk chunk = chunks.get(m.chunk());
+                rows.add(new Object[] {UuidV7.generate(), concept, bookId.value(), chunk.id(), chunk.sectionId(),
+                        m.kind(), m.statement(), gen, chunk.coreStart(), chunk.charEnd(), chunk.pageStart()});
+            }
+        }
+        t.batchUpdate("""
+                INSERT INTO concept_mention (id, concept_id, book_id, chunk_id, section_id, kind, statement,
+                    text_generation, char_start, char_end, pdf_page)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", rows);
+        Map<String, Integer> support = new LinkedHashMap<>();
+        Map<String, RelationDraft> unique = new LinkedHashMap<>();
+        for (RelationDraft r : keptRelations) {
+            String key = conceptOf.get(r.from()) + "|" + conceptOf.get(r.to()) + "|" + r.type();
+            unique.putIfAbsent(key, r);
+            support.merge(key, 1, Integer::sum);
+        }
+        unique.forEach((key, r) -> t.update("""
+                INSERT INTO concept_relation (id, from_concept_id, to_concept_id, type, book_id, evidence_chunk_id,
+                    support) VALUES (?, ?, ?, ?, ?, ?, ?)""", UuidV7.generate(), conceptOf.get(r.from()),
+                conceptOf.get(r.to()), r.type(), bookId.value(), r.chunk(), support.get(key)));
+        t.update("DELETE FROM book_concept_link WHERE book_id = ? AND NOT (normalized_name = ANY (?))", ps -> {
+            ps.setObject(1, bookId.value());
+            ps.setArray(2, ps.getConnection().createArrayOf("text", conceptOf.keySet().toArray()));
         });
+        t.update("""
+                DELETE FROM concept c WHERE NOT EXISTS (SELECT 1 FROM concept_mention m WHERE m.concept_id = c.id)
+                  AND NOT EXISTS (SELECT 1 FROM book_concept_link l WHERE l.concept_id = c.id)""");
+        return new Written(rows.size(), keptRelations.size());
     }
 
     private static void clear(JdbcTemplate t, BookId bookId) {
