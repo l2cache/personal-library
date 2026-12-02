@@ -215,6 +215,23 @@ public class CollectionService {
                 .query((rs, row) -> new CollectionRef(rs.getObject(1, UUID.class), rs.getString(2))).list();
     }
 
+    /** The manual collections that hold each of the books, by name, in one statement; a book in none has no entry. */
+    public java.util.Map<UUID, List<CollectionRef>> collectionsOf(java.util.Collection<UUID> bookIds) {
+        java.util.Map<UUID, List<CollectionRef>> result = new java.util.HashMap<>();
+        if (bookIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                SELECT cb.book_id, c.id, c.name FROM collection_book cb JOIN collection c ON c.id = cb.collection_id
+                WHERE cb.book_id = ANY (:books) ORDER BY c.normalized_name""").param("books", bookIds.toArray(UUID[]::new))
+                .query((rs, row) -> {
+                    result.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>())
+                            .add(new CollectionRef(rs.getObject(2, UUID.class), rs.getString(3)));
+                    return null;
+                }).list();
+        return result;
+    }
+
     /**
      * Puts the book into a manual collection, or moves it inside. Without {@code position} a new book goes to the end
      * and a member stays where it is; with one (0 is first, a position past the end means last) the book is placed

@@ -6,6 +6,7 @@ import java.util.UUID;
 import com.personallibrary.conversation.ModelSelection;
 import com.personallibrary.discovery.Discovery;
 import com.personallibrary.discovery.DiscoveryRun;
+import com.personallibrary.discovery.GraphViews;
 
 import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.http.HttpStatus;
@@ -160,5 +161,52 @@ class DiscoveryController {
     @GetMapping("/api/concepts/{id}/chapters")
     DiscoveryRun.ConceptChapters chapters(@PathVariable UUID id) {
         return discovery.conceptChapters(id);
+    }
+
+    @Operation(summary = "The library as a graph of books",
+            description = "The books ready for discovery (optionally only those in a collection and a category with its"
+                    + " subcategories), each with its categories, manual collections, concept count and whether it was read"
+                    + " only in part, and the edges between them: OVERLAP (book overlap score), SHARED_CONCEPTS (concepts"
+                    + " both speak of, Jaccard strength), CITES (directed, resolved references) and BUILDS_ON (directed;"
+                    + " the source needs concepts the target teaches). Cut to what can be drawn: at most perBook edges of"
+                    + " each undirected kind per book; the response says what was cut. kinds is a comma separated list."
+                    + " Reads stored data only. 400 DISCOVERY_INPUT_INVALID, 404 COLLECTION_NOT_FOUND, CATEGORY_NOT_FOUND.")
+    @GetMapping("/api/graph/books")
+    GraphViews.LibraryMap libraryMap(@RequestParam(required = false) UUID collectionId,
+            @RequestParam(required = false) UUID categoryId, @RequestParam(required = false) String kinds,
+            @RequestParam(required = false) Integer perBook) {
+        return discovery.libraryMap(collectionId, categoryId, kinds, perBook);
+    }
+
+    @Operation(summary = "Books a book builds on, and books that build on it",
+            description = "Layered for drawing: layer -1 are the books that teach concepts this book needs (prerequisites"
+                    + " of the concepts it works with that it does not teach itself), layer 1 the books that need what this"
+                    + " book teaches; depth 2 adds one more layer each way. Each BUILDS_ON edge carries the strongest"
+                    + " prerequisite concepts with a reader link to where the foundation teaches them and where the book"
+                    + " needs them; CITES edges name the cited works. Not ready for discovery: only the book, with a note."
+                    + " 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.")
+    @GetMapping("/api/books/{bookId}/dependencies")
+    GraphViews.BookDependencies dependencies(@PathVariable UUID bookId, @RequestParam(required = false) Integer depth) {
+        return discovery.dependencies(bookId, depth);
+    }
+
+    @Operation(summary = "The concept map of a book",
+            description = "The concepts the book speaks of most (default 60) with mentions, strongest kind of mention, the"
+                    + " number of other ready books that share each and a reader link, and the relations the book states"
+                    + " between them (PREREQUISITE_OF from before to, PART_OF from part to whole, ALTERNATIVE_TO and"
+                    + " CONTRASTS_WITH as stored). Says what was left out. 400 DISCOVERY_INPUT_INVALID, 404 BOOK_NOT_FOUND.")
+    @GetMapping("/api/books/{bookId}/concept-graph")
+    GraphViews.BookConceptGraph bookConceptGraph(@PathVariable UUID bookId, @RequestParam(required = false) Integer limit) {
+        return discovery.bookConceptGraph(bookId, limit);
+    }
+
+    @Operation(summary = "A concept and its neighbours in the library's graph",
+            description = "The concepts related to it in the ready books by type and direction with how many books state"
+                    + " each relation, and the ready books that speak of it with their strongest mention; types is a comma"
+                    + " separated list. Says what was cut. 400 DISCOVERY_INPUT_INVALID, 404 CONCEPT_NOT_FOUND.")
+    @GetMapping("/api/concepts/{id}/neighbourhood")
+    GraphViews.ConceptNeighbourhood conceptNeighbourhood(@PathVariable UUID id,
+            @RequestParam(required = false) String types, @RequestParam(required = false) Integer limit) {
+        return discovery.conceptNeighbourhood(id, types, limit);
     }
 }

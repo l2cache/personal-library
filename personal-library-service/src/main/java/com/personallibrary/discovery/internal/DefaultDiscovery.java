@@ -6,6 +6,7 @@ import java.util.UUID;
 import com.personallibrary.conversation.ModelSelection;
 import com.personallibrary.discovery.Discovery;
 import com.personallibrary.discovery.DiscoveryRun;
+import com.personallibrary.discovery.GraphViews;
 import com.personallibrary.shared.ApiException;
 
 import org.springframework.http.HttpStatus;
@@ -25,10 +26,20 @@ class DefaultDiscovery implements Discovery {
     private final RelatedBooksFinder related;
     private final DiscoveryRuns runs;
     private final JdbcClient jdbc;
+    private final LibraryMapReader libraryMap;
+    private final DependenciesReader dependencies;
+    private final BookConceptGraphReader conceptGraph;
+    private final ConceptNeighbourhoodReader neighbourhood;
 
     DefaultDiscovery(DiscoveryLibrary library, SubjectBooksFinder subjects, PrerequisitesFinder prerequisites,
             NextReadsFinder nextReads, ConceptChaptersReader chapters, ApproachesFinder approaches,
-            OverlapViewer overlapViewer, RelatedBooksFinder related, DiscoveryRuns runs, JdbcClient jdbc) {
+            OverlapViewer overlapViewer, RelatedBooksFinder related, DiscoveryRuns runs, JdbcClient jdbc,
+            LibraryMapReader libraryMap, DependenciesReader dependencies, BookConceptGraphReader conceptGraph,
+            ConceptNeighbourhoodReader neighbourhood) {
+        this.libraryMap = libraryMap;
+        this.dependencies = dependencies;
+        this.conceptGraph = conceptGraph;
+        this.neighbourhood = neighbourhood;
         this.approaches = approaches;
         this.overlapViewer = overlapViewer;
         this.related = related;
@@ -120,6 +131,26 @@ class DefaultDiscovery implements Discovery {
     @Override
     public DiscoveryRun.ConceptChapters conceptChapters(UUID conceptId) {
         return chapters.read(conceptId);
+    }
+
+    @Override
+    public GraphViews.LibraryMap libraryMap(UUID collectionId, UUID categoryId, String kinds, Integer perBook) {
+        return libraryMap.read(collectionId, categoryId, kinds, perBook);
+    }
+
+    @Override
+    public GraphViews.BookDependencies dependencies(UUID bookId, Integer depth) {
+        return dependencies.read(bookId, depth);
+    }
+
+    @Override
+    public GraphViews.BookConceptGraph bookConceptGraph(UUID bookId, Integer limit) {
+        return conceptGraph.read(bookId, limit);
+    }
+
+    @Override
+    public GraphViews.ConceptNeighbourhood conceptNeighbourhood(UUID conceptId, String types, Integer limit) {
+        return neighbourhood.read(conceptId, types, limit);
     }
 
     private static String text(String value, String name, int max) {

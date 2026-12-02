@@ -65,6 +65,11 @@ export type BookOverlaps = components['schemas']['OverlapsResponse']
 export type ConceptChapters = components['schemas']['ConceptChapters']
 export type ConceptLine = components['schemas']['ConceptLine']
 export type SectionItem = components['schemas']['SectionResponse']
+export type SummaryOverview = components['schemas']['SummaryOverview']
+export type SummaryNode = components['schemas']['SummaryNode']
+export type SummaryText = components['schemas']['SummaryText']
+export type SummaryBranch = components['schemas']['SummaryBranch']
+export type SummaryBranchItem = components['schemas']['SummaryBranchItem']
 export type ModelsOverview = components['schemas']['ModelsOverview']
 export type RoleEffect = components['schemas']['RoleEffect']
 export type EmbeddingSpaces = components['schemas']['EmbeddingSpacesOverview']
@@ -358,6 +363,11 @@ export const api = {
     sendJson<ProcessingState>('POST', `/api/books/${id}/indexing`, { mode }),
   pageLabels: (id: string) => getJson<PageLabels>(`/api/books/${id}/pages`),
   sections: (id: string) => getJson<SectionList>(`/api/books/${id}/sections`),
+  /** The summaries of a book: its own and which section has one (no text of the sections), and the state of the stage. */
+  summaries: (id: string) => getJson<SummaryOverview>(`/api/books/${id}/summaries`),
+  /** The texts of the summaries of a section, and of the sections below it unless `subtree` is false. */
+  summaryBranch: (id: string, sectionId: string, subtree: boolean) =>
+    getJson<SummaryBranch>(`/api/books/${id}/summaries/sections/${sectionId}?subtree=${subtree}`),
   references: (id: string) => getJson<BookReferences>(`/api/books/${id}/references`),
   citedBy: (id: string) => getJson<BookCitedBy>(`/api/books/${id}/cited-by`),
   /** What discovery can use now: the ready books, those that are not, and how many concepts the ready books share. */

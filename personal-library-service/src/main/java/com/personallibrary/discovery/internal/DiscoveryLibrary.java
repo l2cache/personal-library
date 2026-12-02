@@ -31,7 +31,8 @@ class DiscoveryLibrary {
     }
 
     /** The books at one moment: the ready ones in the order they became ready, and the coverage. */
-    record Snapshot(List<DiscoveryBook> ready, Map<UUID, DiscoveryBook> byId, DiscoveryCoverage coverage) {
+    record Snapshot(List<DiscoveryBook> ready, Map<UUID, DiscoveryBook> byId, DiscoveryCoverage coverage,
+            String version) {
 
         List<UUID> readyIds() {
             return ready.stream().map(DiscoveryBook::id).toList();
@@ -80,6 +81,8 @@ class DiscoveryLibrary {
                 }).list();
         List<DiscoveryBook> ready = new ArrayList<>();
         Map<UUID, DiscoveryBook> byId = new LinkedHashMap<>();
+        // the version of the set of books: which books, and when each became ready on which text
+        java.util.TreeMap<UUID, String> stamps = new java.util.TreeMap<>();
         for (KnowledgeGraph.ReadyBook readyBook : readyBooks) {
             Card card = cards.get(readyBook.bookId());
             if (card == null) {
@@ -90,6 +93,7 @@ class DiscoveryLibrary {
                     r.skipped(), r.parts(), card.readingStatus());
             ready.add(book);
             byId.put(card.id(), book);
+            stamps.put(card.id(), r.readyAt() + "@" + r.textGeneration());
         }
         UUID[] usable = byId.keySet().toArray(UUID[]::new);
         int libraryBooks = jdbc.sql("SELECT count(*) FROM book_card").query(Integer.class).single();
@@ -99,7 +103,17 @@ class DiscoveryLibrary {
                 .query((rs, n) -> new UnusableBook(rs.getObject(1, UUID.class), rs.getString(2),
                         List.of((String[]) rs.getArray(3).getArray()), notReadyReason(rs.getString(4)))).list();
         return new Snapshot(ready, byId, new DiscoveryCoverage(libraryBooks, ready.size(),
-                (int) ready.stream().filter(DiscoveryBook::partial).count(), notReadyCount, notReady));
+                (int) ready.stream().filter(DiscoveryBook::partial).count(), notReadyCount, notReady), version(stamps));
+    }
+
+    private static String version(Map<UUID, String> stamps) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("MD5");
+            stamps.forEach((id, stamp) -> digest.update((id + "@" + stamp + ",").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The given books of the catalog that are not ready, with the reason (the books are named by their cards). */

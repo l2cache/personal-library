@@ -23,8 +23,10 @@ const ROMAN_PAGES = 2;
  * A 23-page book: two front pages numbered i and ii, 20 numbered pages, and the contents on the last page. Chapter
  * headings are the first line of the page they start on; the contents list "title ........ printed page".
  * `sentence`, when given, is repeated at the foot of the printed pages 1 to 3 (a line of the author's own words).
+ * With `filler` every page carries 40 more lines of small text, so that a chapter has the text a summary needs (a
+ * section of fewer than 2,000 characters is not summarised).
  */
-export function tocAtBackBook(sentence?: string): TocBook {
+export function tocAtBackBook(sentence?: string, filler = false): TocBook {
   const chapters = [
     { title: "Chapter 1 Memory", printed: 1 },
     { title: "Chapter 2 Attention", printed: 5 },
@@ -43,6 +45,11 @@ export function tocAtBackBook(sentence?: string): TocBook {
     lines.push({ size: 12, y: 300, text: `Some words of running text on page ${p}` });
     lines.push({ size: 12, y: 280, text: "More words that do not look like a table of contents" });
     if (sentence && printed >= 1 && printed <= 3) lines.push({ size: 8, y: 260, text: sentence });
+    if (filler) {
+      for (let i = 0; i < 40; i++) {
+        lines.push({ size: 8, y: 240 - 5 * i, text: `Filler line ${i} of page ${p} keeps the running text of the chapter long enough` });
+      }
+    }
     pages.push(lines);
   }
   const contents: Line[] = [{ size: 12, y: 530, text: "Contents" }];

@@ -94,4 +94,41 @@ public interface Discovery {
      * @throws com.personallibrary.shared.ApiException {@code CONCEPT_NOT_FOUND} (404)
      */
     DiscoveryRun.ConceptChapters conceptChapters(UUID conceptId);
+
+    /**
+     * The books ready for discovery (in the collection and category when given) and what relates them, cut to what can be
+     * drawn; nothing is stored and no model is asked.
+     *
+     * @param kinds   comma separated edge kinds ({@code OVERLAP}, {@code SHARED_CONCEPTS}, {@code CITES},
+     *                {@code BUILDS_ON}); null or blank for all
+     * @param perBook the most edges of an undirected kind per book, null for the default
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code COLLECTION_NOT_FOUND},
+     *                                                  {@code CATEGORY_NOT_FOUND} (404)
+     */
+    GraphViews.LibraryMap libraryMap(UUID collectionId, UUID categoryId, String kinds, Integer perBook);
+
+    /**
+     * The books a book builds on and the books that build on it, layered, with the prerequisites behind each edge.
+     *
+     * @param depth 1 or 2, null for 1
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code BOOK_NOT_FOUND} (404)
+     */
+    GraphViews.BookDependencies dependencies(UUID bookId, Integer depth);
+
+    /**
+     * The concepts a book speaks of most and the relations it states between them.
+     *
+     * @param limit concepts shown, null for the default
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code BOOK_NOT_FOUND} (404)
+     */
+    GraphViews.BookConceptGraph bookConceptGraph(UUID bookId, Integer limit);
+
+    /**
+     * The concepts related to a concept in the ready books and the books that speak of it.
+     *
+     * @param types comma separated relation types, null or blank for all
+     * @param limit relations returned, null for the default
+     * @throws com.personallibrary.shared.ApiException {@code DISCOVERY_INPUT_INVALID} (400), {@code CONCEPT_NOT_FOUND} (404)
+     */
+    GraphViews.ConceptNeighbourhood conceptNeighbourhood(UUID conceptId, String types, Integer limit);
 }

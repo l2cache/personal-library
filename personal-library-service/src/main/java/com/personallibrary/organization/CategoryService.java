@@ -202,6 +202,32 @@ public class CategoryService {
         }
     }
 
+    /** @throws ApiException {@code CATEGORY_NOT_FOUND} (404) */
+    public void requireExists(UUID id) {
+        snapshot().require(id);
+    }
+
+    /** A category of a book as the book shows it, without its ancestors. */
+    public record CategoryRef(UUID id, String name) {
+    }
+
+    /** The categories each of the books shows (not the rejected ones), by name, in one statement. */
+    public java.util.Map<UUID, List<CategoryRef>> shownCategoriesOf(java.util.Collection<UUID> bookIds) {
+        java.util.Map<UUID, List<CategoryRef>> result = new java.util.HashMap<>();
+        if (bookIds.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("""
+                SELECT bc.book_id, c.id, c.name FROM book_category bc JOIN category c ON c.id = bc.category_id
+                WHERE bc.book_id = ANY (:books) AND NOT bc.rejected_by_user ORDER BY c.name""")
+                .param("books", bookIds.toArray(UUID[]::new)).query((rs, row) -> {
+                    result.computeIfAbsent(rs.getObject(1, UUID.class), k -> new java.util.ArrayList<>())
+                            .add(new CategoryRef(rs.getObject(2, UUID.class), rs.getString(3)));
+                    return null;
+                }).list();
+        return result;
+    }
+
     /** @throws ApiException {@code BOOK_NOT_FOUND} (404) */
     public BookCategoryState categoriesOf(BookId bookId) {
         books.requireExists(bookId);

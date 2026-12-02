@@ -29,7 +29,7 @@ module.
 | `knowledge` | classification, summaries, concept graph, overlap | shared, processing, model, organization |
 | `retrieval` | scope resolution, hybrid search, passage retrieval | shared, catalog, processing, organization, model |
 | `conversation` | conversations, message tree, grounded answers, citations ([conversation/model.md](../conversation/model.md)) | shared, catalog, processing, retrieval, model, knowledge, system |
-| `discovery` | discovery queries (starting points, connections) | shared, catalog, processing, knowledge, retrieval, model, conversation |
+| `discovery` | discovery queries (starting points, connections) | shared, catalog, organization, processing, knowledge, retrieval, model, conversation |
 | `system` | application information, settings | shared, model |
 
 Modules without classes beyond `package-info.java` are declared so that the dependency rules apply from the first

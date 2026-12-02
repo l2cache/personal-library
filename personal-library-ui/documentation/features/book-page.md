@@ -19,7 +19,7 @@
   [book-processing.md](book-processing.md)), `features/collections/bookPageSection.tsx` the collections
   ([collections.md](collections.md)) and `features/contents/bookPageSection.tsx` the Contents list: every section with
   its printed and PDF page, linking to `/books/:id/read?page=N` (`ContentsPanel.tsx`, `data-testid="contents-panel"`;
-  hidden until sections exist), `features/knowledge/bookPageSection.tsx` the References section
+  hidden until sections exist), `features/summaries/bookPageSection.tsx` the Summaries section (see [summaries.md](summaries.md)), `features/knowledge/bookPageSection.tsx` the References section
   (`ReferencesTab.tsx`, `useReferences.ts`) and `features/discovery/bookPageSection.tsx` the Related books and Overlap sections
   (`RelatedBooks.tsx`, `BookOverlapSection.tsx`).
 - Tests: `BookPage.test.tsx`, `features/knowledge/ReferencesTab.test.tsx`, `features/discovery/RelatedBooks.test.tsx`;
