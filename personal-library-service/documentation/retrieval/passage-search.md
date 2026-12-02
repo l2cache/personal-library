@@ -42,8 +42,10 @@ exact-term passage is in the pool whatever the vector leg thought of it. `passag
 leg put the passage (null: not in the leg's share of the pool). `SearchOptions.candidates` (60) is the size of the pool and
 `limit` cuts it; a pool of another size takes the legs in the same proportion (120: 80 and 40). The settings are
 `personal-library.retrieval.pool.vector-candidates` and `text-candidates` (`PoolProperties`). The evaluation harness's
-`R2.union` is the reference definition ([retrieval-evaluation.md](retrieval-evaluation.md)); `UnionPoolParityIT` and the
-harness's own parity check compare the two.
+`R2.union` is the reference definition ([retrieval-evaluation.md](retrieval-evaluation.md)); the harness's own parity
+check (the share of questions whose `R2.union` pool equals production's, in every evaluation report) compares the two.
+`check` does not run it: it needs the evaluation database. The pool is smaller than 60 when the full-text leg finds
+fewer than 20 passages or its passages are already among the vector leg's 40 (a query without words: exactly 40).
 
 ## How it runs
 

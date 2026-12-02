@@ -83,10 +83,14 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
    0.05 on the pool accepts 97.7 % of the passages and 97.9 % of the books and all source passages (0.08: 96.7 % and 96.1 %;
    0.1: 96.0 % and 94.5 %), so "no evidence" answers are about as frequent as before. The one deliberate difference: a
    passage that only the full-text leg found and whose similarity is under 5 % of the best (a shared word and nothing
-   else) no longer qualifies; the fused score could not tell. The floor does not decide that the library holds no answer
-   (a ratio cannot; before as now the relevance filter, strict mode and the claim check do). `EvidenceFloorTest` shows the cases
-   before and after. Stored settings written before R2b carry the old default 0.3 explicitly and read it as the new ratio, which is stricter
-   (a book may then be listed as without evidence sooner); set 0.05 to get the new default back. A
+   else) no longer qualifies; the fused score could not tell. **The floor is nearly a no-op guard:** with a best
+   similarity of about 0.6 it rejects only passages under about 0.03, so it almost only keeps unrelated keyword hits out
+   of a book's guaranteed places. It does not decide that the library holds no answer: a ratio cannot, and the vector
+   leg always returns its nearest passages, so a question about something absent from the library still gets a full
+   pool of weak passages. That decision rests, as before, on the relevance filter, strict mode and the claim check.
+   `EvidenceFloorTest` shows the cases before and after (the figures above come from a measurement on the evaluation
+   library, not from a test). Settings stored with an explicit `perBookFloor` of 0.3 (the former default) read it as the
+   new ratio, which is stricter (a book may then be listed as without evidence sooner); set 0.05 to get the default. A
    book with no evidence passage gets no place and **contributes nothing**: it is listed in `booksWithoutEvidence`
    ("no relevant passage found in <book>", at most 200, `stats.missingBookCount` the total) with the note
    `NO_RELEVANT_PASSAGE_IN_BOOKS`. A comparison in strict mode (Steps 13 and 17) reads that list instead of padding the

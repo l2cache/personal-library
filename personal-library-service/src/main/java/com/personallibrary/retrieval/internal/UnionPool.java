@@ -17,8 +17,8 @@ import com.personallibrary.retrieval.Passage;
  * the order of the vector leg, then of the full-text leg. The score of every passage is its cosine similarity (a reranker
  * replaces it later), its ranks say where each leg put it.
  *
- * <p>The evaluation harness's {@code R2.union} is the reference definition; {@code UnionPoolParityIT} checks that both give
- * the same pool.
+ * <p>The evaluation harness's {@code R2.union} is the reference definition; the harness's parity check (in every
+ * evaluation report) compares the two pools.
  */
 final class UnionPool {
 
