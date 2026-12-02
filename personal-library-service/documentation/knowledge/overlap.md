@@ -148,7 +148,16 @@ its fixed shape against `INDEX` with 200 neighbours (nearest chunks, then the ex
 
 `EXACT` grows with the number of chunks of the library (every vector is read for each run); the index search visits a number of
 vectors that depends on `overlap-neighbours`, not on the size of the library, and the exact step only touches the chunks of the
-candidate sections. `OverlapIndexTimingIT` (`timingTest`) measures both on seeded libraries of 120,000 and 400,000 chunks.
+candidate sections.
+
+`OverlapIndexTimingIT` (`timingTest`, a 2-CPU test container with the default `shared_buffers` of 128 MB, random vectors of a
+topic plus noise that have no real structure) measures both on seeded libraries and is a worst case for the index, not the
+trend of a real library: on 120,000 chunks the nearest-chunk search took 21 to 24 s for 300 anchors (against 1 to 3 s on
+the live copy), the exact step 20 to 25 s because the seeded vectors match each other in thousands of places, and the exact
+single pass 31 s; on 400,000 chunks the nearest-chunk search took about 520 s (the index, 3 GB, built in 12 minutes, is far
+larger than the cache). The search through the index reads the pages of the graph at random, so it is fast only while the
+index is in memory (the live copy: 952 MB index, 512 MB `shared_buffers`, the rest in the operating system's cache): the
+database host needs memory for the chunk index of the library, and `overlap-search: EXACT` is the setting to go back to.
 
 A section vector (the mean of the vectors of the section's chunks, in a derived table with an HNSW index) was measured as
 the prefilter first and not used: most sections are one to three chunks, but the confirmed pairs that are missed are those of
