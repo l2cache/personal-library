@@ -279,6 +279,29 @@ class JobRepository {
                 .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
     }
 
+    /**
+     * The execution found its turn taken by another book's (a stage that runs alone): PENDING again after
+     * {@code retryAfter}, no attempt used, {@code waiting_since} untouched (this is not an outside service, so there is no
+     * horizon), the summary says what it waits for.
+     */
+    boolean busy(ClaimedJob job, String summary, Instant retryAfter) {
+        return jdbc.sql("""
+                UPDATE processing_job
+                SET status = 'PENDING', summary = :summary, error = NULL, run_after = :retry, updated_at = now(),
+                    lease_owner = NULL, lease_until = NULL
+                WHERE id = :id AND status = 'RUNNING' AND lease_owner = :owner AND claims = :claims""")
+                .param("summary", summary).param("retry", Timestamp.from(retryAfter), java.sql.Types.TIMESTAMP)
+                .param("id", job.id()).param("owner", job.owner()).param("claims", job.claims()).update() > 0;
+    }
+
+    /** Makes a queued job due now (the turn it waits for came free); a job that is not waiting is left alone. */
+    int runSoon(BookId bookId, StageKey stage) {
+        return jdbc.sql("""
+                UPDATE processing_job SET run_after = now(), updated_at = now()
+                WHERE book_id = :book AND stage = :stage AND status = 'PENDING' AND run_after > now()""")
+                .param("book", bookId.value()).param("stage", stage.value()).update();
+    }
+
     /** Records a failed execution: attempts + 1, back to PENDING after {@code retryAfter}, or FAILED when it is null. */
     boolean fail(ClaimedJob job, String error, Instant retryAfter) {
         Timestamp retry = retryAfter == null ? null : Timestamp.from(retryAfter);

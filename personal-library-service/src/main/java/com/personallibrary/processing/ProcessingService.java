@@ -76,6 +76,14 @@ public class ProcessingService {
         return engine.view(bookId);
     }
 
+    /**
+     * A stage that waits for its turn ({@link StageBusyException}) is due now, because the turn came free. Returns
+     * whether the book had such a queued job; a running or finished job is left alone.
+     */
+    public boolean runSoon(BookId bookId, StageKey stage) {
+        return engine.runSoon(bookId, stage);
+    }
+
     /** Where the table of contents is, empty until {@code TOC_LOCATE} ran. */
     public Optional<TocLocation> tocLocation(BookId bookId) {
         return tocLocations.find(bookId);

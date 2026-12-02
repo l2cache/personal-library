@@ -25,6 +25,7 @@ import com.personallibrary.processing.Stage;
 import com.personallibrary.processing.StageCancelledException;
 import com.personallibrary.processing.StageCancelledException.Reason;
 import com.personallibrary.processing.StageFatalException;
+import com.personallibrary.processing.StageBusyException;
 import com.personallibrary.processing.StageWaitingException;
 import com.personallibrary.processing.StageContext;
 import com.personallibrary.processing.StageKey;
@@ -362,6 +363,11 @@ public class JobEngine {
         }
     }
 
+    /** Makes the queued job of a stage that waits for its turn due now; returns whether there was one. */
+    public boolean runSoon(BookId bookId, StageKey stage) {
+        return jobs.runSoon(bookId, stage) > 0;
+    }
+
     /** Runs the jobs of one book until none is due. Returns how many ran. */
     int runUntilIdle(BookId onlyBook) {
         int ran = 0;
@@ -433,6 +439,11 @@ public class JobEngine {
                             incomplete.getMessage());
                 } else {
                     jobs.release(job); // the book is synchronous now (or the lease is gone): run the stage again
+                }
+            } else if (cause instanceof StageBusyException busy) {
+                if (jobs.busy(job, busy.getMessage(), Instant.now().plus(busy.retryAfter()))) {
+                    log.debug("Stage {} of book {} gives its worker back, next try in {}: {}", job.stage(),
+                            job.bookId(), busy.retryAfter(), busy.getMessage());
                 }
             } else if (cause instanceof StageWaitingException waiting) {
                 waitForService(job, waiting);
