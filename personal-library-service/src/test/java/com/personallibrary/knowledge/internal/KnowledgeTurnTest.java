@@ -64,4 +64,30 @@ class KnowledgeTurnTest {
         turn.enter(newcomer);
         assertThat(turn.held()).isTrue();
     }
+
+    @Test
+    void aTurnWithSeveralPlacesLetsThemRunTogetherAndKeepsTheLineInOrder() {
+        int[] capacity = {2};
+        KnowledgeLocks.Turn turn = new KnowledgeLocks.Turn(KnowledgeStages.OVERLAP, "the comparison of another book",
+                new DefaultListableBeanFactory().getBeanProvider(ProcessingService.class), () -> capacity[0]);
+        BookId one = book();
+        BookId two = book();
+        BookId early = book();
+        BookId late = book();
+        turn.enter(one);
+        turn.enter(two);
+        assertThatThrownBy(() -> turn.enter(early)).isInstanceOf(StageBusyException.class)
+                .hasMessageContaining("is running (2 at a time)");
+        assertThatThrownBy(() -> turn.enter(late)).isInstanceOf(StageBusyException.class)
+                .hasMessageContaining("1 book is in line before this one");
+        turn.leave(one);
+        assertThatThrownBy(() -> turn.enter(late)).as("the first of the line is served first")
+                .isInstanceOf(StageBusyException.class);
+        turn.enter(early);
+        turn.leave(two);
+        turn.enter(late);
+        capacity[0] = 3;
+        turn.enter(book());
+        assertThat(turn.held()).isTrue();
+    }
 }

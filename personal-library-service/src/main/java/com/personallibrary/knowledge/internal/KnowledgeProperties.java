@@ -19,7 +19,23 @@ public class KnowledgeProperties {
     /** Default of {@link #getMaxParts()}. */
     public static final int DEFAULT_MAX_PARTS = 500;
 
+    /** Default of {@link #getOverlapConcurrency()}. */
+    public static final int DEFAULT_OVERLAP_CONCURRENCY = 4;
+    /** Default of {@link #getOverlapNeighbours()}. */
+    public static final int DEFAULT_OVERLAP_NEIGHBOURS = 200;
+
+    /** How OVERLAP finds the sections of other books that its chunks are compared with. */
+    public enum OverlapSearch {
+        /** The nearest chunks of each anchor through the chunk index, then the exact chunk comparison inside their sections. */
+        INDEX,
+        /** Every chunk of every other ready book is compared with the anchors (the reference; cost grows with the library). */
+        EXACT
+    }
+
     private volatile int maxParts = DEFAULT_MAX_PARTS;
+    private volatile int overlapConcurrency = DEFAULT_OVERLAP_CONCURRENCY;
+    private volatile OverlapSearch overlapSearch = OverlapSearch.INDEX;
+    private volatile int overlapNeighbours = DEFAULT_OVERLAP_NEIGHBOURS;
 
     public int getMaxParts() {
         return maxParts;
@@ -30,5 +46,37 @@ public class KnowledgeProperties {
             throw new IllegalArgumentException("personal-library.knowledge.max-parts must be at least 1");
         }
         this.maxParts = maxParts;
+    }
+
+    public int getOverlapConcurrency() {
+        return overlapConcurrency;
+    }
+
+    /** Books whose OVERLAP runs at the same time (they share the database's CPUs with the other workers). */
+    public void setOverlapConcurrency(int overlapConcurrency) {
+        if (overlapConcurrency < 1) {
+            throw new IllegalArgumentException("personal-library.knowledge.overlap-concurrency must be at least 1");
+        }
+        this.overlapConcurrency = overlapConcurrency;
+    }
+
+    public OverlapSearch getOverlapSearch() {
+        return overlapSearch;
+    }
+
+    public void setOverlapSearch(OverlapSearch overlapSearch) {
+        this.overlapSearch = overlapSearch;
+    }
+
+    public int getOverlapNeighbours() {
+        return overlapNeighbours;
+    }
+
+    /** Nearest chunks of the library that the index search takes for each anchor (INDEX search). */
+    public void setOverlapNeighbours(int overlapNeighbours) {
+        if (overlapNeighbours < 1) {
+            throw new IllegalArgumentException("personal-library.knowledge.overlap-neighbours must be at least 1");
+        }
+        this.overlapNeighbours = overlapNeighbours;
     }
 }

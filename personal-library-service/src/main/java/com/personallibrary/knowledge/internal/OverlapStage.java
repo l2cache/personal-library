@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import com.personallibrary.catalog.BookService;
 import com.personallibrary.catalog.IndexingProgress;
@@ -34,6 +35,7 @@ import com.personallibrary.shared.UuidV7;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import com.personallibrary.shared.SafeText;
 
@@ -66,6 +68,12 @@ class OverlapStage implements Stage {
     static final String DECISION = "knowledge/section-overlap";
     /** Books whose chunks one statement compares with the anchors; the stage checks its lease between statements. */
     static final int BOOKS_PER_SEARCH = 250;
+    /** Pairs of sections whose chunks one statement of the search through the index compares. */
+    static final int PAIRS_PER_SEARCH = 4_000;
+    /** Index entries one search of the nearest chunks may visit (the iterative scan stops at its limit before that). */
+    static final int MAX_SCAN_TUPLES = 400_000;
+    /** The advisory lock (first key) every commit of the stage takes, so that the commits are one after the other. */
+    static final int COMMIT_LOCK = 0x0E7A;
 
     /** The candidate pair of two sections of two books. */
     static final class SectionPair {
@@ -101,10 +109,14 @@ class OverlapStage implements Stage {
     private final PromptRepository prompts;
     private final IndexingProgress progress;
     private final KnowledgeLocks locks;
+    private final TransactionTemplate transaction;
+    /** Called with the book just before each attempt to commit (tests hold the runs of several books here). */
+    volatile Consumer<UUID> beforeCommit;
+    private final KnowledgeProperties properties;
 
     OverlapStage(BookIndex index, BookService books, EmbeddingSpaces spaces, JdbcClient jdbc, JsonMapper json,
             ClassificationGateway classification, PromptRepository prompts, IndexingProgress progress,
-            KnowledgeLocks locks) {
+            KnowledgeLocks locks, TransactionTemplate transaction, KnowledgeProperties properties) {
         this.index = index;
         this.books = books;
         this.spaces = spaces;
@@ -114,6 +126,8 @@ class OverlapStage implements Stage {
         this.prompts = prompts;
         this.progress = progress;
         this.locks = locks;
+        this.transaction = transaction;
+        this.properties = properties;
     }
 
     @Override
@@ -151,6 +165,27 @@ class OverlapStage implements Stage {
         }
     }
 
+    /** What one run has found so far: the matches of the books compared, the verdicts and the counters of the result line. */
+    private static final class Run {
+        final List<Confirmed> confirmed = new ArrayList<>();
+        final Map<UUID, Integer> candidatePairs = new LinkedHashMap<>();
+        final Map<UUID, List<PlacedChunk>> outlines = new HashMap<>();
+        /** The books compared and their text generation at the moment they were read. */
+        final Map<UUID, Long> generations = new LinkedHashMap<>();
+        int calls;
+        int asked;
+        int remembered;
+        int failed;
+        String problem;
+    }
+
+    /** Books ready for discovery appeared that the run has not compared: it compares them too before it commits. */
+    private static final class LateBooks extends RuntimeException {
+        LateBooks() {
+            super(null, null, false, false);
+        }
+    }
+
     private StageOutcome run(StageContext context) {
         long started = System.nanoTime();
         BookId bookId = context.bookId();
@@ -174,31 +209,66 @@ class OverlapStage implements Stage {
         List<UUID> anchors = spread(mine, KnowledgeRules.MAX_ANCHORS).stream().map(PlacedChunk::id).toList();
         Map<UUID, PlacedChunk> mineById = new HashMap<>();
         mine.forEach(c -> mineById.put(c.id(), c));
-        // the text generation of each other book at the moment it is read; the result is written only if it still is
-        Map<UUID, Long> otherGenerations = new LinkedHashMap<>();
+        boolean byIndex = properties.getOverlapSearch() == KnowledgeProperties.OverlapSearch.INDEX;
+        Run run = new Run();
+        // The books compared are the ones ready when the run looks: first at the start, then again until the commit, which
+        // looks under a lock that every commit takes, finds none that were not compared. Of two books that run side by
+        // side the one that commits second finds the other ready and compares the pair, exactly once.
+        while (true) {
+            while (true) {
+                Map<UUID, Long> fresh = readyBooks(space, self, run.generations.keySet());
+                if (fresh.isEmpty()) {
+                    break;
+                }
+                run.generations.putAll(fresh);
+                compare(context, run, space, bookId, title, anchors, mineById, fresh, byIndex);
+            }
+            Consumer<UUID> seam = beforeCommit;
+            if (seam != null) {
+                seam.accept(self);
+            }
+            try {
+                return commit(context, run, space, bookId, mine, generation.get(), started);
+            } catch (LateBooks late) {
+                context.checkActive();
+            }
+        }
+    }
+
+    /** The books ready for discovery in the space for the text they have now, in the order they became ready. */
+    private Map<UUID, Long> readyBooks(EmbeddingSpace space, UUID self, java.util.Collection<UUID> except) {
+        return readyBooks(jdbc, space, self, except);
+    }
+
+    private static Map<UUID, Long> readyBooks(JdbcClient jdbc, EmbeddingSpace space, UUID self,
+            java.util.Collection<UUID> except) {
+        Map<UUID, Long> found = new LinkedHashMap<>();
         jdbc.sql("""
                 SELECT r.book_id, cs.text_generation FROM book_discovery_readiness r
                 JOIN chunk_set cs ON cs.book_id = r.book_id AND cs.text_generation = r.text_generation
                 WHERE r.space_key = :key AND r.book_id <> :self ORDER BY r.ready_at, r.book_id""")
                 .param("key", space.key()).param("self", self)
                 .query((rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getLong(2))).list()
-                .forEach(e -> otherGenerations.put(e.getKey(), e.getValue()));
-        List<UUID> others = List.copyOf(otherGenerations.keySet());
-        Map<UUID, List<PlacedChunk>> outlines = new HashMap<>();
+                .stream().filter(e -> !except.contains(e.getKey())).forEach(e -> found.put(e.getKey(), e.getValue()));
+        return found;
+    }
 
-        List<Confirmed> confirmed = new ArrayList<>();
-        Map<UUID, Integer> candidatePairs = new LinkedHashMap<>();
-        int calls = 0;
-        int asked = 0;
-        int remembered = 0;
-        int failed = 0;
-        String problem = null;
-        // one pass over the chunks of the other books finds the matches; only the books that have any are read further
+    /** The candidate search and the confirmation of the book against these books (all of them ready for discovery). */
+    private void compare(StageContext context, Run run, EmbeddingSpace space, BookId bookId, String title,
+            List<UUID> anchors, Map<UUID, PlacedChunk> mineById, Map<UUID, Long> fresh, boolean byIndex) {
+        List<UUID> others = List.copyOf(fresh.keySet());
+        // one pass finds the matches; only the books that have any are read further
         Map<UUID, List<Match>> matches = new LinkedHashMap<>();
-        for (int from = 0; from < others.size(); from += BOOKS_PER_SEARCH) {
+        if (byIndex) {
             context.checkActive();
-            matches(space, anchors, others.subList(from, Math.min(others.size(), from + BOOKS_PER_SEARCH))).forEach(
+            matchesThroughIndex(context, space, anchors, mineById, bookId.value(), others).forEach(
                     m -> matches.computeIfAbsent(m.book(), k -> new ArrayList<>()).add(m));
+        } else {
+            for (int from = 0; from < others.size(); from += BOOKS_PER_SEARCH) {
+                context.checkActive();
+                matches(space, anchors, others.subList(from, Math.min(others.size(), from + BOOKS_PER_SEARCH))).forEach(
+                        m -> matches.computeIfAbsent(m.book(), k -> new ArrayList<>()).add(m));
+            }
         }
         context.checkActive();
         Map<UUID, String> titles = new HashMap<>();
@@ -209,23 +279,23 @@ class OverlapStage implements Stage {
             context.checkActive();
             UUID other = found.getKey();
             List<PlacedChunk> theirs = index.contentOutline(new BookId(other));
-            outlines.put(other, theirs);
+            run.outlines.put(other, theirs);
             Map<UUID, PlacedChunk> theirsById = new HashMap<>();
             theirs.forEach(c -> theirsById.put(c.id(), c));
             List<SectionPair> pairs = pairsOf(found.getValue(), mineById, theirsById);
-            candidatePairs.put(other, pairs.size());
+            run.candidatePairs.put(other, pairs.size());
             if (pairs.isEmpty()) {
                 continue;
             }
             String otherTitle = titles.getOrDefault(other, "");
             Verdicts verdicts = confirm(context, bookId, title, other, otherTitle, pairs);
-            failed += verdicts.failed;
+            run.failed += verdicts.failed;
             if (verdicts.problem != null) {
-                problem = verdicts.problem;
+                run.problem = verdicts.problem;
             }
-            calls += verdicts.calls;
-            asked += verdicts.asked;
-            remembered += verdicts.remembered;
+            run.calls += verdicts.calls;
+            run.asked += verdicts.asked;
+            run.remembered += verdicts.remembered;
             for (SectionPair pair : pairs) {
                 Verdict v = verdicts.byPair.get(pair);
                 if (v == null || !v.accepted()) {
@@ -235,11 +305,128 @@ class OverlapStage implements Stage {
                 // a concept that is gone since the decision leaves the headings as the label
                 UUID topic = name.isBlank() ? null : v.topicConcept();
                 String label = topic != null ? name : pair.bestA.sectionTitle() + " / " + pair.bestB.sectionTitle();
-                confirmed.add(new Confirmed(other, pair, v.level(), v.score() == null ? 0 : v.score(), label, topic,
+                run.confirmed.add(new Confirmed(other, pair, v.level(), v.score() == null ? 0 : v.score(), label, topic,
                         pair.sum / pair.matches));
             }
         }
-        long gen = generation.get();
+    }
+
+    /** A section of the book and a section of another book that hold near chunks: their chunks are compared exactly. */
+    record SectionLink(UUID mine, UUID theirs, UUID book) {
+    }
+
+    /**
+     * The matches of the anchors through the chunk index: the {@link KnowledgeProperties#getOverlapNeighbours()} nearest
+     * chunks of every anchor in the whole library (the HNSW index of the space) say which sections of the books are
+     * candidates, and the chunks of those sections are compared with the anchors of the section exactly
+     * ({@link #matchesInSections}). The pairs of a book are always in one statement, so the nearest chunks of an anchor
+     * within a book are chosen among all of its candidate sections.
+     */
+    private List<Match> matchesThroughIndex(StageContext context, EmbeddingSpace space, List<UUID> anchors,
+            Map<UUID, PlacedChunk> mineById, UUID self, List<UUID> others) {
+        List<SectionLink> links = candidateSections(space, anchors, mineById, self, others,
+                properties.getOverlapNeighbours());
+        Map<UUID, List<SectionLink>> byBook = new LinkedHashMap<>();
+        links.forEach(n -> byBook.computeIfAbsent(n.book(), k -> new ArrayList<>()).add(n));
+        List<Match> found = new ArrayList<>();
+        List<SectionLink> batch = new ArrayList<>();
+        for (List<SectionLink> ofBook : byBook.values()) {
+            batch.addAll(ofBook);
+            if (batch.size() >= PAIRS_PER_SEARCH) {
+                context.checkActive();
+                found.addAll(matchesInSections(space, anchors, batch));
+                batch.clear();
+            }
+        }
+        if (!batch.isEmpty()) {
+            context.checkActive();
+            found.addAll(matchesInSections(space, anchors, batch));
+        }
+        return found;
+    }
+
+    /**
+     * The pairs of a section of the book and a section (of the compared kinds) of one of {@code books} that hold one of
+     * the {@code k} nearest chunks of an anchor of the section, at a similarity of at least
+     * {@link KnowledgeRules#MATCH_SIMILARITY}. The search is the index scan of the space's HNSW index (iterative, so that
+     * the other-book condition cannot leave fewer than {@code k}); it excludes only the book itself, because a condition
+     * on the list of ready books makes the planner sort the whole space instead of using the index, and the books
+     * that are not wanted are dropped from the {@code k} found. Sorting and bitmap scans are switched off for the
+     * statement so that no estimate can turn the index scan into a scan of every vector.
+     */
+    List<SectionLink> candidateSections(EmbeddingSpace space, List<UUID> anchors, Map<UUID, PlacedChunk> mineById,
+            UUID self, java.util.Collection<UUID> books, int k) {
+        String type = EmbeddingSpaces.sqlType(space);
+        String sql = "WITH a AS MATERIALIZED (SELECT ea.chunk_id, ea.embedding::" + type + " AS emb FROM chunk_embedding"
+                + " ea WHERE ea.space_id = :space AND ea.chunk_id = ANY (CAST(:anchors AS uuid[]))), nn AS MATERIALIZED"
+                + " (SELECT a.chunk_id AS anchor, f.chunk_id, f.dist FROM a CROSS JOIN LATERAL (SELECT ce.chunk_id,"
+                + " (ce.embedding::" + type + " <=> a.emb) AS dist FROM chunk_embedding ce WHERE ce.space_id = :space"
+                + " AND ce.book_id <> :self ORDER BY ce.embedding::" + type + " <=> a.emb LIMIT :k) f) SELECT DISTINCT"
+                + " nn.anchor, cb.section_id, cb.book_id FROM nn JOIN chunk cb ON cb.id = nn.chunk_id WHERE nn.dist <="
+                + " :dist AND cb.book_id = ANY (CAST(:books AS uuid[])) AND cb.section_kind IN ('PART', 'CHAPTER',"
+                + " 'SECTION', 'APPENDIX')";
+        Set<String> seen = new java.util.HashSet<>();
+        List<SectionLink> links = new ArrayList<>();
+        transaction.executeWithoutResult(tx -> {
+            jdbc.sql("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.ef_search', '"
+                    + Math.min(1000, Math.max(100, 2 * k)) + "', true), set_config('hnsw.max_scan_tuples', '"
+                    + MAX_SCAN_TUPLES + "', true), set_config('enable_sort', 'off', true), set_config("
+                    + "'enable_bitmapscan', 'off', true)").query((rs, n) -> 0).list();
+            jdbc.sql(sql).param("space", space.id()).param("anchors", uuidArray(anchors)).param("self", self)
+                    .param("k", k).param("dist", 1 - KnowledgeRules.MATCH_SIMILARITY)
+                    .param("books", uuidArray(books)).query((rs, n) -> {
+                        PlacedChunk anchor = mineById.get(rs.getObject(1, UUID.class));
+                        UUID theirs = rs.getObject(2, UUID.class);
+                        if (anchor != null && seen.add(anchor.sectionId() + "|" + theirs)) {
+                            links.add(new SectionLink(anchor.sectionId(), theirs, rs.getObject(3, UUID.class)));
+                        }
+                        return 0;
+                    }).list();
+        });
+        return links;
+    }
+
+    /**
+     * {@link #matches} restricted to the pairs of sections given: the anchors of the book's section against the chunks of
+     * the other book's section, exactly, with the same choice of the nearest chunks of an anchor within a book.
+     */
+    List<Match> matchesInSections(EmbeddingSpace space, List<UUID> anchors, List<SectionLink> pairs) {
+        String d = Integer.toString(space.dimensions());
+        return jdbc.sql("SELECT x.anchor, x.chunk_id, x.book_id, 1 - x.dist FROM (SELECT y.*, row_number() OVER"
+                + " (PARTITION BY y.anchor, y.book_id ORDER BY y.dist, y.chunk_id) AS rn FROM (SELECT ea.chunk_id AS"
+                + " anchor, eb.chunk_id, eb.book_id, (eb.embedding::vector(" + d + ") <=> ea.embedding::vector(" + d
+                + ")) AS dist FROM (SELECT DISTINCT * FROM unnest(CAST(:mine AS uuid[]), CAST(:theirs AS uuid[]))"
+                + " AS p(sa, sb)) p JOIN chunk ca ON ca.section_id = p.sa AND ca.id = ANY (CAST(:anchors AS uuid[]))"
+                + " JOIN chunk_embedding ea ON ea.chunk_id = ca.id AND ea.space_id = :space JOIN chunk cb ON"
+                + " cb.section_id = p.sb AND cb.section_kind IN ('PART', 'CHAPTER', 'SECTION', 'APPENDIX') JOIN"
+                + " chunk_embedding eb ON eb.chunk_id = cb.id AND eb.space_id = :space) y WHERE y.dist <= :dist) x"
+                + " WHERE x.rn <= :k ORDER BY x.book_id, x.anchor, x.dist, x.chunk_id")
+                .param("space", space.id()).param("k", KnowledgeRules.MATCHES_PER_ANCHOR)
+                .param("mine", uuidArray(pairs.stream().map(SectionLink::mine).toList()))
+                .param("theirs", uuidArray(pairs.stream().map(SectionLink::theirs).toList()))
+                .param("anchors", uuidArray(anchors)).param("dist", 1 - KnowledgeRules.MATCH_SIMILARITY)
+                .query((rs, n) -> new Match(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class), rs.getDouble(4))).list();
+    }
+
+    /**
+     * Writes the result and makes the book ready, in the one transaction of the stage. Every commit first takes the
+     * {@link #COMMIT_LOCK}, so two commits are one after the other; under it the books ready for discovery are looked at
+     * once more, and if any was not compared the transaction is given up ({@link LateBooks}) and they are compared.
+     */
+    private StageOutcome commit(StageContext context, Run run, EmbeddingSpace space, BookId bookId,
+            List<PlacedChunk> mine, long gen, long started) {
+        UUID self = bookId.value();
+        Map<UUID, List<PlacedChunk>> outlines = run.outlines;
+        Map<UUID, Long> otherGenerations = run.generations;
+        List<Confirmed> confirmed = run.confirmed;
+        int calls = run.calls;
+        int asked = run.asked;
+        int remembered = run.remembered;
+        int failed = run.failed;
+        String problem = run.problem;
+        Map<UUID, Integer> candidatePairs = run.candidatePairs;
+        int othersCount = run.generations.size();
         Map<UUID, Long> charsOfSection = new HashMap<>();
         mine.forEach(c -> charsOfSection.merge(c.sectionId(), extent(c), Long::sum));
         long totalChars = mine.stream().mapToLong(OverlapStage::extent).sum();
@@ -255,7 +442,7 @@ class OverlapStage implements Stage {
         }
         long millis = (System.nanoTime() - started) / 1_000_000;
         String text = confirmed.size() + " overlapping section pairs with "
-                + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + others.size()
+                + confirmed.stream().map(Confirmed::otherBook).distinct().count() + " of " + othersCount
                 + " other books ready for discovery (" + candidatePairs.values().stream().mapToInt(i -> i).sum()
                 + " candidate pairs, " + asked + " asked, " + remembered + " remembered); "
                 + (calls == 0 ? "no model call" : calls + " model calls") + "; " + millis + " ms"
@@ -263,6 +450,10 @@ class OverlapStage implements Stage {
                         + " on the next run");
         String degraded = failed == 0 ? null : failed + " section pairs could not be decided: " + problem;
         return context.complete(t -> {
+            t.queryForList("SELECT pg_advisory_xact_lock(?, 0)::text", String.class, COMMIT_LOCK);
+            if (!readyBooks(jdbc, space, self, otherGenerations.keySet()).isEmpty()) {
+                throw new LateBooks();
+            }
             // what was read must still be what the books are: the text generations are held until this commits
             Long mineNow = generationHeld(t, self);
             if (mineNow == null || mineNow != gen) {

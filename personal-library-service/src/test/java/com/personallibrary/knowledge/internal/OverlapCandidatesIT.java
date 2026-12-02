@@ -103,6 +103,50 @@ class OverlapCandidatesIT extends AbstractKnowledgeIT {
         }
     }
 
+    @Test
+    void theSearchThroughTheChunkIndexFindsTheMatchesOfTheSinglePassWhenItsNeighboursAreAllTheChunks()
+            throws Exception {
+        String suffix = Long.toString(System.nanoTime());
+        String[] words = {"aggregates", "repositories", "invariants", "projections"};
+        List<UUID> books = new ArrayList<>();
+        for (int b = 0; b < 5; b++) {
+            List<com.personallibrary.retrieval.RetrievalLibrary.Sec> chapters = new ArrayList<>();
+            for (int c = 0; c < 3; c++) {
+                String text = c == 0 ? prose(1800, words[b % 4]) : c == 1 ? prose(1800, words[(b + 1) % 4]) + " "
+                        + lore(900, "b" + b + "c" + c) : lore(1800, "own" + b + "x" + c);
+                chapters.add(chapter("Index book " + b + " chapter " + c, text.substring(0, text.length() / 2) + " "
+                        + lore(150, "u" + b + "x" + c + "p"), text.substring(text.length() / 2) + " "
+                        + lore(150, "u" + b + "x" + c + "q")));
+            }
+            books.add(book("Index " + b + " " + suffix, null, chapters.toArray(
+                    new com.personallibrary.retrieval.RetrievalLibrary.Sec[0])));
+        }
+        EmbeddingSpace space = spaces.active();
+        UUID self = books.get(0);
+        List<PlacedChunk> mine = index.contentOutline(new BookId(self));
+        List<UUID> anchors = mine.stream().map(PlacedChunk::id).toList();
+        List<UUID> others = books.subList(1, books.size());
+        Map<UUID, PlacedChunk> mineById = mine.stream().collect(Collectors.toMap(PlacedChunk::id, c -> c));
+
+        var near = stage.candidateSections(space, anchors, mineById, self, others, 100_000);
+        assertThat(near).as("sections of every other book are candidates").isNotEmpty();
+        assertThat(near.stream().map(OverlapStage.SectionLink::book).distinct().count()).isBetween(2L, 4L);
+        List<OverlapStage.Match> through = stage.matchesInSections(space, anchors, near);
+        List<OverlapStage.Match> single = stage.matches(space, anchors, others);
+
+        assertThat(single).hasSizeGreaterThan(5);
+        assertThat(through.stream().map(OverlapCandidatesIT::key).sorted().toList())
+                .isEqualTo(single.stream().map(OverlapCandidatesIT::key).sorted().toList());
+
+        // one nearest chunk per anchor finds fewer sections, each of which does hold a match
+        var nearest = stage.candidateSections(space, anchors, mineById, self, others, 1);
+        assertThat(nearest).isNotEmpty().hasSizeLessThanOrEqualTo(near.size());
+        assertThat(stage.matchesInSections(space, anchors, nearest)).isNotEmpty()
+                .allSatisfy(m -> assertThat(m.similarity()).isGreaterThanOrEqualTo(KnowledgeRules.MATCH_SIMILARITY));
+        // and the chunks of the book itself are never its own candidates
+        assertThat(near).noneMatch(l -> l.book().equals(self));
+    }
+
     /** The pair without which of its matches are the samples: the one-book search lists the matches in no order. */
     private static List<String> describe(List<OverlapStage.SectionPair> pairs) {
         return pairs.stream().sorted(Comparator.comparing((OverlapStage.SectionPair p) -> p.sectionA.toString())

@@ -69,7 +69,7 @@ whatever the size of the book. A part whose answer is stored is reused without r
 
 ## LINK_KNOWLEDGE: concepts
 
-The stage writes the graph of one book anew in the transaction that completes it (one book at a time, `KnowledgeLocks`; a book that finds the turn taken is queued again and frees its worker, see [overlap.md](overlap.md#one-run-at-a-time)). The
+The stage writes the graph of one book anew in the transaction that completes it (one book at a time, `KnowledgeLocks`; a book that finds the turn taken is queued again and frees its worker, see [overlap.md](overlap.md#several-books-at-once)). The
 concepts and their aliases are kept between runs.
 
 `ConceptLinker` decides which concept of the library each concept name of the book is (the `MAX_BOOK_CONCEPTS` = 250 names

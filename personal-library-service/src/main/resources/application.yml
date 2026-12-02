@@ -96,6 +96,12 @@ personal-library:
     # Parts of a book that EXTRACT_KNOWLEDGE reads at most; a part is about 14,000 characters and costs one Haiku-class
     # call. 500 reads the whole text of any book up to the page limit. A longer book is read at parts spread evenly over it.
     max-parts: 500
+    # OVERLAP: books compared with the library at the same time (they share the database CPUs with the other workers);
+    # how the sections to compare are found (INDEX: the nearest chunks of the anchors through the chunk index, EXACT: every chunk of every ready book);
+    # and how many nearest chunks of the library the INDEX search takes for each anchor.
+    overlap-concurrency: 4
+    overlap-search: INDEX
+    overlap-neighbours: 200
   retrieval:
     pool:                         # the candidate pool of a hybrid search, see documentation/retrieval/passage-retrieval.md
       vector-candidates: 40       # best passages of the vector leg that enter the pool

@@ -6,11 +6,12 @@ import java.util.UUID;
 
 import com.personallibrary.shared.BookId;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * A book whose OVERLAP finds the turn of another book's comparison taken gives its worker back: the job is queued again
+ * A book whose OVERLAP finds every place of the turn taken (one place, as set here) gives its worker back: the job is queued again
  * without an attempt, its summary says what it waits for, the other stages of the book run, and when the turn is released
  * the job is due at once and runs.
  */
@@ -18,9 +19,17 @@ class OverlapTurnIT extends AbstractKnowledgeIT {
 
     @Autowired
     KnowledgeLocks locks;
+    @Autowired
+    KnowledgeProperties properties;
+
+    @AfterEach
+    void resetConcurrency() {
+        properties.setOverlapConcurrency(KnowledgeProperties.DEFAULT_OVERLAP_CONCURRENCY);
+    }
 
     @Test
     void aBusyTurnDefersTheJobWithoutAnAttemptAndTheWorkerRunsOtherStages() throws Exception {
+        properties.setOverlapConcurrency(1);
         String suffix = Long.toString(System.nanoTime());
         BookId other = new BookId(UUID.randomUUID());
         locks.overlap.enter(other);

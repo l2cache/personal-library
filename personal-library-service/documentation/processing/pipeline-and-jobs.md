@@ -108,12 +108,12 @@ row still carries that identity.
 
 ## A stage that waits for its turn
 
-A stage that must run alone in the application (`OVERLAP`, `LINK_KNOWLEDGE`) throws `StageBusyException(message, retryAfter)`
-when another book holds the turn. `JobEngine` answers with `JobRepository.busy`: the job is `PENDING` again, `run_after` =
+A stage whose runs are limited in the application (`LINK_KNOWLEDGE`: one at a time; `OVERLAP`: a few at a time, the setting
+`personal-library.knowledge.overlap-concurrency`) throws `StageBusyException(message, retryAfter)` when the turn has no free place. `JobEngine` answers with `JobRepository.busy`: the job is `PENDING` again, `run_after` =
 now + `retryAfter`, the message is the summary, no attempt is used, `waiting_since` is untouched. Unlike
 `StageWaitingException` there is no horizon after which the job fails and the pause does not grow, so a book may wait for any
 number of other books' runs. The worker is free at once. `ProcessingService.runSoon(book, stage)` makes such a queued job due
-now (the stage calls it when it releases the turn). Which book goes next is the stage's rule (`KnowledgeLocks`, see
+now (the stage calls it when it releases a place, once for each free place). Which book goes next is the stage's rule (`KnowledgeLocks`, see
 [../knowledge/overlap.md](../knowledge/overlap.md)). The processing view shows the stage as `Waiting` with that summary.
 
 ## Book status
