@@ -308,12 +308,12 @@ class DefaultPassageRetriever implements PassageRetriever {
         }
         long filterMs = ms(t);
 
-        // neighbours, merging and the citation data; the rank follows the score of the best chunk of each passage
+        // neighbours, merging and the citation data; the rank follows the position of the best chunk of each passage in
+        // the list (not its score: passages the reranker scored and passages beyond its candidates are on different scales)
         t = System.nanoTime();
         List<NeighbourExpander.Group> groups = new ArrayList<>(expander.expand(hits, settings.neighbours(),
                 settings.maxMergedChunks(), kinds));
-        groups.sort(Comparator.comparingDouble((NeighbourExpander.Group g) -> g.best().score()).reversed()
-                .thenComparingInt(NeighbourExpander.Group::rank));
+        groups.sort(Comparator.comparingInt(NeighbourExpander.Group::rank));
         List<FoundPassage> found = describe(groups, legs, verdicts);
         Map<UUID, String> titles = new HashMap<>();
         resolution.books().forEach(b -> titles.put(b.bookId(), b.title()));

@@ -40,7 +40,11 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
    - **Bounded input.** A passage is cut to `rerank.max-document-chars` (4,000, never inside a surrogate pair) before it is
      sent (stored text and citations are unchanged; `rerank.truncated` counts the cut ones); at most the vendor's documents
      per request (1,000) and tokens per request (600K for `rerank-2.5`, the query counted once per document) are sent, fewer
-     candidates when the tokens do not fit; the whole call, retries included, is bound by `rerank.timeout` (10 s).
+     candidates when the tokens do not fit; the whole call, retries included, is bound by `rerank.timeout` (4 s).
+   - **Breaker.** A call that fails by timeout, server error or I/O failure (codes `MODEL_CALL_TIMEOUT`, `MODEL_CALL_FAILED`) pauses
+     the reranker for `rerank.pause` (30 s; 0 turns the breaker off): the searches in that time make no call, keep the fused order and
+     report `reranker paused after a failure: <the failure>`; the first search after the window tries again. A rejected key or a request
+     that is too large does not pause it. The state is one value in memory, shared by all threads, lost at a restart.
    - **When it is on.** `RetrievalSettings.rerank` (null: follow the configuration; false: this search is not reranked;
      true: it is) over `personal-library.retrieval.rerank.enabled` (unset: on while the reranker's vendor can be called,
      that is with `PL_VOYAGE_API_KEY` or under the stub profile, and silently off without one; true: on, and a missing key is
@@ -49,10 +53,10 @@ of [PassageSearch](passage-search.md) and [scopes](scopes.md). Module `retrieval
    - **Failure.** A call that fails (vendor error, rejected key, timeout, an answer that does not hold one number per
      passage) or a reranker that is asked for and cannot be called (no key) never fails the search: the passages stay in the
      fused order, the result carries `rerank: {requested: true, applied: false, reason}` and the note
-     `RERANKER_UNAVAILABLE`, an answer's `report.rerank` repeats it, and the UI says so. The failed call has its `llm_call`
+     `RERANKER_UNAVAILABLE` (also while the breaker has paused it), an answer's `report.rerank` repeats it, and the UI says so. The failed call has its `llm_call`
      row (status `ERROR`).
    - `rerank` in the result: `requested`, `applied`, `reason`, `candidates` (sent), `truncated`, `model`, `callId` (the
-     `llm_call` row, purpose `SEARCH_RERANK`) and `millis`. Cost: about 0.5 s and $0.0017 per question at 60 passages.
+     `llm_call` row, purpose `SEARCH_RERANK`) and `millis`. Cost: about 0.5 s and $0.0017 per search at 60 passages; an answer can make several searches (a comparison one per author, research one per tool call, discovery one per group of books), each with its own reranker call.
 4. Selection in multi-book scopes (`Diversifier`). **The final list is in score order and its rank is the position**;
    diversification decides only WHICH passages are in. Round r (r below `perBookMin`) guarantees the r-th best
    *evidence* passage of every book a place; the remaining places go to the best passages of the pool, at most

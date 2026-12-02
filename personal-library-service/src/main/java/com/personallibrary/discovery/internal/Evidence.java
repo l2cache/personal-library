@@ -135,6 +135,9 @@ class Evidence {
         List<MatchedConcept> concepts = describe(found.matches(), mentions);
 
         Map<UUID, List<FoundPassage>> passages = new LinkedHashMap<>();
+        // a passage's score as a share of the best score of its own search: the scores of two searches (and of a reranked
+        // and an unreranked one) are not on one scale
+        Map<FoundPassage, Double> share = new java.util.IdentityHashMap<>();
         boolean applied = true;
         boolean searched = false;
         ScopeResolution resolution = null;
@@ -162,7 +165,9 @@ class Evidence {
                 unavailable = result.relevance().reason();
             }
             unjudged += result.relevance().unjudged();
+            double best = result.passages().stream().mapToDouble(FoundPassage::score).max().orElse(0);
             for (FoundPassage p : result.passages()) {
+                share.put(p, share(p.score(), best));
                 if (allowed.contains(p.book().id()) && (p.relevance() == null
                         || p.relevance().status() != FoundPassage.RelevanceVerdict.Status.KEPT_ANYWAY)) {
                     passages.computeIfAbsent(p.book().id(), k -> new ArrayList<>()).add(p);
@@ -182,13 +187,11 @@ class Evidence {
                     + " relevance and count for less."));
         }
         applied = searched && applied;
-        double maxFused = passages.values().stream().flatMap(List::stream).mapToDouble(FoundPassage::score).max()
-                .orElse(1.0);
         List<BookEvidence> byBook = new ArrayList<>();
         for (UUID book : books) {
             List<FoundPassage> own = new ArrayList<>(passages.getOrDefault(book, List.of()));
             Map<FoundPassage, Double> value = new LinkedHashMap<>();
-            own.forEach(p -> value.put(p, passageValue(p, maxFused)));
+            own.forEach(p -> value.put(p, passageValue(p, share.get(p))));
             own.sort(Comparator.comparingDouble((FoundPassage p) -> value.get(p)).reversed());
             List<Double> values = own.stream().map(value::get).toList();
             Double best = own.stream().map(p -> p.relevance() == null ? null : p.relevance().probability())
@@ -235,13 +238,18 @@ class Evidence {
         return concepts;
     }
 
-    /** The probability that the passage bears on the text; a passage that was not judged counts at most half. */
-    static double passageValue(FoundPassage p, double maxFused) {
+    /** {@code score} as a share of {@code best}, 0 to 1; 0 when there is no positive best score. */
+    static double share(double score, double best) {
+        return best <= 0 ? 0 : Math.min(1, Math.max(0, score / best));
+    }
+
+    /** The probability that the passage bears on the text; a passage that was not judged counts at most half of its share of the best score of its search. */
+    static double passageValue(FoundPassage p, double scoreShare) {
         if (p.relevance() != null && p.relevance().probability() != null
                 && p.relevance().status() == FoundPassage.RelevanceVerdict.Status.RELEVANT) {
             return p.relevance().probability();
         }
-        return UNJUDGED_CAP * (maxFused <= 0 ? 0 : Math.min(1, p.score() / maxFused));
+        return UNJUDGED_CAP * scoreShare;
     }
 
     /** The best passage and, less, the next two: {@code 0.7 * best + 0.3 * mean(next two, a missing one counts 0)}. */

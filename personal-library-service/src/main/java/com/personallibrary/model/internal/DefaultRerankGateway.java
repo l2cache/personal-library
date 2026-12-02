@@ -99,10 +99,11 @@ class DefaultRerankGateway implements RerankGateway {
             throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_TOO_LARGE",
                     "A rerank request holds 1 to " + limits.maxDocuments() + " documents, not " + call.documents().size());
         }
-        // Voyage counts the query once per document; a character is at most one token here, a safe upper bound
+        // Voyage counts the query once per document. A token is at least one character, so the characters are an upper
+        // bound of the tokens.
         long chars = (long) call.query().length() * call.documents().size()
                 + call.documents().stream().mapToLong(String::length).sum();
-        if (chars / 3 > limits.maxRequestTokens()) {
+        if (chars > limits.maxRequestTokens()) {
             throw new ModelException(HttpStatus.BAD_REQUEST, "MODEL_REQUEST_TOO_LARGE",
                     "The rerank request is larger than " + limits.maxRequestTokens() + " tokens");
         }

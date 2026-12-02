@@ -41,10 +41,10 @@ with `Authorization: Bearer <key>` (`personal-library.vendors.voyage.base-url` i
 `documents`, `model` and `truncation: false` (the caller cuts documents to length); the answer's `data[].relevance_score` is
 read by `index`, an answer that misses or repeats a document is refused, and the tokens are `usage.total_tokens`. The
 caller's timeout bounds the whole call (`RerankGateway.Call.timeout`): a 429, a 5xx or an I/O error is repeated once when time
-is left, a timeout is `MODEL_CALL_TIMEOUT` (504) at once, 401/403 is `VENDOR_AUTH_FAILED`, another 4xx is
+is left (after 300 ms, or after the `Retry-After` of a 429 when the deadline leaves room for it; when it does not, the call ends with `VENDOR_RATE_LIMITED` at once), a timeout is `MODEL_CALL_TIMEOUT` (504) at once, 401/403 is `VENDOR_AUTH_FAILED`, another 4xx is
 `MODEL_REQUEST_REJECTED`, a 3xx is `VENDOR_REDIRECT_REFUSED` (never followed). `DefaultRerankGateway.limits` (the vendor's
 reranker API reference): 1,000 documents and 600K tokens per request for `rerank-2.5` and its lite model (the query counts once per
-document), 300K for an unknown model; a larger request is `MODEL_REQUEST_TOO_LARGE` before the vendor is reached. Each call is one
+document; the request's characters are taken as the upper bound of its tokens), 300K for an unknown model; a larger request is `MODEL_REQUEST_TOO_LARGE` before the vendor is reached. Each call is one
 `llm_call` row (role `reranking`, mode `RERANK`, the purpose of the caller, `SEARCH_RERANK` for passage search) with the query, the
 documents (as lengths, hashes and chunk ids, like embedding inputs), the scores in `result` and the tokens Voyage reported. The application keeps no price table: the tokens are in the row
 and the cost is read from them (Voyage lists `rerank-2.5` at $0.05 per million tokens). No other vendor serves the role, so the Voyage

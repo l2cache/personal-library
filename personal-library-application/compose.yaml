@@ -51,6 +51,8 @@ services:
       PL_PROMPTS_DIR: /app/prompts
       # Each worker runs one processing stage and holds a database connection while it does: keep the pool above workers.
       PERSONAL_LIBRARY_PROCESSING_WORKERS: ${PL_WORKERS:-2}
+      # the passage reranker's switch: empty follows the default (on while PL_VOYAGE_API_KEY is set), false turns it off
+      PERSONAL_LIBRARY_RETRIEVAL_RERANK_ENABLED: ${PERSONAL_LIBRARY_RETRIEVAL_RERANK_ENABLED:-}
       SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${PL_DB_POOL_SIZE:-10}
     volumes:
       - pl-cache:/var/cache/personal-library

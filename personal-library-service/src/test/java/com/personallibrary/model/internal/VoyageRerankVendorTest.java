@@ -24,6 +24,8 @@ class VoyageRerankVendorTest {
     private final List<String> bodies = new CopyOnWriteArrayList<>();
     private final List<String> authorization = new CopyOnWriteArrayList<>();
     private final AtomicInteger calls = new AtomicInteger();
+    private final List<Long> arrivals = new CopyOnWriteArrayList<>();
+    private volatile String retryAfter;
 
     @AfterEach
     void stop() {
@@ -41,6 +43,7 @@ class VoyageRerankVendorTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/rerank", exchange -> {
             int n = calls.getAndIncrement();
+            arrivals.add(System.nanoTime());
             bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             authorization.add(exchange.getRequestHeaders().getFirst("Authorization"));
             if (delayMillis > 0) {
@@ -59,6 +62,9 @@ class VoyageRerankVendorTest {
             }
             byte[] bytes = (status == 200 ? ok : "{\"detail\":\"nope\"}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
+            if (status == 429 && retryAfter != null) {
+                exchange.getResponseHeaders().add("Retry-After", retryAfter);
+            }
             try {
                 exchange.sendResponseHeaders(status, bytes.length);
                 exchange.getResponseBody().write(bytes);
@@ -95,6 +101,31 @@ class VoyageRerankVendorTest {
 
         assertThat(vendor.rerank("rerank-2.5", "q", List.of("a", "b"), null).scores()).hasSize(2);
         assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @Test
+    void aRetryAfterOfTheVendorIsWaitedForWhenTheDeadlineAllowsIt() throws Exception {
+        retryAfter = "1";
+        VoyageRerankVendor vendor = vendor(serve(TWO_SCORES, 0, 429, 200));
+
+        assertThat(vendor.rerank("rerank-2.5", "q", List.of("a", "b"), Duration.ofSeconds(5)).scores()).hasSize(2);
+
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(Duration.ofNanos(arrivals.get(1) - arrivals.get(0))).isGreaterThanOrEqualTo(Duration.ofMillis(950));
+    }
+
+    @Test
+    void aRetryAfterBeyondTheDeadlineIsNotWaitedForAndTheCallFailsAtOnce() throws Exception {
+        retryAfter = "30";
+        VoyageRerankVendor vendor = vendor(serve(TWO_SCORES, 0, 429, 200));
+        long started = System.nanoTime();
+
+        assertThatThrownBy(() -> vendor.rerank("rerank-2.5", "q", List.of("a", "b"), Duration.ofSeconds(2)))
+                .isInstanceOf(VendorFailure.class).extracting(e -> ((VendorFailure) e).original())
+                .isInstanceOfSatisfying(ModelException.class, e -> assertThat(e.code()).isEqualTo("VENDOR_RATE_LIMITED"));
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(2));
     }
 
     @Test

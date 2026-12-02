@@ -41,6 +41,7 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Import(RerankIT.Scripted.class)
+@org.springframework.test.context.TestPropertySource(properties = "personal-library.retrieval.rerank.pause=0s")
 class RerankIT extends AbstractIntegrationTest {
 
     /** The one {@link StubReranker} bean of this test's context: scripted by the test, the order given otherwise. */

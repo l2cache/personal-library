@@ -16,11 +16,14 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param candidates       the best passages of the fused pool that are reranked
  * @param maxDocumentChars a passage is cut to this many characters before it is sent
  * @param timeout          the longest the call may take, retries included
+ * @param pause            after a call fails by timeout, server error or I/O failure the reranker is skipped for this long
+ *                         (the searches in that time keep the fused order and say so), so a vendor that is down does not
+ *                         cost every search the timeout
  */
 @ConfigurationProperties("personal-library.retrieval.rerank")
 record RerankProperties(Boolean enabled, @DefaultValue("voyage") String vendor, @DefaultValue("rerank-2.5") String model,
         @DefaultValue("60") int candidates, @DefaultValue("4000") int maxDocumentChars,
-        @DefaultValue("10s") Duration timeout) {
+        @DefaultValue("4s") Duration timeout, @DefaultValue("30s") Duration pause) {
 
     RerankProperties {
         if (candidates < 2) {
@@ -28,6 +31,9 @@ record RerankProperties(Boolean enabled, @DefaultValue("voyage") String vendor, 
         }
         if (maxDocumentChars < 200) {
             throw new IllegalArgumentException("personal-library.retrieval.rerank.max-document-chars must be at least 200");
+        }
+        if (pause.isNegative()) {
+            throw new IllegalArgumentException("personal-library.retrieval.rerank.pause must not be negative");
         }
         if (timeout.isNegative() || timeout.isZero()) {
             throw new IllegalArgumentException("personal-library.retrieval.rerank.timeout must be positive");

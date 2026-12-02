@@ -78,6 +78,7 @@ final class VoyageRerankVendor implements RerankVendor {
 
     private JsonNode send(byte[] body, RawExchange exchange, long deadline) {
         ModelException last = null;
+        Duration pause = RETRY_PAUSE;
         for (int attempt = 0; attempt < 2; attempt++) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
@@ -111,6 +112,10 @@ final class VoyageRerankVendor implements RerankVendor {
                 if (status == 429) {
                     last = new ModelException(HttpStatus.SERVICE_UNAVAILABLE, "VENDOR_RATE_LIMITED",
                             "The Voyage rate limit was hit (HTTP 429)");
+                    Duration advised = VoyageEmbeddingVendor.retryAfter(response);
+                    if (advised != null && advised.compareTo(pause) > 0) {
+                        pause = advised; // the vendor's own Retry-After, when the deadline leaves room for it (below)
+                    }
                 } else if (status >= 500) {
                     last = new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
                             "Voyage answered HTTP " + status);
@@ -131,9 +136,9 @@ final class VoyageRerankVendor implements RerankVendor {
                 throw new ModelException(HttpStatus.BAD_GATEWAY, "MODEL_CALL_FAILED",
                         "The Voyage request was interrupted");
             }
-            if (attempt == 0 && deadline - System.nanoTime() > RETRY_PAUSE.toNanos() * 3) {
+            if (attempt == 0 && deadline - System.nanoTime() > pause.toNanos() + RETRY_PAUSE.toNanos() * 2) {
                 try {
-                    Thread.sleep(RETRY_PAUSE.toMillis());
+                    Thread.sleep(pause.toMillis());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw last;

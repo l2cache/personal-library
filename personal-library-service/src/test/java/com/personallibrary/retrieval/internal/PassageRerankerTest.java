@@ -24,8 +24,8 @@ import com.personallibrary.retrieval.RetrievalSettings;
 class PassageRerankerTest {
 
     /** Records the calls and answers with {@code scorer}; {@code resolveFails} makes the vendor unavailable. */
-    static final class FakeGateway implements RerankGateway {
-        final List<Call> calls = new ArrayList<>();
+    static class FakeGateway implements RerankGateway {
+        final List<Call> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
         Function<Call, double[]> scorer = call -> new double[call.documents().size()];
         ModelException resolveFails;
         RuntimeException callFails;
@@ -56,7 +56,8 @@ class PassageRerankerTest {
     }
 
     private static RerankProperties properties(Boolean enabled, int candidates, int maxChars) {
-        return new RerankProperties(enabled, "voyage", "rerank-2.5", candidates, maxChars, Duration.ofSeconds(7));
+        return new RerankProperties(enabled, "voyage", "rerank-2.5", candidates, maxChars, Duration.ofSeconds(7),
+                Duration.ofSeconds(30));
     }
 
     private static Passage passage(String text, double fusedScore) {
@@ -176,8 +177,8 @@ class PassageRerankerTest {
     @Test
     void noMoreTokensThanTheVendorTakes() {
         FakeGateway gateway = new FakeGateway();
-        // each passage is 3,000 characters plus the 10-character query: about 1,000 tokens by the bound of 3 per token
-        gateway.limits = new RerankGateway.Limits(1000, 2_500);
+        // each passage is 3,000 characters plus the 10-character query, and a character is at most a token
+        gateway.limits = new RerankGateway.Limits(1000, 7_000);
         List<Passage> pool = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             pool.add(passage("y".repeat(3000), 1.0 / (i + 1)));
@@ -270,6 +271,145 @@ class PassageRerankerTest {
         assertThat(perSearch.report().reason()).contains("no API key");
         assertThat(gateway.calls).isEmpty();
         assertThat(byDefault.pool()).isSameAs(pool);
+    }
+
+    @Test
+    void anythingThatGoesWrongBeforeTheCallIsAFallbackToo() {
+        List<Passage> pool = pool(3);
+        FakeGateway resolving = new FakeGateway() {
+            @Override
+            public ResolvedModel resolve(String vendor, String model) {
+                throw new IllegalStateException("registry broken");
+            }
+        };
+        FakeGateway limiting = new FakeGateway() {
+            @Override
+            public Limits limits(String vendor, String model) {
+                throw new NullPointerException("no limits");
+            }
+        };
+
+        for (FakeGateway gateway : List.of(resolving, limiting)) {
+            PassageReranker.Outcome outcome = run(gateway, properties(null, 60, 4000), pool, RetrievalSettings.defaults());
+            assertThat(outcome.pool()).isSameAs(pool);
+            assertThat(outcome.report().requested()).isTrue();
+            assertThat(outcome.report().applied()).isFalse();
+            assertThat(outcome.report().reason()).containsAnyOf("IllegalStateException", "NullPointerException");
+            assertThat(gateway.calls).isEmpty();
+        }
+    }
+
+    // ----- the circuit breaker
+
+    /** A clock the test moves. */
+    private static final class Clock implements java.util.function.LongSupplier {
+        long nanos = 1_000_000_000L;
+
+        @Override
+        public long getAsLong() {
+            return nanos;
+        }
+
+        void advance(Duration d) {
+            nanos += d.toNanos();
+        }
+    }
+
+    private static ModelException failure(String code) {
+        return new ModelException(HttpStatus.BAD_GATEWAY, code, "Voyage is down");
+    }
+
+    @Test
+    void aTimeoutOpensTheBreakerAndTheNextSearchesSkipTheCallUntilTheWindowEnds() {
+        FakeGateway gateway = new FakeGateway();
+        gateway.callFails = failure("MODEL_CALL_TIMEOUT");
+        Clock clock = new Clock();
+        PassageReranker reranker = new PassageReranker(gateway, properties(null, 60, 4000), clock);
+        List<Passage> pool = pool(4);
+
+        PassageReranker.Outcome first = reranker.rerank("q", pool, RetrievalSettings.defaults(), CONTEXT);
+        assertThat(gateway.calls).hasSize(1);
+        assertThat(first.report().reason()).contains("MODEL_CALL_TIMEOUT");
+
+        clock.advance(Duration.ofSeconds(29));
+        PassageReranker.Outcome skipped = reranker.rerank("q", pool, RetrievalSettings.defaults(), CONTEXT);
+        assertThat(gateway.calls).hasSize(1); // no second call
+        assertThat(skipped.pool()).isSameAs(pool);
+        assertThat(skipped.report().requested()).isTrue();
+        assertThat(skipped.report().applied()).isFalse();
+        assertThat(skipped.report().reason()).startsWith("reranker paused after a failure").contains("MODEL_CALL_TIMEOUT");
+
+        clock.advance(Duration.ofSeconds(2)); // 31 s after the failure: the window is over
+        gateway.callFails = null;
+        gateway.scorer = call -> new double[] {0.1, 0.9, 0.2, 0.3};
+        PassageReranker.Outcome closed = reranker.rerank("q", pool, RetrievalSettings.defaults(), CONTEXT);
+        assertThat(gateway.calls).hasSize(2);
+        assertThat(closed.report().applied()).isTrue();
+
+        reranker.rerank("q", pool, RetrievalSettings.defaults(), CONTEXT); // and it stays closed
+        assertThat(gateway.calls).hasSize(3);
+    }
+
+    @Test
+    void aFailedCallAfterTheWindowOpensItAgain() {
+        FakeGateway gateway = new FakeGateway();
+        gateway.callFails = failure("MODEL_CALL_FAILED");
+        Clock clock = new Clock();
+        PassageReranker reranker = new PassageReranker(gateway, properties(null, 60, 4000), clock);
+
+        reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+        clock.advance(Duration.ofSeconds(31));
+        reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+        reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+
+        assertThat(gateway.calls).hasSize(2); // the second search tried again, the third was paused
+    }
+
+    @Test
+    void aRejectedKeyOrAnOversizedRequestDoesNotOpenTheBreaker() {
+        for (String code : List.of("VENDOR_AUTH_FAILED", "MODEL_REQUEST_TOO_LARGE", "MODEL_REQUEST_REJECTED")) {
+            FakeGateway gateway = new FakeGateway();
+            gateway.callFails = failure(code);
+            PassageReranker reranker = new PassageReranker(gateway, properties(null, 60, 4000), new Clock());
+
+            reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+            reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+
+            assertThat(gateway.calls).as(code).hasSize(2);
+        }
+    }
+
+    @Test
+    void aSearchThatSwitchesTheRerankerOffIsNotHeldByTheBreaker() {
+        FakeGateway gateway = new FakeGateway();
+        gateway.callFails = failure("MODEL_CALL_TIMEOUT");
+        PassageReranker reranker = new PassageReranker(gateway, properties(null, 60, 4000), new Clock());
+        reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT);
+
+        PassageReranker.Outcome off = reranker.rerank("q", pool(3), new RetrievalPatchHelper().withRerank(false), CONTEXT);
+
+        assertThat(off.report().requested()).isFalse();
+        assertThat(off.report().reason()).isNull();
+    }
+
+    @Test
+    void theBreakerIsSafeUnderConcurrentSearches() throws Exception {
+        FakeGateway gateway = new FakeGateway();
+        gateway.callFails = failure("MODEL_CALL_TIMEOUT");
+        PassageReranker reranker = new PassageReranker(gateway, properties(null, 60, 4000), new Clock());
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            List<java.util.concurrent.Future<PassageReranker.Outcome>> results = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                results.add(executor.submit(() -> reranker.rerank("q", pool(3), RetrievalSettings.defaults(), CONTEXT)));
+            }
+            for (var result : results) {
+                assertThat(result.get().report().applied()).isFalse();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(gateway.calls.size()).isBetween(1, 8); // only calls already in flight when it opened, not one per search
     }
 
     // ----- the setting

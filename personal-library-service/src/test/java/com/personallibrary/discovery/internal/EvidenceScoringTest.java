@@ -19,6 +19,16 @@ class EvidenceScoringTest {
     }
 
     @Test
+    void aScoreCountsAsAShareOfTheBestScoreOfItsOwnSearch() {
+        // the same passage score means different things in a reranked search (0.4 of 0.9) and an unreranked one (0.4 of 0.4)
+        assertThat(Evidence.share(0.4, 0.9)).isCloseTo(0.4 / 0.9, within(1e-9));
+        assertThat(Evidence.share(0.4, 0.4)).isEqualTo(1.0);
+        assertThat(Evidence.share(0.5, 0.4)).isEqualTo(1.0);
+        assertThat(Evidence.share(0.3, 0)).isZero();
+        assertThat(Evidence.share(-0.1, 0.5)).isZero();
+    }
+
+    @Test
     void moreMentionsOfAConceptScoreHigherUpToFullCoverage() {
         double one = Evidence.conceptScore(1.0, 1);
         double five = Evidence.conceptScore(1.0, 5);
