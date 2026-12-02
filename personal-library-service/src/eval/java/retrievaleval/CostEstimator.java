@@ -40,6 +40,8 @@ final class CostEstimator {
     }
 
     private boolean filter = true;
+    /** USD of the R2 reranker calls when V3's pairs are already cached (see {@link #render}); 0 when R2 is not part of the run. */
+    private double r2Bound;
 
     /** Whether the retriever with the relevance filter is part of the run ({@code --no-filter} leaves it out). */
     CostEstimator withFilter(boolean filter) {
@@ -132,11 +134,21 @@ final class CostEstimator {
         rows.add(embedRow("v4.embed", vectors, vectors * 25, Math.min(vectors, knownQuestionsEmbedded)));
         rows.add(embedRow("query.embed", questions, questions * 20, 0));
 
-        long rerankPairs = questions * config.rerankCandidates * 6;
-        double rerankTokens = rerankPairs * (avgPassageTokens + 20);
-        double rerankUsd = rerankTokens * config.price(config.rerankModel).input / 1e6;
-        rows.add(new Row("rerank (worst case: no pair shared between the 6 rerank variants)", config.rerankModel, rerankPairs,
-                (long) rerankTokens, 0, 0, rerankUsd, rerankUsd));
+        List<String> selected = Variants.select(config, List.of());
+        long basicReranked = Variants.BASIC_RERANKED.stream().filter(selected::contains).count();
+        long r2Reranked = Variants.r2New(config).stream().filter(v -> v.endsWith(Variants.RERANKED)).filter(selected::contains).count();
+        double perPairUsd = (avgPassageTokens + 20) * config.price(config.rerankModel).input / 1e6;
+        if (basicReranked > 0) {
+            long pairs = questions * config.rerankCandidates * basicReranked;
+            rows.add(new Row("rerank (worst case: no pair shared between the " + basicReranked + " rerank variants)", config.rerankModel,
+                    pairs, (long) (pairs * (avgPassageTokens + 20)), 0, 0, pairs * perPairUsd, pairs * perPairUsd));
+        }
+        if (r2Reranked > 0) {
+            long pairs = questions * config.rerankCandidates * r2Reranked;
+            rows.add(new Row("rerank R2 (worst case: no pair shared between the " + r2Reranked + " reranked R2 variants or with V3)",
+                    config.rerankModel, pairs, (long) (pairs * (avgPassageTokens + 20)), 0, 0, pairs * perPairUsd, pairs * perPairUsd));
+            r2Bound = questions * config.rerankCandidates * perPairUsd;
+        }
 
         if (!config.strictOnly) {
             judgeRows(rows, questions, avgPassageTokens);
@@ -209,6 +221,11 @@ final class CostEstimator {
                 .append("a relevance decision is assumed ").append(Math.round(Filtering.assumedTokensPerDecision(corpus, config))).append(" input tokens per passage (the run measures it).\n")
                 .append("A cached result counts as paid only when its key matches what a run would look up now (same passage text, prompt file, model); ")
                 .append("questions, validation, judging, rerank, the retriever and the query embeddings depend on earlier results and show 0 until they are run again.\n");
+        if (r2Bound > 0) {
+            text.append(String.format(Locale.ROOT, "R2 rerank, tighter bound: every R2 list is drawn from the first %d passages of each leg, so when the pairs of V3 "
+                    + "(production's candidates) are already in the cache at most %d pairs per question are new: at most $%.2f in all.%n",
+                    config.candidates, config.candidates, r2Bound));
+        }
         if (config.strictOnly) {
             text.append("STRICT-ONLY mode is on: ").append(Report.STRICT_ONLY_LEFT_OUT).append(" Their phases (judge, judge2) are not in the table")
                     .append(" and no unanswerable question (h) is generated.\n");

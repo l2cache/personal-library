@@ -48,7 +48,7 @@ copy (plus the `llm_call` and `prompt_revision` rows that the production gateway
 
 Options: `--max-spend-usd N` (required for a real run; not with `--dry-run` or `--stub`), `--strict-only`, `--source-passages N`, `--question-model`, `--cache-dir` (see the pilot), `--books ID,ID` or `--max-passages N`
 (see restriction), `--config FILE` (JSON overrides of `EvalConfig`: quotas, models, prices, resamples, seed, failure limits),
-`--no-filter` (skip the end-to-end retriever), `--rerank-model NAME`, `--concurrency N`, `--stub` (offline stub vendors, no
+`--no-filter` (skip the end-to-end retriever), `--variants LIST` (only these variants, see R2), `--rerank-model NAME`, `--concurrency N`, `--stub` (offline stub vendors, no
 keys), `--db-user`, `--db-password`. Exit codes: 0 complete (or below target), 1 error, 2 refused, 3 shortfall or degraded,
 4 stopped at the spend cap, 5 aborted for failed outputs.
 
@@ -58,7 +58,7 @@ A small, cheap run that asks only whether each variant retrieves the passage a q
 
 - `--strict-only` skips the judge and the second judge and everything that needs a judgment: pooled recall, pooled MRR and hit,
   nDCG, the judged shares, kappa, the spot-check sheet (not written) and the AUC of unanswerable questions (type h is not
-  generated). The report reports Recall@5, @10 and @20, MRR@10 and hit@1 against the source passage, with the same intervals,
+  generated). The report reports Recall@5, @10, @20 and @60, MRR@10 and hit@1 against the source passage, with the same intervals,
   paired comparisons, families and Holm correction, and states at the top that the mode is on and what it leaves out. The
   dry run says the same and has no judge rows. The variant for the retriever with the filter is chosen by strict measures in
   every mode (`--no-filter` skips that phase).
@@ -84,6 +84,32 @@ reusing the cache of an earlier run:
 ```
 
 The real run is the same line without `--dry-run` and with `--max-spend-usd`.
+
+### R2: the fusion options (`--variants r2`)
+
+Recommendation R2 asks how the two legs should be fused. The variants below are built from the harness's own legs over the
+original index (exact cosine, production's full-text logic), so they need no index-time call and use the same cached
+questions; each is measured without the reranker and with it (`X+V3`: the reranker over the first `rerankCandidates` of X's
+own list; every `X+V3` reranks its own X, proven by `R2VariantsTest`). `--variants` takes names or groups: `all` (default),
+`basic` (the first evaluation) and `r2`. B0, B0.vec, B0.txt and CTRL are always computed (the parity checks read them); `r2`
+adds V3 and what is below. An unknown name is refused before anything runs.
+
+| Variant | List |
+|---|---|
+| B0.vec, B0.vec+V3 | the vector leg alone (production's own leg) |
+| R2.w2, R2.w3, R2.w5 (+V3) | weighted RRF, k 60, vector weight 2, 3 or 5 against full text 1; `fusionVectorWeights` in `--config` (names follow the values) |
+| R2.shape (+V3) | weighted RRF by query shape: a query of at most `shapeKeywordMaxTerms` (4) distinct words (as the full-text leg cuts them) and no question mark is keyword-like: vector 1, text 3; any other query is natural language: vector 3, text 1 (`shapeKeyword*Weight`, `shapeQuestion*Weight`) |
+| R2.union (+V3) | the full-text leg only adds candidates: the pool is the first `unionVectorK` (40) of the vector leg plus the first `unionTextK` (20) of the full-text leg, at most `rerankCandidates`; ordered by each member's exact vector similarity to the query (also for a passage only the full-text leg found), ties in the library order of the vector leg. The reranker then orders the pool |
+
+Families: the unreranked options against B0 and the reranked ones against V3 (B0+V3), each Holm-corrected on its own. Metrics are
+those of the report, Recall@60 included (the strict recall of the whole candidate list).
+
+Only the R2 variants, reusing a cache that already holds the questions, the index results and V3's reranker pairs (the new
+cost is the reranker pairs of lists that differ from B0's top 60): add `--variants r2` to the line of the earlier run, with the
+same `--source-passages`, `--question-model`, `--strict-only` and `--cache-dir`, and another `--out`. Index results come from
+the cache. Every R2 list is drawn from the first 60 of each leg, so when V3's pairs are cached at most 60 pairs per question are
+new; the dry run prints that bound next to the worst case. Without `--strict-only` the pooled measures add judge calls for
+the passages the new lists put in the pool.
 
 ### Guards
 
@@ -159,13 +185,15 @@ baseline that differs from the variants by the change alone, each family correct
 | index-side changes | CTRL | V1, V2, V4, V2+V4 |
 | index-side changes with the reranker | CTRL+V3 | V1+V3, V2+V3, V4+V3, V2+V4+V3 |
 | prefix and context, same embedding path | V0 | V1, V2 |
+| R2 options, no reranker | B0 | B0.vec, R2.w2, R2.w3, R2.w5, R2.shape, R2.union |
+| R2 options with the reranker | V3 | B0.vec+V3, R2.w2+V3, R2.w3+V3, R2.w5+V3, R2.shape+V3, R2.union+V3 |
 
 B0 against CTRL, V0 against CTRL, the legs, V4.only and the +F lists are shown as descriptive rows without correction. The
 report header gives the parity of the harness's legs with production's: vector leg (same cosine scores place by place), text
 leg (same passages in the same order) and fused list (same order), with a warning when any is under 98%, and the mean and
 minimum cosine of V0 against the stored vectors.
 
-**Metrics.** Recall at 5, 10 and 20 twice: strict (the question's source passages) and pooled (passages graded 2); MRR at 10;
+**Metrics.** Recall at 5, 10 and 20 twice: strict (the question's source passages) and pooled (passages graded 2), and strict recall at 60; MRR at 10;
 nDCG at 10 with the graded judgments; hit at 1. Per type, per book and per overlap tercile. Confidence intervals are
 bootstrap intervals with at least 10,000 resamples and a fixed seed. Each comparison is paired on the same questions with a
 bootstrap and a sign-flip randomisation test, reporting the difference, its interval, the p value, the effect size (Cohen's d on
@@ -217,7 +245,7 @@ seed reproducibility), the rank-fusion third leg (maximum over a passage's quest
 shortfall, the cache, the spend cap, the token estimate, the failure limits, the families and the held-out split, the dry-run
 key matching, the Flyway and start-up-repair isolation, the command-line options, the Voyage client against a local server,
 and `EvaluationIT`: every phase on three seeded books with stub vendors, B0 equal to the production search (also over a book
-scope), CTRL+V3 and V0 against CTRL, a planted oracle with strict recall 1, a random ranking inside the interval of chance, a
+scope), CTRL+V3 and V0 against CTRL, the R2 variants (their own lists, the union's order, `--variants r2`) and the selection of variants, a planted oracle with strict recall 1, a random ranking inside the interval of chance, a
 re-run without vendor calls, a changed prompt, the dry run, the spend cap, the call-log audit, degraded and aborted runs, a
 shortfall and the command line.
 

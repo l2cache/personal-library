@@ -41,6 +41,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * --source-passages N   the questions of every type are written from the first N passages of the stratified order; the
  *                       library that is indexed and searched stays whole (quotas of the pilot unless --config has quotas)
  * --question-model V/M  vendor and model that write the questions, e.g. anthropic/claude-haiku-5-5
+ * --variants LIST      only these variants: names, or the groups all, basic, r2 (the R2 fusion options with their baselines)
  * --cache-dir DIR       cache of model results (default: cache under --out); index results found there are reused
  * </pre>
  * {@code --max-spend-usd} is required for a real run (not with {@code --dry-run} or {@code --stub}).
@@ -222,6 +223,10 @@ public final class EvalMain {
             }
             config.questionVendor = parts[0];
             config.questionModel = parts[1];
+        }
+        if (options.containsKey("variants")) {
+            config.variants = java.util.Arrays.stream(options.get("variants").split(",")).map(String::strip).filter(v -> !v.isEmpty()).toList();
+            Variants.select(config, List.of()); // an unknown name is refused before anything runs
         }
         if (options.containsKey("cache-dir")) {
             config.cacheDirectory = Path.of(options.get("cache-dir")).toAbsolutePath().toString();

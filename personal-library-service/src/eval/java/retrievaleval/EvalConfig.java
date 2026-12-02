@@ -85,6 +85,26 @@ public class EvalConfig {
 
     public int candidates = 60;
     public int rerankCandidates = 60;
+
+    /**
+     * The variants to compute: null or empty is all of them. Entries are variant names, or the groups {@code all}, {@code basic}
+     * (the variants of the first evaluation) and {@code r2} (the fusion options of recommendation R2 with their baselines B0 and
+     * V3, and what the parity checks need). B0, B0.vec, B0.txt and CTRL are always computed. Set by {@code --variants}.
+     */
+    public java.util.List<String> variants = null;
+    /** Weight of the vector leg against the full-text leg (weight 1) in the weighted reciprocal rank fusions R2.w2, R2.w3 and R2.w5. */
+    public java.util.List<Double> fusionVectorWeights = new java.util.ArrayList<>(java.util.List.of(2.0, 3.0, 5.0));
+    /** R2.shape: a query of at most this many distinct words and without a question mark is keyword-like. */
+    public int shapeKeywordMaxTerms = 4;
+    /** R2.shape weights of the vector and the full-text leg for a keyword-like query. */
+    public double shapeKeywordVectorWeight = 1;
+    public double shapeKeywordTextWeight = 3;
+    /** R2.shape weights for any other (natural-language) query. */
+    public double shapeQuestionVectorWeight = 3;
+    public double shapeQuestionTextWeight = 1;
+    /** R2.union: the pool is the first {@code unionVectorK} of the vector leg plus the first {@code unionTextK} of the full-text leg. */
+    public int unionVectorK = 40;
+    public int unionTextK = 20;
     public int poolDepth = 10;
     public int judgeBatch = 10;
     public double judge2Fraction = 0.15;

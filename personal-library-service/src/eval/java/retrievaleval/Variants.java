@@ -18,6 +18,12 @@ import com.personallibrary.retrieval.SearchOptions;
  * {@code B0.vec} and {@code B0.txt} are its two legs. Every other variant is built from the same pieces over the
  * evaluation's own index tables: exact cosine, production's full-text logic and RRF k 60, with another text or vectors
  * (V1, V2), a third leg of generated questions (V4) or a reranker over the first 60 (V3).
+ * <p>
+ * The {@code R2.*} variants are the fusion options of recommendation R2, all built from the harness's own two legs over the
+ * original index: weighted reciprocal rank fusion ({@code R2.w2}, {@code R2.w3}, {@code R2.w5}: the vector leg weighs 2, 3 or 5
+ * against 1), query-shape weighting ({@code R2.shape}) and the full-text leg only adding candidates ({@code R2.union}); the
+ * vector leg alone is {@code B0.vec}. Every one of them, and every other variant {@code X}, has a reranked twin {@code X+V3}
+ * that reranks the first {@code rerankCandidates} of X's own list.
  */
 final class Variants {
 
@@ -35,6 +41,15 @@ final class Variants {
     static final String V3 = "V3";
     static final String V4 = "V4";
     static final String V4_ONLY = "V4.only";
+    static final String RERANKED = "+V3";
+    static final String SHAPE = "R2.shape";
+    static final String UNION = "R2.union";
+    /** Computed whatever the selection: the parity checks and every comparison of the report read them. */
+    static final List<String> REQUIRED = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL);
+    /** The baselines the R2 variants are compared with, next to what the parity checks need. */
+    static final List<String> R2_BASE = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V3);
+    /** The variants of the first evaluation that are reranked: each of them costs its own reranker calls. */
+    static final List<String> BASIC_RERANKED = List.of(V3, CONTROL_RERANKED, "V1+V3", "V2+V3", "V4+V3", "V2+V4+V3");
     static final List<String> BASIC = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V0, V1, V2, V3, V4, V4_ONLY, CONTROL_RERANKED,
             "V1+V3", "V2+V3", "V4+V3", "V2+V4", "V2+V4+V3");
     /** Variants that are diagnostics of the machinery, of one leg or baselines, not candidates for production. */
@@ -57,6 +72,82 @@ final class Variants {
                     List.of("V1+V3", "V2+V3", "V4+V3", "V2+V4+V3")),
             new Family("prefix and context, against V0 (the original text re-embedded through the same gateway path as V1 and V2)", V0,
                     List.of(V1, V2)));
+
+    /** The unreranked fusion options of R2: the vector leg alone, the weighted fusions as the config says, the shape rule, the union. */
+    static List<String> r2Plain(EvalConfig config) {
+        List<String> names = new ArrayList<>();
+        names.add(B0_VECTOR);
+        for (double w : config.fusionVectorWeights) {
+            names.add(weightedName(w));
+        }
+        names.add(SHAPE);
+        names.add(UNION);
+        return names;
+    }
+
+    /** Every variant R2 adds to those of the first evaluation: the options (B0.vec is already one of those) and their reranked twins. */
+    static List<String> r2New(EvalConfig config) {
+        List<String> names = new ArrayList<>();
+        for (String plain : r2Plain(config)) {
+            if (!plain.equals(B0_VECTOR)) {
+                names.add(plain);
+            }
+            names.add(plain + RERANKED);
+        }
+        return names;
+    }
+
+    static String weightedName(double vectorWeight) {
+        return "R2.w" + (vectorWeight == Math.rint(vectorWeight) ? String.valueOf((long) vectorWeight) : String.valueOf(vectorWeight));
+    }
+
+    /** The R2 families: the options against B0, and each reranked option against B0+V3 (which is {@code V3}). */
+    static List<Family> r2Families(EvalConfig config) {
+        List<String> plain = r2Plain(config);
+        return List.of(
+                new Family("R2 fusion options without the reranker, against B0 (production's equal-weight fusion)", B0, plain),
+                new Family("R2 fusion options with the reranker, against B0+V3 (V3: the reranker over production's candidates)", V3,
+                        plain.stream().map(n -> n + RERANKED).toList()));
+    }
+
+    /** The variants a run computes: the built-in ones and the extras, cut by {@code config.variants}; in report order. */
+    static List<String> select(EvalConfig config, java.util.Collection<String> extras) {
+        List<String> all = new ArrayList<>(BASIC);
+        all.addAll(r2New(config));
+        all.addAll(extras);
+        List<String> requested = config.variants;
+        if (requested == null || requested.isEmpty()) {
+            return all;
+        }
+        java.util.Set<String> wanted = new java.util.LinkedHashSet<>(REQUIRED);
+        for (String entry : requested) {
+            String name = entry.strip();
+            switch (name.toLowerCase(java.util.Locale.ROOT)) {
+                case "all" -> wanted.addAll(all);
+                case "basic" -> wanted.addAll(BASIC);
+                case "r2" -> {
+                    wanted.addAll(R2_BASE);
+                    wanted.addAll(r2Plain(config));
+                    wanted.addAll(r2New(config));
+                }
+                default -> {
+                    if (!all.contains(name)) {
+                        throw new IllegalArgumentException("Unknown variant '" + name + "'; known: all, basic, r2, " + String.join(", ", all));
+                    }
+                    wanted.add(name);
+                }
+            }
+        }
+        return all.stream().filter(wanted::contains).toList();
+    }
+
+    /** The variant whose first {@code rerankCandidates} a variant named {@code X+V3} reranks (V3 itself: B0); null if it is not reranked. */
+    static String rerankedBase(String name) {
+        if (name.equals(V3)) {
+            return B0;
+        }
+        return name.endsWith(RERANKED) ? name.substring(0, name.length() - RERANKED.length()) : null;
+    }
 
     static final String ORIGINAL = "orig";
     static final String REEMBEDDED = "v0";
@@ -99,10 +190,9 @@ final class Variants {
         return this;
     }
 
+    /** The variants of this run, in report order. */
     List<String> names() {
-        List<String> names = new ArrayList<>(BASIC);
-        names.addAll(extras.keySet());
-        return names;
+        return select(config, extras.keySet());
     }
 
     /** All variants for one question; a base list is computed once and reused by the variants built on it. */
@@ -113,6 +203,11 @@ final class Variants {
             ordered.put(name, run(name, questionId, text, vector, memo));
         }
         return ordered;
+    }
+
+    /** One variant for one question on its own (the tests compute single variants). */
+    Result runOne(String name, String questionId, String text, float[] vector) {
+        return run(name, questionId, text, vector, new ConcurrentHashMap<>());
     }
 
     private Result run(String name, String questionId, String text, float[] vector, Map<String, Result> memo) {
@@ -157,19 +252,25 @@ final class Variants {
             case "V2+V4":
                 return timed(started, Fusion.rrf(List.of(index.vectorLeg(CONTEXTUAL, vector, n), index.textLeg(CONTEXTUAL, text, n),
                         questionLeg(vector)), RRF_K, n));
-            case V3:
-                return reranked(run(B0, questionId, text, vector, memo), text);
-            case CONTROL_RERANKED:
-                return reranked(run(CONTROL, questionId, text, vector, memo), text);
-            case "V1+V3":
-                return reranked(run(V1, questionId, text, vector, memo), text);
-            case "V2+V3":
-                return reranked(run(V2, questionId, text, vector, memo), text);
-            case "V4+V3":
-                return reranked(run(V4, questionId, text, vector, memo), text);
-            case "V2+V4+V3":
-                return reranked(run("V2+V4", questionId, text, vector, memo), text);
+            case "#vec": // every passage of the library by the vector leg's own order (the similarity of any passage to the query)
+                return timed(started, index.vectorLeg(ORIGINAL, vector, corpus.passages.size()));
+            case "#txt":
+                return timed(started, index.textLeg(ORIGINAL, text, n));
+            case SHAPE:
+                return fusedByShape(started, run("#vec", questionId, text, vector, memo), run("#txt", questionId, text, vector, memo), text);
+            case UNION:
+                return union(started, run("#vec", questionId, text, vector, memo), run("#txt", questionId, text, vector, memo));
             default: {
+                Double weight = weightOf(name);
+                if (weight != null) {
+                    return weighted(started, run("#vec", questionId, text, vector, memo), run("#txt", questionId, text, vector, memo),
+                            weight, 1);
+                }
+                String base = rerankedBase(name);
+                if (base != null && !extras.containsKey(name)) {
+                    // every X+V3 reranks the list of its own X, never another variant's
+                    return reranked(run(base, questionId, text, vector, memo), text);
+                }
                 Extra extra = extras.get(name);
                 if (extra == null) {
                     throw new IllegalArgumentException("Unknown variant " + name);
@@ -178,6 +279,60 @@ final class Variants {
                         0, 0);
             }
         }
+    }
+
+    /** The vector weight of a weighted variant's name ({@code R2.w3}: 3), or null for any other name. */
+    private Double weightOf(String name) {
+        for (double w : config.fusionVectorWeights) {
+            if (weightedName(w).equals(name)) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Weighted reciprocal rank fusion of the harness's legs, the top {@code candidates}: a passage scores
+     * {@code wVector / (60 + vector rank) + wText / (60 + text rank)}. With weights 1 and 1 this is CTRL, and so B0.
+     */
+    private Result weighted(long started, Result vector, Result text, double vectorWeight, double textWeight) {
+        List<Fusion.Ranked> vectorTop = vector.ranked().subList(0, Math.min(config.candidates, vector.ranked().size()));
+        return timed(started, Fusion.rrf(List.of(vectorTop, text.ranked()), new double[] {vectorWeight, textWeight}, RRF_K, config.candidates));
+    }
+
+    /**
+     * Query-shape weighting. A query is keyword-like when it has at most {@code shapeKeywordMaxTerms} (4) distinct words, as the
+     * full-text leg cuts them, and no question mark: the full-text leg is weighted high (vector 1, text 3). Any other query is a
+     * natural-language question: the vector leg is weighted high (vector 3, text 1).
+     */
+    private Result fusedByShape(long started, Result vector, Result text, String queryText) {
+        return isKeywordLike(queryText, config.shapeKeywordMaxTerms)
+                ? weighted(started, vector, text, config.shapeKeywordVectorWeight, config.shapeKeywordTextWeight)
+                : weighted(started, vector, text, config.shapeQuestionVectorWeight, config.shapeQuestionTextWeight);
+    }
+
+    static boolean isKeywordLike(String queryText, int maxTerms) {
+        int terms = EvalIndex.terms(queryText).size();
+        return !queryText.contains("?") && terms > 0 && terms <= maxTerms;
+    }
+
+    /**
+     * The full-text leg only adds candidates. The pool is the first {@code unionVectorK} of the vector leg and the first
+     * {@code unionTextK} of the full-text leg (a passage in both counts once). It is ordered by the vector similarity of each
+     * member, the exact cosine to the query, also for a passage that only the full-text leg found; ties keep the library
+     * order of the vector leg. The first {@code rerankCandidates} are kept (with 40 and 20 the pool has at most 60).
+     */
+    private Result union(long started, Result vectorAll, Result text) {
+        java.util.Set<UUID> pool = new java.util.HashSet<>();
+        vectorAll.ranked().stream().limit(config.unionVectorK).forEach(r -> pool.add(r.chunkId()));
+        text.ranked().stream().limit(config.unionTextK).forEach(r -> pool.add(r.chunkId()));
+        List<Fusion.Ranked> list = new ArrayList<>();
+        for (Fusion.Ranked r : vectorAll.ranked()) {
+            if (pool.contains(r.chunkId())) {
+                list.add(r);
+            }
+        }
+        return timed(started, list.size() > config.rerankCandidates ? new ArrayList<>(list.subList(0, config.rerankCandidates)) : list);
     }
 
     private List<Fusion.Ranked> questionLeg(float[] vector) {

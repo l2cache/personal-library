@@ -21,7 +21,7 @@ final class Evaluation {
         RECALL5_STRICT("Recall@5 strict"), RECALL10_STRICT("Recall@10 strict"), RECALL20_STRICT("Recall@20 strict"),
         RECALL5_POOLED("Recall@5 pooled"), RECALL10_POOLED("Recall@10 pooled"), RECALL20_POOLED("Recall@20 pooled"),
         MRR10_STRICT("MRR@10 strict"), MRR10_POOLED("MRR@10 pooled"), NDCG10("nDCG@10 (graded, pooled)"),
-        HIT1_STRICT("hit@1 strict"), HIT1_POOLED("hit@1 pooled");
+        HIT1_STRICT("hit@1 strict"), HIT1_POOLED("hit@1 pooled"), RECALL60_STRICT("Recall@60 strict");
 
         final String title;
 
@@ -35,8 +35,8 @@ final class Evaluation {
     }
 
     /** The measures that need no judgment: the source passage of the question is the only relevant passage. */
-    static final Metric[] STRICT = {Metric.RECALL5_STRICT, Metric.RECALL10_STRICT, Metric.RECALL20_STRICT, Metric.MRR10_STRICT,
-            Metric.HIT1_STRICT};
+    static final Metric[] STRICT = {Metric.RECALL5_STRICT, Metric.RECALL10_STRICT, Metric.RECALL20_STRICT, Metric.RECALL60_STRICT,
+            Metric.MRR10_STRICT, Metric.HIT1_STRICT};
 
     final RunData data;
     final List<Question> answerable;
@@ -108,6 +108,7 @@ final class Evaluation {
             case RECALL5_STRICT -> Metrics.recallAtK(ranked, strict, 5);
             case RECALL10_STRICT -> Metrics.recallAtK(ranked, strict, 10);
             case RECALL20_STRICT -> Metrics.recallAtK(ranked, strict, 20);
+            case RECALL60_STRICT -> Metrics.recallAtK(ranked, strict, 60);
             case RECALL5_POOLED -> Metrics.recallAtK(judged, pooled, 5);
             case RECALL10_POOLED -> Metrics.recallAtK(judged, pooled, 10);
             case RECALL20_POOLED -> Metrics.recallAtK(judged, pooled, 20);

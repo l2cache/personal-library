@@ -456,10 +456,11 @@ class EvaluationIT extends AbstractIntegrationTest {
             int at = block.indexOf("Baseline `");
             if (at >= 0 && block.contains("Holm")) {
                 String baseline = block.substring(at + "Baseline `".length(), block.indexOf('`', at + "Baseline `".length()));
-                byBaseline.put(baseline, firstCells(block.substring(block.indexOf("| Variant minus"))));
+                byBaseline.computeIfAbsent(baseline, b -> new ArrayList<>()).addAll(firstCells(block.substring(block.indexOf("| Variant minus"))));
             }
         }
-        assertThat(byBaseline.get("B0")).containsExactly("V3");
+        assertThat(byBaseline.get("B0")).containsExactly("V3", "B0.vec", "R2.w2", "R2.w3", "R2.w5", "R2.shape", "R2.union");
+        assertThat(byBaseline.get("V3")).containsExactly("B0.vec+V3", "R2.w2+V3", "R2.w3+V3", "R2.w5+V3", "R2.shape+V3", "R2.union+V3");
         assertThat(byBaseline.get("CTRL")).containsExactly("V1", "V2", "V4", "V2+V4");
         assertThat(byBaseline.get("CTRL+V3")).containsExactly("V1+V3", "V2+V3", "V4+V3", "V2+V4+V3");
         assertThat(byBaseline.get("V0")).containsExactly("V1", "V2");
@@ -467,6 +468,35 @@ class EvaluationIT extends AbstractIntegrationTest {
         String descriptive = between(families, "**Not in a family", "Re-embedding only");
         assertThat(firstCells(descriptive)).as("what is compared with B0 outside a family").doesNotContain("V1", "V2", "V4", "V2+V4", "V1+V3",
                 "V2+V3", "V4+V3", "V2+V4+V3", "V3").contains("CTRL");
+    }
+
+    @Test
+    void r2VariantsRerankTheirOwnListsAndTheUnionIsTheVectorOrderOverItsPool() throws Exception {
+        fresh();
+        EvalConfig config = config();
+        config.variants = List.of("r2");
+        RunData data = pipeline(config, 0, Map.of()).run();
+
+        assertThat(data.lists.keySet()).containsAll(Variants.select(config, List.of()));
+        assertThat(data.lists).doesNotContainKeys("V1", "V4", "CTRL+V3");
+        for (Question q : data.questions) {
+            for (String plain : Variants.r2Plain(config)) {
+                List<UUID> own = data.lists.get(plain).get(q.id()).stream().map(Fusion.Ranked::chunkId).toList();
+                List<UUID> reranked = data.lists.get(plain + "+V3").get(q.id()).stream().map(Fusion.Ranked::chunkId).toList();
+                assertThat(reranked).as(plain + " " + q.id()).containsExactlyInAnyOrderElementsOf(own.subList(0, Math.min(60, own.size())));
+            }
+            List<Fusion.Ranked> vector = data.lists.get(Variants.B0_VECTOR).get(q.id());
+            List<Fusion.Ranked> union = data.lists.get("R2.union").get(q.id());
+            assertThat(union.size()).isLessThanOrEqualTo(60);
+            for (int i = 1; i < union.size(); i++) {
+                assertThat(union.get(i).score()).isLessThanOrEqualTo(union.get(i - 1).score());
+            }
+            // the first unionVectorK places are the vector leg's (equal scores may come in another order than production's)
+            for (int i = 0; i < Math.min(config.unionVectorK, vector.size()); i++) {
+                assertThat(union.get(i).score()).as(q.id() + " place " + i).isCloseTo(vector.get(i).score(), org.assertj.core.api.Assertions.within(1e-6));
+            }
+        }
+        assertThat(Files.readString(OUT.resolve("report.md"))).contains("R2 fusion options without the reranker", "Recall@60 strict", "R2.shape+V3");
     }
 
     @Test

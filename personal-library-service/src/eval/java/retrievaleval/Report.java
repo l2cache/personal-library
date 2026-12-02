@@ -360,7 +360,7 @@ final class Report {
                 .append("production's may be approximate, so a variant built from the harness's legs is never compared with B0.\n\n");
         Metric[] tested = strict ? Evaluation.STRICT : new Metric[] {Metric.NDCG10, Metric.RECALL10_POOLED, Metric.RECALL10_STRICT};
         Set<String> inFamily = new HashSet<>();
-        for (Variants.Family family : Variants.FAMILIES) {
+        for (Variants.Family family : java.util.stream.Stream.concat(Variants.FAMILIES.stream(), Variants.r2Families(data.config).stream()).toList()) {
             List<String> members = family.variants().stream().filter(v -> data.lists.containsKey(v)).toList();
             if (members.isEmpty() || !data.lists.containsKey(family.baseline())) {
                 continue;
