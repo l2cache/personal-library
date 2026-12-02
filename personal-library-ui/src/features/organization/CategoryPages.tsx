@@ -3,16 +3,22 @@ import { Link, useParams } from 'react-router'
 import { BookResults } from '../library/BookResults'
 import { emptyCriteria } from '../library/criteria'
 import { CategoryTree } from './CategoryTree'
-import { categoryPath, useCategories } from './useOrganization'
+import { categoryPath, useCategories, useSuggestedShelfTotals } from './useOrganization'
 
 /** `/categories`: the taxonomy editor. */
 export function CategoriesPage() {
+  const totals = useSuggestedShelfTotals()
   return (
     <Stack>
       <Title order={2}>Categories</Title>
       <Text c="dimmed" size="sm">
         Organize your subjects in categories and subcategories. Assign books to them on the book page.
       </Text>
+      {totals.data && totals.data.shelves > 0 && (
+        <Anchor component={Link} to="/categories/suggestions" data-testid="suggested-categories-link">
+          Review suggested categories ({totals.data.shelves} shelves, {totals.data.books} books)
+        </Anchor>
+      )}
       <CategoryTree />
     </Stack>
   )

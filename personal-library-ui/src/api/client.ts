@@ -22,6 +22,11 @@ export type RejectedCategory = components['schemas']['RejectedCategoryResponse']
 export type BookCategories = components['schemas']['BookCategoriesResponse']
 /** A category the model proposed for a book when none of the owner's fits; the owner accepts or dismisses it. */
 export type CategorySuggestion = components['schemas']['CategorySuggestionResponse']
+/** A shelf the model proposed: the open suggestions that share a path, with a few of their books. */
+export type SuggestedShelf = components['schemas']['ShelfResponse']
+export type ShelfAction = components['schemas']['ShelfActionResponse']
+/** Where an accepted shelf goes: renamed (`name`, optionally `parentName`) or into an existing category. */
+export type ShelfTarget = { parentName?: string; name?: string; categoryId?: string }
 /** What the last classification run of a book found and decided; `report` is null until a run finished. */
 export type Classification = components['schemas']['ClassificationResponse']
 export type ClassificationReport = NonNullable<Classification['report']>
@@ -459,6 +464,21 @@ export const api = {
   acceptCategorySuggestion: (id: string) => sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/accept`),
   dismissCategorySuggestion: (id: string) =>
     sendEmpty<CategorySuggestion>('POST', `/api/category-suggestions/${id}/dismiss`),
+  /** The open suggestions grouped by shelf, the largest first. */
+  suggestedShelves: (limit = 200, offset = 0) =>
+    getJson<components['schemas']['ShelvesResponse']>(`/api/category-suggestions/shelves?limit=${limit}&offset=${offset}`),
+  /** The books with an open suggestion on a shelf, by title. */
+  shelfBooks: (path: string, limit = 50, offset = 0) =>
+    getJson<components['schemas']['ShelfBooksResponse']>(
+      `/api/category-suggestions/shelves/books?path=${encodeURIComponent(path)}&limit=${limit}&offset=${offset}`,
+    ),
+  /** Accepts shelves for all their books; a rename or an existing category applies to one shelf. */
+  acceptShelves: (paths: string[], target: ShelfTarget = {}) =>
+    sendJson<ShelfAction>('POST', '/api/category-suggestions/shelves/accept', { paths, ...target }),
+  dismissShelves: (paths: string[]) =>
+    sendJson<ShelfAction>('POST', '/api/category-suggestions/shelves/dismiss', { paths }),
+  neverSuggestShelves: (paths: string[]) =>
+    sendJson<ShelfAction>('POST', '/api/category-suggestions/shelves/never', { paths }),
   /** What the model found for the book: the proposals, the tags with their probabilities, the category decision. */
   classification: (bookId: string) => getJson<Classification>(`/api/books/${bookId}/classification`),
   /** Classifies the book again reusing the stored answers (cheap); with `force` every model is asked again (paid). */

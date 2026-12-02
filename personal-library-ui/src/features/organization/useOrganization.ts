@@ -14,6 +14,7 @@ import {
   type CategoryNode,
   type ReadingState,
   type ReadingStatus,
+  type ShelfTarget,
 } from '../../api/client'
 import { refreshSmartCollections } from '../../shared/collectionRefresh'
 import { queryKeys } from '../../shared/queryKeys'
@@ -179,6 +180,49 @@ export function useCategorySuggestionActions(bookId: string) {
     accept: useMutation({ mutationFn: (id: string) => api.acceptCategorySuggestion(id), onSuccess: done }),
     dismiss: useMutation({ mutationFn: (id: string) => api.dismissCategorySuggestion(id), onSuccess: done }),
     never: useMutation({ mutationFn: (id: string) => api.neverSuggestCategory(id), onSuccess: done }),
+  }
+}
+
+/** The proposed shelves (open suggestions grouped by path), all of them: a library has some hundreds at most. */
+export function useSuggestedShelves() {
+  return useQuery({ queryKey: queryKeys.suggestedShelves, queryFn: () => api.suggestedShelves(500, 0) })
+}
+
+/** How many shelves and books wait for review (one shelf fetched). */
+export function useSuggestedShelfTotals() {
+  return useQuery({
+    queryKey: [...queryKeys.suggestedShelves, 'totals'],
+    queryFn: () => api.suggestedShelves(1, 0),
+    select: (d) => ({ shelves: d.totalShelves, books: d.totalBooks }),
+  })
+}
+
+/** The books of one shelf, fetched when the owner asks to see them. */
+export function useShelfBooks(path: string, enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.shelfBooks(path), queryFn: () => api.shelfBooks(path, 200, 0), enabled })
+}
+
+/**
+ * Accept, dismiss or never-suggest whole shelves. Every book page's suggestions, categories and the tree change, so
+ * they are all marked stale along with the shelves.
+ */
+export function useShelfActions() {
+  const queryClient = useQueryClient()
+  const done = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.suggestedShelves }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.books, refetchType: 'none' }),
+      markListsStale(queryClient),
+    ])
+  }
+  return {
+    accept: useMutation({
+      mutationFn: (v: { paths: string[]; target?: ShelfTarget }) => api.acceptShelves(v.paths, v.target),
+      onSuccess: done,
+    }),
+    dismiss: useMutation({ mutationFn: (paths: string[]) => api.dismissShelves(paths), onSuccess: done }),
+    never: useMutation({ mutationFn: (paths: string[]) => api.neverSuggestShelves(paths), onSuccess: done }),
   }
 }
 

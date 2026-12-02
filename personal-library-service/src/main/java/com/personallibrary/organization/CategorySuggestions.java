@@ -1,7 +1,10 @@
 package com.personallibrary.organization;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.personallibrary.catalog.BookService;
@@ -14,7 +17,9 @@ import com.personallibrary.shared.UuidV7;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Categories the model proposes for a book when no existing category fits. A suggestion never becomes a category by
@@ -49,16 +54,55 @@ public class CategorySuggestions {
         }
     }
 
+    /** Books handled by one transaction of a shelf accept. */
+    static final int SHELF_CHUNK = 200;
+    /** Titles shown with a shelf. */
+    static final int SHELF_SAMPLE = 5;
+
+    /**
+     * One proposed shelf: the open suggestions that share a folded path. {@code parentName} and {@code name} are the
+     * display names of the earliest suggestion; {@code existingCategoryId} is set when the path exists as a category.
+     */
+    public record Shelf(String path, String parentName, String name, long bookCount, List<String> sampleTitles,
+            UUID existingCategoryId) {
+    }
+
+    /** A page of shelves, largest first; the totals cover every shelf, not only the page. */
+    public record ShelfPage(List<Shelf> items, long totalShelves, long totalBooks) {
+    }
+
+    /** A book with an open suggestion on a shelf. */
+    public record ShelfBook(UUID bookId, String title) {
+    }
+
+    public record ShelfBookPage(List<ShelfBook> items, long total) {
+    }
+
+    /**
+     * Where an accepted shelf goes. All fields null: the shelf as the model proposed it. {@code name} (and optionally
+     * {@code parentName}): the shelf under another name. {@code categoryId}: an existing category or subcategory.
+     */
+    public record ShelfTarget(String parentName, String name, UUID categoryId) {
+        public static final ShelfTarget AS_PROPOSED = new ShelfTarget(null, null, null);
+    }
+
+    /** What a shelf action did: {@code books} suggestions closed by this call; {@code categoryId} for an accept. */
+    public record ShelfResult(String path, UUID categoryId, int books) {
+    }
+
     private final JdbcClient jdbc;
     private final CategoryService categories;
     private final BookService books;
     private final OrganizationLock lock;
+    private final TransactionTemplate transaction;
 
-    CategorySuggestions(JdbcClient jdbc, CategoryService categories, BookService books, OrganizationLock lock) {
+    CategorySuggestions(JdbcClient jdbc, CategoryService categories, BookService books, OrganizationLock lock,
+            PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.categories = categories;
         this.books = books;
         this.lock = lock;
+        this.transaction = new TransactionTemplate(transactions);
     }
 
     static String pathKey(String parentName, String name) {
@@ -118,19 +162,7 @@ public class CategorySuggestions {
     @Transactional
     public Suggestion accept(UUID id) {
         Suggestion suggestion = open(id);
-        List<CategoryNode> tree = categories.tree();
-        CategoryNode top = suggestion.parentName() == null ? null : topLevel(tree, suggestion.parentName());
-        UUID target;
-        if (suggestion.parentName() == null) {
-            CategoryNode found = topLevel(tree, suggestion.name());
-            target = found != null ? found.id() : categories.create(suggestion.name(), null).id();
-        } else {
-            UUID parentId = top != null ? top.id() : categories.create(suggestion.parentName(), null).id();
-            CategoryNode sub = top == null ? null : top.children().stream()
-                    .filter(c -> TextFolding.key(c.name()).equals(TextFolding.key(suggestion.name()))).findFirst()
-                    .orElse(null);
-            target = sub != null ? sub.id() : categories.create(suggestion.name(), parentId).id();
-        }
+        UUID target = ensureCategory(suggestion.parentName(), suggestion.name());
         categories.assign(new BookId(suggestion.bookId()), target);
         jdbc.sql("""
                 UPDATE category_suggestion SET status = 'ACCEPTED', category_id = :cat, resolved_at = now()
@@ -166,6 +198,216 @@ public class CategorySuggestions {
                 UPDATE category_suggestion SET status = 'DISMISSED', resolved_at = now()
                 WHERE normalized_path = :path AND status = 'OPEN'""").param("path", path).update();
         return require(id);
+    }
+
+    /**
+     * The category (or subcategory under a top-level one) with these names, created with its parent unless it exists;
+     * names are compared folded.
+     */
+    private UUID ensureCategory(String parentName, String name) {
+        lock.lockTaxonomy();
+        List<CategoryNode> tree = categories.tree();
+        if (parentName == null) {
+            CategoryNode found = topLevel(tree, name);
+            return found != null ? found.id() : categories.create(name, null).id();
+        }
+        CategoryNode top = topLevel(tree, parentName);
+        UUID parentId = top != null ? top.id() : categories.create(parentName, null).id();
+        CategoryNode sub = top == null ? null : top.children().stream()
+                .filter(c -> TextFolding.key(c.name()).equals(TextFolding.key(name))).findFirst().orElse(null);
+        return sub != null ? sub.id() : categories.create(name, parentId).id();
+    }
+
+    // ------------------------------------------------------------------------------------------------------ shelves
+
+    /**
+     * The open suggestions grouped by path, the largest shelf first, with a few titles each.
+     *
+     * @param limit  shelves in the page
+     * @param offset shelves skipped
+     */
+    public ShelfPage shelves(int limit, int offset) {
+        long[] totals = jdbc.sql("""
+                SELECT count(DISTINCT normalized_path), count(*) FROM category_suggestion WHERE status = 'OPEN'""")
+                .query((rs, n) -> new long[] {rs.getLong(1), rs.getLong(2)}).single();
+        record Row(String path, String parent, String name, long books) {
+        }
+        List<Row> rows = jdbc.sql("""
+                SELECT normalized_path, count(*) AS books,
+                       (array_agg(parent_name ORDER BY created_at, id))[1] AS parent_name,
+                       (array_agg(name ORDER BY created_at, id))[1] AS name
+                FROM category_suggestion WHERE status = 'OPEN'
+                GROUP BY normalized_path ORDER BY books DESC, normalized_path
+                LIMIT :limit OFFSET :offset""").param("limit", limit).param("offset", offset)
+                .query((rs, n) -> new Row(rs.getString("normalized_path"), rs.getString("parent_name"),
+                        rs.getString("name"), rs.getLong("books")))
+                .list();
+        Map<String, List<String>> titles = new LinkedHashMap<>();
+        if (!rows.isEmpty()) {
+            jdbc.sql("""
+                    SELECT path, title FROM (
+                        SELECT s.normalized_path AS path, COALESCE(c.title, b.original_filename) AS title,
+                               row_number() OVER (PARTITION BY s.normalized_path
+                                                  ORDER BY COALESCE(c.title, b.original_filename), s.book_id) AS rn
+                        FROM category_suggestion s
+                        JOIN book b ON b.id = s.book_id
+                        LEFT JOIN book_card c ON c.book_id = s.book_id
+                        WHERE s.status = 'OPEN' AND s.normalized_path IN (:paths)) t
+                    WHERE rn <= :sample ORDER BY path, rn""")
+                    .param("paths", rows.stream().map(Row::path).toList()).param("sample", SHELF_SAMPLE)
+                    .query((rs, n) -> {
+                        titles.computeIfAbsent(rs.getString("path"), k -> new ArrayList<>()).add(rs.getString("title"));
+                        return null;
+                    }).list();
+        }
+        List<CategoryNode> tree = categories.tree();
+        List<Shelf> items = rows.stream().map(r -> new Shelf(r.path(), r.parent(), r.name(), r.books(),
+                titles.getOrDefault(r.path(), List.of()), existing(tree, r.parent(), r.name()))).toList();
+        return new ShelfPage(items, totals[0], totals[1]);
+    }
+
+    /**
+     * The books with an open suggestion on the shelf, by title.
+     *
+     * @throws ApiException {@code CATEGORY_SHELF_NOT_FOUND} (404) when no suggestion has the path
+     */
+    public ShelfBookPage shelfBooks(String path, int limit, int offset) {
+        requireShelf(path);
+        long total = jdbc.sql("""
+                SELECT count(*) FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'""")
+                .param("path", path).query(Long.class).single();
+        List<ShelfBook> items = jdbc.sql("""
+                SELECT s.book_id, COALESCE(c.title, b.original_filename) AS title
+                FROM category_suggestion s
+                JOIN book b ON b.id = s.book_id
+                LEFT JOIN book_card c ON c.book_id = s.book_id
+                WHERE s.normalized_path = :path AND s.status = 'OPEN'
+                ORDER BY title, s.book_id LIMIT :limit OFFSET :offset""")
+                .param("path", path).param("limit", limit).param("offset", offset)
+                .query((rs, n) -> new ShelfBook(rs.getObject("book_id", UUID.class), rs.getString("title"))).list();
+        return new ShelfBookPage(items, total);
+    }
+
+    /**
+     * Accepts a shelf for all its books: the category is created (and its parent) unless a category with the same
+     * folded name exists, then every book with an open suggestion on the path is assigned as the owner's and its
+     * suggestion closed. Idempotent: a path without open suggestions changes nothing. The books go in transactions of
+     * {@value #SHELF_CHUNK}, each taking the books' locks in id order and closing a suggestion only while it is still
+     * open, so a suggestion closed or replaced meanwhile (single accept, classification run) is not handled twice.
+     *
+     * @param target where the books go; {@link ShelfTarget#AS_PROPOSED} for the proposed path
+     * @throws ApiException {@code CATEGORY_SHELF_NOT_FOUND} (404), {@code CATEGORY_INVALID} (400) for a bad name or a
+     *                      target with both a name and a category, {@code CATEGORY_NOT_FOUND} (404),
+     *                      {@code CATEGORY_EXISTS} (409)
+     */
+    public ShelfResult acceptShelf(String path, ShelfTarget target) {
+        requireShelf(path);
+        if (target.name() == null && target.parentName() != null
+                || target.name() != null && target.categoryId() != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CATEGORY_INVALID",
+                    "A shelf goes to a new name or to an existing category, not both");
+        }
+        String parent = target.parentName() == null || target.parentName().isBlank() ? null
+                : checked(target.parentName());
+        String name = target.name() == null ? null : checked(target.name());
+        UUID category = transaction.execute(status -> {
+            String[] names = proposedNames(path);
+            if (names == null) {
+                return null;
+            }
+            if (target.categoryId() != null) {
+                categories.get(target.categoryId());
+                return target.categoryId();
+            }
+            return name != null ? ensureCategory(parent, name) : ensureCategory(names[0], names[1]);
+        });
+        if (category == null) {
+            return new ShelfResult(path, null, 0);
+        }
+        int accepted = 0;
+        while (true) {
+            int[] chunk = transaction.execute(status -> acceptChunk(path, category));
+            if (chunk[0] == 0) {
+                break;
+            }
+            accepted += chunk[1];
+        }
+        return new ShelfResult(path, category, accepted);
+    }
+
+    /** @return {books looked at, suggestions closed by this call} */
+    private int[] acceptChunk(String path, UUID category) {
+        List<UUID> bookIds = jdbc.sql("""
+                SELECT book_id FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'
+                ORDER BY book_id LIMIT :limit""").param("path", path).param("limit", SHELF_CHUNK)
+                .query(UUID.class).list();
+        lock.lockAll(bookIds);
+        int closed = 0;
+        for (UUID bookId : bookIds) {
+            int updated = jdbc.sql("""
+                    UPDATE category_suggestion SET status = 'ACCEPTED', category_id = :cat, resolved_at = now()
+                    WHERE book_id = :book AND normalized_path = :path AND status = 'OPEN'""")
+                    .param("cat", category).param("book", bookId).param("path", path).update();
+            if (updated > 0) {
+                categories.assign(new BookId(bookId), category);
+                closed++;
+            }
+        }
+        return new int[] {bookIds.size(), closed};
+    }
+
+    /**
+     * Dismisses a shelf for all its books: nothing is created, the same path is not proposed again for them.
+     *
+     * @throws ApiException {@code CATEGORY_SHELF_NOT_FOUND} (404)
+     */
+    @Transactional
+    public ShelfResult dismissShelf(String path) {
+        requireShelf(path);
+        int closed = jdbc.sql("""
+                UPDATE category_suggestion SET status = 'DISMISSED', resolved_at = now()
+                WHERE normalized_path = :path AND status = 'OPEN'""").param("path", path).update();
+        return new ShelfResult(path, null, closed);
+    }
+
+    /**
+     * Never suggests the shelf again, for any book; its open suggestions are dismissed.
+     *
+     * @throws ApiException {@code CATEGORY_SHELF_NOT_FOUND} (404)
+     */
+    @Transactional
+    public ShelfResult neverShelf(String path) {
+        requireShelf(path);
+        jdbc.sql("INSERT INTO category_suggestion_ban (normalized_path) VALUES (:path) ON CONFLICT DO NOTHING")
+                .param("path", path).update();
+        return dismissShelf(path);
+    }
+
+    private void requireShelf(String path) {
+        if (path == null || path.isBlank()
+                || jdbc.sql("SELECT count(*) FROM category_suggestion WHERE normalized_path = :path")
+                        .param("path", path).query(Long.class).single() == 0) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CATEGORY_SHELF_NOT_FOUND",
+                    "No category suggestion has the path " + path);
+        }
+    }
+
+    /** {parentName, name} of the earliest open suggestion on the path; null when none is open. */
+    private String[] proposedNames(String path) {
+        return jdbc.sql("""
+                SELECT parent_name, name FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'
+                ORDER BY created_at, id LIMIT 1""").param("path", path)
+                .query((rs, n) -> new String[] {rs.getString("parent_name"), rs.getString("name")}).optional()
+                .orElse(null);
+    }
+
+    private static UUID existing(List<CategoryNode> tree, String parent, String name) {
+        CategoryNode top = topLevel(tree, parent == null ? name : parent);
+        if (top == null || parent == null) {
+            return top == null ? null : top.id();
+        }
+        return top.children().stream().filter(c -> TextFolding.key(c.name()).equals(TextFolding.key(name)))
+                .map(CategoryNode::id).findFirst().orElse(null);
     }
 
     /** Whether the owner asked never to be shown this path. */

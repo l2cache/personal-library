@@ -32,6 +32,14 @@ class OrganizationLock {
                 .param("key", "organization:collection:" + collectionId).query().singleRow();
     }
 
+    /**
+     * Serialises the creation of categories by name, so two requests that both find a category missing do not both
+     * create it. Taken before the taxonomy is read; never held while waiting for a book lock.
+     */
+    void lockTaxonomy() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('organization:taxonomy', 0))").query().singleRow();
+    }
+
     void lockAll(Collection<UUID> bookIds) {
         bookIds.stream().sorted().forEach(this::lock);
     }

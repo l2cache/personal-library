@@ -355,6 +355,9 @@ export function organizationHandlers() {
   return [
     http.get('/api/tags', () => HttpResponse.json({ items: [], nextCursor: null })),
     http.get('/api/categories', () => HttpResponse.json({ items: [] })),
+    http.get('/api/category-suggestions/shelves', () =>
+      HttpResponse.json({ items: [], totalShelves: 0, totalBooks: 0 }),
+    ),
     http.get('/api/authors', () => HttpResponse.json({ items: [], nextCursor: null })),
     http.get('/api/books/:id/reading-state', () => HttpResponse.json({ favorite: false, readingStatus: 'UNREAD' })),
     http.get('/api/books/:id/tags', () => HttpResponse.json({ tags: [], rejected: [] })),

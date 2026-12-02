@@ -556,6 +556,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/category-suggestions/shelves/never": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Never suggests shelves
+         * @description Dismisses the open suggestions and remembers the paths for the whole library.
+         */
+        post: operations["neverShelves"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/category-suggestions/shelves/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismisses shelves for all their books
+         * @description Nothing is created; the same paths are not proposed again for those books.
+         */
+        post: operations["dismissShelves"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/category-suggestions/shelves/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accepts shelves for all their books
+         * @description Per path: creates the category (and parent) unless one with the same folded name exists, assigns every book with an open suggestion as the owner's and closes the suggestions. With parentName/name the shelf is renamed, with categoryId it goes into an existing category (one path only). Repeating it changes nothing.
+         */
+        post: operations["acceptShelves"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/categories": {
         parameters: {
             query?: never;
@@ -1272,6 +1332,46 @@ export interface paths {
          * @description Newest first. status narrows to OPEN, ACCEPTED or DISMISSED; bookId to one book.
          */
         get: operations["list_6"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/category-suggestions/shelves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the proposed shelves
+         * @description Open suggestions grouped by folded path, the largest first, with the count, a few titles and the existing category when the path exists. limit 1-500 (default 200), offset 0-based shelves.
+         */
+        get: operations["shelves"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/category-suggestions/shelves/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the books of a shelf
+         * @description Books with an open suggestion on the path, by title. limit 1-200 (default 50), offset 0-based. 404 CATEGORY_SHELF_NOT_FOUND for an unknown path.
+         */
+        get: operations["shelfBooks"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2826,6 +2926,23 @@ export interface components {
             /** Format: date-time */
             resolvedAt?: string | null;
         };
+        ShelfActionRequest: {
+            paths: string[];
+            parentName?: string | null;
+            name?: string | null;
+            /** Format: uuid */
+            categoryId?: string | null;
+        };
+        ShelfActionResponse: {
+            results: components["schemas"]["ShelfResultResponse"][];
+        };
+        ShelfResultResponse: {
+            path: string;
+            /** Format: uuid */
+            categoryId?: string | null;
+            /** Format: int32 */
+            books: number;
+        };
         CategoryCreate: {
             name: string;
             /** Format: uuid */
@@ -3774,6 +3891,33 @@ export interface components {
         };
         CategorySuggestionsResponse: {
             items: components["schemas"]["CategorySuggestionResponse"][];
+        };
+        ShelfResponse: {
+            path: string;
+            parentName?: string | null;
+            name: string;
+            /** Format: int64 */
+            bookCount: number;
+            sampleTitles: string[];
+            /** Format: uuid */
+            existingCategoryId?: string | null;
+        };
+        ShelvesResponse: {
+            items: components["schemas"]["ShelfResponse"][];
+            /** Format: int64 */
+            totalShelves: number;
+            /** Format: int64 */
+            totalBooks: number;
+        };
+        ShelfBookResponse: {
+            /** Format: uuid */
+            bookId: string;
+            title: string;
+        };
+        ShelfBooksResponse: {
+            items: components["schemas"]["ShelfBookResponse"][];
+            /** Format: int64 */
+            total: number;
         };
         CategoryTreeResponse: {
             items: components["schemas"]["CategoryResponse"][];
@@ -5166,6 +5310,78 @@ export interface operations {
             };
         };
     };
+    neverShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfActionResponse"];
+                };
+            };
+        };
+    };
+    dismissShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfActionResponse"];
+                };
+            };
+        };
+    };
+    acceptShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfActionResponse"];
+                };
+            };
+        };
+    };
     tree: {
         parameters: {
             query?: never;
@@ -6368,6 +6584,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CategorySuggestionsResponse"];
+                };
+            };
+        };
+    };
+    shelves: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelvesResponse"];
+                };
+            };
+        };
+    };
+    shelfBooks: {
+        parameters: {
+            query: {
+                path: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfBooksResponse"];
                 };
             };
         };

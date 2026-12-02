@@ -20,7 +20,7 @@ are in [../architecture/aggregates.md](../architecture/aggregates.md).
 - `organization/web/TagController`, `CategoryController`, `BookOrganizationController`, `MaintenanceController`.
 - Migrations `V100_1__organization_and_catalog_search.sql` and the Java migration
   `db.migration.V100_2__Renormalize_tags_and_rebuild_card_facets`.
-- Tests: `BookTagsTest`, `CategoryDepthTest` (unit); `TagsAndCategoriesIT`, `TagVocabularyIT`, `CardFacetsIT`.
+- Tests: `BookTagsTest`, `CategoryDepthTest` (unit); `TagsAndCategoriesIT`, `TagVocabularyIT`, `CardFacetsIT`, `SuggestedShelvesIT`.
 
 ## Tags
 
@@ -101,6 +101,33 @@ Proposed shelves that do not exist become rows of `category_suggestion` (`Catego
 `DISMISSED`); `GET /api/category-suggestions[?bookId=&status=]`, `POST .../{id}/accept` (creates the category and
 subcategory, assigns the book as `USER`), `POST .../{id}/dismiss` (this book) and `POST .../{id}/never` (the path is
 never suggested again for any book, table `category_suggestion_ban`).
+
+### Suggested shelves (review by path)
+
+A library classified before it had categories holds one open suggestion per book, many with the same
+`normalized_path` (the folded `parent/name`). The owner reviews them per shelf instead of per book
+(`CategorySuggestions.shelves`, `acceptShelf`, `dismissShelf`, `neverShelf`; `CategorySuggestionController`):
+
+| Call | Notes |
+|---|---|
+| `GET /api/category-suggestions/shelves[?limit=&offset=]` | open suggestions grouped by path, largest first: `path` (send it back), display `parentName`/`name` of the earliest suggestion, `bookCount`, up to 5 `sampleTitles`, `existingCategoryId` when the path already is a category; totals cover every shelf; `limit` 1-500 (default 200), `offset` counts shelves |
+| `GET /api/category-suggestions/shelves/books?path=&limit=&offset=` | the books of one shelf by title (`limit` max 200); `404 CATEGORY_SHELF_NOT_FOUND` |
+| `POST /api/category-suggestions/shelves/accept {paths, parentName?, name?, categoryId?}` | up to 50 paths, one answer per path `{path, categoryId, books}` (`books` = suggestions this call closed). `name` (with optional `parentName`) accepts the shelf under another name, `categoryId` merges it into an existing category or subcategory; both need exactly one path, else `400 SHELF_REQUEST_INVALID` |
+| `POST .../shelves/dismiss {paths}`, `.../shelves/never {paths}` | dismiss the open suggestions of the paths; `never` also bans the paths |
+
+Rules:
+
+- Accept creates the category (and its parent) unless one with the same folded name exists (`ensureCategory`, under
+  `OrganizationLock.lockTaxonomy`, so two accepts that both miss a category do not both create it), then assigns each
+  book as `USER` through `CategoryService.assign` (which removes the book's MODEL categories and refreshes its card
+  facets) and sets the suggestion `ACCEPTED` with the `category_id`. Books go in transactions of 200
+  (`SHELF_CHUNK`): locks in id order, and a suggestion is closed with `WHERE status = 'OPEN'`, so a single accept or a
+  classification run that got there first is not repeated.
+- Idempotent: a path without open suggestions answers `books: 0` and creates nothing; an unknown path is
+  `404 CATEGORY_SHELF_NOT_FOUND`. A classification run replaces only the OPEN suggestions of its book, and an accepted
+  path stays `ACCEPTED`, so it is not proposed again; an owner category stays authoritative for later runs
+  (`replaceModelCategories` assigns nothing).
+- A shelf accepted into an existing category (merge) leaves the proposed names uncreated.
 
 ## Concurrency and facets
 

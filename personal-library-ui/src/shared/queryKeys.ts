@@ -58,6 +58,9 @@ export const queryKeys = {
   tagsByIds: (ids: string[]) => ['tags', 'ids', ids] as const,
   /** The category tree. */
   categories: ['categories'] as const,
+  /** The proposed shelves, and the books of one shelf. */
+  suggestedShelves: ['category-suggestions', 'shelves'] as const,
+  shelfBooks: (path: string) => ['category-suggestions', 'shelves', 'books', path] as const,
   /** Every cached collection query (list, one collection, its books). */
   collections: ['collections'] as const,
   /** Every cached list of collections, whatever the kind filter. */

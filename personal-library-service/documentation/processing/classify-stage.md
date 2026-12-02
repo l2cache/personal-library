@@ -58,6 +58,15 @@ The indexing stage that gives a book model tags and a category from the owner's 
    the owner added or removed since the read, the room left next to the owner's tags (`TAGS_MAX`), tombstones, and the
    owner's categories. Running it twice changes nothing.
 
+## Books classified after categories exist
+
+Step 5 gives the model the owner's whole category tree: `decideCategory` offers every top-level category that the owner
+did not remove from the book, each labelled `Name (sub1, sub2, ...)`, and then asks `book-subcategory` among the chosen
+one's subcategories. So once a shelf has been accepted, a later book can be assigned to it (`ASSIGNED`, source `MODEL`)
+instead of getting a new suggestion; a proposed shelf becomes a suggestion only when the decision picks nothing that
+deep. The prompt grows with the taxonomy (one line per category with its subcategory names), and the stored decision
+is keyed by the tree's signature, so changing the taxonomy asks again on the next run of a book.
+
 ## Owner categorisation
 
 The owner's categorisation of a book is authoritative.
@@ -130,6 +139,7 @@ available (`Stage.outdated`). A classified book is never queued by itself.
 | `GET /api/books/{id}/classification` | `{report, completedAt, running, nextForceAt}`: the last completed run (proposals with outcome, accepted tags, category state `ASSIGNED`, `NONE`, `NO_TAXONOMY`, `OWNER_CATEGORISED`, call ids); report is null before a run |
 | `POST /api/books/{id}/classification/rerun[?force=true]` | `{queued}`; default reuses answers, `force` asks again (paid; 409 `CLASSIFICATION_BUSY`, 429 `CLASSIFICATION_COOLDOWN`) |
 | `GET /api/category-suggestions?bookId=&status=` | open by default |
+| `GET /api/category-suggestions/shelves`, `POST .../shelves/accept`, `.../shelves/dismiss`, `.../shelves/never` | the same decisions for every book of a path at once; see [../organization/tags-categories.md](../organization/tags-categories.md) |
 | `POST /api/category-suggestions/{id}/accept`, `.../dismiss`, `.../never` | accept creates the categories and assigns as `USER`; `never` bans the path library-wide; `404` for an unknown id, `409 CATEGORY_SUGGESTION_RESOLVED` when already decided |
 | `GET /api/books/{id}/processing` | stages carry `enrichment` and `waitingForOwner` |
 

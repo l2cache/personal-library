@@ -5,6 +5,10 @@ import java.util.List;
 import java.util.UUID;
 
 import com.personallibrary.organization.CategorySuggestions;
+import com.personallibrary.organization.CategorySuggestions.Shelf;
+import com.personallibrary.organization.CategorySuggestions.ShelfBook;
+import com.personallibrary.organization.CategorySuggestions.ShelfResult;
+import com.personallibrary.organization.CategorySuggestions.ShelfTarget;
 import com.personallibrary.organization.CategorySuggestions.Status;
 import com.personallibrary.organization.CategorySuggestions.Suggestion;
 import com.personallibrary.shared.ApiException;
@@ -16,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -41,6 +46,51 @@ class CategorySuggestionController {
 
     public record CategorySuggestionsResponse(List<CategorySuggestionResponse> items) {
     }
+
+    /**
+     * Shelves to act on, by folded path. {@code parentName}/{@code name} accept the shelf under another name,
+     * {@code categoryId} into an existing category; both need exactly one path and apply to accept only.
+     */
+    public record ShelfActionRequest(List<String> paths, @Schema(nullable = true) String parentName,
+            @Schema(nullable = true) String name, @Schema(nullable = true) UUID categoryId) {
+    }
+
+    public record ShelfActionResponse(List<ShelfResultResponse> results) {
+        static ShelfActionResponse of(List<ShelfResult> results) {
+            return new ShelfActionResponse(results.stream()
+                    .map(r -> new ShelfResultResponse(r.path(), r.categoryId(), r.books())).toList());
+        }
+    }
+
+    /** {@code books}: suggestions this call closed; {@code categoryId}: the category an accept used. */
+    public record ShelfResultResponse(String path, @Schema(nullable = true) UUID categoryId, int books) {
+    }
+
+    /**
+     * {@code path} is the folded path to send back; {@code parentName} and {@code name} are the display names;
+     * {@code existingCategoryId} is the category the path already is.
+     */
+    public record ShelfResponse(String path, @Schema(nullable = true) String parentName, String name, long bookCount,
+            List<String> sampleTitles, @Schema(nullable = true) UUID existingCategoryId) {
+        static ShelfResponse of(Shelf s) {
+            return new ShelfResponse(s.path(), s.parentName(), s.name(), s.bookCount(), s.sampleTitles(),
+                    s.existingCategoryId());
+        }
+    }
+
+    public record ShelvesResponse(List<ShelfResponse> items, long totalShelves, long totalBooks) {
+    }
+
+    public record ShelfBookResponse(UUID bookId, String title) {
+        static ShelfBookResponse of(ShelfBook b) {
+            return new ShelfBookResponse(b.bookId(), b.title());
+        }
+    }
+
+    public record ShelfBooksResponse(List<ShelfBookResponse> items, long total) {
+    }
+
+    private static final int PATHS_MAX = 50;
 
     private final CategorySuggestions suggestions;
 
@@ -81,5 +131,78 @@ class CategorySuggestionController {
     @PostMapping(path = "/{id}/never", produces = MediaType.APPLICATION_JSON_VALUE)
     CategorySuggestionResponse never(@PathVariable UUID id) {
         return CategorySuggestionResponse.of(suggestions.never(id));
+    }
+
+    @Operation(summary = "Lists the proposed shelves",
+            description = "Open suggestions grouped by folded path, the largest first, with the count, a few titles and"
+                    + " the existing category when the path exists. limit 1-500 (default 200), offset 0-based shelves.")
+    @GetMapping(path = "/shelves", produces = MediaType.APPLICATION_JSON_VALUE)
+    ShelvesResponse shelves(@RequestParam(defaultValue = "200") int limit, @RequestParam(defaultValue = "0") int offset) {
+        page(limit, 500, offset);
+        var page = suggestions.shelves(limit, offset);
+        return new ShelvesResponse(page.items().stream().map(ShelfResponse::of).toList(), page.totalShelves(),
+                page.totalBooks());
+    }
+
+    @Operation(summary = "Lists the books of a shelf",
+            description = "Books with an open suggestion on the path, by title. limit 1-200 (default 50), offset"
+                    + " 0-based. 404 CATEGORY_SHELF_NOT_FOUND for an unknown path.")
+    @GetMapping(path = "/shelves/books", produces = MediaType.APPLICATION_JSON_VALUE)
+    ShelfBooksResponse shelfBooks(@RequestParam String path, @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(defaultValue = "0") int offset) {
+        page(limit, 200, offset);
+        var page = suggestions.shelfBooks(path, limit, offset);
+        return new ShelfBooksResponse(page.items().stream().map(ShelfBookResponse::of).toList(), page.total());
+    }
+
+    @Operation(summary = "Accepts shelves for all their books",
+            description = "Per path: creates the category (and parent) unless one with the same folded name exists,"
+                    + " assigns every book with an open suggestion as the owner's and closes the suggestions."
+                    + " With parentName/name the shelf is renamed, with categoryId it goes into an existing category"
+                    + " (one path only). Repeating it changes nothing.")
+    @PostMapping(path = "/shelves/accept", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    ShelfActionResponse acceptShelves(@RequestBody ShelfActionRequest request) {
+        List<String> paths = paths(request);
+        boolean targeted = request.name() != null || request.parentName() != null || request.categoryId() != null;
+        if (targeted && paths.size() != 1) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SHELF_REQUEST_INVALID",
+                    "A new name or an existing category applies to exactly one shelf");
+        }
+        ShelfTarget target = new ShelfTarget(request.parentName(), request.name(), request.categoryId());
+        return ShelfActionResponse.of(paths.stream().map(p -> suggestions.acceptShelf(p, target)).toList());
+    }
+
+    @Operation(summary = "Dismisses shelves for all their books",
+            description = "Nothing is created; the same paths are not proposed again for those books.")
+    @PostMapping(path = "/shelves/dismiss", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    ShelfActionResponse dismissShelves(@RequestBody ShelfActionRequest request) {
+        return ShelfActionResponse.of(paths(request).stream().map(suggestions::dismissShelf).toList());
+    }
+
+    @Operation(summary = "Never suggests shelves",
+            description = "Dismisses the open suggestions and remembers the paths for the whole library.")
+    @PostMapping(path = "/shelves/never", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    ShelfActionResponse neverShelves(@RequestBody ShelfActionRequest request) {
+        return ShelfActionResponse.of(paths(request).stream().map(suggestions::neverShelf).toList());
+    }
+
+    private static List<String> paths(ShelfActionRequest request) {
+        List<String> paths = request == null || request.paths() == null ? List.of()
+                : request.paths().stream().distinct().toList();
+        if (paths.isEmpty() || paths.size() > PATHS_MAX) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SHELF_REQUEST_INVALID",
+                    "Name between 1 and " + PATHS_MAX + " shelves");
+        }
+        return paths;
+    }
+
+    private static void page(int limit, int max, int offset) {
+        if (limit < 1 || limit > max || offset < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "LIMIT_INVALID",
+                    "The limit must be between 1 and " + max + " and the offset not negative");
+        }
     }
 }

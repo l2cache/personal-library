@@ -15,12 +15,13 @@ How the owner organises books. Code in `src/features/organization`; the grid and
   grouped select options and is reused by the search filters.
 - `CategoryTree.tsx` - the taxonomy editor; `CategoryPages.tsx` - `/categories` (editor) and `/categories/:categoryId`
   (browse).
+- `SuggestedShelves.tsx` - `/categories/suggestions`, the review of suggestions by shelf (`SuggestedShelvesPage`).
 - `bookPageSection.tsx` - the section registered in `features/book/bookPageSections.ts`: favourite, reading status,
   tags and categories below the metadata form.
 - `useOrganization.ts` - the query and mutation hooks (`['tags']`, `['categories']`, `['books', id, 'tags' |
   'categories' | 'reading-state']`, `['authors', ...]`); `routes.tsx` - routes and the "Categories" sidebar entry.
-- Tests: `TagEditor.test.tsx`, `CategoryTree.test.tsx`, `ClassificationUi.test.tsx`; Playwright
-  `e2e/organize.spec.ts`, `e2e/classify.spec.ts`.
+- Tests: `TagEditor.test.tsx`, `CategoryTree.test.tsx`, `ClassificationUi.test.tsx`,
+  `SuggestedShelves.test.tsx`; Playwright `e2e/organize.spec.ts`, `e2e/classify.spec.ts`, `e2e/suggested-shelves.spec.ts`.
 
 ## Behaviour
 
@@ -43,6 +44,15 @@ How the owner organises books. Code in `src/features/organization`; the grid and
   library (`BookResults`); a category links its subcategories with their counts.
 - Favourite and reading-status changes write the answer into the card in every cached grid page; no page is reloaded.
   Tag and category changes mark the cached grids stale (they reload when shown again).
+- **Suggested categories** (`/categories/suggestions`, linked from `/categories` as "Review suggested categories (N
+  shelves, M books)" while any is open). One card per shelf (`suggested-shelf`), the largest first: path, book count,
+  a few titles and "Show all N books" (loads the books of the shelf). Buttons act on all its books at once through
+  `POST /api/category-suggestions/shelves/...`: "Accept for all books", "Rename and accept" (category and subcategory
+  fields, sent on the button, not per keystroke), "Accept into existing" (searchable select of the taxonomy, merges the
+  shelf into it), "Dismiss" and "Never suggest". The checkboxes plus "Accept N selected" accept several shelves in one
+  request. A shelf whose path is already a category says "already a category". The per-book Accept and Dismiss stay on
+  the book page. Hooks: `useSuggestedShelves`, `useSuggestedShelfTotals`, `useShelfBooks`, `useShelfActions` (they mark
+  the tree, the grids and every book's cached data stale).
 
 ## Rules
 
