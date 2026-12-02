@@ -188,10 +188,14 @@ final class EvalPipeline {
         int identical = 0;
         int vectorLegs = 0;
         int textLegs = 0;
+        int unions = 0;
         for (int i = 0; i < data.questions.size(); i++) {
             Question q = data.questions.get(i);
-            if (ids(data.lists.get(Variants.CONTROL).get(q.id())).equals(ids(data.lists.get(Variants.B0).get(q.id())))) {
+            if (ids(data.lists.get(Variants.CONTROL).get(q.id())).equals(ids(data.lists.get(Variants.B0_RRF).get(q.id())))) {
                 identical++;
+            }
+            if (ids(data.lists.get(Variants.UNION).get(q.id())).equals(ids(data.lists.get(Variants.B0).get(q.id())))) {
+                unions++;
             }
             List<List<Fusion.Ranked>> own = variants.ownLegs(q.text(), queryVectors.get(i));
             if (sameScores(own.get(0), data.lists.get(Variants.B0_VECTOR).get(q.id()))) {
@@ -205,13 +209,17 @@ final class EvalPipeline {
         data.parityVector = vectorLegs / n;
         data.parityText = textLegs / n;
         data.parityControl = identical / n;
+        data.parityUnion = unions / n;
         data.fidelity.put("Vector leg: the harness's own exact scan has the same cosine scores in the same order as production's, share of "
                 + "questions (equal scores may swap places: production leaves their order to the planner)", vectorLegs / n);
         data.fidelity.put("Text leg: the harness's own full-text leg returns production's passages in production's order, share of questions",
                 textLegs / n);
-        data.fidelity.put("CTRL (the harness's own hybrid over the original text and vectors) returns B0's top-"
+        data.fidelity.put("CTRL (the harness's own hybrid over the original text and vectors) returns B0.rrf's top-"
                 + data.config.candidates + " in the same order, share of questions (lower than the two legs only through equal scores)",
                 identical / n);
+        data.fidelity.put("R2.union (the harness's own candidate pool: the first " + data.config.unionVectorK + " of the exact vector order and the first "
+                + data.config.unionTextK + " of its full-text leg, by cosine) returns B0's pool (production's hybrid search) in the same order, share of questions",
+                unions / n);
     }
 
     /** Equal cosine scores place by place: the same ranking up to the order of exactly tied passages. */
@@ -262,7 +270,7 @@ final class EvalPipeline {
             filtering.restate(UsageAudit.RETRIEVER_PHASE, retrieverUsage.usd(), retrieverUsage.inputTokens());
         }
         List<List<Fusion.Ranked>> port = Par.map(questions, data.config.concurrency,
-                q -> filtering.port(q.text(), data.lists.get(Variants.B0).get(q.id()), true));
+                q -> filtering.port(q.text(), data.lists.get(Variants.B0).get(q.id()), Variants.evidenceFloor(Variants.B0)));
         data.lists.put("B0+F", new LinkedHashMap<>());
         data.lists.put("B0+F(port)", new LinkedHashMap<>());
         for (int i = 0; i < questions.size(); i++) {
@@ -273,9 +281,8 @@ final class EvalPipeline {
                 Filtering.agreement(production.stream().map(EvalPipeline::ids).toList(), port.stream().map(EvalPipeline::ids).toList()));
         data.variantOfFilter = best;
         if (!best.equals(Variants.B0)) {
-            boolean fused = !best.contains("V3");
             List<List<Fusion.Ranked>> bestPort = Par.map(questions, data.config.concurrency,
-                    q -> filtering.port(q.text(), data.lists.get(best).get(q.id()), fused));
+                    q -> filtering.port(q.text(), data.lists.get(best).get(q.id()), Variants.evidenceFloor(best)));
             String name = best + "+F(port)";
             data.lists.put(name, new LinkedHashMap<>());
             for (int i = 0; i < questions.size(); i++) {

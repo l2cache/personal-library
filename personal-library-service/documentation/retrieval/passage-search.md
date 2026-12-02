@@ -7,8 +7,8 @@ library builds on it.
 ## Code locations
 
 - Public (package `retrieval`): `PassageSearch`, `PassageScope`, `SearchOptions`, `Passage`.
-- `retrieval/internal/JdbcPassageSearch` - the implementation.
-- Tests: `PassageSearchIT` (scope filtering, ordering, readiness, kinds, fusion), `PassageSearchTimingIT` (300 books x
+- `retrieval/internal/JdbcPassageSearch` - the implementation; `UnionPool` (the hybrid pool), `PoolProperties` (its 40/20 settings).
+- Tests: `PassageSearchIT` (scope filtering, ordering, readiness, kinds, the pool), `UnionPoolTest` and `UnionPoolIT` (the pool, the similarity of full-text-only passages, short keyword queries), `PassageSearchTimingIT` (300 books x
   1,500 chunks).
 
 ## Port
@@ -19,6 +19,7 @@ List<Passage> vector(PassageScope scope, String queryText, SearchOptions options
 List<Passage> fullText(PassageScope scope, String queryText, SearchOptions options);
 List<Passage> hybrid(PassageScope scope, String queryText, SearchOptions options);
 List<Passage> hybrid(PassageScope scope, String queryText, float[] queryVector, SearchOptions options);
+Map<UUID, Double> similarities(float[] queryVector, SearchOptions options, Collection<UUID> chunkIds);  // cosine, one statement
 ```
 
 - **Scope** (`PassageScope`): `Books(ids)`; `BooksWhere(predicate)` - a condition on `cs.book_id`, for example
@@ -27,12 +28,22 @@ List<Passage> hybrid(PassageScope scope, String queryText, float[] queryVector, 
   range includes all its descendants; a chunk of another text generation is not in the scope); `Library()`.
 - **Space**: `SearchOptions.spaceKey` (null: the active space). Only books that are **ready in that space** are searched,
   in every kind of search, so the legs of a hybrid search cover the same books and vectors never mix.
-- **Options**: `limit`, `candidates` per leg, `kinds` (default: everything except `BIBLIOGRAPHY`).
+- **Options**: `limit`, `candidates` (the size of the hybrid pool; the legs share it), `kinds` (default: everything except `BIBLIOGRAPHY`).
 - **Passage**: chunk id, book, section (id, kind, title, heading path), text, `charStart/coreStart/charEnd` (the core is
   the passage's own part), PDF pages and printed labels, `score`, and the rank in each leg.
 
-Results are in descending score. Scores are cosine similarity (vector), `ts_rank_cd` (full text) or the sum of
-`1 / (60 + rank)` over the legs (hybrid, reciprocal rank fusion); a passage found by both legs outranks one found by one.
+Results are in descending score. Scores are cosine similarity (vector and hybrid) or `ts_rank_cd` (full text). The hybrid
+search returns the **candidate pool**, not a fusion of rankings: the best `vector-candidates` (default 40) passages of the
+vector leg and the best `text-candidates` (default 20) of the full-text leg, a passage found by both counted once, ordered by
+each passage's cosine similarity to the query, ties in the order of the vector leg and then of the full-text leg. The legs
+gather candidates and do not rank them against each other, so a passage that only the full-text leg found takes its place
+by its own similarity (read in one `SELECT` over `chunk_embedding` by chunk id, `PassageSearch.similarities`), and an
+exact-term passage is in the pool whatever the vector leg thought of it. `passage.vectorRank` and `textRank` say where each
+leg put the passage (null: not in the leg's share of the pool). `SearchOptions.candidates` (60) is the size of the pool and
+`limit` cuts it; a pool of another size takes the legs in the same proportion (120: 80 and 40). The settings are
+`personal-library.retrieval.pool.vector-candidates` and `text-candidates` (`PoolProperties`). The evaluation harness's
+`R2.union` is the reference definition ([retrieval-evaluation.md](retrieval-evaluation.md)); `UnionPoolParityIT` and the
+harness's own parity check compare the two.
 
 ## How it runs
 
@@ -52,7 +63,8 @@ Results are in descending score. Scores are cosine similarity (vector), `ts_rank
    any word (`to_tsquery` with OR) over the **rarest** words (by match count in the scope, capped at 2,000 counted), with the
    scope filters (books, kinds, Span `core_start`) applied **before** the candidate cap of 5,000, so the pool is not biased
    to early books; a query of only common words uses up to 20,000 candidates.
-4. Fusion in memory of the two ranked lists.
+4. The pool in memory: the vector leg's best, the full-text-only passages with their similarity (one statement), sorted by
+   similarity (`UnionPool`). The two legs run one after the other in `hybrid` (the retriever runs them at the same time).
 
 A query vector whose size is not the space's is refused (`IllegalArgumentException`).
 

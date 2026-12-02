@@ -10,7 +10,8 @@ import com.personallibrary.processing.SectionTree.Kind;
  *                   are ready for questions in that space are searched, for every kind of search, so the vector and
  *                   the full-text leg of a hybrid search cover the same books
  * @param limit      how many passages to return
- * @param candidates how many passages each leg of a hybrid search contributes before they are fused
+ * @param candidates how many passages the candidate pool of a hybrid search holds (the vector leg and the full-text leg
+ *                   share it, 40 and 20 by default)
  * @param kinds      the kinds of section to return passages from; the default leaves out bibliographies
  */
 public record SearchOptions(String spaceKey, int limit, int candidates, Set<Kind> kinds) {
@@ -37,6 +38,11 @@ public record SearchOptions(String spaceKey, int limit, int candidates, Set<Kind
 
     public SearchOptions inSpace(String key) {
         return new SearchOptions(key, limit, candidates, kinds);
+    }
+
+    /** The same options returning {@code newLimit} passages (the pool size is kept, at least the limit). */
+    public SearchOptions withLimit(int newLimit) {
+        return new SearchOptions(spaceKey, newLimit, candidates, kinds);
     }
 
     public SearchOptions withKinds(Set<Kind> kinds) {

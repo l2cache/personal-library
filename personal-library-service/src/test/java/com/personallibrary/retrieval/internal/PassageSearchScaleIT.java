@@ -84,8 +84,8 @@ class PassageSearchScaleIT extends AbstractIntegrationTest {
         jdbc.execute("ANALYZE chunk");
         jdbc.execute("ANALYZE chunk_embedding");
 
-        JdbcPassageSearch exact = new JdbcPassageSearch(client, spaces, embeddings, transactions, Long.MAX_VALUE);
-        JdbcPassageSearch approximate = new JdbcPassageSearch(client, spaces, embeddings, transactions, 0);
+        JdbcPassageSearch exact = new JdbcPassageSearch(client, spaces, embeddings, transactions, PoolProperties.defaults(), Long.MAX_VALUE);
+        JdbcPassageSearch approximate = new JdbcPassageSearch(client, spaces, embeddings, transactions, PoolProperties.defaults(), 0);
         float[] query = new float[DIMENSIONS];
         java.util.Random random = new java.util.Random(3);
         for (int i = 0; i < query.length; i++) {

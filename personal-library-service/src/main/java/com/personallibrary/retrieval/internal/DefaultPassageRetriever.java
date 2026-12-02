@@ -40,13 +40,14 @@ import com.personallibrary.retrieval.RetrievalResult.RerankReport;
 import com.personallibrary.retrieval.RetrievalResult.Stats;
 import com.personallibrary.retrieval.RetrievalSettings;
 import com.personallibrary.retrieval.RetrievalSettings.SearchMode;
-import com.personallibrary.retrieval.RrfFusion;
 import com.personallibrary.retrieval.ScopeResolution;
 import com.personallibrary.retrieval.ScopeResolver;
 import com.personallibrary.retrieval.SearchOptions;
 import com.personallibrary.shared.ApiException;
 import com.personallibrary.shared.BookId;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import com.personallibrary.shared.SafeText;
@@ -55,6 +56,7 @@ import com.personallibrary.shared.SafeText;
 @Service
 class DefaultPassageRetriever implements PassageRetriever {
 
+    private static final Logger log = LoggerFactory.getLogger(DefaultPassageRetriever.class);
     private static final String HEADING_SEPARATOR = " › ";
     private static final Set<Kind> CHAPTER_KINDS = EnumSet.of(Kind.CHAPTER, Kind.APPENDIX);
 
@@ -69,10 +71,12 @@ class DefaultPassageRetriever implements PassageRetriever {
     private final CatalogSearch catalog;
     private final SectionService sections;
     private final PassageReranker reranker;
+    private final PoolProperties pool;
 
     DefaultPassageRetriever(ScopeResolver resolver, PassageSearch search, EmbeddingSpaces spaces,
             EmbeddingGateway embeddings, NeighbourExpander expander, RelevanceFilter relevance, CatalogSearch catalog,
-            SectionService sections, PassageReranker reranker) {
+            SectionService sections, PassageReranker reranker, PoolProperties pool) {
+        this.pool = pool;
         this.resolver = resolver;
         this.search = search;
         this.spaces = spaces;
@@ -197,14 +201,14 @@ class DefaultPassageRetriever implements PassageRetriever {
         }
         long embedMs = ms(t);
 
-        // the legs and the pool: the best passages of the whole scope, by fused score
+        // the legs and the candidate pool: the best passages of the whole scope of each leg, by similarity to the query
         t = System.nanoTime();
-        Legs legs = legs(scope, query, vector, options, settings, mode, settings.candidates());
-        // the reranker orders the best candidates of the pool by relevance; its scores replace the fused ones
+        Legs legs = legs(scope, query, vector, options, mode);
+        // the reranker orders the best candidates of the pool by relevance; its scores replace the similarities
         PassageReranker.Outcome reranked = reranker.rerank(query, legs.pool(), settings, base);
         List<Passage> pool = reranked.pool();
-        // what counts as evidence is decided on the fused scores, which say how both legs rank a passage; the reranker
-        // changes the order, not which passages of a book are evidence
+        // what counts as evidence is decided on the cosine similarity of the pool, before the reranker; the reranker
+        // changes the order, not which passages of a book are evidence, so the same books qualify when it is off or fails
         Set<UUID> evidenceIds = new HashSet<>();
         legs.pool().stream().filter(evidence(legs.pool(), mode, settings.perBookFloor()))
                 .forEach(p -> evidenceIds.add(p.chunkId()));
@@ -354,15 +358,16 @@ class DefaultPassageRetriever implements PassageRetriever {
     }
 
     /**
-     * The evidence floor of the guaranteed per-book places: a passage qualifies when its fused score is at least
-     * {@code floor} times the best score of the pool. With reciprocal rank fusion (k 60) and the default 0.3 a passage
-     * found by one leg only qualifies up to about rank 41, a passage found by both legs deeper; a book whose best
-     * passage is below that has nothing relevant to say and gets no guaranteed place. The scores of the single-leg
-     * modes are not rank fusion scores and say nothing about the ratio, so there every passage of the pool qualifies
-     * (the pool is already the best of the whole scope).
+     * The evidence floor of the guaranteed per-book places: a passage qualifies when its cosine similarity to the query is
+     * at least {@code floor} times the best similarity of the pool; a book none of whose passages qualifies has nothing
+     * relevant to say and gets no guaranteed place. The default floor is 0.05 (measured on the 476 questions of the
+     * evaluation: it keeps about 98 % of the passages and of the books of a pool, as the floor of 0.3 on the fused
+     * score did before the pool changed; see {@code passage-retrieval.md}). The floor never rests on the reranker's
+     * score, so a book qualifies in the same way when the reranker is off or fails. Without a positive best similarity,
+     * and in the single-leg modes (whose pool is already the best of the whole scope), every passage qualifies.
      */
     static Predicate<Passage> evidence(List<Passage> pool, SearchMode mode, double floor) {
-        if (mode != SearchMode.HYBRID || pool.isEmpty()) {
+        if (mode != SearchMode.HYBRID || pool.isEmpty() || pool.get(0).score() <= 0) {
             return p -> true;
         }
         double threshold = pool.get(0).score() * floor;
@@ -371,17 +376,25 @@ class DefaultPassageRetriever implements PassageRetriever {
 
     // ----- legs
 
+    /** @param vectorScores the cosine similarity of every passage of the pool, those only the full-text leg found included */
     private record Legs(List<Passage> pool, Map<UUID, Double> vectorScores, Map<UUID, Double> textScores,
             int vectorCount, int textCount) {
     }
 
-    private Legs legs(PassageScope scope, String query, float[] vector, SearchOptions options,
-            RetrievalSettings settings, SearchMode mode, int poolLimit) {
+    /**
+     * The hybrid pool is {@link UnionPool}: the legs get their share of the pool ({@link PoolProperties}) and run at the
+     * same time; the similarity of the passages only the full-text leg found is read in one statement afterwards. A
+     * single-leg search is that leg's best {@code candidates}.
+     */
+    private Legs legs(PassageScope scope, String query, float[] vector, SearchOptions options, SearchMode mode) {
+        int size = options.candidates();
+        SearchOptions vectorOptions = options.withLimit(mode == SearchMode.HYBRID ? pool.vectorShare(size) : size);
+        SearchOptions textOptions = options.withLimit(mode == SearchMode.HYBRID ? pool.textShare(size) : size);
         // the two legs read the same tables and need each other for nothing: they run at the same time
         java.util.concurrent.CompletableFuture<List<Passage>> vectorFuture = mode == SearchMode.FULL_TEXT ? null
-                : java.util.concurrent.CompletableFuture.supplyAsync(() -> search.vector(scope, vector, options),
+                : java.util.concurrent.CompletableFuture.supplyAsync(() -> search.vector(scope, vector, vectorOptions),
                         legExecutor);
-        List<Passage> textHits = mode == SearchMode.VECTOR ? List.of() : search.fullText(scope, query, options);
+        List<Passage> textHits = mode == SearchMode.VECTOR ? List.of() : search.fullText(scope, query, textOptions);
         List<Passage> vectorHits;
         try {
             vectorHits = vectorFuture == null ? List.of() : vectorFuture.join();
@@ -395,13 +408,22 @@ class DefaultPassageRetriever implements PassageRetriever {
         Map<UUID, Double> textScores = new HashMap<>();
         vectorHits.forEach(p -> vectorScores.put(p.chunkId(), p.score()));
         textHits.forEach(p -> textScores.put(p.chunkId(), p.score()));
-        List<Passage> pool = switch (mode) {
-            case HYBRID -> RrfFusion.fuse(vectorHits, textHits, settings.vectorWeight(), settings.textWeight(),
-                    settings.rrfK(), poolLimit);
+        List<Passage> candidates = switch (mode) {
+            case HYBRID -> {
+                Map<UUID, Double> similarity = search.similarities(vector, options,
+                        JdbcPassageSearch.textOnly(vectorHits, textHits));
+                long missing = textHits.stream().filter(p -> !vectorScores.containsKey(p.chunkId()) && !similarity.containsKey(p.chunkId())).count();
+                if (missing > 0) {
+                    // a chunk lost its vector while the search ran (the book is being re-embedded): it stays in the pool, last
+                    log.warn("{} passages of the full-text leg have no vector in the space; they are placed after the others", missing);
+                }
+                vectorScores.putAll(similarity);
+                yield UnionPool.merge(vectorHits, textHits, similarity, size);
+            }
             case VECTOR -> vectorHits;
             case FULL_TEXT -> textHits;
         };
-        return new Legs(pool, vectorScores, textScores, vectorHits.size(), textHits.size());
+        return new Legs(candidates, vectorScores, textScores, vectorHits.size(), textHits.size());
     }
 
     // ----- the citation data

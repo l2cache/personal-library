@@ -19,10 +19,14 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Defaults (see {@link #defaults()}):
  * <ul>
- *   <li>{@code mode} HYBRID: vector and full-text legs fused by weighted reciprocal rank.</li>
- *   <li>{@code limit} 10 passages; {@code candidates} 60 per leg (the pool that is fused and diversified).</li>
- *   <li>{@code vectorWeight} 1.0, {@code textWeight} 1.0, {@code rrfK} 60: a passage's score is
- *       {@code sum(weight / (rrfK + rank))} over the legs it is in.</li>
+ *   <li>{@code mode} HYBRID: the candidate pool is the best passages of the vector leg and of the full-text leg (40 and
+ *       20 of 60 by default, {@code personal-library.retrieval.pool.*}), each passage once, ordered by cosine similarity
+ *       to the query; the reranker, when it runs, orders the pool.</li>
+ *   <li>{@code limit} 10 passages; {@code candidates} 60: the size of the pool that is reranked and diversified (the two
+ *       legs share it in the configured proportion).</li>
+ *   <li>{@code vectorWeight}, {@code textWeight}, {@code rrfK}: no longer used (the weighted reciprocal rank fusion
+ *       they belonged to is gone); the components are still read and written so that stored settings and the API keep
+ *       their shape, and their validation is unchanged.</li>
  *   <li>{@code diversify} true: in a scope of several books every book with a candidate gets {@code perBookMin} (2)
  *       slots (at most the limit) before the rest is filled by score, and no book gets more than {@code perBookMax} (null: half of the
  *       limit, rounded up).</li>
@@ -30,8 +34,9 @@ import tools.jackson.databind.json.JsonMapper;
  *       {@code maxMergedChunks} (5) in one passage.</li>
  *   <li>{@code includeBibliography} false, {@code includePublisherMatter} false (copyright, credits, advertisements,
  *       about the author). Contents and index never.</li>
- *   <li>{@code perBookFloor} 0.3: in a multi-book scope a book is guaranteed {@code perBookMin} places only for passages
- *       whose fused score is at least this fraction of the best passage's score (see {@code Diversifier}).</li>
+ *   <li>{@code perBookFloor} 0.05: in a multi-book scope a book is guaranteed {@code perBookMin} places only for passages
+ *       whose cosine similarity to the query is at least this fraction of the best passage's similarity (see
+ *       {@code Diversifier}).</li>
  *   <li>{@code relevance}: off by default; see {@link Relevance}.</li>
  *   <li>{@code rewriteQuery} true: a conversation turns a follow-up question into a standalone search query before it
  *       searches; false searches the question as typed. The retriever itself searches the query it is given and ignores
@@ -159,7 +164,7 @@ public record RetrievalSettings(
         relevance = relevance == null ? Relevance.off() : relevance;
         includePublisherMatter = includePublisherMatter == null ? Boolean.FALSE : includePublisherMatter;
         rewriteQuery = rewriteQuery == null ? Boolean.TRUE : rewriteQuery;
-        perBookFloor = perBookFloor == null ? 0.3 : perBookFloor;
+        perBookFloor = perBookFloor == null ? 0.05 : perBookFloor;
         if (perBookFloor.isNaN() || perBookFloor < 0 || perBookFloor > 1) {
             throw invalid("perBookFloor is between 0 and 1");
         }

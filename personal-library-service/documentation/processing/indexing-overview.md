@@ -50,8 +50,8 @@ mode are in [pipeline-and-jobs.md](pipeline-and-jobs.md); upload and identificat
 | OVERLAP | Spreads up to 300 anchor passages over the book and compares them exactly with the other ready books. Pairs at cosine 0.75 or more become candidate section pairs, which a decision confirms in groups of 6. The book is then ready for discovery. | [../knowledge/overlap.md](../knowledge/overlap.md) |
 
 **How a question uses the index.** Passage search runs two legs: the vector leg scans exactly for a scope of up to 3,000
-chunks and uses the HNSW index otherwise; the full-text leg ranks with `ts_rank_cd`. Hybrid search fuses them by
-reciprocal rank (each passage scores 1/(60 + rank) per leg), and a relevance decision filters the result. The whole
+chunks and uses the HNSW index otherwise; the full-text leg ranks with `ts_rank_cd`. Hybrid search gathers the best 40 passages of the vector leg and
+the best 20 of the full-text leg and orders them by cosine similarity, and a relevance decision filters the result. The whole
 question flow is in [../conversation/question-flow-overview.md](../conversation/question-flow-overview.md); see also
 [../retrieval/passage-search.md](../retrieval/passage-search.md) and
 [../retrieval/passage-retrieval.md](../retrieval/passage-retrieval.md).

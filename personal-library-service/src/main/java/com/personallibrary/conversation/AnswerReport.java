@@ -24,7 +24,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param weakEvidence       the relevance filter ran and judged none of the passages the model was given to bear on the
  *                           question (they were kept only to keep a minimum); the answer is told so
  * @param rerank             whether the reranker ordered the passages; {@code applied: false} with a {@code reason} when it was
- *                           asked for and could not run (the passages are then in the fused order); null when no search was made
+ *                           asked for and could not run (the passages are then in the similarity order); null when no search was made
  * @param summaryScope       a summary of a whole book that was read from a selection of the stored summaries because there
  *                           are more of them than one answer is given; null otherwise
  */

@@ -63,7 +63,7 @@ final class ResultsJson {
         root.put("judgments", judgments(data.judgments, data.questions, corpus));
         root.put("judgments2", judgments(data.judgments2, data.questions, corpus));
         root.put("fidelity", data.fidelity);
-        root.put("parity", Map.of("vectorLeg", data.parityVector, "textLeg", data.parityText, "control", data.parityControl,
+        root.put("parity", Map.of("vectorLeg", data.parityVector, "textLeg", data.parityText, "control", data.parityControl, "union", data.parityUnion,
                 "v0MeanCosine", data.v0MeanCosine, "v0MinCosine", data.v0MinCosine));
         root.put("failures", data.failures);
         root.put("restriction", data.corpus.restriction);

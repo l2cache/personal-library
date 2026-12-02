@@ -99,7 +99,7 @@ class DiversifierTest {
 
         assertThat(evidence.test(p(BIG, 99, 0.31))).isTrue();
         assertThat(evidence.test(p(BIG, 99, 0.29))).isFalse();
-        // single-leg modes carry no rank fusion score: every passage of the pool qualifies
+        // single-leg modes: every passage of the pool qualifies (it is already the best of the whole scope)
         assertThat(DefaultPassageRetriever.evidence(pool, com.personallibrary.retrieval.RetrievalSettings.SearchMode.VECTOR, 0.3)
                 .test(p(BIG, 99, 0.0001))).isTrue();
     }

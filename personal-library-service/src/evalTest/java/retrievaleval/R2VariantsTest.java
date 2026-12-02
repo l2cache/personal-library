@@ -31,15 +31,15 @@ class R2VariantsTest {
         EvalConfig config = new EvalConfig();
         List<String> all = Variants.select(config, List.of());
         assertThat(all).containsAll(Variants.BASIC).contains("R2.w2", "R2.w3", "R2.w5", "R2.shape", "R2.union", "R2.w3+V3", "R2.union+V3",
-                "B0.vec+V3", "R2.shape+V3").doesNotHaveDuplicates();
+                "B0.vec+V3", "R2.shape+V3", "B0.rrf", "B0.rrf+V3").doesNotHaveDuplicates();
 
         config.variants = List.of("r2");
         List<String> r2 = Variants.select(config, List.of());
-        assertThat(r2).containsExactlyInAnyOrder("B0", "B0.vec", "B0.txt", "CTRL", "V3", "B0.vec+V3", "R2.w2", "R2.w3", "R2.w5", "R2.shape",
+        assertThat(r2).containsExactlyInAnyOrder("B0", "B0.vec", "B0.txt", "B0.rrf", "CTRL", "V3", "B0.rrf+V3", "B0.vec+V3", "R2.w2", "R2.w3", "R2.w5", "R2.shape",
                 "R2.union", "R2.w2+V3", "R2.w3+V3", "R2.w5+V3", "R2.shape+V3", "R2.union+V3");
 
         config.variants = List.of("R2.w3");
-        assertThat(Variants.select(config, List.of())).containsExactly("B0", "B0.vec", "B0.txt", "CTRL", "R2.w3");
+        assertThat(Variants.select(config, List.of())).containsExactly("B0", "B0.vec", "B0.txt", "B0.rrf", "CTRL", "R2.w3", "R2.union");
     }
 
     @Test
@@ -55,8 +55,8 @@ class R2VariantsTest {
         config.fusionVectorWeights = new ArrayList<>(List.of(4.0, 2.5));
         assertThat(Variants.r2Plain(config)).containsExactly("B0.vec", "R2.w4", "R2.w2.5", "R2.shape", "R2.union");
         List<Variants.Family> families = Variants.r2Families(config);
-        assertThat(families.get(0).baseline()).isEqualTo("B0");
-        assertThat(families.get(1).baseline()).isEqualTo("V3");
+        assertThat(families.get(0).baseline()).as("the fusion before R2").isEqualTo("B0.rrf");
+        assertThat(families.get(1).baseline()).isEqualTo("B0.rrf+V3");
         assertThat(families.get(1).variants()).containsExactly("B0.vec+V3", "R2.w4+V3", "R2.w2.5+V3", "R2.shape+V3", "R2.union+V3");
     }
 
@@ -71,6 +71,7 @@ class R2VariantsTest {
             }
         }
         assertThat(Variants.rerankedBase("V3")).isEqualTo("B0");
+        assertThat(Variants.rerankedBase("B0.rrf+V3")).isEqualTo("B0.rrf");
         assertThat(Variants.rerankedBase("V2+V4+V3")).isEqualTo("V2+V4");
         assertThat(Variants.rerankedBase("R2.union+V3")).isEqualTo("R2.union");
         assertThat(Variants.rerankedBase("R2.union")).isNull();
@@ -120,7 +121,7 @@ class R2VariantsTest {
         List<CostEstimator.Row> rows = estimator.estimate();
 
         assertThat(rows.stream().filter(r -> r.phase().startsWith("rerank")).map(CostEstimator.Row::phase)).anyMatch(p -> p.contains("1 rerank variants"))
-                .anyMatch(p -> p.startsWith("rerank R2") && p.contains("6 reranked R2 variants"));
+                .anyMatch(p -> p.startsWith("rerank R2") && p.contains("7 reranked R2 variants"));
         assertThat(estimator.render(rows)).contains("R2 rerank, tighter bound");
 
         EvalConfig basic = new EvalConfig();

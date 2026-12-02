@@ -7,13 +7,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import com.personallibrary.processing.SectionTree.Kind;
-import com.personallibrary.retrieval.Passage;
-import com.personallibrary.retrieval.RrfFusion;
-
 import org.junit.jupiter.api.Test;
 
-/** Reciprocal rank fusion with a third leg, the max-over-questions mapping and ties. */
+/** Reciprocal rank fusion (the harness's CTRL and weighted variants) with a third leg, the max-over-questions mapping and ties. */
 class FusionTest {
 
     private static final UUID X = UUID.fromString("00000000-0000-0000-0000-00000000000a");
@@ -29,11 +25,6 @@ class FusionTest {
         return list;
     }
 
-    private static Passage passage(UUID id) {
-        return new Passage(id, UUID.randomUUID(), UUID.randomUUID(), Kind.CHAPTER, "t", "t", "text", 0, 0, 1, 1, 1, null, null,
-                0, 0, null, null, 1);
-    }
-
     @Test
     void threeLegsAddTheirReciprocalRanks() {
         // x: A1 + B2; y: A2 + B1 + C2; z: A3 + C1
@@ -45,20 +36,16 @@ class FusionTest {
         assertThat(fused.get(2).score()).isCloseTo(1.0 / 63 + 1.0 / 61, within(1e-12));
     }
 
+    /** The fusion production used before R2b (equal weights, k 60): reciprocal rank scores summed over the legs. */
     @Test
-    void withTwoLegsItIsTheProductionFusion() {
-        List<Fusion.Ranked> vector = leg(X, Y, Z);
-        List<Fusion.Ranked> text = leg(W, Y, X);
-        List<UUID> mine = Fusion.rrf(List.of(vector, text), 60, 10).stream().map(Fusion.Ranked::chunkId).toList();
+    void withTwoLegsItIsTheFormerProductionFusion() {
+        List<Fusion.Ranked> fused = Fusion.rrf(List.of(leg(X, Y, Z), leg(W, Y, X)), 60, 10);
 
-        List<Passage> production = RrfFusion.fuse(vector.stream().map(r -> passage(r.chunkId())).toList(),
-                text.stream().map(r -> passage(r.chunkId())).toList(), 1.0, 1.0, 60, 10);
-
-        assertThat(mine).isEqualTo(production.stream().map(Passage::chunkId).toList());
-        List<Fusion.Ranked> fused = Fusion.rrf(List.of(vector, text), 60, 10);
-        for (int i = 0; i < fused.size(); i++) {
-            assertThat(fused.get(i).score()).isCloseTo(production.get(i).score(), within(1e-12));
-        }
+        assertThat(fused).extracting(Fusion.Ranked::chunkId).containsExactly(X, Y, W, Z);
+        assertThat(fused.get(0).score()).isCloseTo(1.0 / 61 + 1.0 / 63, within(1e-12));
+        assertThat(fused.get(1).score()).isCloseTo(2.0 / 62, within(1e-12));
+        assertThat(fused.get(2).score()).isCloseTo(1.0 / 61, within(1e-12));
+        assertThat(fused.get(3).score()).isCloseTo(1.0 / 63, within(1e-12));
     }
 
     @Test

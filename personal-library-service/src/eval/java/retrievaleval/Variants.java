@@ -13,11 +13,14 @@ import com.personallibrary.retrieval.RetrievalSettings;
 import com.personallibrary.retrieval.SearchOptions;
 
 /**
- * The retrieval variants. {@code B0} is the production passage search itself (hybrid vector and full text, reciprocal
- * rank fusion with k 60, over the whole library, the settings of the production retriever); the diagnostics
- * {@code B0.vec} and {@code B0.txt} are its two legs. Every other variant is built from the same pieces over the
- * evaluation's own index tables: exact cosine, production's full-text logic and RRF k 60, with another text or vectors
- * (V1, V2), a third leg of generated questions (V4) or a reranker over the first 60 (V3).
+ * The retrieval variants. {@code B0} is the production passage search itself (the candidate pool: the best 40 of the vector
+ * leg and the best 20 of the full-text leg, each once, ordered by cosine similarity to the query; over the whole library,
+ * the settings of the production retriever); the diagnostics {@code B0.vec} and {@code B0.txt} are its two legs.
+ * {@code B0.rrf} is the production search before recommendation R2 was adopted, kept so that past reports stay
+ * reproducible: equal-weight reciprocal rank fusion (k 60) of the two legs of 60 passages each; the reports before R2b
+ * call it B0. Every other variant is built from the same pieces over the evaluation's own index tables: exact cosine,
+ * production's full-text logic and RRF k 60, with another text or vectors (V1, V2), a third leg of generated questions
+ * (V4) or a reranker over the first 60 (V3, which reranks B0; {@code B0.rrf+V3} is the reranker over the old fusion).
  * <p>
  * The {@code R2.*} variants are the fusion options of recommendation R2, all built from the harness's own two legs over the
  * original index: weighted reciprocal rank fusion ({@code R2.w2}, {@code R2.w3}, {@code R2.w5}: the vector leg weighs 2, 3 or 5
@@ -30,6 +33,8 @@ final class Variants {
     static final String B0 = "B0";
     static final String B0_VECTOR = "B0.vec";
     static final String B0_TEXT = "B0.txt";
+    /** Production's search before R2: equal-weight RRF of its two legs of {@code candidates} passages, built from B0.vec and B0.txt. */
+    static final String B0_RRF = "B0.rrf";
     /** The same hybrid built by the harness over the original text and vectors: a self-check of the machinery. */
     static final String CONTROL = "CTRL";
     /** The original text re-embedded through the gateway path that V1 and V2 use: the baseline of those two. */
@@ -45,15 +50,15 @@ final class Variants {
     static final String SHAPE = "R2.shape";
     static final String UNION = "R2.union";
     /** Computed whatever the selection: the parity checks and every comparison of the report read them. */
-    static final List<String> REQUIRED = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL);
+    static final List<String> REQUIRED = List.of(B0, B0_VECTOR, B0_TEXT, B0_RRF, CONTROL, UNION);
     /** The baselines the R2 variants are compared with, next to what the parity checks need. */
-    static final List<String> R2_BASE = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V3);
+    static final List<String> R2_BASE = List.of(B0, B0_VECTOR, B0_TEXT, B0_RRF, CONTROL, V3, B0_RRF + RERANKED);
     /** The variants of the first evaluation that are reranked: each of them costs its own reranker calls. */
     static final List<String> BASIC_RERANKED = List.of(V3, CONTROL_RERANKED, "V1+V3", "V2+V3", "V4+V3", "V2+V4+V3");
-    static final List<String> BASIC = List.of(B0, B0_VECTOR, B0_TEXT, CONTROL, V0, V1, V2, V3, V4, V4_ONLY, CONTROL_RERANKED,
+    static final List<String> BASIC = List.of(B0, B0_VECTOR, B0_TEXT, B0_RRF, CONTROL, V0, V1, V2, V3, V4, V4_ONLY, CONTROL_RERANKED,
             "V1+V3", "V2+V3", "V4+V3", "V2+V4", "V2+V4+V3");
     /** Variants that are diagnostics of the machinery, of one leg or baselines, not candidates for production. */
-    static final java.util.Set<String> DIAGNOSTIC = java.util.Set.of(B0_VECTOR, B0_TEXT, CONTROL, V0, V4_ONLY, CONTROL_RERANKED);
+    static final java.util.Set<String> DIAGNOSTIC = java.util.Set.of(B0_VECTOR, B0_TEXT, B0_RRF, CONTROL, V0, V4_ONLY, CONTROL_RERANKED);
 
     /**
      * A family of paired comparisons: variants against the baseline that differs from them only by the change under test.
@@ -88,6 +93,7 @@ final class Variants {
     /** Every variant R2 adds to those of the first evaluation: the options (B0.vec is already one of those) and their reranked twins. */
     static List<String> r2New(EvalConfig config) {
         List<String> names = new ArrayList<>();
+        names.add(B0_RRF + RERANKED); // the reranker over the old fusion: the baseline of the reranked options
         for (String plain : r2Plain(config)) {
             if (!plain.equals(B0_VECTOR)) {
                 names.add(plain);
@@ -105,9 +111,9 @@ final class Variants {
     static List<Family> r2Families(EvalConfig config) {
         List<String> plain = r2Plain(config);
         return List.of(
-                new Family("R2 fusion options without the reranker, against B0 (production's equal-weight fusion)", B0, plain),
-                new Family("R2 fusion options with the reranker, against B0+V3 (V3: the reranker over production's candidates)", V3,
-                        plain.stream().map(n -> n + RERANKED).toList()));
+                new Family("R2 fusion options without the reranker, against B0.rrf (production's equal-weight fusion before R2)", B0_RRF, plain),
+                new Family("R2 fusion options with the reranker, against B0.rrf+V3 (the reranker over production's fusion before R2)",
+                        B0_RRF + RERANKED, plain.stream().map(n -> n + RERANKED).toList()));
     }
 
     /** The variants a run computes: the built-in ones and the extras, cut by {@code config.variants}; in report order. */
@@ -139,6 +145,22 @@ final class Variants {
             }
         }
         return all.stream().filter(wanted::contains).toList();
+    }
+
+    /**
+     * The evidence floor the production retriever applies to a list's scores (a fraction of the best score), or a negative
+     * number when the scores are not comparable with it: the cosine similarities of B0, B0.vec and R2.union (production's
+     * default {@code perBookFloor}), the reciprocal rank fusion scores of the other plain variants (the floor of 0.3 that
+     * production applied to them before R2), none for reranked lists.
+     */
+    static double evidenceFloor(String variant) {
+        if (variant.contains("V3") || variant.contains("+F")) {
+            return -1;
+        }
+        if (variant.equals(B0) || variant.equals(B0_VECTOR) || variant.equals(UNION)) {
+            return RetrievalSettings.defaults().perBookFloor();
+        }
+        return 0.3;
     }
 
     /** The variant whose first {@code rerankCandidates} a variant named {@code X+V3} reranks (V3 itself: B0); null if it is not reranked. */
@@ -232,6 +254,10 @@ final class Variants {
                 return new Result(ranked(search.vector(corpus.passageScope(), vector, options)), millis(started), 0);
             case B0_TEXT:
                 return new Result(ranked(search.fullText(corpus.passageScope(), text, options)), millis(started), 0);
+            case B0_RRF:
+                // production's former hybrid: the two legs of `candidates` passages, fused with equal weights
+                return timed(started, Fusion.rrf(List.of(run(B0_VECTOR, questionId, text, vector, memo).ranked(),
+                        run(B0_TEXT, questionId, text, vector, memo).ranked()), RRF_K, n));
             case CONTROL:
                 return timed(started, Fusion.rrf(List.of(index.vectorLeg(ORIGINAL, vector, n), index.textLeg(ORIGINAL, text, n)),
                         RRF_K, n));

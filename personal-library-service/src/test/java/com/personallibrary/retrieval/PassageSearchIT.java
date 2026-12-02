@@ -109,7 +109,7 @@ class PassageSearchIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void aPassageFoundByBothLegsComesFirstInTheFusedList() {
+    void aPassageFoundByBothLegsAndNearestComesFirstInThePool() {
         List<Passage> found = search.hybrid(PassageScope.library(), "zebra crossing", new float[] {0, 0, 0, 1},
                 options(5));
         assertThat(found.get(0).chunkId()).isEqualTo(bothLegs);

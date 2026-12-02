@@ -15,7 +15,6 @@ import com.personallibrary.processing.SectionTree.Kind;
 import com.personallibrary.retrieval.Passage;
 import com.personallibrary.retrieval.PassageScope;
 import com.personallibrary.retrieval.PassageSearch;
-import com.personallibrary.retrieval.RrfFusion;
 import com.personallibrary.retrieval.SearchOptions;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,12 +31,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code hnsw.iterative_scan = relaxed_order} the index keeps scanning until the filters (scope, kind, readiness)
  * leave enough rows, and the result is sorted by distance afterwards because that mode may deliver slightly out of
  * order.
+ *
+ * <p>{@link #hybrid} is the candidate pool of {@link UnionPool}: the vector leg's best and the full-text leg's best
+ * ({@link PoolProperties}), the similarity of the full-text-only passages read in one statement.
  */
 @Service
 class JdbcPassageSearch implements PassageSearch {
-
-    /** Reciprocal rank fusion constant. */
-    static final int RRF_K = 60;
 
     private static final String COLUMNS = """
             c.id, c.book_id, c.section_id, c.section_kind, c.section_title, c.heading_path, c.text, c.char_start,
@@ -50,12 +49,14 @@ class JdbcPassageSearch implements PassageSearch {
     private final TransactionTemplate transaction;
 
     private final long exactLimit;
+    private final PoolProperties pool;
 
     JdbcPassageSearch(JdbcClient jdbc, EmbeddingSpaces spaces, EmbeddingGateway embeddings,
-            PlatformTransactionManager transactionManager,
+            PlatformTransactionManager transactionManager, PoolProperties pool,
             @org.springframework.beans.factory.annotation.Value("${personal-library.retrieval.exact-scan-limit:3000}")
             long exactLimit) {
         this.exactLimit = exactLimit;
+        this.pool = pool;
         this.jdbc = jdbc;
         this.spaces = spaces;
         this.embeddings = embeddings;
@@ -135,15 +136,51 @@ class JdbcPassageSearch implements PassageSearch {
 
     private List<Passage> hybrid(PassageScope scope, EmbeddingSpace space, String queryText, float[] vector,
             SearchOptions options) {
-        List<Passage> vectorHits = vectorLeg(scope, space, vector, options.candidates(), options);
+        int size = options.candidates();
+        List<Passage> vectorHits = vectorLeg(scope, space, vector, pool.vectorShare(size), options);
         List<Passage> textHits = queryText == null || queryText.isBlank() ? List.of()
-                : textLeg(scope, space, queryText, options.candidates(), options);
-        return fuse(vectorHits, textHits, options.limit());
+                : textLeg(scope, space, queryText, pool.textShare(size), options);
+        Map<UUID, Double> similarity = similarities(space, vector, textOnly(vectorHits, textHits));
+        List<Passage> merged = UnionPool.merge(vectorHits, textHits, similarity, size);
+        return merged.size() > options.limit() ? List.copyOf(merged.subList(0, options.limit())) : merged;
     }
 
-    /** Reciprocal rank fusion of two ranked lists with equal weights ({@link RrfFusion}); a passage in both legs wins. */
-    static List<Passage> fuse(List<Passage> vectorHits, List<Passage> textHits, int limit) {
-        return RrfFusion.fuse(vectorHits, textHits, 1.0, 1.0, RRF_K, limit);
+    /** The chunks of the full-text leg that the vector leg did not find: their similarity is looked up. */
+    static List<UUID> textOnly(List<Passage> vectorHits, List<Passage> textHits) {
+        java.util.Set<UUID> inVector = new java.util.HashSet<>();
+        vectorHits.forEach(p -> inVector.add(p.chunkId()));
+        return textHits.stream().map(Passage::chunkId).filter(id -> !inVector.contains(id)).toList();
+    }
+
+    @Override
+    public Map<UUID, Double> similarities(float[] queryVector, SearchOptions options, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return Map.of();
+        }
+        EmbeddingSpace space = space(options);
+        if (queryVector.length != space.dimensions()) {
+            throw new IllegalArgumentException("The query vector has " + queryVector.length + " dimensions, the space "
+                    + space.key() + " has " + space.dimensions());
+        }
+        return similarities(space, queryVector, chunkIds);
+    }
+
+    /** One statement for all chunks: 1 minus the cosine distance, the number the vector leg reports. */
+    private Map<UUID, Double> similarities(EmbeddingSpace space, float[] vector, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return Map.of();
+        }
+        String sql = "SELECT ce.chunk_id, " + distance(space) + " AS distance FROM chunk_embedding ce WHERE ce.space_id = "
+                + space.id() + " AND ce.chunk_id = ANY (SELECT unnest(CAST(string_to_array(:q_ids, ',') AS uuid[])))";
+        String ids = String.join(",", chunkIds.stream().map(UUID::toString).toList());
+        return transaction.execute(tx -> {
+            Map<UUID, Double> result = new LinkedHashMap<>();
+            jdbc.sql(sql).param("q_vector", literal(vector)).param("q_ids", ids).query((rs, n) -> {
+                result.put(rs.getObject(1, UUID.class), 1 - rs.getDouble(2));
+                return 0;
+            }).list();
+            return result;
+        });
     }
 
     // ----- legs
