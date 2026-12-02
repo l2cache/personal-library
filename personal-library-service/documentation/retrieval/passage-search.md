@@ -78,6 +78,7 @@ PostgreSQL 18 with pgvector 0.8.7 on the development machine. Median of 15 runs,
 vector in 10 books (15,000 chunks, exact scan) 43 ms; vector in 1 book 11 ms; full text with a rare word 4 ms; full text with
 common words that need the any-word fallback 35 ms; hybrid over the whole library 30 ms. Seeding took about a minute and the index build 30 s. The test asserts only a loose bound
 (median hybrid under two seconds); the unscoped vector query is also checked with `EXPLAIN` to use the space's HNSW index.
+Measured 2026-12-02 on the development machine (450,000 chunks, 15 runs each), before and after the candidate pool (R2b): hybrid over the whole library 3,986 ms before and 4,305 ms after, full text with the common words of the test 7,957 and 9,112 ms, vector over the whole library 38 and 11 ms. The two-second bound was not met before the pool either (the full-text leg over a word found in every chunk dominates, the pool adds one statement of at most 20 chunk ids: no measurable cost); `ScopedSearchTimingIT` (90,000 chunks) passes, the entire library of 60 books retrieves in a median of 794 ms.
 Before the scope was resolved to books first, a scoped vector search returned **no rows** (the index scan could not see the
 join condition) and the any-word fallback took 1.6 s; both are covered by the tests now.
 
