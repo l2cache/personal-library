@@ -283,3 +283,72 @@ describe('reader outline', () => {
     expect(screen.getByTestId('page-indicator')).toHaveTextContent('PDF 3')
   })
 })
+
+describe('reader summary', () => {
+  it('opens the summary of the section the page is in and closes it again', async () => {
+    const section = { sectionId: 'sec-1', parentId: null, ordinal: 0, depth: 0, kind: 'CHAPTER', title: 'Roots', printedPage: null }
+    server.use(
+      ...readerHandlers(sampleBook, labels),
+      http.get(`/api/books/${sampleBook.id}/summaries`, () =>
+        HttpResponse.json({
+          state: 'DONE',
+          detail: null,
+          waiting: false,
+          book: null,
+          nodes: [
+            {
+              ...section,
+              pdfPage: 2,
+              pdfPageEnd: 20,
+              coverage: 'SUMMARIZED',
+              summaryLevel: 'CHAPTER',
+              words: 10,
+              sampled: false,
+              chunksGiven: 1,
+              chunksTotal: 1,
+              supportCount: 0,
+              gapReason: null,
+            },
+          ],
+          nodesTruncated: false,
+          summarised: 1,
+          gaps: 0,
+          strayGaps: [],
+          unplacedSummaries: 0,
+        }),
+      ),
+      http.get(`/api/books/${sampleBook.id}/summaries/sections/sec-1`, () =>
+        HttpResponse.json({
+          sectionId: 'sec-1',
+          truncated: false,
+          items: [
+            {
+              sectionId: 'sec-1',
+              gapReason: null,
+              summary: {
+                level: 'CHAPTER',
+                text: 'Roots are explained here.',
+                words: 4,
+                model: 'claude-haiku-5-5',
+                createdAt: '2026-12-01T10:00:00Z',
+                sampled: false,
+                chunksGiven: 1,
+                chunksTotal: 1,
+                supports: [],
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    renderAt(readUrl('?page=5'))
+    const user = userEvent.setup()
+
+    expect(screen.queryByTestId('reader-summary')).not.toBeInTheDocument()
+    await user.click(await screen.findByTestId('reader-summary-toggle'))
+
+    expect(await screen.findByText('Roots are explained here.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close summary' }))
+    expect(screen.queryByTestId('reader-summary')).not.toBeInTheDocument()
+  })
+})

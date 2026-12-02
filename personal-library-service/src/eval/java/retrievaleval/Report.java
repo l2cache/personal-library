@@ -168,12 +168,13 @@ final class Report {
             return;
         }
         md.append("**Parity of the harness's own legs with production's** (share of questions): vector leg ").append(pct(data.parityVector))
-                .append(", text leg ").append(pct(data.parityText)).append(", fused list in the same order (CTRL against B0) ")
-                .append(pct(data.parityControl)).append(".\n\n");
-        if (data.parityVector < 0.98 || data.parityText < 0.98 || data.parityControl < 0.98) {
+                .append(", text leg ").append(pct(data.parityText)).append(", fused list in the same order (CTRL against B0.rrf, the fusion before R2) ")
+                .append(pct(data.parityControl)).append(", candidate pool in the same order (R2.union against B0) ")
+                .append(pct(data.parityUnion)).append(".\n\n");
+        if (data.parityVector < 0.98 || data.parityText < 0.98 || data.parityControl < 0.98 || data.parityUnion < 0.98) {
             md.append("**WARNING: a parity figure is under 98%.** Production's legs can be approximate (HNSW with relaxed order above 3,000 chunks, ")
                     .append("halfvec above 2,000 dimensions, capped term counts and a candidate limit above 20,000 chunks) while the harness's are exact, ")
-                    .append("and equal scores may come in another order. Differences between B0 and CTRL are therefore the effect of the retrieval machinery, not ")
+                    .append("and equal scores may come in another order. Differences between B0 and R2.union, or B0.rrf and CTRL, are therefore the effect of the retrieval machinery, not ")
                     .append("of any variant; V1, V2, V4 and V2+V4 are compared with CTRL (the rerank combinations with CTRL+V3) and never with B0.\n\n");
         }
         if (!Double.isNaN(data.v0MeanCosine)) {
@@ -497,7 +498,7 @@ final class Report {
         md.append(eval.unanswerable.size() - eval.undetermined().size()).append(" unanswerable and ").append(eval.answerable.size())
                 .append(" answerable questions. AUC: the chance that a random answerable question has a higher best score than a random unanswerable one (0.5 = no information). ")
                 .append(eval.undetermined().isEmpty() ? "" : eval.undetermined().size() + " further unanswerable questions are undetermined (their pool holds a passage whose judgment failed, which may answer them) and are left out. ")
-                .append("The scores of B0, V1, V2, V4 combinations are reciprocal-rank-fusion sums (they depend on rank agreement, not on similarity); B0.vec is cosine; V3 variants are reranker scores.\n\n");
+                .append("The scores of B0, B0.vec and R2.union are cosine similarities; those of B0.rrf, V1, V2, V4 combinations are reciprocal-rank-fusion sums (they depend on rank agreement, not on similarity); V3 variants are reranker scores.\n\n");
         List<String[]> rows = new ArrayList<>();
         for (String v : data.lists.keySet()) {
             if (v.contains("+F")) {

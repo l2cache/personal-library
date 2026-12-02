@@ -171,7 +171,9 @@ class AskQuestionIT extends AbstractIntegrationTest {
 
         MvcResult started = mvc.perform(post("/api/conversations/" + id + "/messages")
                         .contentType(MediaType.APPLICATION_JSON).accept(MediaType.TEXT_EVENT_STREAM)
-                        .content("{\"text\":\"How does the aggregate root guard the consistency boundary?\"}"))
+                        // another wording than the first test (the same long words, so the stub judges alike): the relevance filter remembers its verdicts per question, and the first test
+                        // counts the decision calls of its own question
+                        .content("{\"text\":\"Why does the aggregate root guard the consistency boundary?\"}"))
                 .andExpect(request().asyncStarted()).andReturn();
         started.getAsyncResult(60_000);
         MvcResult finished = mvc.perform(asyncDispatch(started)).andExpect(status().isOk()).andReturn();

@@ -42,7 +42,11 @@ whatever the size of the book. A part whose answer is stored is reused without r
 - **One call per part** (`knowledge/extract-knowledge`): concepts with mentions (`label`, `kind`, `statement`), relations and
   referenced works. Only labelled passages of the request can be named; the answer is checked before it is stored (a label
   that is not in the request, a concept without a place and a relation between names that are no concepts of the answer are
-  dropped). Every place is kept as a chunk id with a position inside the chunk's own text.
+  dropped). The names a relation may use are exactly the concepts that are recorded: a concept dropped for
+  `MAX_CONCEPTS_PER_PART` or for having no place is not a name, so a relation to it is dropped too (the check never throws
+  for what a model said; an answer that is unusable is a gap). Every place is kept as a chunk id with a position inside the
+  chunk's own text. Texts of the book that are shortened for the prompt or the answer are cut at a character, never inside
+  a surrogate pair (`shared/SafeText`).
 - **Gaps**: a part whose calls give no usable answer in `MAX_ATTEMPTS` (2) attempts is a gap with the reason; the stage still
   finishes ("N parts could not be read"). Two kinds are told apart. An answer the model gave that is not usable (it breaks the
   output schema, or has none of the three lists) is a final gap: only a retry of the stage asks for it again. A call that

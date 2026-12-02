@@ -37,6 +37,7 @@ import com.personallibrary.shared.UuidV7;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Durable batch processing: stores the intent, submits to the vendor, follows the batch until it ends, stores every
@@ -763,7 +764,7 @@ class BatchService implements BatchGateway {
             exchange.put("truncated", true);
             exchange.put("originalBytes", text.length());
             exchange.put("storedBytes", cap);
-            exchange.put("body", text.substring(0, (int) cap));
+            exchange.put("body", SafeText.cut(text, (int) cap));
         }
         return exchange;
     }

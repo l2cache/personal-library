@@ -53,6 +53,7 @@ import com.personallibrary.shared.TextFolding;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * {@code CLASSIFY}: the model proposes tags for a book and assigns it to the owner's categories.
@@ -874,7 +875,7 @@ class ClassifyStage implements Stage {
         }
         String clean = text.replaceAll("[\\p{Cntrl}]+", " ").replace('"', '\'').replace('`', '\'')
                 .replace('<', '(').replace('>', ')').replaceAll("\\s+", " ").strip();
-        return clean.length() > 160 ? clean.substring(0, 160).strip() : clean;
+        return clean.length() > 160 ? SafeText.cut(clean, 160).strip() : clean;
     }
 
     private static String describe(String description) {

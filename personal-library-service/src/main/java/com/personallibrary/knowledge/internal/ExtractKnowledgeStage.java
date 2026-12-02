@@ -42,6 +42,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * {@code EXTRACT_KNOWLEDGE}: reads the book's own text part by part ({@link ExtractionPlan}) and records, for every
@@ -517,7 +518,7 @@ class ExtractKnowledgeStage implements Stage {
      * cannot be read at all. Every place is a chunk id (resolved from its label) and, for a reference, the position of the
      * quote inside the chunk's own text in code points (null when the quote is not in the chunk).
      */
-    private String parse(String structuredJson, Map<String, PlacedChunk> labels) {
+    String parse(String structuredJson, Map<String, PlacedChunk> labels) {
         JsonNode node;
         try {
             node = json.readTree(structuredJson);
@@ -534,8 +535,8 @@ class ExtractKnowledgeStage implements Stage {
         for (JsonNode c : node.path("concepts")) {
             String name = cut(TextFolding.display(c.path("name").asString("")), KnowledgeRules.NAME_CHARS);
             String key = Concepts.normalize(name);
-            if (key.isEmpty() || !names.add(key) || concepts.size() >= KnowledgeRules.MAX_CONCEPTS_PER_PART) {
-                continue;
+            if (key.isEmpty() || names.contains(key) || concepts.size() >= KnowledgeRules.MAX_CONCEPTS_PER_PART) {
+                continue; // beyond the cap a name stays unknown, so no relation can name a concept that is not recorded
             }
             List<Map<String, Object>> mentions = new ArrayList<>();
             Set<String> seen = new LinkedHashSet<>();
@@ -552,9 +553,9 @@ class ExtractKnowledgeStage implements Stage {
                 mentions.add(Map.of("chunk", chunk.id().toString(), "kind", kind, "statement", statement));
             }
             if (mentions.isEmpty()) {
-                names.remove(key); // a concept with no place in the text is not recorded
-                continue;
+                continue; // a concept with no place in the text is not recorded
             }
+            names.add(key);
             concepts.add(Map.of("name", name, "description",
                     cut(TextFolding.display(c.path("description").asString("")), KnowledgeRules.DESCRIPTION_CHARS),
                     "mentions", mentions));
@@ -572,6 +573,10 @@ class ExtractKnowledgeStage implements Stage {
                 continue;
             }
             String evidence = chunk != null ? chunk.id().toString() : firstChunkOf(concepts, from);
+            if (evidence == null) {
+                relationKeys.remove(from + "|" + to + "|" + type);
+                continue; // a relation without a place in the text is not recorded
+            }
             relations.add(Map.of("from", from, "to", to, "type", type, "chunk", evidence));
         }
         List<Map<String, Object>> references = new ArrayList<>();
@@ -610,13 +615,14 @@ class ExtractKnowledgeStage implements Stage {
     }
 
     @SuppressWarnings("unchecked")
+    /** The chunk of the first mention of the concept, null when no recorded concept has that name. */
     private static String firstChunkOf(List<Map<String, Object>> concepts, String normalizedName) {
         for (Map<String, Object> concept : concepts) {
             if (Concepts.normalize((String) concept.get("name")).equals(normalizedName)) {
                 return (String) ((List<Map<String, Object>>) concept.get("mentions")).get(0).get("chunk");
             }
         }
-        throw new IllegalStateException("no concept " + normalizedName);
+        return null;
     }
 
     private static String label(String text) {
@@ -648,7 +654,7 @@ class ExtractKnowledgeStage implements Stage {
     }
 
     private static String cut(String text, int max) {
-        return text.length() <= max ? text : text.substring(0, Math.max(0, max - 1)).stripTrailing() + "…";
+        return SafeText.cutWithEllipsis(text, max);
     }
 
     // ---------------------------------------------------------------------------------------------------- plumbing

@@ -158,10 +158,10 @@ final class Filtering {
 
     /**
      * Selection and relevance filter over the candidates of a variant, as the production retriever does it: the first
-     * {@code candidates} of the list, diversified over the books (evidence floor only for fused scores), the first
+     * {@code candidates} of the list, diversified over the books (the evidence floor, a fraction of the best score; none when the scores are not comparable with it), the first
      * {@code filterCandidates} judged, the relevant (and unjudged) ones kept in order, at most {@code limit}.
      */
-    List<Fusion.Ranked> port(String text, List<Fusion.Ranked> candidates, boolean fusedScores) {
+    List<Fusion.Ranked> port(String text, List<Fusion.Ranked> candidates, double evidenceFloor) {
         List<Fusion.Ranked> pool = candidates.size() > config.candidates ? candidates.subList(0, config.candidates) : candidates;
         List<Fusion.Ranked> selected = pool;
         int judgedMax = Math.max(config.limit, config.filterCandidates);
@@ -169,8 +169,9 @@ final class Filtering {
             int perBookMin = Math.min(2, config.limit);
             int perBookMax = Math.max(Math.max(1, perBookMin), (config.limit + 1) / 2);
             int max = (int) Math.ceil(perBookMax * judgedMax / (double) config.limit);
-            double threshold = pool.get(0).score() * 0.3;
-            Predicate<Fusion.Ranked> evidence = fusedScores ? r -> r.score() >= threshold : r -> true;
+            double threshold = pool.get(0).score() * evidenceFloor;
+            boolean floor = evidenceFloor >= 0 && pool.get(0).score() > 0;
+            Predicate<Fusion.Ranked> evidence = floor ? r -> r.score() >= threshold : r -> true;
             selected = select(pool, judgedMax, perBookMin, Math.max(max, perBookMin), evidence);
         } else if (selected.size() > judgedMax) {
             selected = selected.subList(0, judgedMax);

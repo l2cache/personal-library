@@ -97,14 +97,17 @@ personal-library:
     # call. 500 reads the whole text of any book up to the page limit. A longer book is read at parts spread evenly over it.
     max-parts: 500
   retrieval:
-    rerank:                       # the passage reranker, see documentation/retrieval/passage-retrieval.md
+    pool:                         # the candidate pool of a hybrid search, see documentation/retrieval/passage-retrieval.md
+      vector-candidates: 40       # best passages of the vector leg that enter the pool
+      text-candidates: 20         # best passages of the full-text leg that enter the pool (together the pool a search asks for: 60)
+    rerank:                     # the passage reranker, see documentation/retrieval/passage-retrieval.md
       # enabled: true             # unset: on while the reranker's vendor can be called (a Voyage key, or the stub profile);
                                   # true: on, and a reranker that cannot be called is reported on every search; false: off
       vendor: voyage
       model: rerank-2.5
-      candidates: 60              # the best passages of the fused pool that are reranked
+      candidates: 60              # the best passages of the candidate pool that are reranked
       max-document-chars: 4000    # a passage is cut to this many characters (about 1,000 tokens) before it is sent
-      timeout: 4s                 # the whole call, retries included; a search goes on with the fused order after it
+      timeout: 4s                 # the whole call, retries included; a search goes on with the similarity order after it
       pause: 30s                  # after a timeout, server error or I/O failure the reranker is skipped for this long
   decision:                       # classification decisions, see documentation/model/classification.md
     interactive-slots: 2          # requests per vendor that interactive calls may have in flight at once

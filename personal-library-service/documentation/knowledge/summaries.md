@@ -2,7 +2,7 @@
 
 The indexing stage that writes a summary of every leaf section with enough text, of every chapter that has subsections and
 of the whole book, each with the chunks it rests on. The `SUMMARIZE` intent of a question reads them
-([../conversation/intents.md](../conversation/intents.md)). Module `knowledge` (`knowledge/internal/SummarizeStage`); the
+([../conversation/intents.md](../conversation/intents.md)); the owner reads them through the API below, with no model call. Module `knowledge` (`knowledge/internal/SummarizeStage`); the
 stage contract is in [../processing/pipeline-and-jobs.md](../processing/pipeline-and-jobs.md).
 
 ## Code locations
@@ -15,6 +15,7 @@ stage contract is in [../processing/pipeline-and-jobs.md](../processing/pipeline
 - Prompts `prompts/knowledge/summarize-section` (generation, anthropic `claude-haiku-5-5`, effort low) and
   `summarize-book` (anthropic `claude-sonnet-5-5`, effort low); schema `prompts/schemas/summarize.json`
   (`{summary, supports[]}`). A summary does not open with a remark about the passages or summaries it was made from: the prompts forbid it (version 2) and `shared/SummaryPreamble.strip` drops such a clause from what the stage stores and from what `SectionSummaries` reads (see [../conversation/intents.md](../conversation/intents.md), SUMMARIZE).
+- `knowledge/BookSummaries` (the reading view) and `knowledge/web/SummariesController`; test `BookSummariesIT`.
 - Tests: `SummaryPlanTest`, `SummarizeStageIT` (sync and batch mode, reuse, a changed section, failure, a book without
   enough text).
 
@@ -106,6 +107,33 @@ Only rows of the book's current text generation are served. For the whole book: 
 section: its own row; when it has none (a chapter whose subsections were summarised, a section inside a leaf), the
 largest summarised units inside its range, at most 40 (spread evenly when there are more). A reader never gets a summary of a text that is no longer the
 book's.
+
+## Reading API (`BookSummaries`)
+
+No model is asked. Two endpoints, 404 `BOOK_NOT_FOUND` for an unknown book:
+
+- `GET /api/books/{id}/summaries`: the **overview**. `state` and `detail` say what the stage did for the book (`NOT_RUN`: no
+  job, the book predates the stage; `QUEUED`; `RUNNING`, also while a batch is awaited; `DONE` with the result line;
+  `SKIPPED` with the reason; `FAILED` with the error; `waiting` is true while the stage waits for a vendor batch or the owner's
+  decision, so a client polls slowly), so a page can explain an absence. `book` is the summary of the whole
+  book with its supports. `nodes` are the sections of the current section tree that hold the book's own text (part, chapter,
+  section, appendix), in reading order, with `parentId` the nearest listed section above, `depth` and the PDF pages it spans (`pdfPage`, `pdfPageEnd`). A node says how it stands
+  (`coverage`): `SUMMARIZED` (own summary: level, word count, `sampled` with `chunksGiven` of `chunksTotal`, `supportCount`),
+  `GAP` (the model gave none, `gapReason`), `PART` (never summarised itself), `FOLDED` (too small for its own summary, read in
+  the chapter above's) or `NONE`. Gaps and summaries whose section is not in the tree now (the tree was rebuilt and the
+  stage has not run again) are reported as `strayGaps` and `unplacedSummaries`, never listed as nodes.
+- `GET /api/books/{id}/summaries/sections/{sectionId}?subtree=true`: the **branch**: the texts of the summaries of the section
+  and, unless `subtree=false`, of the sections below it (404 `SECTION_NOT_FOUND` when the section is not in the tree now), each
+  with its `supports`: the passages it rests on that still exist, as `pdfPage` and a `readerPath` that opens the reader at the
+  passage with it marked (the same route as other reader links; `hl`/`gen` are code points of the text generation).
+
+Rules:
+
+- The overview carries no section text, so its size grows with the number of sections (about 340 bytes each; 700 sections
+  measured 236 KB) and not with the text; it lists at most `BookSummaries.MAX_NODES` (2,000) nodes and says `nodesTruncated`.
+  A branch has at most `MAX_BRANCH` (200) sections and says `truncated`; one chapter of six sections is about 14 KB.
+- Summaries are read as `SectionSummaries` reads them: only the book's current text generation, through
+  `SummaryPreamble.strip`. A support whose chunk is gone, or whose stored id cannot be read, is left out and the summary is still served.
 
 ## Cost for a book
 

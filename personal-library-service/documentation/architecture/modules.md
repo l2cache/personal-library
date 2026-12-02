@@ -8,7 +8,7 @@ module.
 - `src/main/java/com/personallibrary/<module>/package-info.java` - declares the module and its allowed dependencies
   (`@ApplicationModule(allowedDependencies = ...)`).
 - `src/test/java/com/personallibrary/ModularityTest.java` - runs `ApplicationModules.verify()`.
-- `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing).
+- `shared/` - `UuidV7`, `BookId`, `ApiException`, `ProblemExceptionHandler`, `JdbcConfiguration` (auditing), `PdfText` (strings out of a PDF) and `SafeText` (cutting text without splitting a surrogate pair; cleaning text for a vendor - the one place to shorten text that goes to a model or the database).
 - `storage/` - `PdfBlobStore`, `CacheDirectory`, `PdfLocalCopy` (see the storage topics).
 - `catalog/` - `UploadService`, `EligibilityPolicy`, `BookService`, `Book`/`Author`, `CatalogSearch`/`CatalogCriteria`, `PdfExtractor`, `BookIdentifier`, the events `BookCatalogued`, `BookStored` and `BookCardRefreshed`, `internal/` repositories, `web/BookController` (see the catalog topics).
 - `organization/` - `Tag`, `BookTags`/`BookTagging`, `Category`/`CategoryTree`/`CategoryService`, `ReadingState`, `BookCollection`/`CollectionService`/`CollectionMembership`, `CardFacetProjector`, `internal/` repositories, `web/` controllers (see the organization topics).

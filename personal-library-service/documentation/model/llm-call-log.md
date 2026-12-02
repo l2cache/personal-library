@@ -76,6 +76,13 @@ custom id, and JSON for `parameters`, `request`, `response`, `result` plus the a
   contains. Every string of every stored payload (and `response_text` and `error`) is escaped before the insert: NUL is
   written as a backslash followed by `u0000`, and a run of backslashes that already stands before `u0000` is doubled,
   so the original is restored exactly (an odd run means NUL, an even run the literal text).
+- **Characters a vendor rejects.** The other direction: text that goes out to a vendor must be valid Unicode. Every
+  prompt is rendered through `PromptTemplates.render` (generation, decisions, batch), and its result, the tool results
+  handed back to the model and the texts of embedding and rerank requests pass `SafeText.forVendor`: NUL is dropped and
+  a lone surrogate (the half of a character outside the BMP that a cut left behind) becomes U+FFFD. This is the last line of
+  defence; the code that shortens text uses `SafeText.cut`, which never splits a pair. A vendor answer "invalid Unicode
+  text" (HTTP 400, code `DECISION_REQUEST_INVALID` for decisions) is a defect of the request, not a vendor failure: it is
+  logged at ERROR with the call id, the purpose (the stage), the book, the prompt and the model.
 - `vendor_requested` / `model_requested` are the request after override and role switch, before substitution.
 - `vendor` / `model` are what the vendor reported answering (for example a dated model id), so they can differ from the
   catalog name even when nothing was substituted.

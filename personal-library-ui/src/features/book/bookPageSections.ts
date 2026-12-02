@@ -8,6 +8,7 @@ import { contentsBookPageSection } from '../contents/bookPageSection'
 import { organizationBookPageSection } from '../organization/bookPageSection'
 import { processingBookPageSection } from '../processing/bookPageSection'
 import { readerBookPageSection } from '../reader/bookPageSection'
+import { summariesBookPageSection } from '../summaries/bookPageSection'
 import { searchBookPageSection } from '../search/bookPageSection'
 
 /** A piece of the book page contributed by a feature. */
@@ -27,6 +28,7 @@ export const bookPageSections: BookPageSection[] = [
   searchBookPageSection,
   organizationBookPageSection,
   contentsBookPageSection,
+  summariesBookPageSection,
   knowledgeBookPageSection,
   relatedBooksBookPageSection,
   overlapBookPageSection,

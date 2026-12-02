@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The offline answers of {@code answer/compare} and {@code answer/repair-comparison}.
@@ -234,7 +235,7 @@ class CompareStubs {
         int dot = flat.indexOf(". ");
         String sentence = dot > 0 ? flat.substring(0, dot) : flat;
         if (sentence.length() > 200) {
-            sentence = sentence.substring(0, 200).stripTrailing();
+            sentence = SafeText.cut(sentence, 200).stripTrailing();
         }
         sentence = sentence.replaceAll("[.!?]+$", "");
         return sentence.isEmpty() ? "it is described" : sentence;

@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The tags of books, changed only by intent: the owner adds a tag, removes a tag or restores a tag they removed; the
@@ -327,7 +328,7 @@ public class BookTagging {
 
     private static String shortDescription(String text) {
         String d = Tag.displayName(text);
-        return d.length() > 300 ? d.substring(0, 300) : d;
+        return SafeText.cut(d, 300);
     }
 
     /** The display name of one tag, within the limit. */

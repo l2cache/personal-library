@@ -26,6 +26,6 @@ public final class JdbcPassageSearchFactory {
     }
 
     public PassageSearch create() {
-        return new JdbcPassageSearch(jdbc, spaces, embeddings, transactions, exactLimit);
+        return new JdbcPassageSearch(jdbc, spaces, embeddings, transactions, PoolProperties.defaults(), exactLimit);
     }
 }

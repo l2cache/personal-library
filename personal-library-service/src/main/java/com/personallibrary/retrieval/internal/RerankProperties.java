@@ -13,11 +13,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                         {@code RetrievalSettings.rerank} overrides it
  * @param vendor           the reranker's vendor
  * @param model            its model
- * @param candidates       the best passages of the fused pool that are reranked
+ * @param candidates       the best passages of the candidate pool that are reranked
  * @param maxDocumentChars a passage is cut to this many characters before it is sent
  * @param timeout          the longest the call may take, retries included
  * @param pause            after a call fails by timeout, server error or I/O failure the reranker is skipped for this long
- *                         (the searches in that time keep the fused order and say so), so a vendor that is down does not
+ *                         (the searches in that time keep the similarity order and say so), so a vendor that is down does not
  *                         cost every search the timeout
  */
 @ConfigurationProperties("personal-library.retrieval.rerank")

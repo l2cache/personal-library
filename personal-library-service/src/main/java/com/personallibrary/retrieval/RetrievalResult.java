@@ -67,7 +67,7 @@ public record RetrievalResult(
      * @param requested  the search asked for it (the setting, or the configuration's default); false: nothing was
      *                   attempted, either because it is off or because its vendor cannot be called and nobody asked for it
      * @param applied    the candidates were ordered by the reranker's scores; false when it could not run (the result
-     *                   is then in the fused order) or was not requested
+     *                   is then in the similarity order) or was not requested
      * @param reason     why it could not run; null otherwise
      * @param candidates passages sent to the reranker
      * @param truncated  of those, passages cut to the length limit before they were sent
@@ -104,7 +104,7 @@ public record RetrievalResult(
         BOOKS_EXCLUDED,
         /** The relevance filter judged fewer passages than the search returned (its candidate bound). */
         RELEVANCE_CANDIDATES_BOUNDED,
-        /** The reranker could not run: the passages are in the fused order; see {@code rerank.reason}. */
+        /** The reranker could not run: the passages are in the similarity order; see {@code rerank.reason}. */
         RERANKER_UNAVAILABLE
     }
 
@@ -117,7 +117,7 @@ public record RetrievalResult(
      * @param traceId          ties together the {@code llm_call} rows of this search
      * @param vectorCandidates passages the vector leg returned for the pool
      * @param textCandidates   passages the full-text leg returned for the pool
-     * @param pooled           fused candidates before diversification
+     * @param pooled           candidates before diversification
      * @param missingBookCount books of the scope without evidence (the list holds at most {@value #MAX_MISSING_LISTED})
      * @param judged           passages sent to the relevance decision (without the memoised ones)
      * @param memoised         passages whose verdict was already known

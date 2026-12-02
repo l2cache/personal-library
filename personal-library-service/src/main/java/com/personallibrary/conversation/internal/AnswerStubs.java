@@ -13,6 +13,7 @@ import com.personallibrary.model.StubResponder;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The offline answers of the files of this module, so tests and the e2e stack run without a key and show what the
@@ -462,7 +463,7 @@ class AnswerStubs {
         int dot = flat.indexOf(". ");
         String sentence = dot > 0 ? flat.substring(0, dot) : flat;
         if (sentence.length() > 220) {
-            sentence = sentence.substring(0, 220).stripTrailing();
+            sentence = SafeText.cut(sentence, 220).stripTrailing();
         }
         return sentence.replaceAll("[.!?]+$", "");
     }

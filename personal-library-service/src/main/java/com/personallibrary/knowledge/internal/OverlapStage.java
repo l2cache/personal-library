@@ -35,6 +35,7 @@ import com.personallibrary.shared.UuidV7;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * {@code OVERLAP}: what the book shares with the books of the library that are ready for discovery, and then the book is
@@ -576,7 +577,7 @@ class OverlapStage implements Stage {
                 .query((rs, n) -> new Object[] {rs.getObject(1, UUID.class), rs.getString(2)}).list();
     }
 
-    private static String cut(String text) {
-        return text.length() <= KnowledgeRules.PASSAGE_CHARS ? text : text.substring(0, KnowledgeRules.PASSAGE_CHARS);
+    static String cut(String text) {
+        return SafeText.cut(text, KnowledgeRules.PASSAGE_CHARS);
     }
 }

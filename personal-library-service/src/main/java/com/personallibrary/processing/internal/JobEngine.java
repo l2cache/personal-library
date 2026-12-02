@@ -40,6 +40,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Runs the stage jobs: claims the next due job whose predecessors finished, executes its stage with a lease that a
@@ -644,7 +645,7 @@ public class JobEngine {
 
     private static String describe(Throwable cause) {
         String message = cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage());
-        return message.length() > 2000 ? message.substring(0, 2000) : message;
+        return SafeText.cut(message, 2000);
     }
 
     /** The execution of one claimed job, as seen by its stage. */

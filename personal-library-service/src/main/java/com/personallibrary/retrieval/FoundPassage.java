@@ -21,9 +21,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param chunkId      the best-ranked chunk of the passage
  * @param chunkIds     every chunk of the passage in reading order
  * @param hitChunks    how many of those chunks the search found itself (the others are neighbours added for context)
- * @param score        the fused score (hybrid), cosine similarity (vector) or {@code ts_rank_cd} (full text) of the best
- *                     chunk; comparable only within one result
- * @param vectorScore  cosine similarity of the best chunk, null when it was not in the vector leg
+ * @param score        the cosine similarity (hybrid and vector), {@code ts_rank_cd} (full text) or, when the reranker
+ *                     scored the passage, the reranker's relevance score, of the best chunk; comparable only within one result
+ * @param vectorScore  cosine similarity of the best chunk to the query, whichever leg found it (a chunk only the full-text
+ *                     leg found has it too, in a hybrid search); null in a full-text search
  * @param textScore    {@code ts_rank_cd} of the best chunk, null when it was not in the full-text leg
  * @param vectorRank   rank of the best chunk in the vector leg, null when not in it
  * @param textRank     rank of the best chunk in the full-text leg, null when not in it

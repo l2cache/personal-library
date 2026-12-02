@@ -27,6 +27,7 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Local extraction without a model, from a local copy of the PDF opened with a temp-file-only stream cache. A page
@@ -101,7 +102,7 @@ class PdfExtractor {
             stripper.setStartPage(from);
             stripper.setEndPage(to);
             String text = PdfText.sanitise(stripper.getText(document)).strip();
-            return text.length() > MAX_TEXT_CHARS ? text.substring(0, MAX_TEXT_CHARS) : text;
+            return SafeText.cut(text, MAX_TEXT_CHARS);
         } catch (IOException | RuntimeException e) {
             log.warn("The text of pages {}-{} could not be read: {}", from, to, e.toString());
             return "";

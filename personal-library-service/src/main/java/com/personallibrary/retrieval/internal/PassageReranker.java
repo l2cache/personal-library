@@ -22,9 +22,9 @@ import com.personallibrary.retrieval.RetrievalResult.RerankReport;
 import com.personallibrary.retrieval.RetrievalSettings;
 
 /**
- * Orders the best candidates of the fused pool by a reranking model's relevance scores, which replace the fused scores.
+ * Orders the best candidates of the candidate pool by a reranking model's relevance scores, which replace the similarities.
  * The input of the model is bounded (passages cut to a maximum length, at most the vendor's documents and tokens per
- * request, a timeout). Nothing that goes wrong here fails a search: the pool is returned in the fused order and the report
+ * request, a timeout). Nothing that goes wrong here fails a search: the pool is returned in the similarity order and the report
  * says why.
  *
  * <p>A small circuit breaker keeps a vendor that is down from costing every search the timeout: after a call fails by
@@ -72,7 +72,7 @@ class PassageReranker {
         } catch (RuntimeException e) {
             // whatever else goes wrong (resolving, limits, building the request, reading the answer): the search goes on
             String reason = describe(e);
-            log.warn("The reranker failed, the passages stay in the fused order: {}", reason);
+            log.warn("The reranker failed, the passages stay in the similarity order: {}", reason);
             return new Outcome(pool, new RerankReport(true, false, reason, 0, 0, properties.model(), null, 0));
         }
     }
@@ -149,7 +149,7 @@ class PassageReranker {
             for (int i : order) {
                 ordered.add(pool.get(i).withScore(scores[i]));
             }
-            ordered.addAll(pool.subList(count, pool.size())); // beyond the candidates: after them, in the fused order
+            ordered.addAll(pool.subList(count, pool.size())); // beyond the candidates: after them, in the similarity order
             return new Outcome(ordered, new RerankReport(true, true, null, count, truncated, result.model().model(),
                     result.callId(), ms(started)));
         } catch (RuntimeException e) {
@@ -158,7 +158,7 @@ class PassageReranker {
                 pause.set(new Pause(nanoClock.getAsLong() + properties.pause().toNanos(), reason));
                 log.warn("The reranker is skipped for {} after: {}", properties.pause(), reason);
             } else {
-                log.warn("The reranker failed, the passages stay in the fused order: {}", reason);
+                log.warn("The reranker failed, the passages stay in the similarity order: {}", reason);
             }
             return new Outcome(pool, new RerankReport(true, false, reason, count, truncated, model, null, ms(started)));
         }
@@ -171,11 +171,7 @@ class PassageReranker {
 
     /** At most {@code max} UTF-16 units, never between the two halves of a surrogate pair. */
     static String cut(String text, int max) {
-        int end = max;
-        if (Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return com.personallibrary.shared.SafeText.cut(text, max);
     }
 
     private static long ms(long startedNanos) {

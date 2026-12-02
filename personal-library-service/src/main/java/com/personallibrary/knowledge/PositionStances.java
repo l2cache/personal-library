@@ -15,6 +15,7 @@ import com.personallibrary.model.ModelException;
 import com.personallibrary.shared.UuidV7;
 
 import org.springframework.stereotype.Component;
+import com.personallibrary.shared.SafeText;
 
 /**
  * How two authors' statements on one topic stand to each other: the decision {@code knowledge/position-stance}, a choice
@@ -117,13 +118,13 @@ public class PositionStances {
         statement.passages().stream().limit(MAX_PASSAGES).forEach(p -> {
             String body = p.text() == null ? "" : p.text();
             text.append('[').append(p.label()).append("] ").append(p.heading()).append('\n')
-                    .append(body.length() > PASSAGE_CHARS ? body.substring(0, PASSAGE_CHARS) : body).append("\n\n");
+                    .append(SafeText.cut(body, PASSAGE_CHARS)).append("\n\n");
         });
         return text.isEmpty() ? "(no passage)" : text.toString().strip();
     }
 
     private static String cut(String text) {
         String flat = text == null ? "" : text.strip();
-        return flat.length() > TEXT_CHARS ? flat.substring(0, TEXT_CHARS) : flat;
+        return SafeText.cut(flat, TEXT_CHARS);
     }
 }

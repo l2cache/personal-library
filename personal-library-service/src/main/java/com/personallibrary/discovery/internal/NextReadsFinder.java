@@ -22,6 +22,7 @@ import com.personallibrary.retrieval.FoundPassage;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
+import com.personallibrary.shared.SafeText;
 
 /**
  * What to read next for a question: the ready books the owner has not finished, ranked by how much their passages bear on
@@ -210,7 +211,7 @@ class NextReadsFinder {
                     new LinkedHashSet<>(labelsOf.getOrDefault(book, List.of())));
             String text = read.path("reason").asString("").strip().replaceAll("\\s+", " ");
             if (text.length() > MAX_REASON_CHARS) {
-                text = text.substring(0, MAX_REASON_CHARS).stripTrailing() + "…";
+                text = SafeText.cut(text, MAX_REASON_CHARS).stripTrailing() + "…";
             }
             if (labels.isEmpty() || text.isBlank()) {
                 continue;

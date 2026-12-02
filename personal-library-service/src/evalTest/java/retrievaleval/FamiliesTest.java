@@ -46,7 +46,7 @@ class FamiliesTest {
 
     @Test
     void theBaselinesAndLegDiagnosticsAreNotCandidatesForProduction() {
-        assertThat(Variants.DIAGNOSTIC).contains(Variants.CONTROL, Variants.V0, Variants.CONTROL_RERANKED, Variants.B0_VECTOR, Variants.B0_TEXT,
+        assertThat(Variants.DIAGNOSTIC).contains(Variants.CONTROL, Variants.V0, Variants.CONTROL_RERANKED, Variants.B0_VECTOR, Variants.B0_TEXT, Variants.B0_RRF,
                 Variants.V4_ONLY);
         assertThat(Variants.DIAGNOSTIC).doesNotContain(Variants.B0, "V1", "V2", "V3", "V4");
     }
@@ -57,13 +57,14 @@ class FamiliesTest {
         data.parityVector = 0.90;
         data.parityText = 1.0;
         data.parityControl = 0.5;
+        data.parityUnion = 1.0;
         data.v0MeanCosine = 0.99991;
         data.v0MinCosine = 0.9871;
         StringBuilder md = new StringBuilder();
         Report.parity(md, data);
 
         String text = md.toString();
-        assertThat(text).contains("vector leg 90.0%", "text leg 100.0%", "CTRL against B0) 50.0%", "WARNING: a parity figure is under 98%",
+        assertThat(text).contains("vector leg 90.0%", "text leg 100.0%", "CTRL against B0.rrf, the fusion before R2) 50.0%", "R2.union against B0) 100.0%", "WARNING: a parity figure is under 98%",
                 "HNSW", "halfvec", "never with B0", "mean cosine 0.99991", "minimum 0.98710");
     }
 
@@ -73,6 +74,7 @@ class FamiliesTest {
         data.parityVector = 0.98;
         data.parityText = 1.0;
         data.parityControl = 0.99;
+        data.parityUnion = 1.0;
         StringBuilder md = new StringBuilder();
         Report.parity(md, data);
         assertThat(md.toString()).contains("vector leg 98.0%").doesNotContain("WARNING");

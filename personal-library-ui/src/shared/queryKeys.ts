@@ -28,6 +28,10 @@ export const queryKeys = {
   bookPages: (bookId: string) => ['books', bookId, 'pages'] as const,
   /** The chapters and sections of one book. */
   bookSections: (bookId: string) => ['books', bookId, 'sections'] as const,
+  /** The summaries of one book, and the texts of the summaries of one section (and the sections below it). */
+  bookSummaries: (bookId: string) => ['books', bookId, 'summaries'] as const,
+  bookSummaryBranch: (bookId: string, sectionId: string, subtree: boolean) =>
+    ['books', bookId, 'summaries', sectionId, subtree] as const,
   /** The works a book refers to, and the books that refer to it. */
   bookReferences: (bookId: string) => ['books', bookId, 'references'] as const,
   bookCitedBy: (bookId: string) => ['books', bookId, 'cited-by'] as const,

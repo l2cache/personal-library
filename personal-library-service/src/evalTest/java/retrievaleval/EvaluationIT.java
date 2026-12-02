@@ -235,13 +235,17 @@ class EvaluationIT extends AbstractIntegrationTest {
             List<UUID> actual = data.lists.get(Variants.B0).get(q.id()).stream().map(Fusion.Ranked::chunkId).toList();
             assertThat(actual).as(q.id()).isEqualTo(expected);
         }
-        // the harness's own hybrid over the original text and vectors gives B0's lists
+        // the harness's own hybrid over the original text and vectors gives the lists of the fusion before R2 (B0.rrf), and its own
+        // candidate pool (R2.union) gives B0's: the parity of the harness's R2.union with production's pool
         assertThat(data.fidelity.entrySet().stream().filter(e -> e.getKey().startsWith("Vector leg")).findFirst().orElseThrow().getValue())
                 .isEqualTo(1.0);
         assertThat(data.fidelity.entrySet().stream().filter(e -> e.getKey().startsWith("Text leg")).findFirst().orElseThrow().getValue())
                 .isEqualTo(1.0);
         assertThat(data.fidelity.entrySet().stream().filter(e -> e.getKey().startsWith("CTRL")).findFirst().orElseThrow().getValue())
                 .isGreaterThan(0.0);
+        assertThat(data.fidelity.entrySet().stream().filter(e -> e.getKey().startsWith("R2.union")).findFirst().orElseThrow().getValue())
+                .isEqualTo(1.0);
+        assertThat(data.parityUnion).isEqualTo(1.0);
         // the end-to-end retriever was measured, and its port agrees with it
         assertThat(data.lists).containsKeys("B0+F", "B0+F(port)");
         assertThat(data.fidelity.entrySet().stream().filter(e -> e.getKey().startsWith("B0+F(port)")).findFirst().orElseThrow().getValue())
@@ -459,8 +463,9 @@ class EvaluationIT extends AbstractIntegrationTest {
                 byBaseline.computeIfAbsent(baseline, b -> new ArrayList<>()).addAll(firstCells(block.substring(block.indexOf("| Variant minus"))));
             }
         }
-        assertThat(byBaseline.get("B0")).containsExactly("V3", "B0.vec", "R2.w2", "R2.w3", "R2.w5", "R2.shape", "R2.union");
-        assertThat(byBaseline.get("V3")).containsExactly("B0.vec+V3", "R2.w2+V3", "R2.w3+V3", "R2.w5+V3", "R2.shape+V3", "R2.union+V3");
+        assertThat(byBaseline.get("B0")).containsExactly("V3");
+        assertThat(byBaseline.get("B0.rrf")).containsExactly("B0.vec", "R2.w2", "R2.w3", "R2.w5", "R2.shape", "R2.union");
+        assertThat(byBaseline.get("B0.rrf+V3")).containsExactly("B0.vec+V3", "R2.w2+V3", "R2.w3+V3", "R2.w5+V3", "R2.shape+V3", "R2.union+V3");
         assertThat(byBaseline.get("CTRL")).containsExactly("V1", "V2", "V4", "V2+V4");
         assertThat(byBaseline.get("CTRL+V3")).containsExactly("V1+V3", "V2+V3", "V4+V3", "V2+V4+V3");
         assertThat(byBaseline.get("V0")).containsExactly("V1", "V2");

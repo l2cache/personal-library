@@ -216,7 +216,8 @@ class PassageRetrieverIT extends AbstractIntegrationTest {
     @Test
     void aCapPerBookLeavesRoomForTheRest() {
         RetrievalResult r = search(AGG, new SourceScope.SelectedBooks(List.of(big, small)),
-                "{\"limit\":8,\"candidates\":30,\"neighbours\":0,\"perBookMin\":1,\"perBookMax\":3}");
+                "{\"limit\":8,\"candidates\":30,\"neighbours\":0,\"perBookMin\":1,\"perBookMax\":3,\"perBookFloor\":0}");
+        // the floor is off: this is about the cap (the stub embeds disjoint texts at cosine 0, which the floor would keep out)
         assertThat(r.passages().stream().filter(p -> p.book().id().equals(big)).count()).isEqualTo(3);
         assertThat(r.passages().stream().filter(p -> p.book().id().equals(small)).count()).isGreaterThanOrEqualTo(3);
     }

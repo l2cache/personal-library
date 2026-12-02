@@ -45,7 +45,7 @@ the owner's switch in Settings overrides it. The e2e stack has a second stub spa
 ## Passage reranker
 
 `personal-library.retrieval.rerank.*` (service `application.yml`): `enabled` (unset: on while the Voyage key is present or the profile is `stub`; `false` turns the reranker off), `vendor`/`model` (`voyage`/`rerank-2.5`), `candidates` (60), `max-document-chars` (4000), `timeout` (4s), `pause` (30s: after a timeout, server error or I/O failure the reranker is skipped for this long). The operator's switch is the environment variable `PERSONAL_LIBRARY_RETRIEVAL_RERANK_ENABLED` (`false` turns it off, `true` turns it on and reports a missing key with every search, empty or unset follows the default), which `compose.yaml` passes to the service; it takes effect when the container is recreated. The cost is per search, and an answer can make several (a comparison one per author, research one per tool call). It uses `PL_VOYAGE_API_KEY`; without the key
-searches run in the fused order without a reranker call. Details: service `retrieval/passage-retrieval.md`.
+searches run in the similarity order of the candidate pool without a reranker call. Details: service `retrieval/passage-retrieval.md`.
 
 ## Prompts mount
 

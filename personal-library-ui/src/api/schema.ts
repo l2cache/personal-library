@@ -1385,6 +1385,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The summaries of a book with its sections
+         * @description The summary of the whole book and the sections that hold the book's own text in reading order, each with whether it has a summary of its own (its length, whether the model saw only a sample of its passages), a gap with the reason, or why it has none (a part, folded into the chapter above, too small). The state of the summarising stage explains an absence. The text of a section is read with the branch endpoint. 404 BOOK_NOT_FOUND.
+         */
+        get: operations["overview_2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{bookId}/summaries/sections/{sectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The summaries of a section and the sections below it
+         * @description The summary text of the section and, unless subtree is false, of the sections below it in reading order (at most 200), each with the passages it rests on as reader links. 404 BOOK_NOT_FOUND, 404 SECTION_NOT_FOUND.
+         */
+        get: operations["branch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/related": {
         parameters: {
             query?: never;
@@ -3834,6 +3874,94 @@ export interface components {
             status: string;
             partial: boolean;
             pages: components["schemas"]["HighlightPage"][];
+        };
+        SummaryNode: {
+            /** Format: uuid */
+            sectionId: string;
+            /** Format: uuid */
+            parentId?: string | null;
+            /** Format: int32 */
+            ordinal: number;
+            /** Format: int32 */
+            depth: number;
+            /** @enum {string} */
+            kind: "FRONT_MATTER" | "CONTENTS" | "PART" | "CHAPTER" | "SECTION" | "APPENDIX" | "BIBLIOGRAPHY" | "INDEX" | "GLOSSARY" | "BACK_MATTER" | "PUBLISHER_MATTER";
+            title: string;
+            printedPage?: string | null;
+            /** Format: int32 */
+            pdfPage?: number | null;
+            /** Format: int32 */
+            pdfPageEnd?: number | null;
+            /** @enum {string} */
+            coverage: "SUMMARIZED" | "GAP" | "PART" | "FOLDED" | "NONE";
+            /** @enum {string|null} */
+            summaryLevel?: "LEAF" | "CHAPTER" | "BOOK" | null;
+            /** Format: int32 */
+            words: number;
+            sampled: boolean;
+            /** Format: int32 */
+            chunksGiven: number;
+            /** Format: int32 */
+            chunksTotal: number;
+            /** Format: int32 */
+            supportCount: number;
+            gapReason?: string | null;
+        };
+        SummaryOverview: {
+            /** @enum {string} */
+            state: "NOT_RUN" | "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
+            detail?: string | null;
+            waiting: boolean;
+            book?: components["schemas"]["SummaryText"];
+            nodes: components["schemas"]["SummaryNode"][];
+            nodesTruncated: boolean;
+            /** Format: int32 */
+            summarised: number;
+            /** Format: int32 */
+            gaps: number;
+            strayGaps: components["schemas"]["SummaryStrayGap"][];
+            /** Format: int32 */
+            unplacedSummaries: number;
+        };
+        SummaryStrayGap: {
+            title: string;
+            headingPath: string;
+            reason: string;
+        };
+        SummarySupport: {
+            /** Format: uuid */
+            chunkId: string;
+            /** Format: int32 */
+            pdfPage: number;
+            readerPath: string;
+        };
+        SummaryText: {
+            /** @enum {string} */
+            level: "LEAF" | "CHAPTER" | "BOOK";
+            text: string;
+            /** Format: int32 */
+            words: number;
+            model?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            sampled: boolean;
+            /** Format: int32 */
+            chunksGiven: number;
+            /** Format: int32 */
+            chunksTotal: number;
+            supports: components["schemas"]["SummarySupport"][];
+        };
+        SummaryBranch: {
+            /** Format: uuid */
+            sectionId: string;
+            items: components["schemas"]["SummaryBranchItem"][];
+            truncated: boolean;
+        };
+        SummaryBranchItem: {
+            /** Format: uuid */
+            sectionId: string;
+            summary?: components["schemas"]["SummaryText"];
+            gapReason?: string | null;
         };
         RelatedBook: {
             /** Format: uuid */
@@ -6380,6 +6508,53 @@ export interface operations {
                 };
                 content: {
                     "image/png": string;
+                };
+            };
+        };
+    };
+    overview_2: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryOverview"];
+                };
+            };
+        };
+    };
+    branch: {
+        parameters: {
+            query?: {
+                subtree?: boolean;
+            };
+            header?: never;
+            path: {
+                bookId: string;
+                sectionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryBranch"];
                 };
             };
         };

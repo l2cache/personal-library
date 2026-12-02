@@ -27,6 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import com.personallibrary.shared.SafeText;
 
 /**
  * The identification step of catalog-ready processing, in three parts so that no database transaction and no pooled
@@ -313,6 +314,6 @@ public class IdentificationService {
     private static String failure(RuntimeException e) {
         String text = e instanceof ApiException api ? api.code() + ": " + api.getMessage()
                 : e.getClass().getSimpleName() + ": " + e.getMessage();
-        return text.length() > MAX_FAILURE_CHARS ? text.substring(0, MAX_FAILURE_CHARS) : text;
+        return SafeText.cut(text, MAX_FAILURE_CHARS);
     }
 }

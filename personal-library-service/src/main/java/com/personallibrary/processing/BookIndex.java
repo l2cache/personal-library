@@ -11,6 +11,7 @@ import com.personallibrary.shared.BookId;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import com.personallibrary.shared.SafeText;
 
 /**
  * What is indexed of a book: its chunks and, per embedding space, how many of them are embedded. A book is
@@ -76,8 +77,7 @@ public class BookIndex {
             if (used >= maxChars) {
                 break;
             }
-            String text = passage.text().length() > maxChars - used ? passage.text().substring(0, maxChars - used)
-                    : passage.text();
+            String text = SafeText.cut(passage.text(), maxChars - used);
             taken.add(new OpeningPassage(passage.sectionTitle(), passage.sectionKind(), passage.pageStart(), text));
             used += text.length();
         }
@@ -208,6 +208,23 @@ public class BookIndex {
                 + " ORDER BY ordinal").param("id", bookId.value())
                 .param("ids", "{" + chunkIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","))
                         + "}").query((rs, n) -> placed(rs)).list();
+    }
+
+    /** Where a chunk lies, without its text: the PDF page it starts on and the span of its own text in the book text. */
+    public record ChunkPlace(UUID id, int pageStart, long coreStart, long charEnd) {
+    }
+
+    /** {@link ChunkPlace} of the chunks with these ids that the book still has; no text is read. */
+    public List<ChunkPlace> chunkPlaces(BookId bookId, java.util.Collection<UUID> chunkIds) {
+        if (chunkIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT id, page_start, core_start, char_end FROM chunk WHERE book_id = :id AND id = ANY ("
+                + "CAST(:ids AS uuid[]))").param("id", bookId.value())
+                .param("ids", "{" + chunkIds.stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(","))
+                        + "}")
+                .query((rs, n) -> new ChunkPlace(rs.getObject(1, UUID.class), rs.getInt(2), rs.getLong(3), rs.getLong(4)))
+                .list();
     }
 
     private List<SpaceState> spaces(BookId bookId) {

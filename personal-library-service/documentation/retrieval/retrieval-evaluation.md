@@ -17,7 +17,7 @@ Read this when you run the evaluation, read its report, change its prompts or ad
 | Run the harness's own tests | `.\gradlew.bat retrievalEvalTest` (needs Docker; API keys are removed from the test JVM) |
 
 Neither task is a dependency of `check` or `build`; `check` depends on `compileEvalJava` and `compileEvalTestJava` so the
-harness cannot rot unnoticed. Production code is not changed by the harness: B0 is the real `PassageSearch.hybrid`, B0+F the
+harness cannot rot unnoticed. Production code is not changed by the harness: B0 is the real `PassageSearch.hybrid` (since Step R2b the candidate pool of 40 + 20 passages by cosine; the reports of earlier runs call the former equal-weight fusion B0, it is `B0.rrf` now), B0+F the
 real `PassageRetriever`.
 
 ## How the lead runs it
@@ -91,17 +91,17 @@ Recommendation R2 asks how the two legs should be fused. The variants below are 
 original index (exact cosine, production's full-text logic), so they need no index-time call and use the same cached
 questions; each is measured without the reranker and with it (`X+V3`: the reranker over the first `rerankCandidates` of X's
 own list; every `X+V3` reranks its own X, proven by `R2VariantsTest`). `--variants` takes names or groups: `all` (default),
-`basic` (the first evaluation) and `r2`. B0, B0.vec, B0.txt and CTRL are always computed (the parity checks read them); `r2`
-adds V3 and what is below. An unknown name is refused before anything runs.
+`basic` (the first evaluation) and `r2`. B0, B0.vec, B0.txt, B0.rrf, CTRL and R2.union are always computed (the parity checks read them); `r2`
+adds V3, B0.rrf+V3 and what is below. An unknown name is refused before anything runs.
 
 | Variant | List |
 |---|---|
 | B0.vec, B0.vec+V3 | the vector leg alone (production's own leg) |
 | R2.w2, R2.w3, R2.w5 (+V3) | weighted RRF, k 60, vector weight 2, 3 or 5 against full text 1; `fusionVectorWeights` in `--config` (names follow the values) |
 | R2.shape (+V3) | weighted RRF by query shape: a query of at most `shapeKeywordMaxTerms` (4) distinct words (as the full-text leg cuts them) and no question mark is keyword-like: vector 1, text 3; any other query is natural language: vector 3, text 1 (`shapeKeyword*Weight`, `shapeQuestion*Weight`) |
-| R2.union (+V3) | the full-text leg only adds candidates: the pool is the first `unionVectorK` (40) of the vector leg plus the first `unionTextK` (20) of the full-text leg, at most `rerankCandidates`; ordered by each member's exact vector similarity to the query (also for a passage only the full-text leg found), ties in the library order of the vector leg. The reranker then orders the pool |
+| R2.union (+V3; production's pool since R2b, see B0) | the full-text leg only adds candidates: the pool is the first `unionVectorK` (40) of the vector leg plus the first `unionTextK` (20) of the full-text leg, at most `rerankCandidates`; ordered by each member's exact vector similarity to the query (also for a passage only the full-text leg found), ties in the library order of the vector leg. The reranker then orders the pool |
 
-Families: the unreranked options against B0 and the reranked ones against V3 (B0+V3), each Holm-corrected on its own. Metrics are
+Families: the unreranked options against B0.rrf (production's fusion before R2b) and the reranked ones against B0.rrf+V3, each Holm-corrected on its own. Metrics are
 those of the report, Recall@60 included (the strict recall of the whole candidate list).
 
 Only the R2 variants, reusing a cache that already holds the questions, the index results and V3's reranker pairs (the new
@@ -168,10 +168,10 @@ questions (V4). Above 1% of a kind (`degradedShare`) the run ends `COMPLETE_DEGR
 the counts are at the top of the report; above 5% (`abortShare`) it ends `ABORTED_TOO_MANY_FAILURES` without results (the cache
 keeps what was paid for).
 
-**Variants.** B0 (production hybrid; B0.vec and B0.txt are its legs, diagnostics), B0+F (the full retriever with its relevance
+**Variants.** B0 (production hybrid: the candidate pool, the best 40 of the vector leg and the best 20 of the full-text leg ordered by cosine; B0.vec and B0.txt are its legs, diagnostics; B0.rrf is production's hybrid before R2b, equal-weight reciprocal rank fusion k 60 of the two legs of 60, built from B0.vec and B0.txt, kept so that earlier reports stay reproducible), B0+F (the full retriever with its relevance
 filter), CTRL (the harness's own exact hybrid over the original text and the stored vectors), V0 (the original text
 re-embedded through the same gateway path as V1 and V2), V1, V2 (the text leg also reads the contextualised text), V3 (rerank
-of the top 60 of B0 with the model named by `--rerank-model`, default `rerank-2.5`), CTRL+V3 (the same reranker over CTRL),
+of the top 60 of B0, the pool; B0.rrf+V3 is the same reranker over B0.rrf, the V3 of the earlier reports with the model named by `--rerank-model`, default `rerank-2.5`), CTRL+V3 (the same reranker over CTRL),
 V4 and V4.only, and V1+V3, V2+V3, V4+V3, V2+V4, V2+V4+V3 (reranking the lists of V1, V2, V4 and V2+V4).
 
 **Why CTRL and V0.** Production's legs can be approximate (HNSW with relaxed order above 3,000 chunks, halfvec above 2,000
@@ -185,12 +185,12 @@ baseline that differs from the variants by the change alone, each family correct
 | index-side changes | CTRL | V1, V2, V4, V2+V4 |
 | index-side changes with the reranker | CTRL+V3 | V1+V3, V2+V3, V4+V3, V2+V4+V3 |
 | prefix and context, same embedding path | V0 | V1, V2 |
-| R2 options, no reranker | B0 | B0.vec, R2.w2, R2.w3, R2.w5, R2.shape, R2.union |
-| R2 options with the reranker | V3 | B0.vec+V3, R2.w2+V3, R2.w3+V3, R2.w5+V3, R2.shape+V3, R2.union+V3 |
+| R2 options, no reranker | B0.rrf | B0.vec, R2.w2, R2.w3, R2.w5, R2.shape, R2.union |
+| R2 options with the reranker | B0.rrf+V3 | B0.vec+V3, R2.w2+V3, R2.w3+V3, R2.w5+V3, R2.shape+V3, R2.union+V3 |
 
-B0 against CTRL, V0 against CTRL, the legs, V4.only and the +F lists are shown as descriptive rows without correction. The
+B0 against R2.union, B0.rrf against CTRL, V0 against CTRL, the legs, V4.only and the +F lists are shown as descriptive rows without correction. The
 report header gives the parity of the harness's legs with production's: vector leg (same cosine scores place by place), text
-leg (same passages in the same order) and fused list (same order), with a warning when any is under 98%, and the mean and
+leg (same passages in the same order) fused list (same order: CTRL against B0.rrf) and candidate pool (same order: the harness's R2.union against B0, which is production's pool; the parity of the production definition with the harness's reference), with a warning when any is under 98%, and the mean and
 minimum cosine of V0 against the stored vectors.
 
 **Metrics.** Recall at 5, 10 and 20 twice: strict (the question's source passages) and pooled (passages graded 2), and strict recall at 60; MRR at 10;

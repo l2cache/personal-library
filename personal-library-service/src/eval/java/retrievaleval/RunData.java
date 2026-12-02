@@ -55,6 +55,8 @@ final class RunData {
     double parityVector = Double.NaN;
     double parityText = Double.NaN;
     double parityControl = Double.NaN;
+    /** R2.union (the harness's own pool) against B0 (production's pool): the same passages in the same order. */
+    double parityUnion = Double.NaN;
     /** Cosine of the re-embedded original text (V0) with the stored vectors: mean and minimum. */
     double v0MeanCosine = Double.NaN;
     double v0MinCosine = Double.NaN;

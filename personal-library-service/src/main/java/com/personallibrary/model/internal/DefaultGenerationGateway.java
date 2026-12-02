@@ -33,6 +33,7 @@ import com.personallibrary.model.ResolvedModel;
 import com.personallibrary.model.TokenUsage;
 
 import tools.jackson.databind.json.JsonMapper;
+import com.personallibrary.shared.SafeText;
 
 /**
  * Renders the prompt file, resolves the vendor, calls it and writes the call log. Every request leaves one
@@ -97,7 +98,8 @@ class DefaultGenerationGateway implements GenerationGateway {
             ModelException failure = VendorErrors.translate(e);
             entry.timing(started, Instant.now()).failed(LlmCallEntry.describe(failure));
             record(entry);
-            log.warn("Model call {} failed before reaching a vendor: {}", entry.id, failure.getMessage());
+            log.warn("Model call {} ({}) failed before reaching a vendor: {}", entry.id, entry.where(),
+                    failure.getMessage());
             throw failure;
         }
     }
@@ -242,7 +244,7 @@ class DefaultGenerationGateway implements GenerationGateway {
     /** The tools with handlers that receive the model's arguments without U+0000 (a tool stores or searches them). */
     private static List<GenerationTool> cleaned(List<GenerationTool> tools) {
         return tools.stream().map(t -> new GenerationTool(t.name(), t.description(), t.inputSchemaJson(),
-                arguments -> t.handler().apply(ModelOutput.json(arguments)))).toList();
+                arguments -> SafeText.forVendor(t.handler().apply(ModelOutput.json(arguments))))).toList();
     }
 
     /** Calls the vendor; a failure is logged here, with whatever a stream had delivered, and rethrown. */
@@ -285,7 +287,7 @@ class DefaultGenerationGateway implements GenerationGateway {
             ModelException failure = VendorErrors.translate(original);
             entry.failed(LlmCallEntry.describe(failure));
             record(entry);
-            log.warn("Model call {} failed: {}", entry.id, failure.getMessage(), failure.getCause());
+            log.warn("Model call {} ({}) failed: {}", entry.id, entry.where(), failure.getMessage(), failure.getCause());
             throw failure;
         }
     }
