@@ -5,7 +5,8 @@ Where code lives in `personal-library-ui/src` and how the pieces connect.
 ```
 src/
   main.tsx            mounts <App /> inside BrowserRouter, imports Mantine styles
-  app/                App.tsx (providers), theme.ts (Mantine theme: popovers are positioned `fixed`), routes.tsx (aggregates the features), Shell.tsx (layout), NotFoundPage.tsx
+  app/                App.tsx (providers), theme.ts (Mantine theme), routes.tsx (aggregates the features),
+                      Shell.tsx (layout), NotFoundPage.tsx
   api/                schema.ts (generated, committed), client.ts (typed fetch helpers)
   features/<area>/    one folder per feature: pages, components, query hooks
   test/               Vitest setup, MSW server and handlers

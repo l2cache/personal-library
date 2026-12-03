@@ -77,6 +77,8 @@ test('the collections popover of the last book does not make the page blink at t
   expect(new Set(settled.map((s) => s.top)).size).toBe(1)
   expect(new Set(settled.map((s) => s.scroll)).size).toBe(1)
   const tops = samples.map((s) => s.top)
+  // One jump is legitimate: the dropdown may flip once from below its button to above it when the button nears the
+  // window's top; a loop would flip it on every other frame.
   let jumps = 0
   for (let i = 1; i < tops.length; i++) if (Math.abs(tops[i]! - tops[i - 1]!) > 40) jumps++
   expect(jumps, `dropdown jumped (viewport top) ${jumps} times: ${JSON.stringify(samples.slice(-40))}`).toBeLessThanOrEqual(1)

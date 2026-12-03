@@ -16,7 +16,7 @@ Manual collections (a book in many) and smart collections (a saved search). Code
   (`data-testid="collections-scroll"`). Empty states: "No collections yet." and "No collection matches the filter.".
 - `AddToCollectionMenu.tsx` - the "Collections" button (`aria-label` `Add <title> to collections`) on every cover
   (`LibraryGrid`) and on the book page: a popover with a checkbox per manual collection and "New collection" +
-  "Create and add". The dropdown scrolls inside itself above 24rem or 70vh.
+  "Create and add". The dropdown is capped at the smaller of 24rem and 70vh and scrolls inside itself.
 - `SaveSmartCollection.tsx` - "Save as smart collection" next to the library search (shown only while some criterion is
   set).
 - `CollectionPage.tsx` - the collection shown in the right column; `routes.tsx` registers the layout with the hint and

@@ -1,11 +1,11 @@
 import { MantineProvider } from '@mantine/core'
-import { theme } from './theme'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useRoutes } from 'react-router'
 import { NotFoundPage } from './NotFoundPage'
 import { featureRoutes } from './routes'
 import { Shell } from './Shell'
+import { theme } from './theme'
 
 function AppRoutes() {
   return useRoutes([{ element: <Shell />, children: [...featureRoutes, { path: '*', element: <NotFoundPage /> }] }])
