@@ -111,8 +111,8 @@ A library classified before it had categories holds one open suggestion per book
 | Call | Notes |
 |---|---|
 | `GET /api/category-suggestions/shelves[?limit=&offset=]` | open suggestions grouped by path, largest first: `path` (send it back), display `parentName`/`name` of the earliest suggestion, `bookCount`, up to 5 `sampleTitles`, `existingCategoryId` when the path already is a category; totals cover every shelf; `limit` 1-500 (default 200), `offset` counts shelves |
-| `GET /api/category-suggestions/shelves/books?path=&limit=&offset=` | the books of one shelf by title (`limit` max 200); `404 CATEGORY_SHELF_NOT_FOUND` |
-| `POST /api/category-suggestions/shelves/accept {paths, parentName?, name?, categoryId?}` | up to 50 paths, one answer per path `{path, categoryId, books}` (`books` = suggestions this call closed). `name` (with optional `parentName`) accepts the shelf under another name, `categoryId` merges it into an existing category or subcategory; both need exactly one path, else `400 SHELF_REQUEST_INVALID`. With several paths a shelf that fails is reported in its result (`error`), the others still run; a shelf that stopped after some books reports them in `books` and the reason in `error` |
+| `GET /api/category-suggestions/shelves/books?path=&limit=&offset=` | the books of one shelf by title (`limit` max 1000; a client that wants more of them asks again with a larger `limit`, which cannot skip a book accepted meanwhile the way a moving `offset` can); `404 CATEGORY_SHELF_NOT_FOUND` |
+| `POST /api/category-suggestions/shelves/accept {paths, parentName?, name?, categoryId?}` | up to 50 paths, one answer per path `{path, categoryId, books}` (`books` = suggestions this call closed). `name` (with optional `parentName`) accepts the shelf under another name, `categoryId` merges it into an existing category or subcategory; both need exactly one path, else `400 SHELF_REQUEST_INVALID`. With several paths a shelf that fails (a typed error, or an unexpected one, logged and reported as a generic text) is reported in its result (`error`), the others still run; a shelf that stopped after some books reports them in `books` and the reason in `error` |
 | `POST .../shelves/dismiss {paths}`, `.../shelves/never {paths}` | dismiss the open suggestions of the paths; `never` also bans the paths |
 
 Rules:
@@ -132,7 +132,9 @@ Rules:
   `replaceOpen`, which reads the ban under it). Reason: moving a category refreshes the facets of its books, which takes
   their locks, so nothing may take the taxonomy lock after a book's. Dismiss and never lock the books of the shelf's open
   suggestions in id order, so a classification run either finished before (its row is closed) or sees the path closed
-  or banned.
+  or banned. Nothing is locked after the ban lock: `never` closes the rows with a plain `UPDATE` (a book that got an
+  open row after the books were selected is closed without its lock, which is safe because `replaceOpen` then sees the
+  ban).
 - A shelf accepted into an existing category (merge) leaves the proposed names uncreated.
 
 ## Concurrency and facets

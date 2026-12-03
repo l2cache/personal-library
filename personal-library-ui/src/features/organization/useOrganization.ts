@@ -212,6 +212,9 @@ export function useShelfBooks(path: string, limit: number, enabled: boolean) {
 /** The service takes at most this many shelves in one accept; a larger selection goes in several requests. */
 export const SHELF_BATCH = 50
 
+/** The service returns at most this many books of a shelf in one request. */
+export const SHELF_BOOKS_MAX = 1000
+
 /**
  * Accept, dismiss or never-suggest whole shelves. Every book page's suggestions, categories and the tree change, so
  * they are all marked stale along with the shelves.
@@ -231,7 +234,15 @@ export function useShelfActions() {
       mutationFn: async (v: { paths: string[]; target?: ShelfTarget }) => {
         const results: ShelfAction['results'] = []
         for (let i = 0; i < v.paths.length; i += SHELF_BATCH) {
-          results.push(...(await api.acceptShelves(v.paths.slice(i, i + SHELF_BATCH), v.target)).results)
+          try {
+            results.push(...(await api.acceptShelves(v.paths.slice(i, i + SHELF_BATCH), v.target)).results)
+          } catch (e) {
+            if (results.length === 0) throw e
+            // the earlier batches are committed: report them, and the shelves that were not reached
+            const error = e instanceof Error ? e.message : 'The request failed'
+            for (const path of v.paths.slice(i)) results.push({ path, categoryId: null, books: 0, error })
+            break
+          }
         }
         return { results }
       },

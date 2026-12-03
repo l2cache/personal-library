@@ -363,6 +363,10 @@ class SuggestedShelvesIT extends AbstractIntegrationTest {
         mvc.perform(get("/api/category-suggestions/shelves").param("limit", "0")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path).param("limit", "1000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path).param("limit", "1001"))
+                .andExpect(status().isBadRequest());
 
         String renamed = unique("HttpRenamed");
         mvc.perform(post("/api/category-suggestions/shelves/accept").contentType(MediaType.APPLICATION_JSON)

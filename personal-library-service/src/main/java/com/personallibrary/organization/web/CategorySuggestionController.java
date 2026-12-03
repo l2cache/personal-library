@@ -96,6 +96,8 @@ class CategorySuggestionController {
 
     private static final int PATHS_MAX = 50;
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(CategorySuggestionController.class);
+
     private final CategorySuggestions suggestions;
 
     CategorySuggestionController(CategorySuggestions suggestions) {
@@ -149,12 +151,12 @@ class CategorySuggestionController {
     }
 
     @Operation(summary = "Lists the books of a shelf",
-            description = "Books with an open suggestion on the path, by title. limit 1-200 (default 50), offset"
+            description = "Books with an open suggestion on the path, by title. limit 1-1000 (default 50), offset"
                     + " 0-based. 404 CATEGORY_SHELF_NOT_FOUND for an unknown path.")
     @GetMapping(path = "/shelves/books", produces = MediaType.APPLICATION_JSON_VALUE)
     ShelfBooksResponse shelfBooks(@RequestParam String path, @RequestParam(defaultValue = "50") int limit,
             @RequestParam(defaultValue = "0") int offset) {
-        page(limit, 200, offset);
+        page(limit, 1000, offset);
         var page = suggestions.shelfBooks(path, limit, offset);
         return new ShelfBooksResponse(page.items().stream().map(ShelfBookResponse::of).toList(), page.total());
     }
@@ -210,6 +212,13 @@ class CategorySuggestionController {
                 throw e;
             }
             return new ShelfResult(path, null, 0, e.getMessage());
+        } catch (RuntimeException e) {
+            // a failure of the store must not discard the shelves of this request that are already committed
+            if (requested == 1) {
+                throw e;
+            }
+            LOG.error("Shelf {} could not be processed", path, e);
+            return new ShelfResult(path, null, 0, "The shelf could not be processed; try it again");
         }
     }
 

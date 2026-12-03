@@ -3,7 +3,13 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { SuggestedShelf } from '../../api/client'
 import { categoryOptions } from './BookCategories'
-import { useCategories, useShelfActions, useShelfBooks, useSuggestedShelves } from './useOrganization'
+import {
+  SHELF_BOOKS_MAX,
+  useCategories,
+  useShelfActions,
+  useShelfBooks,
+  useSuggestedShelves,
+} from './useOrganization'
 
 function label(shelf: SuggestedShelf): string {
   return shelf.parentName ? `${shelf.parentName} / ${shelf.name}` : shelf.name
@@ -83,9 +89,20 @@ function ShelfRow({
               {allBooks ? 'Show fewer books' : `Show all ${shelf.bookCount} books`}
             </Anchor>
             {allBooks && books.data && books.data.items.length < books.data.total && (
-              <Anchor component="button" type="button" size="xs" onClick={() => setBookLimit((n) => n + BOOKS_PAGE)}>
-                Show more ({books.data.items.length} of {books.data.total} shown)
-              </Anchor>
+              bookLimit >= SHELF_BOOKS_MAX ? (
+                <Text size="xs" c="dimmed">
+                  first {books.data.items.length} of {books.data.total} shown
+                </Text>
+              ) : (
+                <Anchor
+                  component="button"
+                  type="button"
+                  size="xs"
+                  onClick={() => setBookLimit((n) => Math.min(n + BOOKS_PAGE, SHELF_BOOKS_MAX))}
+                >
+                  Show more ({books.data.items.length} of {books.data.total} shown)
+                </Anchor>
+              )
             )}
           </Group>
         )}
@@ -238,6 +255,10 @@ export function SuggestedShelvesPage() {
       {actions.accept.isError && chosen.length > 1 && <Alert color="red">{actions.accept.error.message}</Alert>}
       {failed.length > 0 && (
         <Alert color="orange" title="Some shelves were not accepted" data-testid="shelves-failed">
+          <Text size="sm">
+            {(actions.accept.data?.results.length ?? 0) - failed.length} of {actions.accept.data?.results.length}{' '}
+            shelves accepted
+          </Text>
           {failed.map((r) => (
             <Text size="sm" key={r.path}>
               {r.path}: {r.error}

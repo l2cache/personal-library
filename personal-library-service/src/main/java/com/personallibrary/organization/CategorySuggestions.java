@@ -385,15 +385,25 @@ public class CategorySuggestions {
     @Transactional
     public ShelfResult dismissShelf(String path) {
         requireShelf(path);
-        // the books' locks, in id order: a classification run of one of them is either done (its row is closed here)
-        // or waits and then finds the path dismissed
+        lockOpenBooks(path);
+        return new ShelfResult(path, null, closeOpen(path));
+    }
+
+    /**
+     * The books' locks, in id order: a classification run of one of them is either done (its row is closed by the
+     * caller) or waits and then finds the path closed or banned.
+     */
+    private void lockOpenBooks(String path) {
         lock.lockAll(jdbc.sql("""
                 SELECT book_id FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'
                 ORDER BY book_id""").param("path", path).query(UUID.class).list());
-        int closed = jdbc.sql("""
+    }
+
+    /** Dismisses the open suggestions of the path; takes no lock, so it may run while the bans lock is held. */
+    private int closeOpen(String path) {
+        return jdbc.sql("""
                 UPDATE category_suggestion SET status = 'DISMISSED', resolved_at = now()
                 WHERE normalized_path = :path AND status = 'OPEN'""").param("path", path).update();
-        return new ShelfResult(path, null, closed);
     }
 
     /**
@@ -404,14 +414,12 @@ public class CategorySuggestions {
     @Transactional
     public ShelfResult neverShelf(String path) {
         requireShelf(path);
-        lock.lockAll(jdbc.sql("""
-                SELECT book_id FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'
-                ORDER BY book_id""").param("path", path).query(UUID.class).list());
-        // after the books' locks, like replaceOpen; it reads the ban under this lock
+        lockOpenBooks(path);
+        // after the books' locks, like replaceOpen, which reads the ban under this lock; no lock is taken after it
         lock.lockBans();
         jdbc.sql("INSERT INTO category_suggestion_ban (normalized_path) VALUES (:path) ON CONFLICT DO NOTHING")
                 .param("path", path).update();
-        return dismissShelf(path);
+        return new ShelfResult(path, null, closeOpen(path));
     }
 
     private void requireShelf(String path) {

@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router'
@@ -171,28 +171,62 @@ describe('suggested shelves', () => {
     expect(posts.map((p) => (p.body as { paths: string[] }).paths.length)).toEqual([50, 1])
   }, 20_000)
 
-  it('lists the books of a large shelf a page at a time', async () => {
-    setup([{ ...big, bookCount: 450, sampleTitles: ['Alpha'] }])
+  it('lists the books of a large shelf a page at a time, up to the 1000 the service returns', async () => {
+    const total = 1200
+    setup([{ ...big, bookCount: total, sampleTitles: ['Alpha'] }])
+    const limits: number[] = []
     server.use(
       http.get('/api/category-suggestions/shelves/books', ({ request }) => {
         const limit = Number(new URL(request.url).searchParams.get('limit'))
+        limits.push(limit)
+        // the service refuses a limit above 1000
+        if (limit > 1000) return HttpResponse.json({ code: 'LIMIT_INVALID', detail: 'limit' }, { status: 400 })
         return HttpResponse.json({
-          items: Array.from({ length: Math.min(limit, 450) }, (_, i) => ({
+          items: Array.from({ length: Math.min(limit, total) }, (_, i) => ({
             bookId: `0196a000-0000-7000-8000-${String(i).padStart(12, '0')}`,
             title: `Book ${i}`,
           })),
-          total: 450,
+          total,
         })
       }),
     )
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Show all 450 books' }))
-    await user.click(await screen.findByRole('button', { name: 'Show more (200 of 450 shown)' }))
-    expect(await screen.findByRole('button', { name: 'Show more (400 of 450 shown)' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show more (400 of 450 shown)' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument())
-    expect(screen.getByTestId('shelf-titles')).toHaveTextContent('Book 449')
+    await user.click(await screen.findByRole('button', { name: `Show all ${total} books` }))
+    for (const shown of [200, 400, 600, 800]) {
+      await user.click(await screen.findByRole('button', { name: `Show more (${shown} of ${total} shown)` }))
+    }
+    expect(await screen.findByText(`first 1000 of ${total} shown`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument()
+    expect(limits).toEqual([200, 400, 600, 800, 1000])
+    expect(screen.queryByText('The books could not be loaded.')).not.toBeInTheDocument()
   })
+
+  it('keeps the shelves of finished batches when a later batch fails', async () => {
+    const many: SuggestedShelf[] = Array.from({ length: 51 }, (_, i) => ({
+      ...small,
+      path: `topic/shelf ${i}`,
+      parentName: 'Topic',
+      name: `Shelf ${i}`,
+    }))
+    setup(many)
+    let calls = 0
+    server.use(
+      http.post('/api/category-suggestions/shelves/accept', async ({ request }) => {
+        const body = (await request.json()) as { paths: string[] }
+        calls++
+        if (calls === 2) return HttpResponse.json({ code: 'BOOM', detail: 'The store is down' }, { status: 500 })
+        return HttpResponse.json({ results: body.paths.map((path) => ({ path, categoryId: null, books: 1, error: null })) })
+      }),
+    )
+    for (let i = 0; i < 51; i++) {
+      fireEvent.click(await screen.findByLabelText(`Select shelf Topic / Shelf ${i}`))
+    }
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Accept 51 selected' }))
+    const alert = await screen.findByTestId('shelves-failed')
+    expect(alert).toHaveTextContent('50 of 51 shelves accepted')
+    expect(alert).toHaveTextContent('topic/shelf 50')
+    expect(alert).toHaveTextContent('The store is down')
+  }, 20_000)
 
   it('says which shelf stopped early and reloads the list', async () => {
     setup([big, small])
