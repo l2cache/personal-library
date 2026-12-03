@@ -16,19 +16,20 @@ const architecture = sampleCollection({
 })
 const ddd = sampleCollection({ id: 'c-ddd', name: 'Domain-Driven Design' })
 const reading = sampleCollection({ id: 'c-read', name: 'Recommended Reading' })
+const cafe = sampleCollection({ id: 'c-cafe', name: 'Café Society' })
 
 /** A service double: the manual collections, and the ids of those that hold the book. */
-function renderMenu(held: string[] = []) {
+function renderMenu(held: string[] = [], all = [java, architecture, ddd, reading]) {
   const calls: string[] = []
   const state = { held: [...held] }
   server.use(
     http.get('/api/collections', ({ request }) => {
       expect(new URL(request.url).searchParams.get('kind')).toBe('MANUAL')
-      return HttpResponse.json({ items: [java, architecture, ddd, reading] })
+      return HttpResponse.json({ items: all })
     }),
     http.get(`/api/books/${sampleBook.id}/collections`, () =>
       HttpResponse.json({
-        items: [java, architecture, ddd, reading]
+        items: all
           .filter((c) => state.held.includes(c.id))
           .map(({ id, name }) => ({ id, name })),
       }),
@@ -141,5 +142,59 @@ describe('AddToCollectionMenu', () => {
     await user.type(await screen.findByLabelText('New collection'), 'Java')
     await user.click(screen.getByRole('button', { name: 'Create and add' }))
     expect(await screen.findByTestId('collection-error')).toHaveTextContent('exists already')
+  })
+
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: `Add ${sampleBook.title} to collections` }))
+    return screen.findByRole('textbox', { name: 'Filter collections' })
+  }
+  const names = () => screen.getAllByRole('checkbox').map((c) => c.getAttribute('aria-label') ?? (c as HTMLInputElement).labels?.[0]?.textContent)
+
+  it('focuses the filter, narrows the list by a case- and accent-insensitive part of the name, and says when nothing matches', async () => {
+    renderMenu([], [java, architecture, ddd, reading, cafe])
+    const user = userEvent.setup()
+    const filter = await open(user)
+    await waitFor(() => expect(filter).toHaveFocus())
+    await user.type(filter, 'ARCH')
+    expect(names()).toEqual(['Software Architecture'])
+    await user.clear(filter)
+    await user.type(filter, 'cafe')
+    expect(names()).toEqual(['Café Society'])
+    await user.clear(filter)
+    await user.type(filter, 'zzz')
+    expect(screen.getByText('No collections match')).toBeInTheDocument()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    expect(screen.getByLabelText('New collection')).toBeInTheDocument()
+  })
+
+  it('lists the collections that hold the book first and keeps the order when one is ticked', async () => {
+    renderMenu(['c-ddd', 'c-read'])
+    const user = userEvent.setup()
+    await open(user)
+    await waitFor(() => expect(names()).toEqual(['Domain-Driven Design', 'Recommended Reading', 'Java', 'Software Architecture']))
+    await user.click(screen.getByRole('checkbox', { name: 'Java' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Java' })).toBeChecked())
+    await user.click(screen.getByRole('checkbox', { name: 'Domain-Driven Design' }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Domain-Driven Design' })).not.toBeChecked())
+    expect(names()).toEqual(['Domain-Driven Design', 'Recommended Reading', 'Java', 'Software Architecture'])
+  })
+
+  it('clears the filter on the first Escape, closes on the second, and starts empty when opened again', async () => {
+    renderMenu()
+    const user = userEvent.setup()
+    const filter = await open(user)
+    await user.type(filter, 'java')
+    expect(names()).toEqual(['Java'])
+    await user.keyboard('{Escape}')
+    expect(filter).toHaveValue('')
+    expect(names()).toHaveLength(4)
+    await user.type(filter, 'ddd')
+    const button = screen.getByRole('button', { name: `Add ${sampleBook.title} to collections` })
+    await user.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
+    const again = await open(user)
+    expect(again).toHaveValue('')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
   })
 })
