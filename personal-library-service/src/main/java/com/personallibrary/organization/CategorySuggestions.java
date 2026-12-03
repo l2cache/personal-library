@@ -125,13 +125,18 @@ public class CategorySuggestions {
     public void replaceOpen(BookId bookId, List<Proposal> proposals, UUID llmCallId) {
         books.requireExists(bookId);
         lock.lock(bookId.value());
+        // The ban is read under the bans lock, which "never suggest" holds while it writes the ban and closes rows. It is
+        // taken before this transaction touches a suggestion row, so no transaction waits for it while holding the row
+        // locks that "never suggest" needs. It is held to the end of this transaction, which only finishes the stage's
+        // writes (a few statements; the model calls are long over).
+        if (!proposals.isEmpty()) {
+            lock.lockBans();
+        }
         jdbc.sql("DELETE FROM category_suggestion WHERE book_id = :book AND status = 'OPEN'")
                 .param("book", bookId.value()).update();
         if (proposals.isEmpty()) {
             return;
         }
-        // the ban is read under the bans lock: "never suggest" takes it before it writes the ban
-        lock.lockBans();
         List<CategoryNode> tree = categories.tree();
         for (Proposal proposal : proposals) {
             String name = checked(proposal.name());

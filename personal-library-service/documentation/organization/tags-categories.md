@@ -134,7 +134,9 @@ Rules:
   suggestions in id order, so a classification run either finished before (its row is closed) or sees the path closed
   or banned. Nothing is locked after the ban lock: `never` closes the rows with a plain `UPDATE` (a book that got an
   open row after the books were selected is closed without its lock, which is safe because `replaceOpen` then sees the
-  ban).
+  ban). `replaceOpen` takes the ban lock before it deletes or inserts a suggestion row, so no transaction waits for the
+  ban lock while holding suggestion rows that `never` updates; it holds the ban lock to the end of its transaction,
+  the last statements of a classification run.
 - A shelf accepted into an existing category (merge) leaves the proposed names uncreated.
 
 ## Concurrency and facets
