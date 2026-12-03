@@ -86,8 +86,14 @@ public class CategorySuggestions {
         public static final ShelfTarget AS_PROPOSED = new ShelfTarget(null, null, null);
     }
 
-    /** What a shelf action did: {@code books} suggestions closed by this call; {@code categoryId} for an accept. */
-    public record ShelfResult(String path, UUID categoryId, int books) {
+    /**
+     * What a shelf action did: {@code books} suggestions closed by this call; {@code categoryId} for an accept;
+     * {@code error} the reason the action stopped early (the books counted before it are done), otherwise null.
+     */
+    public record ShelfResult(String path, UUID categoryId, int books, String error) {
+        ShelfResult(String path, UUID categoryId, int books) {
+            this(path, categoryId, books, null);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -119,8 +125,18 @@ public class CategorySuggestions {
     public void replaceOpen(BookId bookId, List<Proposal> proposals, UUID llmCallId) {
         books.requireExists(bookId);
         lock.lock(bookId.value());
+        // The ban is read under the bans lock, which "never suggest" holds while it writes the ban and closes rows. It is
+        // taken before this transaction touches a suggestion row, so no transaction waits for it while holding the row
+        // locks that "never suggest" needs. It is held to the end of this transaction, which only finishes the stage's
+        // writes (a few statements; the model calls are long over).
+        if (!proposals.isEmpty()) {
+            lock.lockBans();
+        }
         jdbc.sql("DELETE FROM category_suggestion WHERE book_id = :book AND status = 'OPEN'")
                 .param("book", bookId.value()).update();
+        if (proposals.isEmpty()) {
+            return;
+        }
         List<CategoryNode> tree = categories.tree();
         for (Proposal proposal : proposals) {
             String name = checked(proposal.name());
@@ -161,6 +177,7 @@ public class CategorySuggestions {
      */
     @Transactional
     public Suggestion accept(UUID id) {
+        lock.lockTaxonomy(); // before the book's lock, the order everywhere
         Suggestion suggestion = open(id);
         UUID target = ensureCategory(suggestion.parentName(), suggestion.name());
         categories.assign(new BookId(suggestion.bookId()), target);
@@ -192,6 +209,7 @@ public class CategorySuggestions {
     public Suggestion never(UUID id) {
         Suggestion suggestion = open(id);
         String path = pathKey(suggestion.parentName(), suggestion.name());
+        lock.lockBans();
         jdbc.sql("INSERT INTO category_suggestion_ban (normalized_path) VALUES (:path) ON CONFLICT DO NOTHING")
                 .param("path", path).update();
         jdbc.sql("""
@@ -326,7 +344,15 @@ public class CategorySuggestions {
         }
         int accepted = 0;
         while (true) {
-            int[] chunk = transaction.execute(status -> acceptChunk(path, category));
+            int[] chunk;
+            try {
+                chunk = transaction.execute(status -> acceptChunk(path, category));
+            } catch (ApiException e) {
+                if (accepted == 0) {
+                    throw e;
+                }
+                return new ShelfResult(path, category, accepted, e.getMessage());
+            }
             if (chunk[0] == 0) {
                 break;
             }
@@ -364,10 +390,25 @@ public class CategorySuggestions {
     @Transactional
     public ShelfResult dismissShelf(String path) {
         requireShelf(path);
-        int closed = jdbc.sql("""
+        lockOpenBooks(path);
+        return new ShelfResult(path, null, closeOpen(path));
+    }
+
+    /**
+     * The books' locks, in id order: a classification run of one of them is either done (its row is closed by the
+     * caller) or waits and then finds the path closed or banned.
+     */
+    private void lockOpenBooks(String path) {
+        lock.lockAll(jdbc.sql("""
+                SELECT book_id FROM category_suggestion WHERE normalized_path = :path AND status = 'OPEN'
+                ORDER BY book_id""").param("path", path).query(UUID.class).list());
+    }
+
+    /** Dismisses the open suggestions of the path; takes no lock, so it may run while the bans lock is held. */
+    private int closeOpen(String path) {
+        return jdbc.sql("""
                 UPDATE category_suggestion SET status = 'DISMISSED', resolved_at = now()
                 WHERE normalized_path = :path AND status = 'OPEN'""").param("path", path).update();
-        return new ShelfResult(path, null, closed);
     }
 
     /**
@@ -378,9 +419,12 @@ public class CategorySuggestions {
     @Transactional
     public ShelfResult neverShelf(String path) {
         requireShelf(path);
+        lockOpenBooks(path);
+        // after the books' locks, like replaceOpen, which reads the ban under this lock; no lock is taken after it
+        lock.lockBans();
         jdbc.sql("INSERT INTO category_suggestion_ban (normalized_path) VALUES (:path) ON CONFLICT DO NOTHING")
                 .param("path", path).update();
-        return dismissShelf(path);
+        return new ShelfResult(path, null, closeOpen(path));
     }
 
     private void requireShelf(String path) {

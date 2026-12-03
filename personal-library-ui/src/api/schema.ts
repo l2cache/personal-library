@@ -1369,7 +1369,7 @@ export interface paths {
         };
         /**
          * Lists the books of a shelf
-         * @description Books with an open suggestion on the path, by title. limit 1-200 (default 50), offset 0-based. 404 CATEGORY_SHELF_NOT_FOUND for an unknown path.
+         * @description Books with an open suggestion on the path, by title. limit 1-1000 (default 50), offset 0-based. 404 CATEGORY_SHELF_NOT_FOUND for an unknown path.
          */
         get: operations["shelfBooks"];
         put?: never;
@@ -2942,6 +2942,7 @@ export interface components {
             categoryId?: string | null;
             /** Format: int32 */
             books: number;
+            error?: string | null;
         };
         CategoryCreate: {
             name: string;

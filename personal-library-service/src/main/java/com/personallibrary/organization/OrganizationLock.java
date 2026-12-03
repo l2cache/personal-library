@@ -33,11 +33,21 @@ class OrganizationLock {
     }
 
     /**
-     * Serialises the creation of categories by name, so two requests that both find a category missing do not both
-     * create it. Taken before the taxonomy is read; never held while waiting for a book lock.
+     * Serialises changes to the taxonomy (creating, renaming and moving categories) with what reads it to create a
+     * category by name, so two requests that both find one missing do not both create it. Taken before the taxonomy is
+     * read and before any book lock (moving a category refreshes the facets of its books, which takes theirs).
      */
     void lockTaxonomy() {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('organization:taxonomy', 0))").query().singleRow();
+    }
+
+    /**
+     * Serialises "never suggest" with the classification run that checks the ban before it inserts a suggestion.
+     * Taken after a book's lock; nothing else is requested while it is held.
+     */
+    void lockBans() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended('organization:suggestion-bans', 0))").query()
+                .singleRow();
     }
 
     void lockAll(Collection<UUID> bookIds) {

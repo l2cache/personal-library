@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -14,6 +15,7 @@ import {
   type CategoryNode,
   type ReadingState,
   type ReadingStatus,
+  type ShelfAction,
   type ShelfTarget,
 } from '../../api/client'
 import { refreshSmartCollections } from '../../shared/collectionRefresh'
@@ -197,10 +199,21 @@ export function useSuggestedShelfTotals() {
   })
 }
 
-/** The books of one shelf, fetched when the owner asks to see them. */
-export function useShelfBooks(path: string, enabled: boolean) {
-  return useQuery({ queryKey: queryKeys.shelfBooks(path), queryFn: () => api.shelfBooks(path, 200, 0), enabled })
+/** The first `limit` books of one shelf, fetched when the owner asks to see them; a larger limit shows more. */
+export function useShelfBooks(path: string, limit: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.shelfBooks(path), limit],
+    queryFn: () => api.shelfBooks(path, limit, 0),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
 }
+
+/** The service takes at most this many shelves in one accept; a larger selection goes in several requests. */
+export const SHELF_BATCH = 50
+
+/** The service returns at most this many books of a shelf in one request. */
+export const SHELF_BOOKS_MAX = 1000
 
 /**
  * Accept, dismiss or never-suggest whole shelves. Every book page's suggestions, categories and the tree change, so
@@ -218,11 +231,26 @@ export function useShelfActions() {
   }
   return {
     accept: useMutation({
-      mutationFn: (v: { paths: string[]; target?: ShelfTarget }) => api.acceptShelves(v.paths, v.target),
-      onSuccess: done,
+      mutationFn: async (v: { paths: string[]; target?: ShelfTarget }) => {
+        const results: ShelfAction['results'] = []
+        for (let i = 0; i < v.paths.length; i += SHELF_BATCH) {
+          try {
+            results.push(...(await api.acceptShelves(v.paths.slice(i, i + SHELF_BATCH), v.target)).results)
+          } catch (e) {
+            if (results.length === 0) throw e
+            // the earlier batches are committed: report them, and the shelves that were not reached
+            const error = e instanceof Error ? e.message : 'The request failed'
+            for (const path of v.paths.slice(i)) results.push({ path, categoryId: null, books: 0, error })
+            break
+          }
+        }
+        return { results }
+      },
+      // also after a failure: a request that stopped halfway has changed some shelves
+      onSettled: done,
     }),
-    dismiss: useMutation({ mutationFn: (paths: string[]) => api.dismissShelves(paths), onSuccess: done }),
-    never: useMutation({ mutationFn: (paths: string[]) => api.neverSuggestShelves(paths), onSuccess: done }),
+    dismiss: useMutation({ mutationFn: (paths: string[]) => api.dismissShelves(paths), onSettled: done }),
+    never: useMutation({ mutationFn: (paths: string[]) => api.neverSuggestShelves(paths), onSettled: done }),
   }
 }
 

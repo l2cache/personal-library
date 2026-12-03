@@ -46,11 +46,11 @@ How the owner organises books. Code in `src/features/organization`; the grid and
   Tag and category changes mark the cached grids stale (they reload when shown again).
 - **Suggested categories** (`/categories/suggestions`, linked from `/categories` as "Review suggested categories (N
   shelves, M books)" while any is open). One card per shelf (`suggested-shelf`), the largest first: path, book count,
-  a few titles and "Show all N books" (loads the books of the shelf). Buttons act on all its books at once through
+  a few titles and "Show all N books" (loads 200 books of the shelf, "Show more" 200 further ones by asking for a larger limit, up to the 1000 the service returns, then "first 1000 of N shown"). Buttons act on all its books at once through
   `POST /api/category-suggestions/shelves/...`: "Accept for all books", "Rename and accept" (category and subcategory
   fields, sent on the button, not per keystroke), "Accept into existing" (searchable select of the taxonomy, merges the
   shelf into it), "Dismiss" and "Never suggest". The checkboxes plus "Accept N selected" accept several shelves in one
-  request. A shelf whose path is already a category says "already a category". The per-book Accept and Dismiss stay on
+  request, or in batches of 50 (`SHELF_BATCH`) when more are selected; a shelf that stopped early, or a batch that failed after earlier ones were accepted, is named in an alert with the count accepted, and the list reloads after a failed request too. A shelf whose path is already a category says "already a category". The per-book Accept and Dismiss stay on
   the book page. Hooks: `useSuggestedShelves`, `useSuggestedShelfTotals`, `useShelfBooks`, `useShelfActions` (they mark
   the tree, the grids and every book's cached data stale).
 

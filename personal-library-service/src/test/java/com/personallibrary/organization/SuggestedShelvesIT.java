@@ -309,6 +309,44 @@ class SuggestedShelvesIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void aShelfThatFailsAmongSeveralIsReportedAndTheOthersStillRun() throws Exception {
+        String parent = unique("Multi");
+        String name = unique("Fine");
+        suggest(books(1, "multi"), parent, name);
+
+        mvc.perform(post("/api/category-suggestions/shelves/accept").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paths\": [\"no/such/shelf\", \"" + path(parent, name) + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].error").isNotEmpty())
+                .andExpect(jsonPath("$.results[0].books").value(0))
+                .andExpect(jsonPath("$.results[1].books").value(1))
+                .andExpect(jsonPath("$.results[1].error").isEmpty());
+        assertThat(categoryNamed(name)).isNotNull();
+    }
+
+    @Test
+    void neverSuggestRacingAClassificationRunLeavesNoOpenSuggestionOnTheBannedPath() throws Exception {
+        String parent = unique("Banrace");
+        String name = unique("Banned");
+        List<UUID> books = books(20, "banrace");
+        suggest(books.subList(0, 1), parent, name);
+        String path = path(parent, name);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> runs = pool.submit(() -> suggest(books, parent, name));
+            Future<?> never = pool.submit(() -> suggestions.neverShelf(path));
+            runs.get(60, TimeUnit.SECONDS);
+            never.get(60, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(statusCount(path, "OPEN")).isZero();
+        assertThat(count("SELECT count(*) FROM category_suggestion_ban WHERE normalized_path = ?", path)).isEqualTo(1);
+    }
+
+    @Test
     void theHttpCallsAcceptRenameAndRefuseBadRequests() throws Exception {
         String parent = unique("Http");
         String name = unique("Shelf");
@@ -325,6 +363,10 @@ class SuggestedShelvesIT extends AbstractIntegrationTest {
         mvc.perform(get("/api/category-suggestions/shelves").param("limit", "0")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path).param("limit", "1000"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/category-suggestions/shelves/books").param("path", path).param("limit", "1001"))
+                .andExpect(status().isBadRequest());
 
         String renamed = unique("HttpRenamed");
         mvc.perform(post("/api/category-suggestions/shelves/accept").contentType(MediaType.APPLICATION_JSON)
