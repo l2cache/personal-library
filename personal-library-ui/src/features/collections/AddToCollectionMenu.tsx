@@ -1,5 +1,5 @@
 import { Alert, Button, Checkbox, Group, Popover, Stack, Text, TextInput } from '@mantine/core'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiProblem } from '../../api/client'
 import { useBookCollections, useCollectionActions, useCollections, useMembershipActions } from './useCollections'
 
@@ -44,6 +44,7 @@ function CollectionChoices({
       })
       await add.mutateAsync(created.id)
       setName('')
+      onFilter('')
     } catch (e) {
       fail(e)
     }
@@ -70,12 +71,19 @@ function CollectionChoices({
         </Text>
       )}
       {collections.data && held.data && collections.data.length > 0 && shown.length === 0 && (
-        <Text size="sm" c="dimmed">
+        <Text size="sm" c="dimmed" role="status">
           No collections match
         </Text>
       )}
       {collections.data && held.data && shown.length > 0 && (
-        <Stack gap="xs" mah="min(16rem, 45vh)" style={{ overflowY: 'auto' }} data-testid="collection-choices">
+        <Stack
+          gap="xs"
+          mah="min(16rem, 45vh)"
+          style={{ overflowY: 'auto' }}
+          role="group"
+          aria-label="Collections"
+          data-testid="collection-choices"
+        >
           {shown.map((c) => (
             <Checkbox
               key={c.id}
@@ -123,22 +131,40 @@ function CollectionChoices({
 export function AddToCollectionMenu({ bookId, title }: { bookId: string; title: string }) {
   const [opened, setOpened] = useState(false)
   const [filter, setFilter] = useState('')
+  const button = useRef<HTMLButtonElement>(null)
   const change = (open: boolean) => {
     setOpened(open)
     setFilter('')
   }
+  // Escape works wherever the focus is (also while loading, with no collections, or after a click on the padding of
+  // the dropdown): the first Escape clears a filter, the next closes the dropdown and returns the focus to the button.
+  useEffect(() => {
+    if (!opened) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (filter) {
+        setFilter('')
+      } else {
+        change(false)
+        button.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [opened, filter])
   return (
     <Popover
       opened={opened}
       onChange={change}
       closeOnEscape={false}
-      position="bottom-start" 
+      position="bottom-start"
       width={260}
       withArrow
       shadow="md"
     >
       <Popover.Target>
         <Button
+          ref={button}
           size="compact-xs"
           variant="default"
           aria-label={`Add ${title} to collections`}
@@ -148,18 +174,7 @@ export function AddToCollectionMenu({ bookId, title }: { bookId: string; title: 
           Collections
         </Button>
       </Popover.Target>
-      <Popover.Dropdown
-        onKeyDownCapture={(e) => {
-          if (e.key !== 'Escape') return
-          // The first Escape clears the filter, the second closes the dropdown.
-          if (filter) {
-            e.stopPropagation()
-            setFilter('')
-          } else {
-            change(false)
-          }
-        }}
-      >
+      <Popover.Dropdown>
         {opened && <CollectionChoices bookId={bookId} filter={filter} onFilter={setFilter} />}
       </Popover.Dropdown>
     </Popover>

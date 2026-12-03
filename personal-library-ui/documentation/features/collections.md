@@ -16,12 +16,13 @@ Manual collections (a book in many) and smart collections (a saved search). Code
   (`data-testid="collections-scroll"`). Empty states: "No collections yet." and "No collection matches the filter.".
 - `AddToCollectionMenu.tsx` - the "Collections" button (`aria-label` `Add <title> to collections`) on every cover
   (`LibraryGrid`) and on the book page: a popover with a checkbox per manual collection and "New collection" +
-  "Create and add". At the top a "Filter collections" input (focused
-  when the dropdown opens; client-side, case- and accent-insensitive, on the name; Escape clears it first and a second
-  Escape closes the dropdown; it resets when the dropdown closes); "No collections match" when nothing fits. The
-  collections that held the book when the list appeared come first, the rest in the service's order; ticking does not
-  re-sort. Only the checkbox list scrolls (capped at the smaller of 16rem and 45vh): the filter and the "New
-  collection" row stay in view. "New collection" is not prefilled from the filter.
+  "Create and add" (which also clears the filter, so the new collection is visible). At the top a "Filter collections"
+  input (focused when the dropdown opens; client-side, case- and accent-insensitive, on the name; it resets when the
+  dropdown closes); "No collections match" (`role="status"`) when nothing fits. Escape works wherever the focus is: the
+  first Escape clears a filter, the next closes the dropdown and returns the focus to the button. The collections that
+  held the book when the list appeared come first, the rest in the service's order; ticking does not re-sort. Only the
+  checkbox list (`role="group"`, label "Collections") scrolls, capped at the smaller of 16rem and 45vh: the filter and
+  the "New collection" row stay in view. "New collection" is not prefilled from the filter.
 - `SaveSmartCollection.tsx` - "Save as smart collection" next to the library search (shown only while some criterion is
   set).
 - `CollectionPage.tsx` - the collection shown in the right column; `routes.tsx` registers the layout with the hint and

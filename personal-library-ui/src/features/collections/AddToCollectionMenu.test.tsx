@@ -197,4 +197,55 @@ describe('AddToCollectionMenu', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
   })
+
+  it('closes on Escape while the list is loading, and returns the focus to the button', async () => {
+    renderMenu()
+    server.use(http.get('/api/collections', () => new Promise(() => undefined)))
+    const user = userEvent.setup()
+    const button = screen.getByRole('button', { name: `Add ${sampleBook.title} to collections` })
+    await user.click(button)
+    expect(await screen.findByText('Loading…')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
+    expect(button).toHaveFocus()
+  })
+
+  it('closes on Escape when there are no collections', async () => {
+    renderMenu([], [])
+    const user = userEvent.setup()
+    const button = screen.getByRole('button', { name: `Add ${sampleBook.title} to collections` })
+    await user.click(button)
+    expect(await screen.findByText('No collections yet.')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-expanded', 'false'))
+  })
+
+  it('keeps the dropdown open when Escape clears a filter', async () => {
+    renderMenu()
+    const user = userEvent.setup()
+    const filter = await open(user)
+    await user.type(filter, 'java')
+    await user.keyboard('{Escape}')
+    expect(filter).toHaveValue('')
+    expect(screen.getByRole('button', { name: `Add ${sampleBook.title} to collections` })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('clears the filter after creating a collection, so that the new one is visible', async () => {
+    const created = sampleCollection({ id: 'c-new', name: 'To read next' })
+    const all = [java, architecture, ddd, reading]
+    renderMenu([], all)
+    server.use(
+      http.post('/api/collections', () => {
+        all.push(created)
+        return HttpResponse.json(created, { status: 201 })
+      }),
+    )
+    const user = userEvent.setup()
+    const filter = await open(user)
+    await user.type(filter, 'java')
+    await user.type(screen.getByLabelText('New collection'), 'To read next')
+    await user.click(screen.getByRole('button', { name: 'Create and add' }))
+    await waitFor(() => expect(filter).toHaveValue(''))
+    expect(await screen.findByRole('checkbox', { name: 'To read next' })).toBeChecked()
+  })
 })
