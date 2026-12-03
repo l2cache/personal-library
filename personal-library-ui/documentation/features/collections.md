@@ -16,7 +16,7 @@ Manual collections (a book in many) and smart collections (a saved search). Code
   (`data-testid="collections-scroll"`). Empty states: "No collections yet." and "No collection matches the filter.".
 - `AddToCollectionMenu.tsx` - the "Collections" button (`aria-label` `Add <title> to collections`) on every cover
   (`LibraryGrid`) and on the book page: a popover with a checkbox per manual collection and "New collection" +
-  "Create and add".
+  "Create and add". The dropdown scrolls inside itself above 24rem or 70vh.
 - `SaveSmartCollection.tsx` - "Save as smart collection" next to the library search (shown only while some criterion is
   set).
 - `CollectionPage.tsx` - the collection shown in the right column; `routes.tsx` registers the layout with the hint and
@@ -65,3 +65,7 @@ Manual collections (a book in many) and smart collections (a saved search). Code
   Reason: favourites, statuses and the collections menu stay in one place.
 - UI tests of popovers and modals MUST render `<MantineProvider env="test">`. Reason: transitions leave the content
   hidden in jsdom.
+- A Popover, and with it every Select dropdown, MUST be positioned `fixed` (the default of `app/theme.ts`); a component
+  MUST NOT set `floatingStrategy="absolute"`. Reason: an absolute dropdown below the last element of a page lengthens
+  the document, flip moves it above the target, the document shrinks, the scroll position is clamped and flip moves it
+  back: the page blinks (`e2e/popover-page-end.spec.ts`).

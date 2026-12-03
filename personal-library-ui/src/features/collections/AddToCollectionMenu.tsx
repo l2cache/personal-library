@@ -96,7 +96,9 @@ export function AddToCollectionMenu({ bookId, title }: { bookId: string; title: 
           Collections
         </Button>
       </Popover.Target>
-      <Popover.Dropdown>{opened && <CollectionChoices bookId={bookId} />}</Popover.Dropdown>
+      <Popover.Dropdown mah="min(24rem, 70vh)" style={{ overflowY: 'auto' }}>
+        {opened && <CollectionChoices bookId={bookId} />}
+      </Popover.Dropdown>
     </Popover>
   )
 }

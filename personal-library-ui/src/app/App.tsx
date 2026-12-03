@@ -1,4 +1,5 @@
 import { MantineProvider } from '@mantine/core'
+import { theme } from './theme'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useRoutes } from 'react-router'
@@ -15,7 +16,7 @@ export function App() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }))
 
   return (
-    <MantineProvider defaultColorScheme="auto">
+    <MantineProvider theme={theme} defaultColorScheme="auto">
       <QueryClientProvider client={queryClient}>
         <AppRoutes />
       </QueryClientProvider>
